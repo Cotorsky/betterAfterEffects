@@ -1,8 +1,8 @@
 //! Chinese of what this crate says. Keys are the English text; the words are the AE 2026
 //! Simplified Chinese UI's (`docs/glossary.md`).
 
-/// For [`bae_i18n::register`].
-pub const ZH: &[(&str, &str)] = &[
+/// See [`crate::register_words`].
+pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "The file changed on disk. Save as a different file to keep both versions.",
         "磁盘上的文件已被修改。请另存为其他文件以保留两个版本。",
@@ -241,4 +241,17 @@ pub const ZH: &[(&str, &str)] = &[
     ("{n} more places", "还有 {n} 处"),
     // (The panel's name in AE.)
     ("Essential Graphics", "基本图形"),
+    ("Unsupported camera codec", "暂不支持这种相机编码"),
+    ("Missing frames", "缺少帧"),
+    ("{n} camera(s)", "{n} 台摄像机"),
+    ("{n} light(s)", "{n} 盏灯"),
+    (
+        "{n} curve(s) or NURBS surface(s)",
+        "{n} 条曲线或 NURBS 曲面",
+    ),
+    ("Not imported: {parts}.", "没有导入：{parts}。"),
+    (
+        "Pictures not found: {names}.",
+        "找不到贴图：{names}（在项目面板右键这个素材，选“查找缺失的贴图”）。",
+    ),
 ];

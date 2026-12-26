@@ -3,8 +3,15 @@
 
 pub mod aep;
 pub mod copies;
+mod drawings;
 pub mod file_error;
 pub mod files;
+pub mod import;
+pub mod xmp;
 mod zh;
 
-pub use zh::ZH;
+/// Puts the Chinese of what this crate says into the table.
+pub fn register_words() {
+    bae_i18n::register(zh::ZH);
+    bae_i18n::register(drawings::ZH);
+}
