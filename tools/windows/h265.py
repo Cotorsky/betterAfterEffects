@@ -156,7 +156,7 @@ def main():
 
     # Somebody imports H.265.
     me = Person(exe, os.path.join(out, "import"), results)
-    click(*me.bae.at(HOME_NEW_PROJECT))
+    click(*me.bae.at_points(HOME_NEW_PROJECT))
     time.sleep(6)
     press("Ctrl+I")
     me.pick(clips, CLIPS)

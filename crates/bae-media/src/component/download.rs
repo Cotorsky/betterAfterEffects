@@ -120,9 +120,15 @@ fn start(curl: &Path, source: &Source<'_>, path: &Path, quiet: Duration) -> io::
         use std::os::windows::process::CommandExt as _;
         command.creation_flags(0x0800_0000);
     }
+    // (It has to be the first: then curl reads no settings of the user's.)
+    command.arg("-q");
+    // Windows' curl asks whether the server's certificate was taken back, and fails where
+    // it gets no answer, as in many networks in China. What comes is checked by its digest.
+    #[cfg(windows)]
+    command.arg("--ssl-no-revoke");
     let only = format!("={}", source.protocol);
     command
-        .args(["-q", "--fail", "--silent", "--location"])
+        .args(["--fail", "--silent", "--location"])
         .args(["--proto", &only, "--proto-redir", &only])
         .args(["--connect-timeout", "15", "--speed-limit", "1"])
         .args(["--speed-time", &quiet.as_secs().max(1).to_string()])
