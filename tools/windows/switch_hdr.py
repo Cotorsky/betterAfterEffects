@@ -122,10 +122,19 @@ def main():
 
     steady = Recording(box)
     for _ in range(4):
-        display("hdr 80")
-        time.sleep(SECONDS)
-        display("sdr")
-        time.sleep(SECONDS)
+        # And what a display says for a moment while it wakes or its driver starts again: nothing, or
+        # the wrong thing. The window stays as it is.
+        for what, other in (("hdr 80", "sdr"), ("sdr", "hdr 80")):
+            display(what)
+            time.sleep(SECONDS)
+            display("unknown")
+            time.sleep(5)
+            display(what)
+            time.sleep(3)
+            display(other)
+            time.sleep(0.3)
+            display(what)
+            time.sleep(3)
     others = steady.end(out, "steady")
     now = [b - a for a, b in zip(seen, formats())]
     results.add(now == [4, 4], f"the window went to floats and back four times: {now}")

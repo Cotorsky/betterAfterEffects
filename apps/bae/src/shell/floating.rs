@@ -399,10 +399,11 @@ impl Floats {
     pub fn look_at_displays(
         &mut self,
         now: std::time::Instant,
+        attentive: bool,
     ) -> (bool, Option<std::time::Instant>) {
         let (mut changed, mut next) = (false, None);
         for f in self.windows.values_mut() {
-            if f.surface.look_at_display(now) {
+            if f.surface.look_at_display(now, attentive) {
                 f.window.request_redraw();
                 changed = true;
             }
@@ -524,7 +525,12 @@ fn make_window(
     }
     let surface = new.gpu.create_surface(window.clone())?;
     let size = window.inner_size();
-    let surface = WindowSurface::new(new.gpu, surface, size.width, size.height, new.options)?;
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut surface = WindowSurface::new(new.gpu, surface, size.width, size.height, new.options)?;
+    #[cfg(windows)]
+    if let Some(hwnd) = super::dialogs::hwnd(&window) {
+        surface.of_window(hwnd.0 as isize);
+    }
     let mut state = egui_winit::State::new(
         ctx.clone(),
         id,

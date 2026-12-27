@@ -1130,7 +1130,12 @@ impl Shell {
             color: surface_color(&self.prefs.current()),
             ..SurfaceOptions::default()
         };
-        let surface = WindowSurface::new(&gpu, surface, size.width, size.height, options)?;
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut surface = WindowSurface::new(&gpu, surface, size.width, size.height, options)?;
+        #[cfg(windows)]
+        if let Some(hwnd) = dialogs::hwnd(&window) {
+            surface.of_window(hwnd.0 as isize);
+        }
         crash::set_context("gpu", gpu.summary());
         tracing::info!(
             "window surface: {:?}, {:?}",
@@ -2311,12 +2316,13 @@ impl Shell {
         if view.window.is_minimized() == Some(true) {
             return None;
         }
-        let changed = view.surface.look_at_display(now);
+        let attentive = view.window.has_focus() || self.floats.borrow().any_focused();
+        let changed = view.surface.look_at_display(now, attentive);
         if changed {
             tracing::info!("white of the display is now {}", view.surface.white());
             view.window.request_redraw();
         }
-        let (float_changed, floats) = self.floats.borrow_mut().look_at_displays(now);
+        let (float_changed, floats) = self.floats.borrow_mut().look_at_displays(now, attentive);
         if changed || float_changed {
             follow_displays(view, &self.floats.borrow());
         }
