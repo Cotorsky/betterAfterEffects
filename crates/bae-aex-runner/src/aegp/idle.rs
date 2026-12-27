@@ -153,6 +153,10 @@ pub(super) fn comp(id: u32) -> Option<CompInfo> {
         markers: Vec::new(),
         colors: idle_comp().and_then(|c| c.colors),
         project: None,
+        // (A script cannot tell; BAE says that of the comp the user works in.)
+        default_camera: idle_comp()
+            .filter(|c| c.id == id)
+            .and_then(|c| c.default_camera),
     };
     cache.push((stamp.now, info.clone()));
     Some(info)
