@@ -161,7 +161,7 @@ impl AgentService {
             if let Some(analyses) = &analyses {
                 server = server.with_analyses(analyses.clone());
             }
-            let server = server.with_effects(Arc::new(effect));
+            let server = server.with_effects(bae_agent::EffectLookup::new(effect));
             match &renderer {
                 Some(renderer) => server.with_renderer(renderer.clone()),
                 None => server,

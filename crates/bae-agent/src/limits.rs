@@ -11,8 +11,21 @@ use bae_model::effect::{DEFINITION_ATTR, param_id};
 use bae_model::{EditNote, EffectDef, PrimPath, Stage, Value};
 use serde_json::Value as Json;
 
-/// The definition of the effect with this matchName.
-pub type EffectLookup = Arc<dyn Fn(&str) -> Option<Arc<EffectDef>> + Send + Sync>;
+/// The definition of the effect with a matchName.
+#[derive(Clone)]
+pub struct EffectLookup(Arc<dyn Fn(&str) -> Option<Arc<EffectDef>> + Send + Sync>);
+
+impl EffectLookup {
+    pub fn new(find: impl Fn(&str) -> Option<Arc<EffectDef>> + Send + Sync + 'static) -> Self {
+        EffectLookup(Arc::new(find))
+    }
+}
+
+impl std::fmt::Debug for EffectLookup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EffectLookup")
+    }
+}
 
 /// Brings the values that `params` of a command give effects' parameters within their
 /// limits; what is not as it was given.
@@ -77,7 +90,7 @@ struct Limits {
 fn limits(stage: &Stage, effect: &PrimPath, id: u32, effects: &EffectLookup) -> Option<Limits> {
     let effect = stage.prim(effect)?;
     let word = |attr: &str| effect.value(attr).and_then(Value::as_str);
-    let def = effects(word("match_name")?).or_else(|| {
+    let def = effects.0(word("match_name")?).or_else(|| {
         // A pseudo effect brings its own.
         serde_json::from_str(word(DEFINITION_ATTR)?)
             .ok()
@@ -194,7 +207,7 @@ mod tests {
             thread_safe: true,
             gpu: true,
         });
-        Arc::new(move |name| (name == "Blur").then(|| def.clone()))
+        EffectLookup::new(move |name| (name == "Blur").then(|| def.clone()))
     }
 
     fn brought(mut params: Json) -> (Json, Vec<String>) {
