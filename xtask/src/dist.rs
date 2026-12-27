@@ -298,6 +298,13 @@ fn package_windows(
         copy_file(&ws.workspace_root.join(doc), &stage.join(doc))?;
     }
     copy_third_party_notices(ws, &stage)?;
+    fs::create_dir_all(stage.join("Scripts/ScriptUI Panels"))?;
+    for (folder, note) in [("Plug-ins", PLUG_INS_NOTE), ("Scripts", SCRIPTS_NOTE)] {
+        fs::create_dir_all(stage.join(folder))?;
+        // (Notepad reads it as UTF-8 with the mark, and ends lines as Windows does.)
+        let note = format!("\u{feff}{note}").replace('\n', "\r\n");
+        write_file(&stage.join(folder).join("README.txt"), note.as_bytes())?;
+    }
     if let Some(shaders) = shaders {
         let destination = stage.join("shaders/fxc/v1");
         fs::create_dir_all(&destination)?;
@@ -317,6 +324,42 @@ fn package_windows(
     zip_dir(&stage, &zip, stamp)?;
     Ok((stage, zip))
 }
+
+/// In the folder beside `bae.exe` that BAE looks for plug-ins in first
+/// (`bae_platform::AppDirs::own_folders`).
+const PLUG_INS_NOTE: &str = "\
+插件放在这里：AE 的 .aex 文件（连同它自带的文件夹），或者 BAE 的插件文件夹。放好以后重新打开 BAE。
+
+换新版本的 BAE 时，这个文件夹不会跟过去。想一直用，请放到
+    %LOCALAPPDATA%\\BAE\\Plug-ins
+名字写在括号里的文件夹，比如“(停用)”，会跳过。
+蓝宝石、Red Giant 这类有安装程序的插件，要用它自己的安装程序装。
+
+Put plug-ins here: After Effects .aex files (with the folders they come with), or BAE plug-in
+folders. Then open BAE again.
+
+This folder does not come along to a new version of BAE. To keep plug-ins, put them in
+    %LOCALAPPDATA%\\BAE\\Plug-ins
+A folder with its name in parentheses, such as \"(off)\", is passed over.
+Plug-ins that have an installer (Sapphire, Red Giant) have to be installed with it.
+";
+
+/// The same for scripts.
+const SCRIPTS_NOTE: &str = "\
+脚本放在这里（.jsx、.jsxbin）：出现在“文件 > 脚本”里。
+面板脚本放进这里的 ScriptUI Panels：出现在“窗口”菜单里。
+放好以后重新打开 BAE。装给 AE 的脚本不用拷过来，BAE 会在原处找到。
+
+换新版本的 BAE 时，这个文件夹不会跟过去。想一直用，请放到
+    %LOCALAPPDATA%\\BAE\\Scripts
+
+Put scripts here (.jsx, .jsxbin): they are in File > Scripts.
+Scripts with a panel go into ScriptUI Panels in here: they are in the Window menu.
+Then open BAE again. Scripts installed for After Effects are found where they are.
+
+This folder does not come along to a new version of BAE. To keep scripts, put them in
+    %LOCALAPPDATA%\\BAE\\Scripts
+";
 
 /// Verify the resources Explorer uses for the icon and file properties.
 fn check_exe_resources(exe: &Path) -> Result<()> {
@@ -991,7 +1034,12 @@ mod tests {
             names,
             [
                 "LICENSE",
+                "Plug-ins/",
+                "Plug-ins/README.txt",
                 "README.md",
+                "Scripts/",
+                "Scripts/README.txt",
+                "Scripts/ScriptUI Panels/",
                 "ThirdPartyNotices/",
                 "ThirdPartyNotices/FFmpeg.txt",
                 "ThirdPartyNotices/Spectrum-Icons/",
