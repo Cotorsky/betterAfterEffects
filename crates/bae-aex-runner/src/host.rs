@@ -55,6 +55,7 @@ mod transfer_test;
 
 pub use dialog::{Asks, Frames, Pick};
 pub use events::Editors;
+pub use kept::Around;
 
 /// What went wrong.
 #[derive(Debug)]
@@ -7147,19 +7148,24 @@ impl Module {
         }
         let first = Some(instance.first).filter(|first| !first.is_null());
         for sequence in std::iter::once(instance.sequence).chain(first) {
-            let mut call = Call::default();
-            let mut in_data = self.in_data(&mut call);
-            no_layer(&mut in_data);
-            in_data.sequence_data = sequence;
-            let _ = self.run(
-                ae::PF_Cmd_SEQUENCE_SETDOWN as u32,
-                "SEQUENCE_SETDOWN",
-                &mut in_data,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            );
+            self.set_down(sequence);
         }
+    }
+
+    /// SEQUENCE_SETDOWN of `sequence`.
+    fn set_down(&self, sequence: ae::PF_Handle) {
+        let mut call = Call::default();
+        let mut in_data = self.in_data(&mut call);
+        no_layer(&mut in_data);
+        in_data.sequence_data = sequence;
+        let _ = self.run(
+            ae::PF_Cmd_SEQUENCE_SETDOWN as u32,
+            "SEQUENCE_SETDOWN",
+            &mut in_data,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
     }
 }
 

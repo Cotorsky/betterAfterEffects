@@ -124,7 +124,8 @@ unsafe extern "C" fn fill_in_front(out: *mut ae::A_Boolean) -> ae::A_Err {
 unsafe extern "C" fn scripting(out: *mut ae::A_Boolean) -> ae::A_Err {
     // SAFETY: called while the plug-in runs a command or an idle hook.
     let call = unsafe { crate::host::running() };
-    let draws = call.is_some_and(|c| c.frame.is_some() && c.dialog.is_none());
+    let draws =
+        call.is_some_and(|c| c.frame.is_some() && c.dialog.is_none() && c.setup_layer.is_none());
     // SAFETY: the plug-in's out value.
     match unsafe { fresh(out) } {
         Some(out) => {

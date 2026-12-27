@@ -269,6 +269,16 @@ impl Module {
         Self::load(plugin, effect)
     }
 
+    /// What BAE sent of the comp and the effect's parameters with `dialog`.
+    pub(super) fn around(dialog: &Dialog) -> Around<'_> {
+        Around {
+            values: &dialog.values,
+            comp: &dialog.comp,
+            context: &dialog.context,
+            depth: Depth::Eight,
+        }
+    }
+
     /// Runs a UI command of the effect.
     pub fn answer(&self, dialog: Dialog, asks: Asks) -> Result<DialogResult, Error> {
         // What it opens belongs to BAE's window, which has the keys again when that closes.
@@ -282,7 +292,8 @@ impl Module {
             });
         }
         let (when, size) = Self::when_of(&dialog);
-        let mut instance = self.instance(1, &when, size, &dialog.context.kept)?;
+        let around = Some(Self::around(&dialog));
+        let mut instance = self.instance_in(1, &when, size, &dialog.context.kept, around)?;
         if dialog.action == DialogAction::New {
             let kept = self.flattened(&mut instance);
             self.forget(instance);

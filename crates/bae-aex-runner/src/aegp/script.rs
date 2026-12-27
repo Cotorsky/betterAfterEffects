@@ -139,8 +139,11 @@ pub fn with_scripts<R>(script: &mut Script<'_>, f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// The project's timestamp now (after a script changed it).
+/// The project's timestamp now (after a script changed it; 0: no script ran).
 pub fn set_idle_stamp(stamp: u64) {
+    if stamp == 0 {
+        return;
+    }
     AFTER.set(Some(stamp));
     if let Some(idle) = IDLE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         idle.stamp = stamp;

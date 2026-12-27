@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use after_effects_sys as ae;
 
 use super::script::{idle_comp, item_handle, item_of, source_handle, utf16_handle};
-use super::{STUB_SLOTS, Stub, bad, by_name, draws, fresh, idle, locked, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, draws, frame_now, fresh, idle, locked, ok};
 use crate::host::running;
 
 /// The project's handle: the address of this, the one project there is.
@@ -133,17 +133,27 @@ unsafe extern "C" fn root_folder(p: ae::AEGP_ProjectH, out: *mut ae::AEGP_ItemH)
     unsafe { put(out, item_handle(super::items::ROOT)) }
 }
 
-/// AEGP_GetProjectBitDepth: the depth of the frame rendering; in idle time the project's.
+/// Whether nothing is known of the project: the plug-in is set up without one, and AE
+/// (26.2.1) tells it then of a new one.
+fn no_project() -> bool {
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    unsafe { running() }.is_some_and(|c| c.frame.is_none() && c.dialog.is_none())
+}
+
+/// AEGP_GetProjectBitDepth: the depth of the frame rendering, or else the project's.
 unsafe extern "C" fn bit_depth(p: ae::AEGP_ProjectH, out: *mut ae::AEGP_ProjBitDepth) -> ae::A_Err {
     if !is_project(p) {
         return bad();
     }
     // SAFETY: called while the plug-in runs a command or an idle hook.
     let frame = unsafe { running() }.and_then(|c| c.frame.as_ref());
+    // (What a plug-in is shown while the user works with it has 8 bits, whatever the project.)
+    let frame = frame.filter(|_| draws());
     let depth = match frame.map(|f| crate::host::world_format(&f.input)) {
         Some(crate::host::ARGB64) => ae::AEGP_ProjBitDepth_16,
         Some(crate::host::ARGB128) => ae::AEGP_ProjBitDepth_32,
         Some(_) => ae::AEGP_ProjBitDepth_8,
+        None if no_project() => ae::AEGP_ProjBitDepth_8,
         None => match idle::run("String(app.project.bitsPerChannel)").as_deref() {
             Ok("16") => ae::AEGP_ProjBitDepth_16,
             Ok("32") => ae::AEGP_ProjBitDepth_32,
@@ -187,8 +197,11 @@ fn in_frames(p: ae::AEGP_ProjectH) -> Result<bool, ae::A_Err> {
         return Err(bad());
     }
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    if let Some(f) = unsafe { running() }.and_then(|c| c.frame.as_ref()) {
+    if let Some(f) = unsafe { frame_now() } {
         return Ok(f.comp_info.as_ref().is_some_and(|c| c.display.frames));
+    }
+    if no_project() {
+        return Ok(false);
     }
     let asked = "String(app.project.timeDisplayType === TimeDisplayType.FRAMES)";
     Ok(idle::run(asked)? == "true")
@@ -276,15 +289,16 @@ unsafe extern "C" fn set_time_display8(
     }
 }
 
-/// The project's items in order, as AE walks them: its root folder first,
-/// then the effect's comp (the active one in idle time), then what the comp's
-/// layers show, each once.
+/// The project's items in order, as AE walks them: its root folder first, then all; while a
+/// frame is drawn those BAE sent, the effect's comp and what the comp's layers show, each
+/// once.
 fn items() -> Vec<ae::AEGP_ItemH> {
     let root = item_handle(super::items::ROOT);
+    let all = (!draws()).then(super::library::all).and_then(Result::ok);
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    let Some(frame) = (unsafe { running() }).and_then(|c| c.frame.as_ref()) else {
-        let all = super::library::all().unwrap_or_default();
-        let all = all.into_iter().map(item_handle);
+    let frame = unsafe { running() }.and_then(|c| c.frame.as_ref());
+    let (None, Some(frame)) = (&all, frame) else {
+        let all = all.unwrap_or_default().into_iter().map(item_handle);
         return std::iter::once(root).chain(all).collect();
     };
     let own = frame.comp_info.as_ref().map_or(0, |c| c.id);
