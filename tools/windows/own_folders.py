@@ -54,10 +54,12 @@ def put(to, text):
 
 
 def unpack(package, to):
-    """As the Explorer does it, over what is there."""
+    """As a person does it, over what is there. Ends the test where it fails."""
+    # (Started from PowerShell 7 this one would load that one's modules, which it cannot run.)
+    own = {name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"}
     subprocess.run(["powershell", "-NoProfile", "-Command",
-                    f"$ProgressPreference = 'SilentlyContinue'; Expand-Archive -Force -LiteralPath '{package}' "
-                    f"-DestinationPath '{to}'"], check=True)
+                    "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; "
+                    f"Expand-Archive -Force -LiteralPath '{package}' -DestinationPath '{to}'"], check=True, env=own)
 
 
 def contents(files):
@@ -249,6 +251,8 @@ def main():
         unpack(package, program)
     else:
         shutil.copytree(os.path.dirname(exe), program)
+    if not os.path.isfile(os.path.join(program, "bae.exe")):
+        sys.exit(f"RESULT BAD no bae.exe in {program}: {os.listdir(program)}; nothing was tried")
     for folder in ("Plug-ins", os.path.join("Scripts", "ScriptUI Panels")):
         results.add(os.path.isdir(os.path.join(program, folder)), f"the package has the folder {folder}")
     without_after_effects(results, program, package, out)
