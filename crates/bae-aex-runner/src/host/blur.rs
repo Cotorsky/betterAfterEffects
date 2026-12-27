@@ -191,11 +191,25 @@ pub(super) unsafe extern "C" fn blur(
     flags: i32,
     world: *mut ae::PF_EffectWorld,
 ) -> ae::PF_Err {
-    // SAFETY: the plug-in's world, or null.
+    // SAFETY: as the plug-in says.
+    unsafe { through(&kernel(radius), flags, true, world) }
+}
+
+/// The world's picture through `kernel`. `weighted`: its colours count as much as their
+/// alpha.
+///
+/// # Safety
+/// `world` is null or a live world.
+unsafe fn through(
+    kernel: &[f32],
+    flags: i32,
+    weighted: bool,
+    world: *mut ae::PF_EffectWorld,
+) -> ae::PF_Err {
+    // SAFETY: as the caller accepts.
     let Some(w) = (unsafe { world.as_ref() }).filter(|w| !w.data.is_null()) else {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     };
-    let kernel = kernel(radius);
     let channels: [bool; 4] = std::array::from_fn(|i| flags & (1 << i) != 0);
     if w.width <= 0 || w.height <= 0 || kernel.len() == 1 || flags & (ACROSS | DOWN) == 0 {
         return ae::PF_Err_NONE as ae::PF_Err;
@@ -215,13 +229,14 @@ pub(super) unsafe extern "C" fn blur(
         for x in 0..size[0] {
             // SAFETY: inside the plug-in's world.
             let [a, r, g, b] = unsafe { rows.read(x, y) };
-            picture.pixels.push([a, r * a, g * a, b * a]);
+            let by = if weighted { a } else { 1.0 };
+            picture.pixels.push([a, r * by, g * by, b * by]);
         }
     }
     let repeat = flags & REPEAT_EDGES != 0;
     for (flag, down) in [(ACROSS, false), (DOWN, true)] {
         if flags & flag != 0 {
-            picture = picture.along(&kernel, down, repeat);
+            picture = picture.along(kernel, down, repeat);
         }
     }
     share(size[1], |mine| {
@@ -236,6 +251,7 @@ pub(super) unsafe extern "C" fn blur(
                     let new = std::array::from_fn(|i| match (channels[i], i) {
                         (false, _) => was[i],
                         (true, 0) => v[0],
+                        (true, _) if !weighted => v[i],
                         (true, _) if alpha > 0.0 => v[i] / alpha,
                         _ => 0.0,
                     });
@@ -247,23 +263,36 @@ pub(super) unsafe extern "C" fn blur(
     ae::PF_Err_NONE as ae::PF_Err
 }
 
-/// [`blur`] of every channel both ways; beyond the edges is nothing.
+/// The kernel of a draft layer: one box, wide enough to blur as much.
+fn draft_kernel(radius: f64) -> Vec<f32> {
+    let reach = radius.max(0.0) * BOX * 1.4;
+    if reach < 1.0 {
+        return kernel(radius);
+    }
+    let mut half = vec![1.0; reach.floor() as usize + 1];
+    half.push(reach.fract());
+    let sum = 1.0 + 2.0 * reach;
+    half.iter().map(|w| (w / sum) as f32).collect()
+}
+
+/// AEGP_FastBlur: [`blur`] of every channel both ways; beyond the edges is nothing.
 ///
 /// # Safety
 /// `world` is null or a live world.
-pub(crate) unsafe fn blur_all(radius: f64, world: *mut ae::PF_EffectWorld) -> ae::PF_Err {
-    let none = std::ptr::null_mut::<c_void>();
+pub(crate) unsafe fn blur_all(
+    radius: f64,
+    straight: bool,
+    draft: bool,
+    world: *mut ae::PF_EffectWorld,
+) -> ae::PF_Err {
+    let kernel = if draft {
+        draft_kernel(radius)
+    } else {
+        kernel(radius)
+    };
+    // (AE 26.2.1: the colours of a straight picture are not weighted.)
     // SAFETY: as the caller accepts.
-    unsafe {
-        blur(
-            none.cast(),
-            none.cast(),
-            radius,
-            none,
-            0xf | DOWN | ACROSS,
-            world,
-        )
-    }
+    unsafe { through(&kernel, 0xf | DOWN | ACROSS, !straight, world) }
 }
 
 /// What a kernel is `distance` pixels off its middle, of `wide`: a bell that ends there at
@@ -384,6 +413,18 @@ mod tests {
             }
         }
         assert_eq!(kernel(0.0), [1.0]);
+        // A draft layer's, along a row.
+        for (radius, want) in [
+            (1.0, vec![0.49707, 0.251465, 0.0, 0.0]),
+            (2.0, vec![0.326113, 0.326113, 0.010824]),
+            (5.0, vec![0.162173, 0.162173, 0.162173, 0.094529]),
+        ] {
+            let ours = draft_kernel(radius);
+            assert_eq!(ours.len(), want.len());
+            for (ours, want) in ours.iter().zip(&want) {
+                assert!((ours - want).abs() < 2e-5, "{radius}: {ours} {want}");
+            }
+        }
     }
 
     /// Rows of 97 pixels, 8 bits, radius 5: an opaque part beside nothing, and a

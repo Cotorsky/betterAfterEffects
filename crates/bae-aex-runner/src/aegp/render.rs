@@ -599,12 +599,14 @@ unsafe extern "C" fn fill_out(world: ae::AEGP_WorldH, pf: *mut ae::PF_EffectWorl
 /// AEGP_FastBlur: AE's own blur, all of the picture and what is around it, nothing.
 unsafe extern "C" fn fast_blur(
     radius: ae::A_FpLong,
-    _: ae::PF_ModeFlags,
-    _: ae::PF_Quality,
+    mode: ae::PF_ModeFlags,
+    quality: ae::PF_Quality,
     world: ae::AEGP_WorldH,
 ) -> ae::A_Err {
+    let straight = mode as i32 & ae::PF_MF_Alpha_STRAIGHT as i32 != 0;
+    let draft = quality as i32 == ae::PF_Quality_LO as i32;
     // SAFETY: a world.
-    unsafe { crate::host::blur_all(radius, world.cast()) }
+    unsafe { crate::host::blur_all(radius, straight, draft, world.cast()) }
 }
 
 /// AEGP_NewPlatformWorld: a world as those of AEGP_New, but known by another handle: the
