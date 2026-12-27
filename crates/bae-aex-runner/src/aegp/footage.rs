@@ -539,16 +539,15 @@ unsafe extern "C" fn new_solid(
 ) -> E {
     // SAFETY: the plug-in's NUL-terminated text and colour.
     let (name, color) = unsafe { (idle::name(name.cast(), false), color.as_ref()) };
-    let (Some(c), true) = (color, width > 0 && height > 0) else {
-        return bad();
-    };
-    let made = give(Kept::Solid {
-        name: name.unwrap_or_default(),
-        size: [width as i32, height as i32],
-        color: [c.redF, c.greenF, c.blueF],
+    let made = color.filter(|_| width > 0 && height > 0).map(|c| {
+        give(Kept::Solid {
+            name: name.unwrap_or_default(),
+            size: [width as i32, height as i32],
+            color: [c.redF, c.greenF, c.blueF],
+        })
     });
     // SAFETY: the plug-in's out value.
-    unsafe { put(Ok(made), out) }
+    unsafe { put(made.ok_or_else(bad), out) }
 }
 
 fn placeholder(name: String, size: [i32; 2], t: Option<&ae::A_Time>) -> Result<Handle, E> {

@@ -10,7 +10,7 @@ use after_effects_sys as ae;
 
 use super::idle::{self, give};
 use super::layers::{change, frame_layer, idle_layer, related, sent};
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, draws, fresh, locked, ok};
 
 /// The kinds by AEGP_LightType, as BAE's documents and its scripting have them.
 const KINDS: [(&str, &str); 5] = [
@@ -51,17 +51,24 @@ unsafe extern "C" fn light_type(layer: ae::AEGP_LayerH, out: *mut ae::AEGP_Light
             *out = kind as ae::AEGP_LightType;
             ok()
         }
-        (Ok(None), Some(out)) => {
-            *out = ae::AEGP_LightType_NONE as ae::AEGP_LightType;
-            no_light()
-        }
+        // (AE 26.2.1 says so of any layer that is none: a parallel light, no error.)
+        (Ok(None), Some(_)) => ok(),
         (Err(e), _) => e,
         _ => bad(),
     }
 }
 
 unsafe extern "C" fn set_light_type(layer: ae::AEGP_LayerH, kind: ae::AEGP_LightType) -> ae::A_Err {
+    if draws() {
+        return locked();
+    }
     match KINDS.get(kind as usize) {
+        // (AE makes no other light an environment light, and says nothing of it.)
+        Some((_, "ENVIRONMENT")) => match kind_of(layer) {
+            Ok(Some(_)) => ok(),
+            Ok(None) => no_light(),
+            Err(e) => e,
+        },
         Some((_, name)) => change(
             layer,
             &format!(
@@ -95,10 +102,13 @@ unsafe extern "C" fn set_light_source(
     layer: ae::AEGP_LayerH,
     source: ae::AEGP_LayerH,
 ) -> ae::A_Err {
+    if draws() {
+        return locked();
+    }
     let to = match (source.is_null(), idle::layer(source)) {
-        (true, _) => "null".to_owned(),
-        (false, Some(source)) => idle::layer_expr(source),
-        (false, None) => return bad(),
+        // (AE takes neither nothing nor the light itself.)
+        (false, Some(source)) if idle::layer(layer) != Some(source) => idle::layer_expr(source),
+        _ => return bad(),
     };
     change(layer, &format!("l.lightSource = {to};"))
 }

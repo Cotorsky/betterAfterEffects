@@ -5020,15 +5020,18 @@ unsafe extern "C" fn get_platform_data(
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     }
     if which as u32 == ae::PF_PlatData_MAIN_WND as u32 {
-        #[cfg(windows)]
-        let Some(window) = main_window() else {
-            return crate::gaps::refused(ae::PF_Err_INTERNAL_STRUCT_DAMAGED as ae::PF_Err);
-        };
+        // (AE has none on a Mac.)
         #[cfg(not(windows))]
-        let window = std::ptr::null_mut();
-        // SAFETY: the plug-in passes room for a window handle.
-        unsafe { data.cast::<*mut c_void>().write(window) };
-        return ae::PF_Err_NONE as ae::PF_Err;
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+        #[cfg(windows)]
+        {
+            let Some(window) = main_window() else {
+                return crate::gaps::refused(ae::PF_Err_INTERNAL_STRUCT_DAMAGED as ae::PF_Err);
+            };
+            // SAFETY: the plug-in passes room for a window handle.
+            unsafe { data.cast::<*mut c_void>().write(window) };
+            return ae::PF_Err_NONE as ae::PF_Err;
+        }
     }
 
     let paths = PLUGIN_PATHS.lock().unwrap_or_else(|e| e.into_inner());
@@ -5064,7 +5067,7 @@ unsafe extern "C" fn get_platform_data(
         x if x == ae::PF_PlatData_RES_FILE_PATH_DEPRECATED as u32 => (res, false),
         _ => {
             eprintln!("bae-aex-runner: platform data {which} is not provided");
-            return ae::PF_Err_UNRECOGNIZED_PARAM_TYPE as ae::PF_Err;
+            return ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err;
         }
     };
     // NUL-terminated, in the plug-in's buffer of AEFX_MAX_PATH units (260

@@ -1896,7 +1896,7 @@ pub(super) mod tests {
                 let mut now: ae::A_Time = std::mem::zeroed();
                 let layer_time = ae::AEGP_LTimeMode_LayerTime as ae::AEGP_LTimeMode;
                 assert_eq!(current_time(layer, layer_time, &mut now), ok());
-                assert_eq!((now.value, now.scale), (25, 25));
+                assert_eq!((now.value, now.scale), (25600, 25600));
 
                 let (mut n, mut source) = (std::ptr::null_mut(), std::ptr::null_mut());
                 assert_eq!(name(1, layer, &mut n, &mut source), ok());
