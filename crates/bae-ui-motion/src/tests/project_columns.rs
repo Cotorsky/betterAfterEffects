@@ -41,22 +41,10 @@ fn texts(shapes: &[egui::epaint::ClippedShape], with: &str) -> Vec<(String, Rect
 #[test]
 fn names_deep_in_folders_stay_in_their_column() {
     let mut h = Harness::new();
-    let mut parent = String::new();
+    let mut parent = json!(null);
     for i in 1..=60 {
-        let folder = h.run("folder.create", json!({"name": format!("Level {i}")}));
-        let folder = folder.as_str().map(str::to_owned).unwrap_or_else(|| {
-            let folders = h.stage.prims_of(&bae_model::PrimType::FOLDER);
-            let named = |p: &&PrimPath| query::display_name_of(&h.stage, p) == format!("Level {i}");
-            folders.iter().find(named).unwrap().to_string()
-        });
-        let mut folder = folder;
-        if !parent.is_empty() {
-            h.run("item.move", json!({"items": [folder], "folder": parent}));
-            let folders = h.stage.prims_of(&bae_model::PrimType::FOLDER);
-            let named = |p: &&PrimPath| query::display_name_of(&h.stage, p) == format!("Level {i}");
-            folder = folders.iter().find(named).unwrap().to_string();
-        }
-        parent = folder;
+        let folder = json!({"name": format!("Level {i}"), "parent": parent});
+        parent = h.run("folder.create", folder)["path"].clone();
     }
     let mut panel = ProjectPanel::default();
     drawn(&h, &mut panel, Vec::new());
