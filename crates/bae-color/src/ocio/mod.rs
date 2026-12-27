@@ -1023,12 +1023,8 @@ impl Config {
                 };
                 let path = self.find_file(&src);
                 if TRIAL.get() && !(inv && path.is_ok()) {
-                    let t = match path {
-                        Ok(_) => ColorTransform::identity(),
-                        Err(e) => tables::transform(&src).ok_or(e)?,
-                    };
-                    *out = out.then(&if inv { t.inverse()? } else { t });
-                    return Ok(());
+                    let known = path.is_ok() || tables::known(&src, inv);
+                    return path.map(|_| ()).or_else(|e| known.then_some(()).ok_or(e));
                 }
                 let key = match &path {
                     Ok(path) => (path.clone(), interp as u8),

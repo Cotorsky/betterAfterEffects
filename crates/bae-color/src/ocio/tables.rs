@@ -3,7 +3,7 @@
 //! [`super::Config`] goes by these where a file is not there.
 
 use super::builtin::{hlg_1000, xyz_to};
-use crate::aces::{Bright, Device, output};
+use crate::aces::{Bright, Device, output, undone};
 use crate::lut::{Interpolation, Lut1d, Lut3d};
 use crate::math::{Affine, diag};
 use crate::ops::{LogOp, NegativeStyle, PowerOp};
@@ -14,41 +14,56 @@ use std::sync::Arc;
 
 /// The table called `file`, forwards.
 pub(super) fn stand_in(file: &str, interpolation: Interpolation) -> Option<ColorTransform> {
-    let exact = transform(file)?;
-    if !file.ends_with(".spi3d") {
-        return Some(exact);
-    }
+    let Some(name) = file.strip_suffix(".spi3d") else {
+        return Some(ColorTransform::from_ops(ended(file)?));
+    };
     // As coarse as the file: between its points a very saturated colour is up to a tenth off the
     // transform, and AE shows it so.
-    let table = Lut3d {
-        interpolation,
-        ..sampled(65, &exact)
+    let table = match shown(name) {
+        Some(exact) => {
+            let exact = ColorTransform::from_ops(exact);
+            sampled(65, |v| exact.apply_f64(v))
+        }
+        None => {
+            let (device, light, shaper) = unshown(name)?;
+            sampled(65, |v| {
+                let scene = undone(device, light.apply_f64(v));
+                shaper.apply_f64(scene).map(|v| v.clamp(0.0, 1.0))
+            })
+        }
     };
-    Some(ColorTransform::from_ops([ColorOp::Lut3d(Arc::new(table))]))
+    Some(ColorTransform::from_ops([ColorOp::Lut3d(Arc::new(
+        Lut3d {
+            interpolation,
+            ..table
+        },
+    ))]))
 }
 
-/// What the table called `file` was made from.
-pub(super) fn transform(file: &str) -> Option<ColorTransform> {
-    let ops = match file.strip_suffix(".spi1d") {
-        // The ends of the file: beyond them it has nothing, and stays.
-        Some(name) => {
-            let (min, max) = match name {
-                "ACEScc_to_linear" => (-0.3584, 1.468),
-                "ACEScct_to_linear" => (-0.249_136_11, 1.468),
-                "ADX_CID_to_RLE" => (-0.19, 3.0),
-                _ => (0.0, 1.0),
-            };
-            let mut ops = vec![ColorOp::Clamp { min, max }];
-            ops.extend(curve(name)?);
-            ops
-        }
-        None => shown(file.strip_suffix(".spi3d")?)?,
+/// Whether [`stand_in`] has `file`, `backwards` (a curve only) or forwards.
+pub(super) fn known(file: &str, backwards: bool) -> bool {
+    match file.strip_suffix(".spi3d") {
+        Some(name) => !backwards && (shown(name).is_some() || unshown(name).is_some()),
+        None => ended(file).is_some(),
+    }
+}
+
+/// The curve in `file`, no further than the file goes: beyond it stays.
+fn ended(file: &str) -> Option<Vec<ColorOp>> {
+    let name = file.strip_suffix(".spi1d")?;
+    let (min, max) = match name {
+        "ACEScc_to_linear" => (-0.3584, 1.468),
+        "ACEScct_to_linear" => (-0.249_136_11, 1.468),
+        "ADX_CID_to_RLE" => (-0.19, 3.0),
+        _ => (0.0, 1.0),
     };
-    Some(ColorTransform::from_ops(ops))
+    let mut ops = vec![ColorOp::Clamp { min, max }];
+    ops.extend(curve(name)?);
+    Some(ops)
 }
 
 /// A table of `size³` points of `exact`.
-fn sampled(size: usize, exact: &ColorTransform) -> Lut3d {
+fn sampled(size: usize, exact: impl Fn([f64; 3]) -> [f64; 3] + Sync) -> Lut3d {
     let mut table = Lut3d::identity(size);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let part = table.data.len().div_ceil(threads);
@@ -56,7 +71,7 @@ fn sampled(size: usize, exact: &ColorTransform) -> Lut3d {
         for part in table.data.chunks_mut(part) {
             s.spawn(|| {
                 for point in part {
-                    *point = exact.apply_f64(point.map(f64::from)).map(|v| v as f32);
+                    *point = exact(point.map(f64::from)).map(|v| v as f32);
                 }
             });
         }
@@ -375,12 +390,25 @@ fn shown(name: &str) -> Option<Vec<ColorOp>> {
         .unwrap_or(device)
         .strip_prefix('.')?;
     let mut ops = curve(&format!("{shaper}_to_linear"))?;
-    ops.extend(displayed(device)?);
+    let (device, numbers) = display(device)?;
+    ops.extend(output(device).ops().iter().cloned());
+    ops.extend(numbers);
     Some(ops)
 }
 
-/// ACES2065-1 → the numbers of `device`.
-fn displayed(device: &str) -> Option<Vec<ColorOp>> {
+/// `InvRRT.<device>.<shaper>` and `InvRRTODT.<device>.<shaper>`: the device, what makes its
+/// numbers light (CIE XYZ, D65), and what makes light of the scene the shaper's numbers.
+fn unshown(name: &str) -> Option<(Device, ColorTransform, ColorTransform)> {
+    let name = name.strip_prefix("InvRRT")?;
+    let (device, shaper) = name.strip_prefix("ODT").unwrap_or(name).rsplit_once('.')?;
+    let (device, numbers) = display(device.strip_prefix('.')?)?;
+    let light = ColorTransform::from_ops(numbers).inverse().ok()?;
+    let shaper = ColorTransform::from_ops(curve(&format!("{shaper}_to_linear"))?);
+    Some((device, light, shaper.inverse().ok()?))
+}
+
+/// A device by the name the tables have, and CIE XYZ (D65) → its numbers.
+fn display(device: &str) -> Option<(Device, Vec<ColorOp>)> {
     use Bright as B;
     use Chromaticities as C;
     let plain = Device::default();
@@ -418,7 +446,7 @@ fn displayed(device: &str) -> Option<Vec<ColorOp>> {
     let srgb = ColorOp::Encode(T::Srgb);
     let pq = |to: &C| vec![xyz_to(to), ColorOp::Encode(T::Pq)];
     // The light of the display, and its numbers.
-    let (device, numbers) = match device {
+    Some(match device {
         "sRGB" => (dim, screen(&C::REC709, srgb)),
         "sRGB__D60_sim._" => (own(0.955, dim), screen(&C::REC709, srgb)),
         "Rec.709" => (dim, screen(&C::REC709, power(2.4))),
@@ -444,8 +472,5 @@ fn displayed(device: &str) -> Option<Vec<ColorOp>> {
         "Rec.2020_ST2084__4000_nits_" => (bright(B::Nits4000, C::REC2020), pq(&C::REC2020)),
         "Rec.2020_HLG__1000_nits_" => (bright(B::Nits1000, C::REC2020), hlg_1000().to_vec()),
         _ => return None,
-    };
-    let mut ops = output(device).ops().to_vec();
-    ops.extend(numbers);
-    Some(ops)
+    })
 }

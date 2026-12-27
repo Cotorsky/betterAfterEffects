@@ -230,6 +230,28 @@ impl Spline {
         }
     }
 
+    /// log10 of what goes in where `y` comes out ([`Self::at`]); the ends' beyond them.
+    fn back(&self, y: f64) -> f64 {
+        let piece = |from: f64, to: f64, coefs: &[f64]| {
+            let pieces = coefs.len() - 3;
+            let ends = |j: usize| 0.5 * (coefs[j] + coefs[j + 1]);
+            let j = (1..pieces).find(|j| y < ends(*j)).unwrap_or(pieces) - 1;
+            let [a, b, c] = [coefs[j], coefs[j + 1], coefs[j + 2]];
+            let (a, b, c) = (0.5 * a - b + 0.5 * c, b - a, ends(j) - y);
+            let t = 2.0 * c / (-b - (b * b - 4.0 * a * c).max(0.0).sqrt());
+            from + (j as f64 + t) * (to - from) / pieces as f64
+        };
+        if y <= self.low[1] {
+            self.low[0]
+        } else if y >= self.high[1] {
+            self.high[0]
+        } else if y < self.middle[1] {
+            piece(self.low[0], self.middle[0], &self.coefs_low)
+        } else {
+            piece(self.middle[0], self.high[0], &self.coefs_high)
+        }
+    }
+
     /// `at` in WGSL, as function `name`.
     fn wgsl(&self, name: &str) -> String {
         let list = |v: &[f64]| {
@@ -403,7 +425,8 @@ fn roll(white: u16) -> [f64; 3] {
     [y0 - y1 + ROLL, 2.0 * (y1 - y0) - ROLL, y0]
 }
 
-fn look(v: [f64; 3]) -> [f64; 3] {
+/// What the glow of a colour goes by, and its gain at the most.
+fn glow_of(v: [f64; 3]) -> (f64, f64) {
     let [r, g, b] = v;
     let (most, least) = (r.max(g).max(b), r.min(g).min(b));
     let saturation = (most.max(1e-10) - least.max(1e-10)) / most.max(1e-2);
@@ -418,7 +441,24 @@ fn look(v: [f64; 3]) -> [f64; 3] {
     } else {
         0.0
     };
-    let gain = GLOW_GAIN * (1.0 + sign * (1.0 - t * t)) / 2.0;
+    (yc, GLOW_GAIN * (1.0 + sign * (1.0 - t * t)) / 2.0)
+}
+
+/// How near a hue (in degrees) is to red.
+fn red_weight(hue: f64) -> f64 {
+    let near = hue.abs() * 4.0 / RED_WIDTH;
+    1.5 * match near {
+        n if n < 1.0 => 2.0 / 3.0 - n * n + 0.5 * n.powi(3),
+        n if n < 2.0 => (2.0 - n).powi(3) / 6.0,
+        _ => 0.0,
+    }
+}
+
+fn look(v: [f64; 3]) -> [f64; 3] {
+    let [r, g, b] = v;
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let saturation = (most.max(1e-10) - least.max(1e-10)) / most.max(1e-2);
+    let (yc, gain) = glow_of(v);
     let glow = if yc <= 2.0 / 3.0 * GLOW_MID {
         gain
     } else if yc >= 2.0 * GLOW_MID {
@@ -432,15 +472,75 @@ fn look(v: [f64; 3]) -> [f64; 3] {
     } else {
         0.0
     };
-    let near = hue.abs() * 4.0 / RED_WIDTH;
-    let weight = 1.5
-        * match near {
-            n if n < 1.0 => 2.0 / 3.0 - n * n + 0.5 * n.powi(3),
-            n if n < 2.0 => (2.0 - n).powi(3) / 6.0,
-            _ => 0.0,
-        };
-    let red = r + weight * saturation * (RED_PIVOT - r) * (1.0 - RED_SCALE);
+    let red = r + red_weight(hue) * saturation * (RED_PIVOT - r) * (1.0 - RED_SCALE);
     [red, g, b]
+}
+
+/// [`look`] undone, as the Academy's inverse transforms do: exactly for the reds, nearly for the
+/// glow.
+fn unlook(v: [f64; 3]) -> [f64; 3] {
+    let [r, g, b] = v;
+    let varied = r.max(g).max(b) > r.min(g).min(b);
+    let hue = match varied {
+        true => (3f64.sqrt() * (g - b)).atan2(2.0 * r - g - b).to_degrees(),
+        false => 0.0,
+    };
+    let by = red_weight(hue) * (1.0 - RED_SCALE);
+    let least = if hue < 0.0 { g } else { b };
+    let (a, c) = (by - 1.0, by * RED_PIVOT * least);
+    let half = r - by * (RED_PIVOT + least);
+    let r = (-half - (half * half - 4.0 * a * c).max(0.0).sqrt()) / (2.0 * a);
+    let (yc, gain) = glow_of([r, g, b]);
+    let glow = if yc <= (1.0 + gain) * 2.0 / 3.0 * GLOW_MID {
+        -gain / (1.0 + gain)
+    } else if yc >= 2.0 * GLOW_MID {
+        0.0
+    } else {
+        gain * (GLOW_MID / yc - 0.5) / (gain / 2.0 - 1.0)
+    };
+    [r, g, b].map(|v| v * (1.0 + glow))
+}
+
+/// Light of the display as CIE XYZ (D65) → ACES2065-1: what `output` of `device` makes of it,
+/// where it is one of the colours it makes.
+pub(crate) fn undone(device: Device, xyz: [f64; 3]) -> [f64; 3] {
+    let back = |op: ColorOp, v: [f64; 3]| op.inverse().map_or(v, |op| op.apply(v));
+    let mut v = xyz;
+    if let Some(device) = device.bright {
+        v = v.map(|v| v / device.white());
+    }
+    v = back(to_display(device), v);
+    if device.dim {
+        v = back(saturation(DIM_SATURATION), v);
+        v = back(dimmed(), v);
+    }
+    if let Some(by) = device.own_white {
+        v = v.map(|v| v / by);
+    }
+    if let Some(white) = device.roll {
+        let ([a, b, c], white) = (roll(white), f64::from(white) / 1000.0);
+        v = v.map(|v| match v {
+            v if v > white => 1.0,
+            v if v < 1.0 - ROLL => v,
+            v => {
+                let c = c + v;
+                1.0 - 2.0 * c / (-b - (b * b - 4.0 * a * c).max(0.0).sqrt()) * ROLL
+            }
+        });
+    }
+    v = v.map(|v| match device.bright {
+        Some(device) => {
+            let nits = v * (device.nits().1 - DEEP) + DEEP;
+            10f64.powf(single(device).back(nits.max(1e-10).log10()))
+        }
+        None => {
+            let nits = v * (WHITE - BLACK) + BLACK;
+            10f64.powf(RRT.back(odt().back(nits.max(1e-10).log10())))
+        }
+    });
+    v = back(saturation(RRT_SATURATION), v).map(|v| v.max(0.0));
+    v = back(crate::ocio::builtin::ap0_to_ap1(), v).map(|v| v.max(0.0));
+    unlook(v)
 }
 
 /// Towards or away from grey of the same luminance, in ACEScg.
@@ -472,6 +572,23 @@ pub struct Device {
     pub scene_white: bool,
 }
 
+/// For a room that is not dark.
+fn dimmed() -> ColorOp {
+    ColorOp::LuminanceGamma(LuminanceGammaOp {
+        weights: LUMINANCE,
+        gamma: DIM_GAMMA,
+    })
+}
+
+/// ACEScg → CIE XYZ under the display's white, or the scene's.
+fn to_display(device: Device) -> ColorOp {
+    let primaries = &Chromaticities::ACES_AP1;
+    match device.scene_white {
+        true => ColorOp::Matrix(Affine::from_mat3(primaries.rgb_to_xyz())),
+        false => crate::ocio::builtin::ap_to_xyz(primaries),
+    }
+}
+
 impl Device {
     /// A projector whose white is DCI's, with the scene's white as it is.
     pub const DCI_D60: Device = Device {
@@ -495,7 +612,7 @@ impl Device {
 /// 100 nits of what is brighter: the Reference Rendering
 /// Transform and the Output Device Transform of `device`.
 pub fn output(device: Device) -> ColorTransform {
-    use crate::ocio::builtin::{ap_to_xyz, ap0_to_ap1, xyz_to};
+    use crate::ocio::builtin::{ap0_to_ap1, xyz_to};
     let clamp = |max: f64| ColorOp::Clamp { min: 0.0, max };
     let mut ops = vec![
         ColorOp::Aces(AcesOp::Look),
@@ -517,17 +634,10 @@ pub fn output(device: Device) -> ColorTransform {
         }));
     }
     if device.dim {
-        ops.push(ColorOp::LuminanceGamma(LuminanceGammaOp {
-            weights: LUMINANCE,
-            gamma: DIM_GAMMA,
-        }));
+        ops.push(dimmed());
         ops.push(saturation(DIM_SATURATION));
     }
-    let primaries = &Chromaticities::ACES_AP1;
-    ops.push(match device.scene_white {
-        true => ColorOp::Matrix(Affine::from_mat3(primaries.rgb_to_xyz())),
-        false => ap_to_xyz(primaries),
-    });
+    ops.push(to_display(device));
     if let Some(primaries) = device.limit {
         let to = xyz_to(&primaries);
         let back = to.inverse().expect("primaries that are a triangle");
