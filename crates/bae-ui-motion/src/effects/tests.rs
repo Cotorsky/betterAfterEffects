@@ -1910,6 +1910,53 @@ fn after_effects_presets_are_listed_in_their_folders() {
     assert!(find(&fx, &mut panel, "Deep").is_some());
 }
 
+/// There can be thousands of presets: the panel lays out the ones in sight, and those further
+/// down are there when it is scrolled.
+#[test]
+fn presets_out_of_sight_are_not_laid_out() {
+    use crate::presets::PresetIndex;
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let blur = fx.apply(&layer, "ADBE Gaussian Blur 2");
+    let preset = crate::presets::preset_of(&fx.stage, &[blur], bae_model::Time::ZERO);
+    let preset = serde_json::to_vec(&preset).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for n in 0..600 {
+        std::fs::write(dir.path().join(format!("Preset {n:03}.baepreset")), &preset).unwrap();
+    }
+    let index = PresetIndex::new(dir.path().to_owned(), Box::new(|| None));
+    index.scan();
+    fx.resources.insert(std::sync::Arc::new(index));
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    session.lock().browse_presets = true;
+    let mut panel = browser::EffectsPanel::default();
+    let mut shown = |events: Vec<egui::Event>| -> Vec<String> {
+        let (_, mut out) = fx.frame_with_input("effects", &mut panel, events);
+        for _ in 0..60 {
+            (_, out) = fx.frame_with_input("effects", &mut panel, Vec::new());
+        }
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        });
+        texts.filter(|t| t.starts_with("Preset ")).collect()
+    };
+    let top = shown(Vec::new());
+    assert!(top.contains(&"Preset 000".to_owned()), "{top:?}");
+    assert!((3..100).contains(&top.len()), "{} rows", top.len());
+    let end = shown(vec![
+        egui::Event::PointerMoved(egui::pos2(100.0, 200.0)),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -100_000.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Default::default(),
+        },
+    ]);
+    assert!(end.contains(&"Preset 599".to_owned()), "{end:?}");
+    assert!((3..100).contains(&end.len()), "{} rows", end.len());
+}
+
 /// An effect found by typing and dragged away: the search field has the keys no more, so
 /// Ctrl+Z takes back the effect and not the text.
 #[test]
