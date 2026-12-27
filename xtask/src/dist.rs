@@ -27,13 +27,14 @@ use crate::util::{
 };
 
 const USAGE: &str = "\
-Usage: cargo xtask dist [--target <triple>] [--no-build]
-  --for-trying-updates  also one built with BAE_UPDATE_KEY or BAE_UPDATE_RELEASES set
+Usage: cargo xtask dist [--target <triple>] [--no-build] [--for-trying-updates]
 
 Builds `bae` in release mode and packages it into <target-dir>/dist/:
   macOS    BAE.app (ad-hoc signed, not notarized) and BAE-<version>-<arch>-macos.dmg
   Windows  BAE-<version>-<arch>-windows.zip (bae.exe, LICENSE, README.md)
 Both include ThirdPartyNotices/ (licenses of bundled third-party assets).
+One that was built with BAE_UPDATE_KEY or BAE_UPDATE_RELEASES takes its updates from elsewhere
+and is packaged with --for-trying-updates alone.
 ";
 
 /// Licenses and notices of third-party assets compiled into `bae` (source in the
