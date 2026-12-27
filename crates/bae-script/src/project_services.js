@@ -570,6 +570,10 @@
     host("saveFrameToPng", {comp:this._p, time:Number(time), path:file.fsName || String(file)});
   };
   g.CompItem.prototype.saveDraftFrameToPng = g.CompItem.prototype.saveFrameToPng;
+  // The composition as an AE plug-in is told of it, as JSON (`bae_aex_host::ipc::Scene`).
+  Object.defineProperty(g.CompItem.prototype, "__scene", {value: function (time) {
+    return host("scene", {comp:this._p, time:time === undefined ? this.time : Number(time)});
+  }});
   // The transform that puts a layer's upper left, upper right and lower left
   // corners at three points (AE 26.2.1).
   g.AVLayer.prototype.calculateTransformFromPoints = function () {

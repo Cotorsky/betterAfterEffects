@@ -228,6 +228,7 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
     };
     bae_aex_host::ipc::keep_preferences_in(&dirs.data.join("AE plug-ins/preferences.json"));
     let registries = runtime.registries().clone();
+    effect::scene::knows(&registries);
     let notices = runtime.with_host(|h| h.notices().clone());
     let to = notices.clone();
     bae_aex_host::ipc::on_message(move |plugin, message| {
