@@ -7,18 +7,19 @@
 //! on the next frame. Three crashes within a minute disable the effect for
 //! the session, as AE does.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bae_aex_host::caps::EffectCaps;
 use bae_aex_host::ipc::{
-    Animation, CompInfo, CompLayer, Depth, Frame, FrameContext, FrameLayout, FrameMemory,
-    FrameTime, IDENTITY, Kept, LayerDetail, LayerInfo, LayerKind, LayerRender, LayerTime, MaskPath,
-    NestedComp, OtherFrame, ParamCurve, ParamKey, ParamKeys, PluginScript, PreRendered, Rect,
-    Runner, RunnerError, Sound, SoundAsk,
+    Animation, CompInfo, CompLayer, DefaultCamera, Depth, Frame, FrameContext, FrameLayout,
+    FrameMemory, FrameTime, IDENTITY, Kept, LayerDetail, LayerInfo, LayerKind, LayerRender,
+    LayerTime, MaskPath, NestedComp, OtherFrame, ParamCurve, ParamKey, ParamKeys, PluginScript,
+    PreRendered, Rect, Runner, RunnerError, Sound, SoundAsk,
 };
+use bae_aex_host::layers::CompList;
 use bae_aex_host::params::{ParamDescriptor, ParamKind, ParamValue};
 use bae_aex_host::turns::Turns;
 use bae_gpu::wgpu;
@@ -26,7 +27,7 @@ use bae_model::{EffectDef, PrimPath, Time, Value};
 use bae_platform::memory::Swing;
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::MaskSelect;
-use bae_render::effect::{EffectScene, LayerDependency, LayerStage};
+use bae_render::effect::{EffectScene, LayerDependency, LayerStage, SceneLayer};
 use bae_render::source::texels_for;
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, ImageAlpha, RenderError};
 use parking_lot::Mutex;
@@ -295,7 +296,7 @@ pub(crate) struct WarmUp {
     at: FrameTime,
     values: Vec<ParamValue>,
     frame: Frame,
-    comp: Vec<CompLayer>,
+    comp: CompList,
     context: FrameContext,
 }
 
@@ -363,7 +364,7 @@ fn default_warm_up(params: usize) -> WarmUp {
             },
             linear: false,
         },
-        comp: Vec::new(),
+        comp: CompList::default(),
         context: FrameContext::default(),
     }
 }
@@ -2447,8 +2448,36 @@ impl AexEffect {
     /// The layers of the effect's comp, as AEGP's layer queries see them;
     /// `placed`: with where they are (not for a frame rendered ahead of a plug-in that never
     /// asked about layers: they are as now).
-    fn comp(&self, params: &EffectParams<'_>, placed: bool) -> Vec<CompLayer> {
-        self.comp_layers(params, params.comp_layers, placed)
+    fn comp(&self, params: &EffectParams<'_>, placed: bool) -> CompList {
+        let time = params.comp_time.as_seconds();
+        let new = || {
+            let layers = self.comp_layers(params, params.comp_layers, placed);
+            CompList::new(layers, time)
+        };
+        let Some(table) = params.comp_table else {
+            return new();
+        };
+        let registries = self.registries.as_ref();
+        let of = (
+            registries.map_or(0, |r| Arc::as_ptr(&r.definitions) as usize),
+            placed,
+            params.comp_time,
+            params.scale.to_bits(),
+        );
+        let mut lists = LISTS.lock();
+        let same =
+            |(other, of_other, _): &(Arc<[_]>, _, _)| Arc::ptr_eq(other, table) && *of_other == of;
+        if let Some((_, _, list)) = lists.iter().rev().find(|l| same(l)) {
+            return list.clone();
+        }
+        drop(lists);
+        let list = new();
+        lists = LISTS.lock();
+        if lists.len() == LISTS_KEPT {
+            lists.pop_front();
+        }
+        lists.push_back((table.clone(), of, list.clone()));
+        list
     }
 
     /// [`Self::comp`] of the `layers` of a comp.
@@ -2836,6 +2865,9 @@ impl AexEffect {
                 comp_layers: then
                     .and_then(|then| then.layers.as_deref())
                     .unwrap_or(params.comp_layers),
+                comp_table: then
+                    .and_then(|then| then.layers.as_ref())
+                    .or(params.comp_table),
                 ..*params
             };
             // Whether it can be told what the layers are then, the camera too.
@@ -3484,6 +3516,20 @@ impl AexEffect {
     }
 }
 
+/// What makes a list of layers another one than the table it is of: whose effects are known in
+/// it, whether it has their places, its time and the resolution.
+type ListOf = (usize, bool, Time, u64);
+
+/// A table, what makes the list another one, and the list.
+type Made = (Arc<[SceneLayer]>, ListOf, CompList);
+
+/// The lists of layers made lately, with the tables they are of: every plug-in of a frame gets
+/// the same one ([`AexEffect::comp`]).
+static LISTS: Mutex<VecDeque<Made>> = Mutex::new(VecDeque::new());
+
+/// A frame has a few: its own, and those of the frames that come next.
+const LISTS_KEPT: usize = 12;
+
 /// Milliseconds since `t`, for [`timing!`].
 fn ms(t: Instant) -> String {
     ms_between(t, Instant::now())
@@ -3773,6 +3819,16 @@ pub fn comp_info(c: &bae_render::effect::CompFacts, scale: f64) -> CompInfo {
         preserve_frame_rate: c.preserve_frame_rate,
         label: c.label as i32,
         comment: c.comment.clone(),
+        default_camera: c.default_camera.map(|c| DefaultCamera {
+            to_world: c.world_matrix.to_cols_array_2d(),
+            zoom: c.zoom,
+            point_of_interest: c.point_of_interest.to_array(),
+            two_node: c.two_node,
+            depth_of_field: c.depth_of_field,
+            focus_distance: c.focus_distance,
+            aperture: c.aperture,
+            blur_level: c.blur_level,
+        }),
         downsample: (1.0 / scale).round().max(1.0) as u32,
         project: c.project.as_ref().map(|p| p.to_string_lossy().into_owned()),
     }
@@ -4060,9 +4116,18 @@ impl Effect for AexEffect {
             return (self.varies_with_time(params), 0);
         }
         let of = Said::of(params);
-        let said = self.said.lock();
-        let said = said.iter().find(|s| s.of == of);
-        let (varies, mixed) = said.map_or((true, 0), |s| (s.varies, s.mixed.unwrap_or(0)));
+        let said = || {
+            let said = self.said.lock();
+            let said = said.iter().find(|s| s.of == of);
+            said.map(|s| (s.varies, s.mixed.unwrap_or(0)))
+        };
+        // Not known yet, it would be another picture than the same one in the next frame,
+        // when it is. (It is asked this before it draws anyway, and its answer is kept.)
+        let said = said().or_else(|| {
+            let _ = self.pre_render(params, Self::whole_input(params), None);
+            said()
+        });
+        let (varies, mixed) = said.unwrap_or((true, 0));
         (varies || self.moves(params), mixed)
     }
 
