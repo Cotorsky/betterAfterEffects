@@ -311,7 +311,7 @@ mod tests {
     /// As AE 26.2.1 writes them.
     #[test]
     fn times_are_written_as_ae_writes_them() {
-        let (pal, ntsc) = ([25, 1], [30000, 1001]);
+        let (pal, ntsc) = ([25, 1], [2997, 100]);
         let one =
             |value, scale, rate, lasts| written(frames(value, scale, rate, lasts), rate, false);
         assert_eq!(one(-1, 1, pal, false), "-0:00:01:00");
