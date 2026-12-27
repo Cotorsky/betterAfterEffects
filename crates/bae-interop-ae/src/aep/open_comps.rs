@@ -1,11 +1,13 @@
 //! Which comps' Timeline panels were open when the project was saved, and
 //! where their time indicators were, so that opening it shows them again.
 //!
-//! After each item of an AE project there is a record of its views (`fvdv` to
-//! `fifl`; measured in AE 26.2.1 and in 135 projects of AE 2015 to 2026):
+//! After each comp of an AE project there is how its Timeline panel is set
+//! (`FEE `), then, as after each item, which views it has (`fvdv` to `fifl`;
+//! measured in AE 26.2.1 and in 135 projects of earlier versions):
 //!
 //! | chunk | what |
 //! | --- | --- |
+//! | `seq ` in `FEE ` | at 42: its tab's place among those of the panel group, the render queue's counted too; at 26: the time shown, as in the comp's `cdta` at 44 |
 //! | `fiop` | 1: it has a panel that is open |
 //! | `ftts` | when it was last in front, counted: the higher, the later |
 //! | `foac` | 1: its Timeline panel is open; then `fots` to `fovi` say which |
@@ -30,6 +32,11 @@ pub struct OpenComps {
 }
 
 impl OpenComps {
+    /// Which of the tabs the comp `id` is.
+    fn place(&self, id: u32) -> Option<usize> {
+        self.comps.iter().position(|(comp, _)| *comp == id)
+    }
+
     /// Within what the file's fractions leave of the times.
     fn is(&self, other: &Self) -> bool {
         let same = |((a, t), (b, u)): (&(u32, f64), &(u32, f64))| a == b && (t - u).abs() < 1e-6;
@@ -41,6 +48,22 @@ impl OpenComps {
 
 /// An item is a comp by this (`idta`).
 const COMP: u16 = 4;
+
+/// Where `seq ` has the tab's place, and the time that is shown.
+const PLACE: usize = 42;
+const SHOWN: usize = 26;
+
+/// The `seq ` of a comp just made and opened in AE 26.2.1, but for these two.
+/// (With it AE 26.2.1 puts the tabs in this order, wherever its render queue
+/// is, and the comp `fcid` names in front.)
+const TIMELINE: [u8; 74] = {
+    let mut seq = [0; 74];
+    // The width of the names at 12, the zoom at 24, what is shown at 53.
+    (seq[10], seq[12], seq[13]) = (1, 0x01, 0xa9);
+    (seq[24], seq[25]) = (0x02, 0x58);
+    (seq[53], seq[61], seq[65]) = (0x83, 3, 1);
+    seq
+};
 
 /// The id the comp has in the file `doc` was written to ([`super::with_ids`])
 /// that has `id` in the project.
@@ -55,7 +78,9 @@ pub fn comp_in_file(doc: &Interchange, id: u32) -> Option<u32> {
 
 /// The open comps of the AE project `file`.
 pub fn open_comps(file: &[u8]) -> OpenComps {
-    fn folder(items: &[super::Chunk<'_>], found: &mut Vec<(u32, u32, f64)>) {
+    // The tab's place, when it was in front, the comp and its time.
+    type Found = (u32, u32, u32, f64);
+    fn folder(items: &[super::Chunk<'_>], found: &mut Vec<Found>) {
         for (at, item) in items.iter().enumerate() {
             let Some(idta) = item.child(b"idta").filter(|_| item.is_list(b"Item")) else {
                 continue;
@@ -71,9 +96,12 @@ pub fn open_comps(file: &[u8]) -> OpenComps {
                 && let Some(id) = idta.u32(16)
                 && of(b"foac").and_then(|f| f.u8(0)) == Some(1)
             {
+                let timeline = views.iter().find(|c| c.is_list(b"FEE "));
+                let timeline = timeline.and_then(|c| c.child(b"seq "));
+                let place = timeline.and_then(|c| Fields(c.data).u32(PLACE));
                 let last = of(b"ftts").and_then(|f| f.u32(0)).unwrap_or(0);
                 let now = item.child(b"cdta").and_then(|c| Fields(c.data).ratio(20, 24));
-                found.push((last, id, now.unwrap_or(0.)));
+                found.push((place.unwrap_or(0), last, id, now.unwrap_or(0.)));
             }
         }
     }
@@ -84,12 +112,12 @@ pub fn open_comps(file: &[u8]) -> OpenComps {
     if let Some(items) = root.iter().find(|c| c.is_list(b"Fold")) {
         folder(&items.children, &mut found);
     }
-    found.sort_by_key(|(last, ..)| *last);
+    found.sort_by_key(|(place, last, ..)| (*place, *last));
     let front = root.iter().find(|c| c.is(b"fcid"));
     let front = front.and_then(|c| Fields(c.data).u32(0));
     OpenComps {
-        active: front.filter(|front| found.iter().any(|(_, id, _)| id == front)),
-        comps: found.into_iter().map(|(_, id, now)| (id, now)).collect(),
+        active: front.filter(|front| found.iter().any(|(_, _, id, _)| id == front)),
+        comps: found.into_iter().map(|(_, _, id, now)| (id, now)).collect(),
     }
 }
 
@@ -166,8 +194,9 @@ fn list(out: &mut Vec<u8>, kind: &[u8; 4], fill: impl FnOnce(&mut Vec<u8>)) {
 /// `open` has them.
 fn folder(raw: &[u8], open: &OpenComps, out: &mut Vec<u8>, depth: usize) {
     let mut chunks = Raw(raw).peekable();
-    // The comp whose views come next.
+    // The comp whose views come next, and how long it is.
     let mut comp = None;
+    let mut duration = [0; 8];
     while let Some(chunk) = chunks.next() {
         if chunk.tag == b"LIST" && chunk.data.starts_with(b"Item") && depth < 64 {
             comp = None;
@@ -180,6 +209,9 @@ fn folder(raw: &[u8], open: &OpenComps, out: &mut Vec<u8>, depth: usize) {
                         }
                         b"cdta" => {
                             let mut data = part.data.to_vec();
+                            if let Some(d) = data.get(44..52) {
+                                duration.copy_from_slice(d);
+                            }
                             let of = |(id, _): &&(u32, f64)| Some(*id) == comp;
                             if let Some((_, now)) = open.comps.iter().find(of)
                                 && data.len() >= 28
@@ -194,6 +226,31 @@ fn folder(raw: &[u8], open: &OpenComps, out: &mut Vec<u8>, depth: usize) {
                                 folder(&part.data[4..], open, out, depth + 1);
                             });
                         }
+                        _ => out.extend_from_slice(part.whole),
+                    }
+                }
+            });
+        } else if let Some(place) = comp.and_then(|id| open.place(id))
+            && chunk.tag == b"LIST"
+            && let Some(timeline) = chunk.data.strip_prefix(b"FEE ")
+        {
+            list(out, b"FEE ", |out| {
+                let mut seq = TIMELINE;
+                seq[SHOWN..SHOWN + 8].copy_from_slice(&duration);
+                let had = Raw(timeline).find(|c| c.tag == b"seq ");
+                let mut seq = had.as_ref().map_or(&seq[..], |c| c.data).to_vec();
+                if let Some(at) = seq.get_mut(PLACE..PLACE + 4) {
+                    at.copy_from_slice(&(place as u32).to_be_bytes());
+                }
+                if had.is_none() {
+                    // Without the first (what is unfolded: nothing) AE does
+                    // not read the second.
+                    leaf(out, b"otln", &[0; 4]);
+                    leaf(out, b"seq ", &seq);
+                }
+                for part in Raw(timeline) {
+                    match part.tag {
+                        b"seq " => leaf(out, b"seq ", &seq),
                         _ => out.extend_from_slice(part.whole),
                     }
                 }
@@ -216,14 +273,10 @@ fn folder(raw: &[u8], open: &OpenComps, out: &mut Vec<u8>, depth: usize) {
 /// The views of the comp `id` onto `out`: `had`, with other panels open.
 fn views(had: &[RawChunk<'_>], id: u32, open: &OpenComps, out: &mut Vec<u8>) {
     let of = |tag: &[u8]| had.iter().find(|c| c.tag == tag);
-    let place = open.comps.iter().position(|(comp, _)| *comp == id);
+    let place = open.place(id);
     let front = place.is_some() && open.active == Some(id);
     leaf(out, b"fiop", &[u8::from(place.is_some())]);
-    match place {
-        // (Counted from 1: 0 is for what was never in front.)
-        Some(place) => leaf(out, b"ftts", &(place as u32 + 1).to_be_bytes()),
-        None => leaf(out, b"ftts", of(b"ftts").map_or(&[0; 4], |c| c.data)),
-    }
+    leaf(out, b"ftts", of(b"ftts").map_or(&[0; 4], |c| c.data));
     leaf(out, b"foac", &[u8::from(place.is_some())]);
     if let Some(place) = place {
         panel(out, [b"fots", b"fott", b"fovc", b"fovi"], "AE Timeline", place);
