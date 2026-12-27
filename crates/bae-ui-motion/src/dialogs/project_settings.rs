@@ -697,7 +697,8 @@ mod tests {
         let shown = |entries: &[Entry]| -> Vec<String> {
             entries.iter().map(|e| e.shown().to_owned()).collect()
         };
-        assert_eq!(shown(&spaces(&config, false)), working);
+        let spaces = |all| spaces(&config, all, |s| config.can_work_in(s));
+        assert_eq!(shown(&spaces(false)), working);
         let seen = [
             "None",
             "ACES/sRGB",
@@ -729,10 +730,10 @@ mod tests {
         ];
         assert_eq!(shown(&views(&config, "ACES - ACEScg")), seen);
         // Show All: every space of the configuration besides.
-        assert_eq!(spaces(&config, true).len(), 12 + config.colorspaces.len());
+        assert_eq!(spaces(true).len(), 12 + config.colorspaces.len());
         // What a new project has is in the menus, and BAE can do it.
         for (entries, name) in [
-            (spaces(&config, false), "ACES - ACEScg"),
+            (spaces(false), "ACES - ACEScg"),
             (views(&config, "ACES - ACEScg"), "ACES/sRGB"),
         ] {
             assert!(entries.iter().any(|e| e.name == name && e.can), "{name}");

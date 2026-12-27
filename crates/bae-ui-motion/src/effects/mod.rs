@@ -304,7 +304,7 @@ pub(crate) fn ocio_menu(
         .as_ref()
         .and_then(|p| p.value(&bae_model::effect::param_attr(2))?.as_f64());
     let at = (n, display.map_or(1, |v| v as i64));
-    bae_effects::ocio_menu(&def.match_name, param.id, &project, at)
+    bae_effects::ocio_menu(&def.match_name, param.id, project, at)
 }
 
 /// Large plug-ins can rename over a thousand controls in one operation.
