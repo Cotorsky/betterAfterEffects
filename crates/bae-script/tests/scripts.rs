@@ -1882,6 +1882,56 @@ fn solids_have_solid_sources() {
     assert_eq!(out, norm(json!([true, true, false, 1])));
 }
 
+/// The parameters of a pseudo effect, which the project brings and the app has not heard of yet: a
+/// script reads them by name at once, with their ranges.
+#[test]
+fn pseudo_effects_have_named_parameters() {
+    let own = EffectDef {
+        match_name: "Pseudo/Sway".into(),
+        name: "Sway".into(),
+        category: String::new(),
+        plugin: None,
+        params: vec![bae_model::EffectParamDef {
+            id: 1,
+            name: "Speed".into(),
+            match_name: Some("Pseudo/Sway-0001".into()),
+            kind: bae_model::ParamKind::Slider {
+                valid_min: -5.0,
+                valid_max: 5.0,
+                slider_min: 0.0,
+                slider_max: 1.0,
+                precision: 1,
+                integer: false,
+                display: "none".into(),
+            },
+            default: Some(Value::Float(2.0)),
+            flags: Default::default(),
+        }],
+        thread_safe: true,
+        gpu: false,
+    };
+    let own = serde_json::to_string(&own).unwrap();
+    // (Scripts have no JSON of their own.)
+    let own = json!(own);
+    let out = Fx::new().ok(&format!(
+        r#"
+        var l = app.project.items.addComp("C", 100, 100, 1, 2, 25).layers.addNull();
+        l.property("ADBE Effect Parade").addProperty("ADBE Gaussian Blur 2");
+        var path = l.primPath + "/effects/sway";
+        bae.commands.invoke("prim.create", {{ path: path, prim_type: "Effect" }});
+        function set(attr, value) {{ bae.commands.invoke("attr.set", {{ path: path, attr: attr, value: {{ type: "string", value: value }} }}); }}
+        set("match_name", "Pseudo/Sway"); set("name", "Sway"); set("definition", {own});
+        var p = l.effect("Sway")("Speed");
+        p.setValue(4);
+        [p.name, p.matchName, p.value, p.maxValue, l.effect("Sway")(1).name]
+    "#
+    ));
+    assert_eq!(
+        out,
+        norm(json!(["Speed", "Pseudo/Sway-0001", 4, 5, "Speed"]))
+    );
+}
+
 /// AE lists selected shape groups among a comp's and layer's
 /// `selectedProperties` (FMT clears the selection through them between
 /// Copy and Paste).

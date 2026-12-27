@@ -719,9 +719,17 @@ impl RunState<'_, '_, '_> {
     ) -> Option<T> {
         let id = bae_model::effect::param_id(attr)?;
         let v = self.stage().prim(path)?;
-        let match_name = v.value("match_name")?.as_str()?.to_owned();
-        let def = (self.env.effects)(&match_name)?;
-        def.param(id).map(f)
+        self.definition(&v)?.param(id).map(f)
+    }
+
+    /// The app's definition of the effect `v`, else the one a pseudo effect brings along: a
+    /// script reads the parameters of a preset it has just applied.
+    fn definition(&self, v: &PrimView<'_>) -> Option<Arc<bae_model::EffectDef>> {
+        let word = |attr: &str| v.value(attr).and_then(Value::as_str);
+        (self.env.effects)(word("match_name")?).or_else(|| {
+            let own = word(bae_model::effect::DEFINITION_ATTR)?;
+            serde_json::from_str(own).ok().map(Arc::new)
+        })
     }
 
     /// Edit ▸ Copy, Cut, Paste or Duplicate on the run's selection (layer
@@ -1490,7 +1498,7 @@ impl RunState<'_, '_, '_> {
             .and_then(|m| m.as_str())
             .unwrap_or_default()
             .to_owned();
-        let params: Vec<Json> = match (self.env.effects)(&match_name) {
+        let params: Vec<Json> = match self.definition(&v) {
             // As AE numbers them (and expressions do): without BAE's own
             // helpers, the Input Stage menu beside a layer parameter.
             Some(def) => def
