@@ -37,8 +37,11 @@ impl Place {
         let exe = exe.canonicalize().unwrap_or_else(|_| exe.to_owned());
         // (Windows: without `\\?\`, which other programs do not take.)
         let exe = match exe.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
-            Some(plain) if !plain.starts_with("UNC") => PathBuf::from(plain),
-            _ => exe,
+            Some(plain) => match plain.strip_prefix(r"UNC\") {
+                Some(shared) => PathBuf::from(format!(r"\\{shared}")),
+                None => PathBuf::from(plain),
+            },
+            None => exe,
         };
         let folder = exe.parent().ok_or(Problem::NotAPackage)?;
         let bundle = exe
