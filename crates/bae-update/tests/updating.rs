@@ -2,7 +2,9 @@
 //! this computer.
 
 use std::collections::HashMap;
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+#[cfg(any(windows, target_os = "macos"))]
+use std::io::Read as _;
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -190,7 +192,8 @@ impl Computer {
     }
 
     fn package(&self, version: &str, behave: &str) -> PathBuf {
-        let folder = self.at(&format!("package {version} {behave}"));
+        // (Windows has no names that end in a space.)
+        let folder = self.at(format!("package {version} {behave}").trim_end());
         self.files(&folder, version, behave);
         let to = self.at(&format!("package {version} {behave}.zip"));
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&to).unwrap());
@@ -667,7 +670,7 @@ mod mac {
     }
 
     fn image(computer: &Computer, version: &str, behave: &str) -> PathBuf {
-        let folder = computer.at(&format!("image {version} {behave}"));
+        let folder = computer.at(format!("image {version} {behave}").trim_end());
         bundle(&folder.join("BAE.app"), version, behave);
         let to = computer.at(&format!("image {version} {behave}.dmg"));
         run(
