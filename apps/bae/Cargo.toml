@@ -29,6 +29,7 @@ bae-market.workspace = true
 bae-media.workspace = true
 bae-model.workspace = true
 bae-motion.workspace = true
+bae-track.workspace = true
 bae-package.workspace = true
 bae-platform.workspace = true
 bae-prefs = { workspace = true, features = ["file"] }

@@ -27,7 +27,6 @@ mod ae_shells;
 pub mod artwork;
 mod assist;
 mod audio_analysis;
-pub mod background;
 pub mod catalog;
 mod common;
 mod comp_effects;
@@ -100,7 +99,7 @@ pub mod tools;
 mod tracker;
 #[cfg(windows)]
 pub use tracker::prepare_distribution;
-pub use tracker::project_opened as end_tracking;
+pub use tracker::{alone as alone_for_tracking, project_opened as end_tracking};
 mod viewer;
 mod vr_editor;
 pub mod why;
