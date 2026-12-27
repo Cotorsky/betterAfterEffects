@@ -74,7 +74,7 @@ pub use lumetri::place_luts;
 pub use pard::is_pseudo;
 pub use update::{mended, patch, save_aep};
 pub use verify::{Missing, ReadBack, missing};
-pub use versions::{current, older};
+pub use versions::{Newer, NotThere, Older, current, for_older, older};
 
 /// AE's internal blend modes (the SDK's `PF_TransferMode`), as interchange tokens.
 const BLEND_MODES: &[(u8, &str)] = &[

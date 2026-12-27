@@ -1517,6 +1517,10 @@ fn renderer(token: Option<&str>) -> Chunks {
     out
 }
 
+pub(super) fn classic_3d() -> Chunks {
+    renderer(None)
+}
+
 // WAV import needs the source sample rate. The interchange stores duration
 // but not the rate, so read the format chunk without decoding any samples.
 fn wave_format(path: &str) -> Result<(u32, u16)> {

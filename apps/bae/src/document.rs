@@ -2165,6 +2165,24 @@ impl Document {
         self.begin_save(path, Kind::Copy)
     }
 
+    /// Save a Copy As 25.x, 24.x, 23.x: an AE project the older After Effects `to`
+    /// opens; the open project stays what it is.
+    pub fn save_older_copy(
+        &mut self,
+        path: &Path,
+        to: bae_interop_ae::aep::Older,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !path.exists(),
+            "{}",
+            tr("“{file}” already exists. Choose another name.")
+                .replace("{file}", &path.display().to_string())
+        );
+        let notes = self.write_older_copy(path, to)?;
+        self.save_notes.extend(notes);
+        Ok(())
+    }
+
     /// Save As over another existing `.bae` project folder (issue #126): the
     /// project is written next to it first, as one file, then swapped in; if
     /// anything fails, the existing project is left as it was. Never over a

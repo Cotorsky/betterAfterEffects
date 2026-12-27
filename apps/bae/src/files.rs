@@ -10,6 +10,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use bae_interop_ae::AEP_EXTENSION;
+use bae_interop_ae::aep::Older;
 use bae_ui::Invocation;
 use bae_ui::action::ids;
 
@@ -636,7 +638,13 @@ pub fn run(
         }
         ids::SAVE => save(doc, dialogs),
         ids::SAVE_AS => save_as(doc, dialogs),
-        ids::SAVE_A_COPY => save_a_copy(doc, dialogs),
+        ids::SAVE_A_COPY => match inv.params.get("for").map(|v| v.as_str()) {
+            None => save_a_copy(doc, dialogs, None),
+            Some(version) => {
+                let older = version.and_then(Older::named);
+                save_a_copy(doc, dialogs, Some(older?))
+            }
+        },
         ids::INCREMENT_AND_SAVE => increment_and_save(doc, dialogs),
         ids::REVERT => revert(doc, dialogs),
         _ => return None,
@@ -1031,16 +1039,30 @@ pub(crate) fn save_picked(
 }
 
 /// Save a Copy: ask for a location and write the project there; the open
-/// project keeps its location and its unsaved state (AE).
-pub fn save_a_copy(doc: &mut Document, dialogs: &mut dyn FileDialogs) -> FileOutcome {
+/// project keeps its location and its unsaved state (AE). `older`: a copy for
+/// that After Effects (Save a Copy As 25.x).
+pub fn save_a_copy(
+    doc: &mut Document,
+    dialogs: &mut dyn FileDialogs,
+    older: Option<Older>,
+) -> FileOutcome {
     let location = doc.location().map(Path::to_owned);
     let (name, dir) = doc.save_name();
     let stem = Path::new(&name).file_stem().unwrap_or_default();
-    let name = format!("{} {}.bae", stem.to_string_lossy(), tr("copy"));
+    let stem = format!("{} {}", stem.to_string_lossy(), tr("copy"));
+    let name = match older {
+        Some(older) => format!("{stem} {}.{AEP_EXTENSION}", older.name()),
+        None => format!("{stem}.bae"),
+    };
     let Some(picked) = dialogs.pick_save_path(&name, dir) else {
         return FileOutcome::Cancelled;
     };
-    let path = save_target(&with_project_extension(picked));
+    let path = match older {
+        Some(_) if is_ae_project(&picked) => picked,
+        // (`with_extension` would take ".x" for the name's own.)
+        Some(_) => PathBuf::from(format!("{}.{AEP_EXTENSION}", picked.display())),
+        None => save_target(&with_project_extension(picked)),
+    };
     if location
         .as_deref()
         .is_some_and(|l| crate::document::same_path(l, &path))
@@ -1059,7 +1081,10 @@ pub fn save_a_copy(doc: &mut Document, dialogs: &mut dyn FileDialogs) -> FileOut
         ));
         return FileOutcome::Failed;
     }
-    saved_to(doc, dialogs, &path, |doc| doc.save_a_copy(&path))
+    saved_to(doc, dialogs, &path, |doc| match older {
+        Some(older) => doc.save_older_copy(&path, older),
+        None => doc.save_a_copy(&path),
+    })
 }
 
 /// Increment and Save (AE): save next to the project under its name with the
