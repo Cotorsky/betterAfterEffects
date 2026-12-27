@@ -240,7 +240,7 @@ fn only_windows_the_user_asked_for_are_seen() {
     // the plug-in where the user is.
     ask(&mut runner, &plugin, DialogAction::Update).unwrap();
     runner.set_clicked(true);
-    let opened = ask(&mut runner, &plugin, DialogAction::Changed(0));
+    let opened = ask(&mut runner, &plugin, DialogAction::Changed(1));
     assert!(matches!(opened, Err(RunnerError::Unseen)), "{opened:?}");
     assert!(!runner.alive());
     assert_eq!(front.seen(), [OURS]);
@@ -307,7 +307,7 @@ fn only_windows_the_user_asked_for_are_seen() {
         }
     });
     let mut runner = Runner::start_for_user(Path::new(RUNNER), &plugin).unwrap();
-    ask(&mut runner, &plugin, DialogAction::Button(0)).unwrap();
+    ask(&mut runner, &plugin, DialogAction::Button(1)).unwrap();
     fills.join().unwrap();
     assert!(
         front.seen().iter().any(|t| t == "BAE answers"),
