@@ -278,6 +278,7 @@ impl Output {
             color_space: String::new(),
             geometry: OutputGeometry::default(),
             audio: None,
+            constant_bit_rate: false,
         }
     }
 
