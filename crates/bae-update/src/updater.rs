@@ -398,6 +398,12 @@ impl Updater {
     /// The user does not want this one.
     pub fn skip(&self, version: Version) {
         self.remember(|m| m.skipped = Some(version.to_string()));
+        // (One that waits is not installed when BAE is closed.)
+        if self.status() == Status::Ready(version)
+            && let Ok(place) = Place::of(&self.product, &self.exe)
+        {
+            place.clear();
+        }
         self.set(Status::Idle);
     }
 

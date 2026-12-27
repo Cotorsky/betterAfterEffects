@@ -20,6 +20,7 @@ pub const CHECK: &str = "app.check_updates";
 /// Preferences ▸ Updates ▸ Check Now.
 pub const CHECK_NOW: &str = "updates.check_now";
 pub const AUTOMATICALLY: &str = "updates.check_automatically";
+pub const IN_BACKGROUND: &str = "updates.download_in_background";
 pub const WITHOUT_ASKING: &str = "updates.install_automatically";
 /// Quit, and start again as the new version ([`bae_ui::action::ids::QUIT`]).
 pub const RESTART: &str = "update";
@@ -150,8 +151,7 @@ impl Updates {
         }
         if self.by_itself() {
             self.asked = false;
-            let install = self.prefs.current().bool(WITHOUT_ASKING) && self.place.is_ok();
-            self.updater.look(false, install);
+            self.updater.look(false, self.downloads_first());
         }
         self.next_look = Some(now + BETWEEN_LOOKS);
         self.next_look
@@ -162,7 +162,19 @@ impl Updates {
         self.asked = true;
         self.closed = None;
         self.news = None;
-        self.updater.look(true, false);
+        self.updater.look(true, self.downloads_first());
+    }
+
+    /// A new version is downloaded, checked and unpacked before anybody hears of it: then it is
+    /// one click and a few seconds away.
+    fn downloads_first(&self) -> bool {
+        let prefs = self.prefs.current();
+        self.place.is_ok() && (prefs.bool(IN_BACKGROUND) || prefs.bool(WITHOUT_ASKING))
+    }
+
+    /// While `hold` nothing of that goes on: BAE plays, renders or saves.
+    pub fn hold(&self, hold: bool) {
+        self.updater.hold(hold);
     }
 
     /// Preferences ▸ Updates: what stands for `<Version>` and the others.
@@ -258,7 +270,9 @@ impl Updates {
             Status::Idle => false,
             Status::Looking | Status::Newest => self.asked,
             // Without asking: it is there when BAE is closed.
-            _ => self.asked || !self.prefs.current().bool(WITHOUT_ASKING),
+            Status::Ready(_) => self.asked || !self.prefs.current().bool(WITHOUT_ASKING),
+            // (What goes wrong in the background is tried again with the next look.)
+            _ => self.asked || !self.downloads_first(),
         }
     }
 
@@ -412,7 +426,7 @@ impl Updates {
                     self.updater.stop();
                 }
             }
-            Status::Ready(_) => {
+            Status::Ready(version) => {
                 if dialog::pill(ui, tr("Restart and Update"), true, busy.is_none()).clicked() {
                     answer = Some(Invocation::with_params(
                         bae_ui::action::ids::QUIT,
@@ -422,6 +436,16 @@ impl Updates {
                 if dialog::pill(ui, tr("Later"), false, true).clicked() {
                     self.close(status);
                 }
+                ui.add_space(4.0);
+                self.link(ui, "What’s New", Some(*version));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let more = widgets::menu_button(ui, "⋯", |ui| {
+                        ui.button(tr("Skip This Version")).clicked()
+                    });
+                    if more.inner == Some(true) {
+                        self.updater.skip(*version);
+                    }
+                });
             }
             Status::Failed { version, problem } => {
                 if dialog::pill(ui, tr("Try Again"), true, true).clicked() {
@@ -698,6 +722,36 @@ mod tests {
         wait(&mut h);
         assert!(!h.state().updates.shows());
         assert!(texts(&h).is_empty(), "{:?}", texts(&h));
+        // Downloaded in the background: nobody hears of it before it is there, unless they
+        // want to be asked first.
+        let choose = |h: &Harness<'_, Shown>, key: &str, on: bool| {
+            let prefs = h.state().updates.prefs.clone();
+            let mut changed = (*prefs.current()).clone();
+            changed.set(key, on);
+            prefs.set(changed).unwrap();
+        };
+        let (done, size) = (1, 2);
+        let version = NEW;
+        for (status, tells) in [
+            (Status::Found(NEW), [false, true]),
+            (
+                Status::Downloading {
+                    version,
+                    done,
+                    size,
+                },
+                [false, true],
+            ),
+            (Status::Ready(NEW), [true, true]),
+        ] {
+            h.state().updates.updater.set(status.clone());
+            for (first, tells) in [true, false].into_iter().zip(tells) {
+                choose(&h, IN_BACKGROUND, first);
+                assert_eq!(h.state().updates.shows(), tells, "{status:?} {first}");
+            }
+        }
+        h.state().updates.updater.set(Status::Idle);
+        choose(&h, IN_BACKGROUND, true);
         // Asked for.
         h.state_mut().updates.check();
         wait(&mut h);
