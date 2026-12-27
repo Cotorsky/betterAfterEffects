@@ -34,6 +34,7 @@ mod server;
 mod session;
 pub mod timeargs;
 pub mod tools;
+pub mod track;
 mod unknown;
 mod workspace;
 
@@ -47,6 +48,7 @@ pub use server::{
     McpOptions, SaveErrorText, ScriptHost, ServeError, Served, ToolResult, instructions, run_stdio,
 };
 pub use session::{AgentError, AgentSession, ExecOutcome, Step};
+pub use track::Analyses;
 pub use workspace::{
     BranchJob, Branches, HistoryError, Host, HostError, Job, SaveResults, Selection,
     SharedWorkspace, UserSide, Workspace, WorkspaceMut, agent_registry, load_named_versions,
