@@ -77,11 +77,9 @@ impl Ask {
         // SAFETY: as the caller says.
         unsafe {
             let bytes = self.bytes(handle);
-            let units: Vec<u16> = bytes
-                .chunks_exact(2)
-                .map(|b| u16::from_ne_bytes([b[0], b[1]]))
-                .take_while(|u| *u != 0)
-                .collect();
+            let units = bytes.as_chunks::<2>().0.iter();
+            let units = units.map(|b| u16::from_ne_bytes(*b));
+            let units: Vec<u16> = units.take_while(|u| *u != 0).collect();
             format!("{:?}", String::from_utf16_lossy(&units))
         }
     }

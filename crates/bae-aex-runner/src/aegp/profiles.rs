@@ -331,6 +331,12 @@ fn number(d: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_be_bytes(four) as usize)
 }
 
+/// The numbers of 16 bits in `d`.
+fn numbers(d: &[u8]) -> Vec<u16> {
+    let pairs = d.as_chunks::<2>().0.iter();
+    pairs.map(|b| u16::from_be_bytes(*b)).collect()
+}
+
 /// What the ICC profile `d` is; `None`: it is none.
 fn read(d: &[u8]) -> Option<Profile> {
     if d.get(36..40)? != b"acsp" || number(d, 0)? > d.len() {
@@ -366,8 +372,7 @@ fn name_of(tag: &[u8]) -> Option<String> {
         }
         b"mluc" => {
             let (size, at) = (number(tag, 20)?, number(tag, 24)?);
-            let units = tag.get(at..at.checked_add(size)?)?.chunks_exact(2);
-            let units: Vec<u16> = units.map(|b| u16::from_be_bytes([b[0], b[1]])).collect();
+            let units = numbers(tag.get(at..at.checked_add(size)?)?);
             Some(String::from_utf16_lossy(&units))
         }
         _ => None,
@@ -377,8 +382,7 @@ fn name_of(tag: &[u8]) -> Option<String> {
 fn curve_of(tag: &[u8]) -> Option<ToneCurve> {
     match tag.get(..4)? {
         b"curv" => {
-            let points = tag.get(12..12 + 2 * number(tag, 8)?)?.chunks_exact(2);
-            let points: Vec<u16> = points.map(|b| u16::from_be_bytes([b[0], b[1]])).collect();
+            let points = numbers(tag.get(12..12 + 2 * number(tag, 8)?)?);
             Some(match points[..] {
                 [] => ToneCurve::Power(1.0),
                 [g] => ToneCurve::Power(f64::from(g) / 256.0),
