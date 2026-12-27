@@ -42,13 +42,6 @@ static LAYERS: Mutex<Vec<Box<IdleLayer>>> = Mutex::new(Vec::new());
 /// at.
 static COMPS: Mutex<Vec<(u64, CompInfo)>> = Mutex::new(Vec::new());
 
-/// Outside idle time (while the plug-in runs a command): AE refuses changes
-/// to the project while it renders.
-fn rendering() -> bool {
-    // SAFETY: called while the plug-in runs a command or an idle hook.
-    unsafe { running() }.is_some()
-}
-
 /// Runs `source` in BAE: its result, or (logged) why it failed. `None`
 /// outside idle time.
 pub(super) fn run(source: &str) -> Result<String, ae::A_Err> {
@@ -83,16 +76,19 @@ pub(super) fn comp_expr(id: u32) -> String {
     format!("app.project.itemByID({id})")
 }
 
-/// Frames per second as a ratio: whole, NTSC (×1000/1001) or thousandths.
-fn ratio(fps: f64) -> [u32; 2] {
-    let ntsc = fps * 1.001;
-    if (fps - fps.round()).abs() < 1e-6 {
-        [fps.round() as u32, 1]
-    } else if (ntsc - ntsc.round()).abs() < 1e-4 {
-        [ntsc.round() as u32 * 1000, 1001]
-    } else {
-        [(fps * 1000.0).round() as u32, 1000]
+/// Frames per second as AE's units of time: how many are a second, how many a frame. As
+/// BAE says of a frame's comp (29.97 is just that, and as fine as fits 15 bits).
+pub(super) fn ratio(fps: f64) -> [u32; 2] {
+    let (mut second, mut frame) = ((fps * 1000.0).round().max(1.0) as u32, 1000);
+    let (mut a, mut b) = (second, frame);
+    while b != 0 {
+        (a, b) = (b, a % b);
     }
+    (second, frame) = (second / a, frame / a);
+    while second * 2 <= i16::MAX as u32 {
+        (second, frame) = (second * 2, frame * 2);
+    }
+    [second, frame]
 }
 
 /// What comp `id` is: the active comp as BAE said while the project is as
@@ -391,13 +387,18 @@ pub(super) fn layer_expr(l: &IdleLayer) -> String {
 }
 
 /// Runs the ExtendScript `body` (a function body; `l` the layer, `c` its
-/// comp) on layer `layer` in idle time, then reads the layer again; AE
-/// refuses changes while it renders. What the body returns.
+/// comp) on layer `layer`, then reads the layer again; AE refuses changes while it
+/// renders. What the body returns.
 pub(super) fn change_layer(layer: ae::AEGP_LayerH, body: &str) -> Result<String, ae::A_Err> {
-    if rendering() {
+    if super::draws() {
         return Err(locked());
     }
-    let l = self::layer(layer).ok_or_else(bad)?;
+    let Some(l) = self::layer(layer) else {
+        // One of the frame that is open while the user works with the plug-in.
+        // SAFETY: layer handles are `When`s first.
+        let when = unsafe { running().and(layer.cast::<When>().as_ref()) };
+        return ask_layer_of(when.ok_or_else(bad)?.layer.id, body);
+    };
     let out = ask_layer(l, body)?;
     let expr = layer_expr(l);
     layer_handle(None, &expr)?;
@@ -407,10 +408,14 @@ pub(super) fn change_layer(layer: ae::AEGP_LayerH, body: &str) -> Result<String,
 /// Runs the ExtendScript `body` (a function body; `l` the layer, `c` its
 /// comp) on idle layer `l`: what it returns.
 pub(super) fn ask_layer(l: &IdleLayer, body: &str) -> Result<String, ae::A_Err> {
+    ask_layer_of(l.when.layer.id, body)
+}
+
+/// [`ask_layer`] of the layer with that id.
+fn ask_layer_of(id: u32, body: &str) -> Result<String, ae::A_Err> {
     let source = format!(
-        "(function () {{ var l = {}; if (!l) throw new Error('the layer is gone'); \
-         var c = l.containingComp; {body} }})()",
-        layer_expr(l)
+        "(function () {{ var l = app.project.layerByID({id}); if (!l) throw new Error('the layer is gone'); \
+         var c = l.containingComp; {body} }})()"
     );
     run(&source)
 }
@@ -418,7 +423,7 @@ pub(super) fn ask_layer(l: &IdleLayer, body: &str) -> Result<String, ae::A_Err> 
 /// Runs the ExtendScript `body` (a function body; `c` the comp) on comp
 /// `id` in idle time: what it returns. AE refuses changes while it renders.
 pub(super) fn on_comp(id: u32, body: &str) -> Result<String, ae::A_Err> {
-    if rendering() {
+    if super::draws() {
         return Err(locked());
     }
     let source = format!(

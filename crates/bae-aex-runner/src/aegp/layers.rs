@@ -17,7 +17,7 @@ use bae_aex_host::ipc::{LayerDetail, LayerFacts, SourceItem};
 
 use super::idle::{self, IdleLayer, give, layer_handle, quoted};
 use super::script::{item_id, source_handle, utf16_handle};
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, locked, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, draws, fresh, locked, ok};
 use crate::host::{CompSlot, FrameCall, When, running, unsupported};
 
 /// What a frame's layer handle cannot answer (BAE sends a frame's layers'
@@ -524,8 +524,7 @@ unsafe extern "C" fn delete(layer: ae::AEGP_LayerH) -> ae::A_Err {
 unsafe extern "C" fn duplicate(layer: ae::AEGP_LayerH, out: *mut ae::AEGP_LayerH) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(out) };
-    // SAFETY: called in a command or idle hook.
-    if unsafe { running() }.is_some() {
+    if draws() {
         return locked();
     }
     // SAFETY: the plug-in's out value.
@@ -600,8 +599,7 @@ unsafe extern "C" fn add_layer(
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(out) };
-    // SAFETY: called in a command or idle hook.
-    if unsafe { running() }.is_some() {
+    if draws() {
         return locked();
     }
     let (Some(item), Some(comp)) = (item_id(item), comp_id(comp)) else {
@@ -1396,7 +1394,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::host::{Call, World};
     use bae_aex_host::ipc::{CompLayer, Depth, FrameTime, IDENTITY, LayerInfo, LayerKind};
@@ -1679,7 +1677,7 @@ mod tests {
     use crate::aegp::script::{item_handle, with_idle};
     use bae_aex_host::ipc::CompInfo;
 
-    fn comp() -> CompInfo {
+    pub(in crate::aegp) fn comp() -> CompInfo {
         CompInfo {
             id: 9,
             name: "Main".into(),
@@ -1709,7 +1707,7 @@ mod tests {
 
     /// BAE's scripting as the tests see it: a null layer 5 at the top of
     /// comp 9, starting at 1 s, the comp at 2 s.
-    fn bae(source: &str) -> Result<String, String> {
+    pub(in crate::aegp) fn bae(source: &str) -> Result<String, String> {
         const NULL: &str = "[5, 9, 1, 1, 1, 10, 100, false, false, 100, 100, \"av\", 2, 25, \
                             [0, 0, 0], true, false, false, false, false, true, 4212, 2]";
         if source.contains("return j([l.id") {
@@ -1836,7 +1834,7 @@ mod tests {
         );
     }
 
-    fn wide(text: &str) -> Vec<u16> {
+    pub(in crate::aegp) fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain([0]).collect()
     }
 

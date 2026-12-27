@@ -415,8 +415,7 @@ pub(super) fn id_of(comp: ae::AEGP_CompH) -> Option<u32> {
 /// # Safety
 /// `comp` is null or a comp handle the runner gave out.
 unsafe fn change(comp: ae::AEGP_CompH, set: &str) -> ae::A_Err {
-    // SAFETY: called in a command or idle hook.
-    if unsafe { running() }.is_some() {
+    if draws() {
         return locked();
     }
     match id_of(comp).map(|id| idle::on_comp(id, &format!("{set};"))) {
@@ -570,8 +569,7 @@ unsafe extern "C" fn set_drop_frame(comp: ae::AEGP_CompH, on: ae::A_Boolean) -> 
 /// `comp` is null or a comp handle the runner gave out; `out` null or the
 /// plug-in's out value.
 unsafe fn create(comp: ae::AEGP_CompH, make: &str, out: *mut ae::AEGP_LayerH) -> ae::A_Err {
-    // SAFETY: called in a command or idle hook.
-    if unsafe { running() }.is_some() {
+    if draws() {
         return locked();
     }
     match id_of(comp) {
@@ -789,8 +787,7 @@ unsafe extern "C" fn create_comp<const WIDE: bool>(
     rate: *const ae::A_Ratio,
     out: *mut ae::AEGP_CompH,
 ) -> ae::A_Err {
-    // SAFETY: called in a command or idle hook.
-    if unsafe { running() }.is_some() {
+    if draws() {
         return locked();
     }
     // SAFETY: the plug-in's name, ratios, duration and out value.
