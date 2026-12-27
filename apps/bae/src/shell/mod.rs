@@ -1324,6 +1324,11 @@ impl Shell {
                     self.workspace.alert(PendingAlert::new(alert));
                 }
             }
+            crate::plugin_waits::SHOW => {
+                if let Some(plugin) = inv.params.get("plugin").and_then(|p| p.as_str()) {
+                    bae_aex::windows::show(std::path::Path::new(plugin));
+                }
+            }
             crate::misplaced::SHOW => {
                 self.set_notice(String::new());
                 if let Some(folder) = inv.params.get("path").and_then(|p| p.as_str()) {
@@ -2279,6 +2284,8 @@ impl Shell {
             self.prefs.clone(),
         ));
         service.set_renderer(frames.clone());
+        let tracks = crate::agent_track::AgentTracks::new(&self.app, frames.clone(), true);
+        service.set_analyses(Arc::new(tracks));
         self.app.insert_resource(frames);
         let proxy = std::sync::Mutex::new(self.proxy.clone());
         service.set_wake(move || {
@@ -2826,6 +2833,30 @@ impl Shell {
             }
         } else if let Some(notice) = notices.pop() {
             self.set_notice(ui::plugin_notice(&notice));
+        }
+    }
+
+    /// The plug-in that waits for the user, whenever nothing else is said.
+    fn show_waiting_plugins(&mut self) {
+        let waiting = bae_aex::windows::waiting();
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        let status = &mut view.status;
+        match waiting.first() {
+            Some(waiting) if status.is_free() => {
+                let (text, action) = crate::plugin_waits::notice(waiting);
+                if !status.notice_stays || status.notice != text {
+                    status.say(text);
+                    (status.notice_action, status.notice_stays) = (Some(action), true);
+                }
+            }
+            // (When the other notice goes nothing else may have BAE draw again.)
+            Some(_) => (view.egui_ctx).request_repaint_after(Duration::from_millis(250)),
+            None if status.notice_stays => {
+                status.say(String::new());
+            }
+            None => {}
         }
     }
 
@@ -3749,6 +3780,7 @@ impl Shell {
             locks.set_caps_lock(caps_lock::on());
         }
         self.show_plugin_notices();
+        self.show_waiting_plugins();
         self.show_misplaced();
         self.show_undrawn_layer();
         self.show_gpu_memory_notice();
