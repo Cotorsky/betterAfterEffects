@@ -248,6 +248,16 @@ impl<'a> NotLoaded<'a> {
             })
     }
 
+    /// Whether the system did not even load it: none of its code ran, and to try it again takes
+    /// no time.
+    fn is_the_systems(&self) -> bool {
+        use NotLoaded as N;
+        matches!(
+            self,
+            N::Runner | N::Runtime(_) | N::Files(_) | N::Outdated | N::Forbidden | N::NoAccess
+        )
+    }
+
     /// What the number says that Windows gave for an error.
     fn of_the_system(detail: &str) -> Option<Self> {
         let (_, code) = detail.rsplit_once("(os error ")?;
@@ -279,6 +289,15 @@ impl Unused {
     pub fn name(&self) -> String {
         let name = self.path.file_name().unwrap_or(self.path.as_os_str());
         name.to_string_lossy().into_owned()
+    }
+
+    /// The notice that it could not be loaded.
+    pub(crate) fn notice(&self) -> Notice {
+        Notice {
+            kind: NoticeKind::LoadFailed,
+            plugin: self.name(),
+            detail: self.why.clone(),
+        }
     }
 }
 
@@ -665,9 +684,13 @@ fn register_known(
                 (effects.into_iter())
                     .filter(|e| !(in_ae && e.descriptor.match_name.as_str().starts_with("ADBE "))),
             ),
-            Err(why) => {
+            Err((why, new)) => {
                 done.problems.push(why.clone());
-                known.unused.lock().push(Unused { path, why });
+                let unused = Unused { path, why };
+                if new {
+                    notices.post(unused.notice());
+                }
+                known.unused.lock().push(unused);
             }
         }
     }
@@ -768,22 +791,30 @@ fn installed_effects(
 
 /// The effects of a file without a PiPL that can be read: it is asked, in a
 /// runner, unless the cache has what it said. (Few plug-ins are like this; AE
-/// takes them.)
+/// takes them.) Else why there are none, and whether that is new.
 fn says_itself(
     path: &Path,
     in_ae: bool,
     cache: &mut Cache,
     describe: &Describe,
     again: bool,
-) -> Result<Vec<Installed>, String> {
+) -> Result<Vec<Installed>, (String, bool)> {
     let stamp = stamp(path);
     let known = cache.files.get(path).filter(|f| f.stamp == stamp);
-    let fails = |file: &&CachedFile| file.effects.iter().any(Result::is_err);
+    // (Of several one that fails takes none of the others with it.)
+    let failed = |effects: &[Result<EffectInfo, String>]| {
+        let all = effects.iter().all(Result::is_err);
+        effects.first()?.as_ref().err().filter(|_| all).cloned()
+    };
+    let before = known.and_then(|file| failed(&file.effects));
+    // (Everything else waits for this: one that was loaded and failed is asked again only when
+    // the user has BAE search.)
+    let anew = before
+        .as_ref()
+        .is_some_and(|why| again || NotLoaded::of(why).is_some_and(|cause| cause.is_the_systems()));
     let effects = match known {
-        Some(file) if !(again && fails(&file)) => file.effects.clone(),
+        Some(file) if !anew => file.effects.clone(),
         _ => {
-            // (One that cannot be asked is left alone until it or BAE changes, or the user has
-            // BAE search again: everything else waits for this.)
             let effects = describe(path, false)
                 .unwrap_or_else(|e| vec![Err(format!("{}: {e}", path.display()))]);
             cache.changed = true;
@@ -795,10 +826,18 @@ fn says_itself(
             effects
         }
     };
+    if let Some(why) = failed(&effects) {
+        let new = before.as_ref() != Some(&why);
+        return Err((why, new));
+    }
     let effect = |(i, info): (usize, Result<EffectInfo, String>)| {
-        let info = info?;
-        let match_name = MatchName::new(info.match_name).map_err(|e| e.to_string())?;
-        Ok(Installed {
+        let named = info.and_then(|info| {
+            let name = MatchName::new(&info.match_name).map_err(|e| e.to_string())?;
+            Ok((name, info))
+        });
+        let not = |why| tracing::info!("one of {}'s effects is not there: {why}", path.display());
+        let (match_name, info) = named.map_err(not).ok()?;
+        Some(Installed {
             path: path.to_owned(),
             effect: i as u32,
             descriptor: PluginDescriptor {
@@ -809,7 +848,7 @@ fn says_itself(
             in_ae,
         })
     };
-    effects.into_iter().enumerate().map(effect).collect()
+    Ok(effects.into_iter().enumerate().filter_map(effect).collect())
 }
 
 struct Scan {
@@ -990,9 +1029,8 @@ impl Scan {
         let unused = Unused { path, why };
         if let Some(detail) = not_loaded {
             self.notices.post(Notice {
-                kind: NoticeKind::LoadFailed,
-                plugin: unused.name(),
                 detail,
+                ..unused.notice()
             });
         }
         self.known.unused.lock().push(unused);
@@ -1821,6 +1859,58 @@ mod tests {
         start();
         assert_eq!(reads.load(Ordering::SeqCst), 1);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// One that says itself what it is and does not start: what the system did not load is
+    /// tried again at the next start, what was loaded and failed when the user searches; of
+    /// several effects those are there that start.
+    #[test]
+    fn a_file_that_says_itself_what_it_is_says_why_it_is_not_there() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("Told.aex");
+        std::fs::write(&file, b"\0PluginDataEntryFunction2\0").unwrap();
+        let runner = root.path().join("runner");
+        std::fs::write(&runner, "1").unwrap();
+        let known = Known::default();
+        let search = |answer: Vec<Result<&str, &str>>, again: bool| {
+            let asked = Arc::new(AtomicUsize::new(0));
+            let (counted, notices) = (asked.clone(), Notices::default());
+            let answer: Vec<_> = answer
+                .into_iter()
+                .map(|a| a.map(described).map_err(str::to_owned))
+                .collect();
+            let (done, _) = register_known(
+                &no_registries(),
+                &notices,
+                &runner,
+                &CacheFile::new(root.path().join("cache.json")),
+                Found {
+                    unread: vec![(file.clone(), false)],
+                    ..Found::default()
+                },
+                bae_app::PendingRegistrations::start().1,
+                Box::new(move |_, _| {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    Ok(answer.clone())
+                }),
+                &known,
+                again,
+            );
+            let unused = known.unused().len();
+            (
+                asked.load(Ordering::SeqCst),
+                done.effects,
+                notices.take().len(),
+                unused,
+            )
+        };
+        let lacks = format!("it cannot be loaded; {NOT_HERE}beside.dll");
+        assert_eq!(search(vec![Err(&lacks)], false), (1, 0, 1, 1));
+        assert_eq!(search(vec![Err(&lacks)], false), (1, 0, 0, 1));
+        assert_eq!(search(vec![Err("SETUP failed (3)")], false), (1, 0, 1, 1));
+        assert_eq!(search(vec![Err("SETUP failed (3)")], false), (0, 0, 0, 1));
+        let several = vec![Err("SETUP failed (3)"), Ok("Vendor A"), Ok("Vendor B")];
+        assert_eq!(search(several, true), (1, 2, 0, 0));
     }
 
     /// A plug-in file whose effects crash the runner when read: read once

@@ -245,12 +245,7 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
     let notices = runtime.with_host(|h| h.notices().clone());
     let Some(runner) = runner_exe() else {
         // (An antivirus program may have taken it away.)
-        let gone = no_runner();
-        notices.post(bae_plugin::Notice {
-            kind: bae_plugin::NoticeKind::LoadFailed,
-            plugin: gone.name(),
-            detail: gone.why,
-        });
+        notices.post(no_runner().notice());
         return;
     };
     let cache = Arc::new(catalog::CacheFile::new(dirs.cache.join("aex-plugins.json")));
