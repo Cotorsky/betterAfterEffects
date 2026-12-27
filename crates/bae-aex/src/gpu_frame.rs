@@ -24,20 +24,20 @@ const COMMON: &str = r#"
 struct Params {
     size: vec2<u32>,
     origin: vec2<u32>,
-    padding: u32,
+    // To AE: the image's texels, around which there is nothing.
+    texels: vec2<u32>,
     alpha: u32,
     first_row: u32,
     // Pixels from one row of the plug-in's to the next.
     row: u32,
-    // To AE: the image's texels, around which there is nothing.
-    texels: vec2<u32>,
-    unused: vec2<u32>,
+    unused: u32,
 };
 @group(0) @binding(2) var<uniform> p: Params;
 "#;
 
-// Keep a whole ARGB pixel in one storage element in both directions.
-// In particular, avoid strided scalar accesses to a file-mapped D3D12 heap.
+// The buffer's elements are whole pixels, one kind for each depth: the memory is the runner's, not
+// the graphics card's, and there one access of a pixel is many times faster than one for each of
+// its words (#2269: 1080p in 32 bits took ten times as long).
 const PIXEL8: &str = r#"
 alias Pixel = u32;
 fn pack_pixel(argb: vec4<f32>) -> Pixel {
@@ -117,128 +117,148 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 /// The passes of each device.
 type Built = Vec<(Weak<GpuContext>, Arc<FramePasses>)>;
 
-/// The passes' pipelines on one device.
+/// The passes' pipelines on one device. Each is compiled when it is first used: most projects have
+/// one depth.
 pub struct FramePasses {
-    by_depth: [PixelPasses; 3],
+    /// By depth.
+    to_ae: [OnceLock<wgpu::ComputePipeline>; 3],
+    /// By depth and output format: Rgba16Float, Rgba32Float.
+    from_ae: [[OnceLock<wgpu::ComputePipeline>; 2]; 3],
     /// Largest range a pass binds of its buffer.
     max_binding: u64,
     /// Alignment of a bound range's start.
     binding_alignment: u64,
 }
 
-struct PixelPasses {
-    to_ae: wgpu::ComputePipeline,
-    /// By output format: Rgba16Float, Rgba32Float.
-    from_ae: [wgpu::ComputePipeline; 2],
+/// Which of the pipelines, and what their shaders know of a pixel.
+fn of_depth(depth: Depth) -> (usize, &'static str) {
+    match depth {
+        Depth::Eight => (0, PIXEL8),
+        Depth::Sixteen => (1, PIXEL16),
+        Depth::Float => (2, PIXEL32),
+    }
+}
+
+fn storage(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    entry(
+        binding,
+        wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+    )
+}
+
+fn entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty,
+        count: None,
+    }
+}
+
+/// A pass with these bindings 0 and 1.
+fn compile(
+    gpu: &GpuContext,
+    label: &str,
+    source: String,
+    [first, second]: [wgpu::BindGroupLayoutEntry; 2],
+) -> wgpu::ComputePipeline {
+    let device = gpu.device();
+    let uniform = entry(
+        2,
+        wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+    );
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries: &[first, second, uniform],
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(&group)],
+        immediate_size: 0,
+    });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(label),
+        layout: Some(&layout),
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    })
 }
 
 impl FramePasses {
-    fn pixel_passes(&self, depth: Depth) -> &PixelPasses {
-        &self.by_depth[match depth {
-            Depth::Eight => 0,
-            Depth::Sixteen => 1,
-            Depth::Float => 2,
-        }]
-    }
-
     fn new(gpu: &GpuContext) -> FramePasses {
-        let device = gpu.device();
-        let uniform = wgpu::BindGroupLayoutEntry {
-            binding: 2,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let storage = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let compile = |label: &str, source: String, entries: &[wgpu::BindGroupLayoutEntry]| {
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            });
-            let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some(label),
-                entries,
-            });
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &[Some(&group)],
-                immediate_size: 0,
-            });
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                module: &module,
-                entry_point: Some("main"),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
-        // Any float texture: working formats, 8-bit sources, unfilterable
-        // 32-bit float.
-        let texture = wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let by_depth = [PIXEL8, PIXEL16, PIXEL32].map(|pixel| {
-            let to_ae = compile(
-                "bae.aex-to-ae",
-                format!("{COMMON}{pixel}{TO_AE}"),
-                &[texture, storage(1, false), uniform],
-            );
-            let from = |name: &str, format: wgpu::TextureFormat| {
-                let target = wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                    count: None,
-                };
-                compile(
-                    "bae.aex-from-ae",
-                    format!("{COMMON}{pixel}{}", FROM_AE.replace("FORMAT", name)),
-                    &[storage(0, true), target, uniform],
-                )
-            };
-            PixelPasses {
-                to_ae,
-                from_ae: [
-                    from("rgba16float", wgpu::TextureFormat::Rgba16Float),
-                    from("rgba32float", wgpu::TextureFormat::Rgba32Float),
-                ],
-            }
-        });
-        let limits = device.limits();
+        let limits = gpu.device().limits();
         FramePasses {
-            by_depth,
+            to_ae: Default::default(),
+            from_ae: Default::default(),
             max_binding: limits.max_storage_buffer_binding_size,
             binding_alignment: u64::from(limits.min_storage_buffer_offset_alignment),
         }
     }
 
-    /// The passes on `gpu`'s device, compiled on first use (the warm-up
-    /// does it at startup).
+    fn to_ae_at(&self, gpu: &GpuContext, depth: Depth) -> &wgpu::ComputePipeline {
+        let (index, pixel) = of_depth(depth);
+        self.to_ae[index].get_or_init(|| {
+            // Any float texture: working formats, 8-bit sources, unfilterable
+            // 32-bit float.
+            let texture = entry(
+                0,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            );
+            let source = format!("{COMMON}{pixel}{TO_AE}");
+            compile(gpu, "bae.aex-to-ae", source, [texture, storage(1, false)])
+        })
+    }
+
+    fn from_ae_at(
+        &self,
+        gpu: &GpuContext,
+        depth: Depth,
+        format: wgpu::TextureFormat,
+    ) -> &wgpu::ComputePipeline {
+        let (index, pixel) = of_depth(depth);
+        let (to, format, name) = match format {
+            wgpu::TextureFormat::Rgba32Float => (1, format, "rgba32float"),
+            _ => (0, wgpu::TextureFormat::Rgba16Float, "rgba16float"),
+        };
+        self.from_ae[index][to].get_or_init(|| {
+            let target = entry(
+                1,
+                wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+            );
+            let source = format!("{COMMON}{pixel}{}", FROM_AE.replace("FORMAT", name));
+            compile(gpu, "bae.aex-from-ae", source, [storage(0, true), target])
+        })
+    }
+
+    /// Those of the depth most projects have, before they are needed.
+    pub fn warm_up(&self, gpu: &GpuContext) {
+        self.to_ae_at(gpu, Depth::Eight);
+        self.from_ae_at(gpu, Depth::Eight, wgpu::TextureFormat::Rgba16Float);
+    }
+
+    /// The passes on `gpu`'s device.
     pub fn get(gpu: &Arc<GpuContext>) -> Arc<FramePasses> {
         static BUILT: OnceLock<Mutex<Built>> = OnceLock::new();
         let mut built = BUILT.get_or_init(Default::default).lock();
@@ -286,7 +306,7 @@ impl FramePasses {
         encoder: &mut wgpu::CommandEncoder,
         pipeline: &wgpu::ComputePipeline,
         bindings: [wgpu::BindingResource<'_>; 2],
-        params: [u32; 12],
+        params: [u32; 10],
         rows: u32,
     ) {
         let uniform = gpu
@@ -342,6 +362,7 @@ impl FramePasses {
         dst: &wgpu::Buffer,
         offset: u64,
     ) {
+        let pipeline = self.to_ae_at(gpu, depth);
         let view = src.create_view(&wgpu::TextureViewDescriptor::default());
         let alpha = match alpha {
             ImageAlpha::Premultiplied if hidden => 3,
@@ -356,25 +377,16 @@ impl FramePasses {
                 n,
                 origin[0] as u32,
                 origin[1] as u32,
-                0,
+                texels[0],
+                texels[1],
                 alpha,
                 y0,
                 (row_bytes / depth.pixel_bytes() as u64) as u32,
-                texels[0],
-                texels[1],
-                0,
                 0,
             ];
             let range = buffer_range(dst, at, len);
             let bindings = [wgpu::BindingResource::TextureView(&view), range];
-            self.dispatch(
-                gpu,
-                encoder,
-                &self.pixel_passes(depth).to_ae,
-                bindings,
-                params,
-                n,
-            );
+            self.dispatch(gpu, encoder, pipeline, bindings, params, n);
         }
     }
 
@@ -393,8 +405,7 @@ impl FramePasses {
         dst: &wgpu::Texture,
         origin: [u32; 2],
     ) {
-        let pipeline = &self.pixel_passes(depth).from_ae
-            [usize::from(dst.format() == wgpu::TextureFormat::Rgba32Float)];
+        let pipeline = self.from_ae_at(gpu, depth, dst.format());
         let view = dst.create_view(&wgpu::TextureViewDescriptor::default());
         let row_bytes = depth.row_bytes(size[0]) as u64;
         for (y0, n, at, len) in self.bands(offset, row_bytes, size[1]) {
@@ -405,11 +416,9 @@ impl FramePasses {
                 origin[1],
                 0,
                 0,
+                0,
                 y0,
                 (row_bytes / depth.pixel_bytes() as u64) as u32,
-                0,
-                0,
-                0,
                 0,
             ];
             let range = buffer_range(src, at, len);
@@ -427,7 +436,7 @@ fn buffer_range(buffer: &wgpu::Buffer, offset: u64, len: u64) -> wgpu::BindingRe
     })
 }
 
-fn words_bytes(v: &[u32; 12]) -> &[u8] {
+fn words_bytes(v: &[u32; 10]) -> &[u8] {
     // SAFETY: all of the initialized bytes of the numbers.
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), size_of_val(v)) }
 }
