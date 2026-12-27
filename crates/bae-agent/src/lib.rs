@@ -25,9 +25,9 @@
 mod attrs;
 pub mod audit;
 pub mod describe;
-mod effect_limits;
 pub mod http;
 mod identity;
+mod limits;
 pub mod proposal;
 pub mod protocol;
 pub mod render;
@@ -41,8 +41,8 @@ mod workspace;
 pub use audit::{AuditEntry, AuditLog, AuditOutcome};
 /// Named versions (`bae-sync`'s history of checkpoints) as tool calls see them.
 pub use bae_sync::History as NamedVersions;
-pub use effect_limits::EffectLookup;
 pub use identity::{AgentIdentity, InvalidAgentName, Permission};
+pub use limits::EffectLookup;
 pub use render::{FrameRenderer, FrameRequest, PlaceholderRenderer, RenderError, RgbaImage};
 pub use server::{
     BaeMcpServer, Content, GUIDE_INSTRUCTIONS_EN, GUIDE_INSTRUCTIONS_ZH, InstructionsLang,

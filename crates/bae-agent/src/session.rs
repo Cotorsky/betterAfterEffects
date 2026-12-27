@@ -299,7 +299,7 @@ impl AgentSession {
                     }
                 })?;
                 if let Some(effects) = &self.effects {
-                    for note in crate::effect_limits::bring(tx.stage(), &mut params, effects) {
+                    for note in crate::limits::bring(tx.stage(), &mut params, effects) {
                         tx.note(note);
                     }
                 }

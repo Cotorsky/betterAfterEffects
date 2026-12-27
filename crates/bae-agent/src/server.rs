@@ -108,12 +108,12 @@ const HOST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 pub struct BaeMcpServer {
     host: Arc<dyn Host>,
     session: Arc<Mutex<Option<AgentSession>>>,
+    effects: Option<crate::EffectLookup>,
     options: Arc<McpOptions>,
     audit: Arc<AuditLog>,
     renderer: Arc<dyn FrameRenderer>,
     save_error_text: Option<SaveErrorText>,
     scripts: Option<Arc<dyn ScriptHost>>,
-    effects: Option<crate::EffectLookup>,
     analyses: Option<Arc<dyn Analyses>>,
 }
 
@@ -388,12 +388,12 @@ impl BaeMcpServer {
         BaeMcpServer {
             host,
             session: Arc::new(Mutex::new(None)),
+            effects: None,
             options: Arc::new(options),
             audit: Arc::new(AuditLog::new()),
             renderer: Arc::new(PlaceholderRenderer),
             save_error_text: None,
             scripts: None,
-            effects: None,
             analyses: None,
         }
     }

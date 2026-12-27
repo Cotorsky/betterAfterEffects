@@ -157,11 +157,11 @@ impl AgentService {
         let analyses = lock(&self.analyses).clone();
         let started = Endpoint::start(0, http::new_token(), move || {
             let mut server = BaeMcpServer::with_host(mailbox.clone(), app_options())
-                .with_audit_log(audit.clone())
-                .with_effects(Arc::new(effect));
+                .with_audit_log(audit.clone());
             if let Some(analyses) = &analyses {
                 server = server.with_analyses(analyses.clone());
             }
+            let server = server.with_effects(Arc::new(effect));
             match &renderer {
                 Some(renderer) => server.with_renderer(renderer.clone()),
                 None => server,
