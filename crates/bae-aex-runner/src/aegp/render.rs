@@ -37,7 +37,8 @@ pub(super) struct Receipt {
 }
 
 impl Receipt {
-    pub(super) fn new(world: ae::AEGP_WorldH, region: ae::A_LRect) -> ae::AEGP_FrameReceiptH {
+    /// A handle of one.
+    pub(super) fn give(world: ae::AEGP_WorldH, region: ae::A_LRect) -> ae::AEGP_FrameReceiptH {
         Box::into_raw(Box::new(Receipt { world, region })).cast()
     }
 }

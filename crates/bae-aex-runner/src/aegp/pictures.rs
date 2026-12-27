@@ -273,7 +273,7 @@ unsafe extern "C" fn render(
         right: width as ae::A_long,
         bottom: height as ae::A_long,
     };
-    *out = Receipt::new(Box::into_raw(world).cast(), all);
+    *out = Receipt::give(Box::into_raw(world).cast(), all);
     ok()
 }
 

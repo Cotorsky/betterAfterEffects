@@ -33,12 +33,15 @@ pub struct Now {
 pub struct MenuCommand {
     /// The plug-in's number of it.
     pub id: i32,
+    /// What the user reads.
     pub name: String,
     /// Which menu, by AE's number of it (AEGP_MenuID).
     pub menu: i32,
     /// Below AE's command of that number; 0: at the top, -1: at the bottom, -2: by its name.
     pub after: i32,
+    /// It can be chosen now.
     pub enabled: bool,
+    /// It has a check mark.
     pub checked: bool,
 }
 
