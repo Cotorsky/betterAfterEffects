@@ -6,7 +6,7 @@
 
 | 检查名（GitHub check run 的 `name`） | 工作流 | 什么时候跑 |
 |---|---|---|
-| `fast / Windows x64`（macOS 只在 full 里跑） | `.github/workflows/ci-fast.yml` | PR 的 opened、synchronize（推送、update-branch）、reopened。加标签不触发 |
+| `fast / Windows x64`（macOS 只在 full 里跑） | `.github/workflows/ci-fast.yml` | PR 的 opened、synchronize（推送、update-branch）、reopened、ready_for_review（草稿转正）。草稿不跑，加标签不触发 |
 | `full / macOS arm64`、`full / Windows x64` | `.github/workflows/ci.yml` | 推送到 dev、main 或 `v*` 标签，或手动运行完整检查 |
 | `package / macOS arm64`、`package / Windows x64` | `.github/workflows/ci.yml` | 手动运行并选择 `packages_only`，或推送 `v*` 标签（标签打在全量通过的提交上，不再跑一遍测试）。生成 DMG 与 Windows ZIP |
 | `window / paste_keys`、`window / press_keys`、`window / use_mouse` | `.github/workflows/ci.yml` | 出安装包的那两种运行，安装包编好以后。拿包里的 `bae.exe` 开真窗口，真的按键、真的用鼠标（`tools/windows/README.md`）：粘贴，最常用的 25 个快捷键，最常用的 23 件鼠标操作。三台机器同时跑，约 10 分钟 |
@@ -39,6 +39,17 @@
 `ci.yml` 里原来的全部检查：fmt、clippy、工作区测试、Windows 上开 D3D12 调试层再跑一遍（WARP，单独一台机器同时跑）、几个界面 crate 逐个单独测、只有一个 wgpu、只有一套字体栈、release 体积预算（`cargo xtask size`）、无窗口冒烟、打包、macOS 签名检查、上传安装包和体积报告。
 
 macOS 上测试步骤失败时，另把测试开始后系统写下的崩溃报告（`~/Library/Logs/DiagnosticReports/*.ips`，含被信号杀掉的测试进程每个线程的栈）上传为产物 `crash-reports-<target>-attempt-<n>`。这两步不改变任何步骤的成败。
+
+## 先在 Linux 上过 clippy
+
+Windows 和 macOS 的机器少，排队久。改完先在 `ubuntu-latest` 上跑一遍，过了再占它们：
+
+```
+sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+cargo clippy --workspace --exclude bae --exclude bae-aex-runner --all-targets --locked -- -D warnings
+```
+
+`bae`（用到 `wry`、`rfd`）和 `bae-aex-runner` 只能在 Windows 和 macOS 上编译，它们的 clippy 仍在那边查；`#[cfg(windows)]`、`#[cfg(target_os = "macos")]` 里的代码也一样。只在这两个系统上用到的函数要加条件编译，不然 Linux 上会报没用到。
 
 ## 改 CI 的规矩
 
