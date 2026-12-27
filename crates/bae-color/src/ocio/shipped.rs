@@ -231,4 +231,18 @@ mod tests {
         }
         assert!(config("/nowhere/config.ocio").is_err());
     }
+
+    /// A plug-in that reads a configuration itself finds it, too.
+    #[test]
+    fn they_are_there_as_files() {
+        for (name, _) in SHIPPED {
+            let file = file_of(name).unwrap();
+            let read = Config::load(&file).unwrap();
+            let ours = config(name).unwrap();
+            assert_eq!(read.colorspaces.len(), ours.colorspaces.len(), "{name}");
+            assert_eq!(file_of(name).unwrap(), file);
+        }
+        let own = "/shows/film/config.ocio";
+        assert_eq!(file_of(own), Some(own.into()));
+    }
 }

@@ -3896,4 +3896,115 @@ mod tests {
             assert_eq!(std::ffi::CStr::from_ptr(name.as_ptr()), c"a number");
         }
     }
+
+    /// What a plug-in is told of OCIO: as After Effects 26.2.1 answers, asked with a plug-in of
+    /// our own in projects with and without it.
+    #[test]
+    fn plug_ins_are_told_what_ocio_does_in_the_project() {
+        use crate::host::World;
+        use bae_aex_host::ipc::{Depth, OcioNames};
+        type S = ae::AEGP_ColorSettingsSuite5;
+        for (slot, offset) in [
+            (11, std::mem::offset_of!(S, AEGP_IsOCIOColorManagementUsed)),
+            (12, std::mem::offset_of!(S, AEGP_GetOCIOConfigurationFile)),
+            (
+                13,
+                std::mem::offset_of!(S, AEGP_GetOCIOConfigurationFilePath),
+            ),
+            (14, std::mem::offset_of!(S, AEGPD_GetOCIOWorkingColorSpace)),
+            (15, std::mem::offset_of!(S, AEGPD_GetOCIODisplayColorSpace)),
+        ] {
+            assert_eq!(offset, slot * size_of::<usize>());
+        }
+        let file = std::env::temp_dir().join("show.ocio");
+        let own = |working: &str| OcioNames {
+            configuration: file.to_string_lossy().into_owned(),
+            file: Some(file.clone()),
+            working: working.into(),
+        };
+        let shipped = OcioNames {
+            configuration: "ACES 1.2".into(),
+            file: Some(file.clone()),
+            working: "ACES - ACEScg".into(),
+        };
+        let path = file.to_str().unwrap();
+        for (ocio, used, name, working) in [
+            (None, 0, "ACES 1.2", None),
+            (Some(shipped), 1, "ACES 1.2", Some("ACES - ACEScg")),
+            (Some(own("Scene Linear")), 1, path, Some("Scene Linear")),
+            (Some(own("")), 1, path, None),
+        ] {
+            let mut pixels = [0u8; 64];
+            let mut input = World {
+                width: 4,
+                height: 4,
+                depth: Depth::Eight,
+                origin: [0, 0],
+                pixels: &mut pixels,
+            };
+            Call::running_frame(when(), &mut input, &mut [], &[], true, |call| {
+                call.frame.as_mut().unwrap().ocio = ocio.clone();
+                let text = |handle: ae::AEGP_MemHandle| {
+                    (!handle.is_null()).then(|| {
+                        // SAFETY: a handle this got, once.
+                        let bytes = unsafe { script::taken_block(handle) };
+                        let units = bytes.chunks(2).map(|b| u16::from_ne_bytes([b[0], b[1]]));
+                        String::from_utf16(&units.collect::<Vec<_>>()).unwrap()
+                    })
+                };
+                let ended = |text: &str| Some(format!("{text}\0"));
+                let (mut on, mut handle) = (9, std::ptr::null_mut());
+                // SAFETY: out values that are there.
+                unsafe {
+                    assert_eq!(ocio_used(0, &mut on), ok());
+                    assert_eq!(on, used);
+                    assert_eq!(ocio_aware(0, &mut on), ok());
+                    assert_eq!(on, 0);
+                    assert_eq!(ocio_configuration(0, &mut handle), ok());
+                    assert_eq!(text(handle), ended(name));
+                    assert_eq!(ocio_working(0, &mut handle), ok());
+                    assert_eq!(text(handle), working.and_then(ended));
+                    // (Where After Effects is installed the shipped one is its own.)
+                    if name == path {
+                        assert_eq!(ocio_file(0, &mut handle), ok());
+                        assert_eq!(text(handle), ended(path));
+                    }
+                    let mut view = handle;
+                    assert_ne!(ocio_display(0, &mut handle, &mut view), ok());
+                    assert!(handle.is_null() && view.is_null());
+                    assert_ne!(ocio_used(0, std::ptr::null_mut()), ok());
+                }
+            });
+        }
+    }
+
+    fn when() -> When {
+        When {
+            at: FrameTime {
+                time: 0,
+                step: 1,
+                scale: 30,
+            },
+            scale: 1.0,
+            layer: LayerInfo {
+                start: 0.0,
+                in_point: 0.0,
+                out_point: 5.0,
+                stretch: 1.0,
+                draft: false,
+                pixel_aspect: 1.0,
+                duration: 5.0,
+                adjustment: false,
+                three_d: false,
+                solid: false,
+                bounds: [0.0, 0.0, 4.0, 4.0],
+                comp_background: [0.0, 0.0, 0.0],
+                to_world: Some(IDENTITY),
+                kind: LayerKind::Av,
+                id: 1,
+            },
+            linear: false,
+            asked: None,
+        }
+    }
 }
