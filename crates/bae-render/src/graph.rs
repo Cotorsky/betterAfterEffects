@@ -2609,6 +2609,7 @@ impl Builder<'_, '_> {
                 content_samples: Arc::default(),
                 transform: samples[n / 2].transform,
                 motion_samples: samples.into(),
+                character: true,
                 opacity: part.opacity,
                 ..plain(layer)
             }
@@ -7664,7 +7665,13 @@ fn placement(
     if samples.len() > 1 && !crate::motion::is_static(samples) {
         let transforms: Vec<DAffine2> = samples.iter().map(|s| s.transform).collect();
         let limit = comp.motion_blur.as_ref().map_or(128, |m| m.adaptive_limit);
-        let dense = crate::motion::adaptive_samples(&transforms, content, limit, scale);
+        let dense = match layer.character {
+            true => crate::motion::character_samples(&transforms, content, limit, scale),
+            false => crate::motion::adaptive_samples(&transforms, content, limit, scale),
+        };
+        if let [once] = dense.as_slice() {
+            return Placement::Affine(*once);
+        }
         return Placement::General {
             frame: Homography::from_affine(&layer.transform),
             motion: Some(dense.iter().map(Homography::from_affine).collect()),
