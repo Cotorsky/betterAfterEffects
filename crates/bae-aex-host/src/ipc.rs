@@ -2225,6 +2225,7 @@ impl Runner {
             Err(_) => return Err(self.crashed()),
         };
         (self.restores, self.starting) = (None, None);
+        #[cfg(windows)]
         self.windows.answered();
         match reply {
             Reply::Failed(m) => Err(RunnerError::Failed(m)),
