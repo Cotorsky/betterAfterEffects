@@ -65,6 +65,14 @@ pub enum MediaError {
         /// What went wrong.
         message: String,
     },
+    /// The Photoshop file is read, and has no such layer.
+    #[error("cannot decode {path}: {message}")]
+    NoLayer {
+        /// The file.
+        path: PathBuf,
+        /// Which.
+        message: String,
+    },
     /// The requested frame index is outside the source.
     #[error("frame {index} is outside the source (0..{count})")]
     FrameOutOfRange {

@@ -112,7 +112,7 @@ impl Snapshot {
         let files = self.files_that(|why| *why != Unavailable::Missing);
         let files = files.iter().filter_map(|path| {
             let stamp = *self.stamps.get(path)?;
-            Some((path.as_path(), stamp, library.was_held(path)))
+            Some((path.as_path(), stamp, library.unread(path)?))
         });
         let (now, clock) = (Instant::now(), std::time::SystemTime::now());
         saving.lock().unwrap().due(files, now, clock)
