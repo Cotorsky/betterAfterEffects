@@ -163,7 +163,7 @@ pub struct ProjectSettingsParams {
     #[serde(default)]
     pub color_engine: Option<String>,
     /// With OCIO: `ACES 1.2`, `ACES 1.3 CG v1.0`, `ACES 1.3 Studio v1.0` or the path of an
-    /// `.ocio` file. Another one than before counts as another engine.
+    /// `.ocio` file. The working space and the display stay where it has them by their names.
     #[serde(default)]
     pub ocio_configuration: Option<String>,
     /// Read the `.ocio` file again.
@@ -346,11 +346,17 @@ fn colors(stage: &Stage, p: &mut ProjectSettingsParams) -> Result<Colors, Comman
                 )));
             }
         };
-        if other && p.working_space.is_none() {
+        // (What the configuration before had and this one knows by the name stays.)
+        let was = before.is_ocio();
+        let space = text(stage, "working_space").unwrap_or_default();
+        let stays = was && (space.is_empty() || config.labelled(&space).is_some());
+        if other && !stays && p.working_space.is_none() {
             let start = config.start_working_space();
             p.working_space = Some(start.unwrap_or_default().to_owned());
         }
-        if other && display.is_none() {
+        let view = display_color_space(stage);
+        let stays = was && (view.is_empty() || config.view_called(&view).is_some());
+        if other && !stays && display.is_none() {
             let start = config.start_view();
             display = Some(start.map_or_else(String::new, |(d, v)| format!("{d}/{v}")));
         }
@@ -452,18 +458,21 @@ mod tests {
         ] {
             assert!(run(&mut stage, wrong).is_err());
         }
-        run(
-            &mut stage,
-            json!({"display_color_space": "", "working_space": ""}),
-        )
-        .unwrap();
-        assert_eq!(display_color_space(&stage), "");
         let studio = json!({"ocio_configuration": "ACES 1.3 Studio v1.0"});
         run(&mut stage, studio).unwrap();
-        assert_eq!(text(&stage, "working_space"), "ACEScg");
+        // Known there by the same name; the display is not.
+        assert_eq!(text(&stage, "working_space"), "ACES - ACEScg");
         assert_eq!(
             display_color_space(&stage),
             "sRGB - Display/ACES 1.0 - SDR Video"
+        );
+        let none = json!({"display_color_space": "", "working_space": ""});
+        run(&mut stage, none).unwrap();
+        let back = json!({"ocio_configuration": "ACES 1.2"});
+        run(&mut stage, back).unwrap();
+        assert_eq!(
+            text(&stage, "working_space") + &display_color_space(&stage),
+            ""
         );
         // Back, in one step.
         run(&mut stage, json!({"color_engine": "adobe"})).unwrap();
