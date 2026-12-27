@@ -1184,13 +1184,6 @@ pub fn long_dropdown<S: AsRef<str>>(
     line_dropdown(ui, id, current, selected, lines, width, label)
 }
 
-/// The lines of a [`long_dropdown`]; one without text is a separator.
-struct Lines<'a> {
-    count: usize,
-    text: &'a dyn Fn(usize) -> Option<&'a str>,
-    enabled: &'a dyn Fn(usize) -> bool,
-}
-
 /// What every [`long_dropdown`] does: one for them all.
 fn line_dropdown(
     ui: &mut Ui,
@@ -1208,45 +1201,79 @@ fn line_dropdown(
         egui::Popup::menu(&resp)
             .id(id)
             .width(width.max(DROPDOWN_MENU_WIDTH))
-            .show(|ui| {
-                let lines = || {
-                    let texts: Vec<_> = (0..items.count).map(items.text).collect();
-                    crate::native_menu::list(&texts, selected, items.enabled)
-                };
-                match crate::native_menu::instead_of_popup(ui, id, below, lines) {
-                    crate::native_menu::Outcome::Draw => {}
-                    outcome => {
-                        picked = list_choice(ui, outcome);
-                        return;
-                    }
-                }
-                let mut lines = |ui: &mut Ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    for i in 0..items.count {
-                        let Some(text) = (items.text)(i) else {
-                            ui.separator();
-                            continue;
-                        };
-                        let line = |ui: &mut Ui| match selected {
-                            Some(at) => ui.selectable_label(at == i, text),
-                            None => ui.button(text),
-                        };
-                        if ui.add_enabled_ui((items.enabled)(i), line).inner.clicked() {
-                            picked = Some(i);
-                        }
-                    }
-                };
-                match items.count > LONG_MENU {
-                    true => {
-                        let room = ui.ctx().content_rect().height() * 0.6;
-                        let area = egui::ScrollArea::vertical().max_height(room);
-                        area.show(ui, lines);
-                    }
-                    false => lines(ui),
-                }
-            });
+            .show(|ui| picked = line_menu(ui, id, below, items, selected));
         picked
     })
+}
+
+/// The lines of a menu, of whatever texts; one without text is a separator.
+struct Lines<'a> {
+    count: usize,
+    text: &'a dyn Fn(usize) -> Option<&'a str>,
+    enabled: &'a dyn Fn(usize) -> bool,
+}
+
+/// What an open popup shows of a list, `popup` its name and `below` where it opens: a name on
+/// each line, however long, scrolling where there are many (or as a system menu,
+/// [`crate::native_menu::instead_of_popup`]). The one picked.
+pub fn list_menu<S: AsRef<str>>(
+    ui: &mut Ui,
+    popup: Id,
+    below: Pos2,
+    items: &[Option<S>],
+    selected: Option<usize>,
+    enabled: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let lines = Lines {
+        count: items.len(),
+        text: &|i| items[i].as_ref().map(AsRef::as_ref),
+        enabled: &enabled,
+    };
+    line_menu(ui, popup, below, lines, selected)
+}
+
+/// What every [`list_menu`] does: one for them all.
+fn line_menu(
+    ui: &mut Ui,
+    popup: Id,
+    below: Pos2,
+    items: Lines<'_>,
+    selected: Option<usize>,
+) -> Option<usize> {
+    let lines = || {
+        let texts: Vec<_> = (0..items.count).map(items.text).collect();
+        crate::native_menu::list(&texts, selected, items.enabled)
+    };
+    match crate::native_menu::instead_of_popup(ui, popup, below, lines) {
+        crate::native_menu::Outcome::Draw => {}
+        outcome => return list_choice(ui, outcome),
+    }
+    let mut picked = None;
+    let mut lines = |ui: &mut Ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        for i in 0..items.count {
+            let Some(text) = (items.text)(i) else {
+                ui.separator();
+                continue;
+            };
+            let line = |ui: &mut Ui| match selected {
+                Some(at) => ui.selectable_label(at == i, text),
+                None => ui.button(text),
+            };
+            if ui.add_enabled_ui((items.enabled)(i), line).inner.clicked() {
+                picked = Some(i);
+            }
+        }
+    };
+    match items.count > LONG_MENU {
+        true => {
+            let room = ui.ctx().content_rect().height() * 0.6;
+            let area = egui::ScrollArea::vertical().max_height(room);
+            area.show(ui, lines);
+        }
+        false => lines(ui),
+    }
+    picked
 }
 
 /// AE's closed dropdown: the field box with `text` and a chevron, 18 points
