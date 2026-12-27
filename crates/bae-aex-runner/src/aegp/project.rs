@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use after_effects_sys as ae;
 
 use super::script::{idle_comp, item_handle, item_of, source_handle, utf16_handle};
-use super::{STUB_SLOTS, Stub, bad, by_name, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, fresh, ok};
 use crate::host::running;
 
 /// The project's handle: the address of this, the one project there is.
@@ -32,7 +32,7 @@ fn is_project(p: ae::AEGP_ProjectH) -> bool {
 /// `out` is null or the plug-in's out value.
 unsafe fn put<T>(out: *mut T, v: T) -> ae::A_Err {
     // SAFETY: as the caller accepts.
-    match unsafe { out.as_mut() } {
+    match unsafe { fresh(out) } {
         Some(out) => {
             *out = v;
             ok()
@@ -52,7 +52,7 @@ unsafe extern "C" fn project_by_index(index: ae::A_long, out: *mut ae::AEGP_Proj
     if index != 0 {
         // (AE 26.2.1: A_Err_PARAMETER, and nothing.)
         // SAFETY: the plug-in's out value, or null.
-        if let Some(out) = unsafe { out.as_mut() } {
+        if let Some(out) = unsafe { fresh(out) } {
             *out = std::ptr::null_mut();
         }
         return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err);
@@ -79,7 +79,7 @@ fn path() -> String {
 unsafe extern "C" fn project_path(p: ae::AEGP_ProjectH, out: *mut ae::AEGP_MemHandle) -> ae::A_Err {
     if !is_project(p) {
         // SAFETY: the plug-in's out value, or null.
-        if let Some(out) = unsafe { out.as_mut() } {
+        if let Some(out) = unsafe { fresh(out) } {
             *out = std::ptr::null_mut();
         }
         return bad();
@@ -91,7 +91,7 @@ unsafe extern "C" fn project_path(p: ae::AEGP_ProjectH, out: *mut ae::AEGP_MemHa
     unsafe { put(out, utf16_handle(&path())) }
 }
 
-/// AEGP_GetProjectName: the name of its file, in the system's text. (Before it is saved AE has one in
+/// AEGP_GetProjectName: the name of its file, in UTF-8. (Before it is saved AE has one in
 /// its language, and none where it renders.)
 unsafe extern "C" fn project_name(p: ae::AEGP_ProjectH, out: *mut std::ffi::c_char) -> ae::A_Err {
     if !is_project(p) || out.is_null() {
@@ -99,9 +99,15 @@ unsafe extern "C" fn project_name(p: ae::AEGP_ProjectH, out: *mut std::ffi::c_ch
     }
     let path = path();
     let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
-    let name = crate::host::platform_text_in(name, ae::AEGP_MAX_PROJ_NAME_SIZE as usize);
+    let most = ae::AEGP_MAX_PROJ_NAME_SIZE as usize - 1;
+    let end = (0..=name.len().min(most)).rev();
+    let end = end.into_iter().find(|n| name.is_char_boundary(*n));
+    let name = &name.as_bytes()[..end.unwrap_or(0)];
     // SAFETY: the plug-in's buffer of AEGP_MAX_PROJ_NAME_SIZE bytes.
-    unsafe { std::ptr::copy_nonoverlapping(name.as_ptr().cast(), out, name.len()) };
+    unsafe {
+        std::ptr::copy_nonoverlapping(name.as_ptr().cast(), out, name.len());
+        *out.add(name.len()) = 0;
+    }
     ok()
 }
 
@@ -118,6 +124,8 @@ unsafe extern "C" fn is_dirty(p: ae::AEGP_ProjectH, out: *mut ae::A_Boolean) -> 
 
 /// AEGP_GetProjectRootFolder: the folder every item is in.
 unsafe extern "C" fn root_folder(p: ae::AEGP_ProjectH, out: *mut ae::AEGP_ItemH) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    let _ = unsafe { fresh(out) };
     if !is_project(p) {
         return bad();
     }
@@ -172,6 +180,8 @@ pub(super) unsafe extern "C" fn first_item(
     p: ae::AEGP_ProjectH,
     out: *mut ae::AEGP_ItemH,
 ) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    let _ = unsafe { fresh(out) };
     if !is_project(p) {
         return bad();
     }
@@ -186,6 +196,8 @@ pub(super) unsafe extern "C" fn next_item(
     item: ae::AEGP_ItemH,
     out: *mut ae::AEGP_ItemH,
 ) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    let _ = unsafe { fresh(out) };
     let Some((id, _)) = item_of(item).filter(|_| is_project(p)) else {
         return bad();
     };
