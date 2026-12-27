@@ -292,23 +292,47 @@ pub fn out_of_memory_errors() -> u64 {
 }
 
 thread_local! {
-    static OUT_OF_MEMORY_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// What wgpu refused this thread for want of memory, and all errors it had here.
+    static HERE: std::cell::Cell<[u64; 2]> = const { std::cell::Cell::new([0; 2]) };
 }
 
-/// [`out_of_memory_errors`] of what this thread asked for: whether something it just made is
-/// what it should be.
-pub fn out_of_memory_here() -> u64 {
-    OUT_OF_MEMORY_HERE.get()
+/// Whether what a thread makes and gives to the GPU is what it should be. What finds no
+/// memory is made all the same, and nothing is drawn with it: that is an error of its own,
+/// but not one for want of memory, and the picture is black, or an older one.
+#[derive(Clone, Copy, Debug)]
+pub struct Faults([u64; 2]);
+
+impl Faults {
+    /// From now on, on this thread. (wgpu tells on the thread that asked.)
+    #[must_use]
+    pub fn begin() -> Self {
+        Faults(HERE.get())
+    }
+
+    /// Something found no memory since; or there was any error, once anything ever did: it
+    /// may have been kept.
+    pub fn any(self) -> bool {
+        let [refused, errors] = HERE.get();
+        refused != self.0[0] || errors != self.0[1] && out_of_memory_errors() > 0
+    }
 }
 
 /// Counts one as refused on this thread, for tests (which leave out what is to be missing).
 pub fn simulate_out_of_memory() {
-    note_out_of_memory();
+    note_error(true);
 }
 
-fn note_out_of_memory() {
-    OUT_OF_MEMORY.fetch_add(1, Ordering::Relaxed);
-    OUT_OF_MEMORY_HERE.set(OUT_OF_MEMORY_HERE.get() + 1);
+/// Counts an error of wgpu's that is no want of memory, for tests.
+pub fn simulate_error() {
+    note_error(false);
+}
+
+fn note_error(memory: bool) {
+    let [refused, errors] = HERE.get();
+    HERE.set([refused + u64::from(memory), errors + 1]);
+    if memory {
+        OUT_OF_MEMORY.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// Handle returned by [`GpuContext::on_device_lost`]; pass it to
@@ -595,11 +619,10 @@ impl GpuContext {
                     return;
                 }
                 counter.fetch_add(1, Ordering::Relaxed);
+                note_error(matches!(error, wgpu::Error::OutOfMemory { .. }));
                 if matches!(error, wgpu::Error::OutOfMemory { .. }) {
                     // Not a bug: caches give memory back and BAE goes on
                     // (bae_media::memory watches the count).
-                    // (wgpu tells on the thread that asked.)
-                    note_out_of_memory();
                     tracing::error!("GPU out of memory: {error}");
                     return;
                 }

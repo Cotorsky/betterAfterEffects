@@ -512,7 +512,7 @@ impl ExportReadback {
         tag: u64,
     ) -> Result<(), RenderError> {
         let device = self.gpu.device();
-        let refused = bae_gpu::out_of_memory_here();
+        let faults = bae_gpu::Faults::begin();
         let rendered = frame.image.texel_size();
         let resize = self
             .resize
@@ -625,8 +625,9 @@ impl ExportReadback {
                 depth_or_array_layers: 1,
             },
         );
+        let submission = self.gpu.queue().submit([encoder.finish()]);
         crate::testing::refuse_output_memory();
-        if bae_gpu::out_of_memory_here() != refused {
+        if faults.any() {
             // None of what was made for it is kept.
             self.target = None;
             self.params = None;
@@ -637,7 +638,6 @@ impl ExportReadback {
             self.free.clear();
             return Err(crate::renderer::no_memory());
         }
-        let submission = self.gpu.queue().submit([encoder.finish()]);
         let mapped: Arc<Mutex<Option<Result<(), String>>>> = Arc::default();
         let callback = mapped.clone();
         staging
@@ -2856,9 +2856,12 @@ fn export_continuous(
                 stopped = true;
                 break;
             }
-            let at = |error: RenderError| match frame {
-                Some(f) => RenderError::Other(format!("frame {f}: {error}")),
-                None => error,
+            let at = |error: RenderError| match (frame, error) {
+                (&Some(frame), RenderError::NoMemory(who)) => {
+                    RenderError::NoMemoryAt { frame, who }
+                }
+                (Some(f), error) => RenderError::Other(format!("frame {f}: {error}")),
+                (None, error) => error,
             };
             let t0 = Instant::now();
             let mut early_warnings = Vec::new();

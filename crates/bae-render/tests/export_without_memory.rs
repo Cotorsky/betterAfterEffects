@@ -19,8 +19,22 @@ const RATE: FrameRate = FrameRate::FPS_30;
 /// The frame there is no memory for.
 const SHORT: i64 = 2;
 
-/// Colour bars; drawing them for frame [`SHORT`] is refused so many times.
-struct Bars(Arc<AtomicU32>);
+/// What goes wrong at frame [`SHORT`], and how often in a row.
+#[derive(Clone, Copy, Debug, Default)]
+struct Wrong {
+    /// Its layers find no memory.
+    drawing: u32,
+    /// An error of the GPU that is no want of memory: what follows from something that was
+    /// not made earlier.
+    error: u32,
+    /// The textures it is drawn into find none.
+    textures: u32,
+    /// Reading it back finds none.
+    output: u32,
+}
+
+/// Colour bars; drawing them for frame [`SHORT`] goes wrong so many times.
+struct Bars(Arc<[AtomicU32; 2]>);
 
 impl LayerSource for Bars {
     fn size(&self) -> [u32; 2] {
@@ -36,19 +50,23 @@ impl LayerSource for Bars {
         ctx: &mut EncodeContext<'_>,
         request: &SourceRequest,
     ) -> Result<GpuImage, RenderError> {
-        let less = |n: u32| n.checked_sub(1);
-        if request.time == RATE.frame_to_time(SHORT)
-            && (self.0)
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, less)
-                .is_ok()
-        {
-            bae_gpu::simulate_out_of_memory();
+        if request.time == RATE.frame_to_time(SHORT) {
+            let once_less = |n: &AtomicU32| {
+                n.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                    .is_ok()
+            };
+            if once_less(&self.0[0]) {
+                bae_gpu::simulate_out_of_memory();
+            }
+            if once_less(&self.0[1]) {
+                bae_gpu::simulate_error();
+            }
         }
         bae_render::bars::ColorBars::new([16, 16], None).render(ctx, request)
     }
 }
 
-struct Provider(Arc<AtomicU32>);
+struct Provider(Arc<[AtomicU32; 2]>);
 
 impl SourceProvider for Provider {
     fn id(&self) -> &str {
@@ -60,9 +78,8 @@ impl SourceProvider for Provider {
     }
 }
 
-/// The bars on another colour each frame. From frame [`SHORT`] on, reading so many back is
-/// refused.
-struct Shot(u32);
+/// The bars on another colour each frame.
+struct Shot(Wrong);
 
 impl CompEvaluator for Shot {
     fn evaluate(
@@ -72,7 +89,9 @@ impl CompEvaluator for Shot {
         time: Time,
     ) -> Result<RenderComp, RenderError> {
         if time == RATE.frame_to_time(SHORT) {
-            testing::refuse_output(std::mem::take(&mut self.0));
+            let wrong = std::mem::take(&mut self.0);
+            testing::refuse_output(wrong.output);
+            testing::refuse_textures(wrong.textures);
         }
         let mut c = RenderComp::new(comp.clone(), 24, 16);
         let layer = |name: &str, content| {
@@ -114,17 +133,19 @@ impl CompEvaluator for Shot {
 type Files = BTreeMap<String, Vec<u8>>;
 
 /// Exports six frames, and what is in the folder then.
-fn export(drawing: u32, output: u32) -> Option<(Result<(), String>, Files)> {
+fn export(wrong: Wrong) -> Option<(Result<(), String>, Files)> {
     let gpu = bae_gpu::testing::shared_context()?;
     let dir = tempfile::tempdir().unwrap();
     let times: Vec<_> = (0..6).map(|f| (Some(f), RATE.frame_to_time(f))).collect();
     let mut renderer = Renderer::new(gpu);
     renderer
         .providers_mut()
-        .register(Arc::new(Provider(Arc::new(AtomicU32::new(drawing)))));
+        .register(Arc::new(Provider(Arc::new(
+            [wrong.drawing, wrong.error].map(AtomicU32::new),
+        ))));
     let done = export_frames(
         &mut renderer,
-        &mut Shot(output),
+        &mut Shot(wrong),
         &ExportJob {
             stage: &Stage::new(),
             comp: &PrimPath::new("/comps/shot").unwrap(),
@@ -139,6 +160,7 @@ fn export(drawing: u32, output: u32) -> Option<(Result<(), String>, Files)> {
         &mut |_| {},
     );
     testing::refuse_output(0);
+    testing::refuse_textures(0);
     let files = std::fs::read_dir(dir.path()).unwrap().map(|file| {
         let file = file.unwrap();
         let bytes = std::fs::read(file.path()).unwrap();
@@ -149,7 +171,7 @@ fn export(drawing: u32, output: u32) -> Option<(Result<(), String>, Files)> {
 
 #[test]
 fn an_export_never_writes_another_frame_in_place_of_one_there_is_no_memory_for() {
-    let Some((done, right)) = export(0, 0) else {
+    let Some((done, right)) = export(Wrong::default()) else {
         return;
     };
     done.unwrap();
@@ -157,24 +179,49 @@ fn an_export_never_writes_another_frame_in_place_of_one_there_is_no_memory_for()
     let pictures: std::collections::BTreeSet<_> = right.values().collect();
     assert_eq!(pictures.len(), 6, "each frame is another picture");
 
-    // Refused once, while it is drawn or as it is read back: drawn all the same.
-    for (drawing, output) in [(1, 0), (0, 1)] {
-        let (done, files) = export(drawing, output).unwrap();
-        done.unwrap();
-        assert!(files == right, "refused {drawing} and {output} times");
+    // (Errors count once anything has found no memory: first, as it happens here.)
+    let each = |times: u32| {
+        let none = Wrong::default();
+        [
+            Wrong {
+                drawing: times,
+                ..none
+            },
+            Wrong {
+                error: times,
+                ..none
+            },
+            Wrong {
+                textures: times,
+                ..none
+            },
+            Wrong {
+                output: times,
+                ..none
+            },
+        ]
+    };
+    // Once: the frame is drawn all the same.
+    for wrong in each(1) {
+        let (done, files) = export(wrong).unwrap();
+        done.unwrap_or_else(|error| panic!("{wrong:?}: {error}"));
+        assert!(files == right, "{wrong:?}");
     }
-
-    // Refused for good: it stops there and says so, and what it wrote is right.
-    for (drawing, output) in [(u32::MAX, 0), (0, u32::MAX)] {
-        let (done, files) = export(drawing, output).unwrap();
+    // For good: it stops there and says so, and what it wrote is right.
+    for wrong in each(u32::MAX) {
+        let (done, files) = export(wrong).unwrap();
         let error = done.unwrap_err();
         assert!(
             error.contains(&format!("frame {SHORT}")) && error.contains("too little free memory"),
-            "{error}"
+            "{wrong:?}: {error}"
         );
-        assert!(files.len() <= SHORT as usize, "{:?}", files.keys());
+        assert!(
+            files.len() <= SHORT as usize,
+            "{wrong:?}: {:?}",
+            files.keys()
+        );
         for (name, bytes) in files {
-            assert!(right[&name] == bytes, "{name}");
+            assert!(right[&name] == bytes, "{wrong:?}: {name}");
         }
     }
 }

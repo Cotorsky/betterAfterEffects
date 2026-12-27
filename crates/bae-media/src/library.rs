@@ -949,18 +949,14 @@ impl QueueState {
 /// comes of it is black, or no picture at all: it is given up and nobody keeps it, which says
 /// nothing about the file.
 fn whole<T>(make: impl FnOnce() -> Result<T, MediaError>) -> Result<T, MediaError> {
-    let before = bae_gpu::out_of_memory_here();
+    let faults = bae_gpu::Faults::begin();
     let made = make()?;
-    match bae_gpu::out_of_memory_here() == before {
-        true => {
-            REFUSED.made();
-            Ok(made)
-        }
-        false => {
-            REFUSED.refused(Instant::now());
-            Err(MediaError::Canceled)
-        }
+    if faults.any() {
+        REFUSED.refused(Instant::now());
+        return Err(MediaError::Canceled);
     }
+    REFUSED.made();
+    Ok(made)
 }
 
 /// Pictures the graphics card had no memory for ([`whole`]). They are asked for again with

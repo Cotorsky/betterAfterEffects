@@ -1279,6 +1279,7 @@ impl Renderer {
         for squeezed in 1..=TRIES {
             self.hold_back()?;
             let failed = bae_gpu::out_of_memory_errors();
+            let faults = bae_gpu::Faults::begin();
             let look = output
                 .as_ref()
                 .map(|o| (o.grid, o.format, o.uniform.clone(), o.color.clone()));
@@ -1292,7 +1293,7 @@ impl Renderer {
                 };
                 self.render_until_done(comp, request, again, output.take(), shown)
             };
-            if bae_gpu::out_of_memory_errors() == failed {
+            if bae_gpu::out_of_memory_errors() == failed && !faults.any() {
                 if squeezed > 1 {
                     crate::exec::squeeze(0);
                 }
@@ -1303,6 +1304,8 @@ impl Renderer {
                 comp.path,
                 comp.time.as_seconds()
             );
+            // (What it holds is not free, and would be drawn into again.)
+            drop(done);
             self.give_all_back();
             if crate::is_interactive_thread() {
                 return Err(RenderError::Unfinished("graphics memory".into()));
@@ -1925,10 +1928,10 @@ impl Renderer {
         alpha: OutputAlpha,
     ) -> Result<ImageData, RenderError> {
         let available = self.readback_target.take();
-        let refused = bae_gpu::out_of_memory_here();
+        let faults = bae_gpu::Faults::begin();
         let target = self.output_texture(frame, alpha, available);
         let pixels = bae_gpu::transfer::read_texture(&self.gpu, target.view().texture());
-        if bae_gpu::out_of_memory_here() != refused {
+        if faults.any() {
             return Err(no_memory());
         }
         self.readback_target = Some(target);
