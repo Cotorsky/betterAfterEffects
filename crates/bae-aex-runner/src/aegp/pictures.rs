@@ -1,0 +1,377 @@
+//! Frames of the project's comps a plug-in asks for (AEGP_RenderOptionsSuite and
+//! AEGP_RenderAndCheckoutFrame): while the user works with it, in idle time, or for a command
+//! in the menus. BAE draws them as it draws one for a script. AE refuses it while it draws a
+//! frame itself, and so does BAE.
+
+// SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
+#![allow(clippy::unnecessary_cast)]
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use after_effects_sys as ae;
+
+use super::render::{Receipt, format_of};
+use super::{STUB_SLOTS, Stub, bad, by_name, draws, fresh, idle, locked, ok, script};
+use crate::host::{ARGB32, make_world, store_pixel};
+
+type Options = ae::AEGP_RenderOptionsH;
+type E = ae::A_Err;
+
+/// What an options handle holds: AE's at first (26.2.1), and what the plug-in set.
+#[derive(Clone, Copy)]
+struct Asked {
+    item: u32,
+    time: ae::A_Time,
+    step: ae::A_Time,
+    field: ae::PF_Field,
+    world: ae::AEGP_WorldType,
+    down: [ae::A_short; 2],
+    /// All of the frame while it is empty.
+    region: ae::A_LRect,
+    matte: ae::AEGP_MatteMode,
+    order: ae::AEGP_ChannelOrder,
+    guides: ae::A_Boolean,
+    quality: ae::AEGP_ItemQuality,
+}
+
+/// # Safety
+/// `h` is null or from [`give`], not disposed.
+unsafe fn asked<'a>(h: Options) -> Option<&'a mut Asked> {
+    // SAFETY: as the caller accepts.
+    unsafe { h.cast::<Asked>().as_mut() }
+}
+
+fn give(asked: Asked, out: &mut Options) -> E {
+    *out = Box::into_raw(Box::new(asked)).cast();
+    ok()
+}
+
+/// AEGP_NewFromItem.
+unsafe extern "C" fn new_from_item(
+    _: ae::AEGP_PluginID,
+    item: ae::AEGP_ItemH,
+    out: *mut Options,
+) -> E {
+    // SAFETY: the plug-in's out value.
+    let (Some(out), Some((id, _))) = (unsafe { fresh(out) }, script::item_of(item)) else {
+        return bad();
+    };
+    let step = idle::comp(id).map_or([1, 30], |c| [c.frame_rate[1], c.frame_rate[0]]);
+    give(
+        Asked {
+            item: id,
+            time: ae::A_Time { value: 0, scale: 1 },
+            step: ae::A_Time {
+                value: step[0] as ae::A_long,
+                scale: step[1] as ae::A_u_long,
+            },
+            field: ae::PF_Field_FRAME as ae::PF_Field,
+            world: ae::AEGP_WorldType_8 as ae::AEGP_WorldType,
+            down: [1, 1],
+            region: ae::A_LRect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            matte: ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode,
+            order: ae::AEGP_ChannelOrder_ARGB as ae::AEGP_ChannelOrder,
+            guides: 0,
+            quality: ae::AEGP_ItemQuality_BEST as ae::AEGP_ItemQuality,
+        },
+        out,
+    )
+}
+
+unsafe extern "C" fn duplicate(_: ae::AEGP_PluginID, h: Options, out: *mut Options) -> E {
+    // SAFETY: the plug-in's handle and out value.
+    match unsafe { (asked(h), fresh(out)) } {
+        (Some(asked), Some(out)) => give(*asked, out),
+        _ => bad(),
+    }
+}
+
+unsafe extern "C" fn dispose(h: Options) -> E {
+    if h.is_null() {
+        return bad();
+    }
+    // SAFETY: a box from `give`, disposed of once.
+    drop(unsafe { Box::from_raw(h.cast::<Asked>()) });
+    ok()
+}
+
+/// The two functions of a field: set to a value, and written to an out value.
+macro_rules! field {
+    ($set:ident, $get:ident, $field:ident, $ty:ty) => {
+        unsafe extern "C" fn $set(h: Options, to: $ty) -> E {
+            // SAFETY: the plug-in's handle.
+            match unsafe { asked(h) } {
+                Some(asked) => {
+                    asked.$field = to;
+                    ok()
+                }
+                None => bad(),
+            }
+        }
+        unsafe extern "C" fn $get(h: Options, out: *mut $ty) -> E {
+            // SAFETY: the plug-in's handle and out value.
+            match unsafe { (asked(h), out.as_mut()) } {
+                (Some(asked), Some(out)) => {
+                    *out = asked.$field;
+                    ok()
+                }
+                _ => bad(),
+            }
+        }
+    };
+}
+
+field!(set_time, get_time, time, ae::A_Time);
+field!(set_step, get_step, step, ae::A_Time);
+field!(set_field, get_field, field, ae::PF_Field);
+field!(set_world, get_world, world, ae::AEGP_WorldType);
+field!(set_matte, get_matte, matte, ae::AEGP_MatteMode);
+field!(set_order, get_order, order, ae::AEGP_ChannelOrder);
+field!(set_guides, get_guides, guides, ae::A_Boolean);
+field!(set_quality, get_quality, quality, ae::AEGP_ItemQuality);
+
+unsafe extern "C" fn set_down(h: Options, x: ae::A_short, y: ae::A_short) -> E {
+    // SAFETY: the plug-in's handle.
+    match unsafe { asked(h) } {
+        Some(asked) if x > 0 && y > 0 => {
+            asked.down = [x, y];
+            ok()
+        }
+        _ => bad(),
+    }
+}
+
+unsafe extern "C" fn get_down(h: Options, x: *mut ae::A_short, y: *mut ae::A_short) -> E {
+    // SAFETY: the plug-in's handle and out values.
+    match unsafe { (asked(h), x.as_mut(), y.as_mut()) } {
+        (Some(asked), Some(x), Some(y)) => {
+            [*x, *y] = asked.down;
+            ok()
+        }
+        _ => bad(),
+    }
+}
+
+unsafe extern "C" fn set_region(h: Options, to: *const ae::A_LRect) -> E {
+    // SAFETY: the plug-in's handle and region.
+    match unsafe { (asked(h), to.as_ref()) } {
+        (Some(asked), Some(to)) => {
+            asked.region = *to;
+            ok()
+        }
+        _ => bad(),
+    }
+}
+
+unsafe extern "C" fn get_region(h: Options, out: *mut ae::A_LRect) -> E {
+    // SAFETY: the plug-in's handle and out value.
+    match unsafe { (asked(h), out.as_mut()) } {
+        (Some(asked), Some(out)) => {
+            *out = asked.region;
+            ok()
+        }
+        _ => bad(),
+    }
+}
+
+/// The frame as BAE drew it: how large, and its pixels as BAE wrote them.
+fn drawn(asked: &Asked, bits: u32) -> Result<([i32; 2], Vec<u8>), E> {
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    let refused = || crate::gaps::refused(ae::A_Err_GENERIC as E);
+    let (value, scale) = (
+        f64::from(asked.time.value),
+        f64::from(asked.time.scale.max(1)),
+    );
+    let file: PathBuf = std::env::temp_dir().join(format!(
+        "bae-frame-{}-{}",
+        std::process::id(),
+        NUMBER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let source = format!(
+        "(function () {{ var c = {}; if (!(c instanceof CompItem)) return ''; \
+         return c.__frame({}, {}, {bits}, {}).join(' '); }})()",
+        idle::comp_expr(asked.item),
+        value / scale,
+        asked.down[0].max(asked.down[1]),
+        idle::quoted(&file.to_string_lossy())
+    );
+    let said = idle::run(&source);
+    let bytes = std::fs::read(&file);
+    let _ = std::fs::remove_file(&file);
+    let said = said?;
+    if said.is_empty() {
+        crate::gaps::not_yet("frames of footage");
+        return Err(refused());
+    }
+    let mut size = said.split(' ').map(|n| n.parse().unwrap_or(0));
+    let size = [size.next().unwrap_or(0), size.next().unwrap_or(0)];
+    let each = if bits == 8 { 4 } else { 16 };
+    let bytes = bytes.map_err(|_| refused())?;
+    if size.contains(&0) || bytes.len() != size[0] as usize * size[1] as usize * each {
+        return Err(refused());
+    }
+    Ok((size, bytes))
+}
+
+/// AEGP_RenderAndCheckoutFrame.
+unsafe extern "C" fn render(
+    h: Options,
+    _: ae::AEGP_RenderSuiteCheckForCancel,
+    _: ae::AEGP_CancelRefcon,
+    receipt: *mut ae::AEGP_FrameReceiptH,
+) -> E {
+    // SAFETY: the plug-in's out value and handle.
+    let (Some(out), Some(asked)) = (unsafe { (fresh(receipt), asked(h)) }) else {
+        return bad();
+    };
+    if draws() {
+        return locked();
+    }
+    let Some(format) = format_of(asked.world) else {
+        return bad();
+    };
+    let bits = if format == ARGB32 { 8 } else { 32 };
+    let ([width, height], bytes) = match drawn(asked, bits) {
+        Ok(drawn) => drawn,
+        Err(e) => return e,
+    };
+    // SAFETY: all-zero is a valid PF_EffectWorld.
+    let mut world = Box::new(unsafe { std::mem::zeroed::<ae::PF_EffectWorld>() });
+    make_world(width, height, format, &mut world);
+    let straight = asked.matte as u32 == ae::AEGP_MatteMode_STRAIGHT as u32;
+    let turned = asked.order as u32 == ae::AEGP_ChannelOrder_BGRA as u32;
+    let mut channels = bytes.chunks_exact(bytes.len() / (width * height * 4) as usize);
+    let mut next = || {
+        let bytes = channels.next().unwrap_or_default();
+        match bytes.try_into() {
+            Ok(four) => f32::from_le_bytes(four),
+            Err(_) => f32::from(bytes.first().copied().unwrap_or(0)) / 255.0,
+        }
+    };
+    for y in 0..height {
+        for x in 0..width {
+            let [r, g, b, a] = [next(), next(), next(), next()];
+            let by = if straight { 1.0 } else { a };
+            let mut v = [a, r * by, g * by, b * by];
+            if turned {
+                v.reverse();
+            }
+            // SAFETY: (x, y) is inside the world.
+            unsafe { store_pixel(&world, x, y, v) };
+        }
+    }
+    let all = ae::A_LRect {
+        left: 0,
+        top: 0,
+        right: width as ae::A_long,
+        bottom: height as ae::A_long,
+    };
+    *out = Receipt::new(Box::into_raw(world).cast(), all);
+    ok()
+}
+
+/// AEGP_IsItemWorthwhileToRender: BAE keeps no frames that are not.
+unsafe extern "C" fn worthwhile(
+    _: Options,
+    _: *const ae::AEGP_TimeStamp,
+    out: *mut ae::A_Boolean,
+) -> E {
+    // SAFETY: the plug-in's out value.
+    match unsafe { fresh(out) } {
+        Some(out) => {
+            *out = 1;
+            ok()
+        }
+        None => bad(),
+    }
+}
+
+/// AEGP_HasItemChangedSinceTimestamp: the project did, whichever item it was.
+unsafe extern "C" fn has_changed(
+    _: ae::AEGP_ItemH,
+    _: *const ae::A_Time,
+    _: *const ae::A_Time,
+    since: *const ae::AEGP_TimeStamp,
+    out: *mut ae::A_Boolean,
+) -> E {
+    // SAFETY: the plug-in's stamp and out value.
+    let (Some(since), Some(out)) = (unsafe { (since.as_ref(), fresh(out)) }) else {
+        return bad();
+    };
+    let mut now = *since;
+    // SAFETY: a stamp of this function.
+    let e = unsafe { script::current_timestamp(&mut now) };
+    *out = (e != ok() || now.a != since.a).into();
+    ok()
+}
+
+/// The Render suite's functions about these: a whole frame, whether something changed, and
+/// whether it is worthwhile.
+pub(super) fn render_slots() -> [Stub; 3] {
+    type Render = unsafe extern "C" fn(
+        Options,
+        ae::AEGP_RenderSuiteCheckForCancel,
+        ae::AEGP_CancelRefcon,
+        *mut ae::AEGP_FrameReceiptH,
+    ) -> E;
+    type Worth = unsafe extern "C" fn(Options, *const ae::AEGP_TimeStamp, *mut ae::A_Boolean) -> E;
+    type Changed = unsafe extern "C" fn(
+        ae::AEGP_ItemH,
+        *const ae::A_Time,
+        *const ae::A_Time,
+        *const ae::AEGP_TimeStamp,
+        *mut ae::A_Boolean,
+    ) -> E;
+    [
+        slot!(render, Render),
+        slot!(has_changed, Changed),
+        slot!(worthwhile, Worth),
+    ]
+}
+
+static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
+
+/// The Render Options suite at `version`.
+pub(super) fn options_suite(version: i32) -> Option<*const std::ffi::c_void> {
+    macro_rules! f {
+        ($name:literal, $f:expr $(, $t:ty)*) => {
+            ($name, slot!($f, unsafe extern "C" fn($($t),*) -> E))
+        };
+    }
+    type Id = ae::AEGP_PluginID;
+    type Short = ae::A_short;
+    #[rustfmt::skip]
+    let given = [
+        f!("AEGP_NewFromItem", new_from_item, Id, ae::AEGP_ItemH, *mut Options),
+        f!("AEGP_Duplicate", duplicate, Id, Options, *mut Options),
+        f!("AEGP_Dispose", dispose, Options),
+        f!("AEGP_SetTime", set_time, Options, ae::A_Time),
+        f!("AEGP_GetTime", get_time, Options, *mut ae::A_Time),
+        f!("AEGP_SetTimeStep", set_step, Options, ae::A_Time),
+        f!("AEGP_GetTimeStep", get_step, Options, *mut ae::A_Time),
+        f!("AEGP_SetFieldRender", set_field, Options, ae::PF_Field),
+        f!("AEGP_GetFieldRender", get_field, Options, *mut ae::PF_Field),
+        f!("AEGP_SetWorldType", set_world, Options, ae::AEGP_WorldType),
+        f!("AEGP_GetWorldType", get_world, Options, *mut ae::AEGP_WorldType),
+        f!("AEGP_SetDownsampleFactor", set_down, Options, Short, Short),
+        f!("AEGP_GetDownsampleFactor", get_down, Options, *mut Short, *mut Short),
+        f!("AEGP_SetRegionOfInterest", set_region, Options, *const ae::A_LRect),
+        f!("AEGP_GetRegionOfInterest", get_region, Options, *mut ae::A_LRect),
+        f!("AEGP_SetMatteMode", set_matte, Options, ae::AEGP_MatteMode),
+        f!("AEGP_GetMatteMode", get_matte, Options, *mut ae::AEGP_MatteMode),
+        f!("AEGP_SetChannelOrder", set_order, Options, ae::AEGP_ChannelOrder),
+        f!("AEGP_GetChannelOrder", get_order, Options, *mut ae::AEGP_ChannelOrder),
+        f!("AEGP_GetRenderGuideLayers", get_guides, Options, *mut ae::A_Boolean),
+        f!("AEGP_SetRenderGuideLayers", set_guides, Options, ae::A_Boolean),
+        f!("AEGP_GetRenderQuality", get_quality, Options, *mut ae::AEGP_ItemQuality),
+        f!("AEGP_SetRenderQuality", set_quality, Options, ae::AEGP_ItemQuality),
+    ];
+    by_name(ae::kAEGPRenderOptionsSuite, version, &given, &TABLES)
+}

@@ -1013,6 +1013,7 @@ mod masks;
 mod math;
 mod menus;
 mod panels;
+mod pictures;
 mod places;
 mod preferences;
 mod profiles;
@@ -1134,6 +1135,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         {
             (&raw const *render::OPTIONS_SUITE2).cast()
         }
+        n if n == ae::kAEGPRenderOptionsSuite => pictures::options_suite(version)?,
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion4) => {
             (&raw const *render::RENDER_SUITE4).cast()
         }

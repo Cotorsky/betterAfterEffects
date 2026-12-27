@@ -570,6 +570,11 @@
     host("saveFrameToPng", {comp:this._p, time:Number(time), path:file.fsName || String(file)});
   };
   g.CompItem.prototype.saveDraftFrameToPng = g.CompItem.prototype.saveFrameToPng;
+  // A frame for an AE plug-in that asks for one: straight RGBA, 8 bits or numbers of 32,
+  // every `every`th pixel, to a file. Its width and height.
+  Object.defineProperty(g.CompItem.prototype, "__frame", {value: function (time, every, bits, path) {
+    return host("framePixels", {comp:this._p, time:time, every:every, bits:bits, path:path});
+  }});
   // The transform that puts a layer's upper left, upper right and lower left
   // corners at three points (AE 26.2.1).
   g.AVLayer.prototype.calculateTransformFromPoints = function () {

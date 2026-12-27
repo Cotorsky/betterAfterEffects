@@ -493,6 +493,44 @@ impl Desktop {
         Ok(Value::Null)
     }
 
+    /// A frame for an AE plug-in that asks for one: its working values, straight RGBA with 8
+    /// bits a channel or numbers of 32, to a file. How large it is.
+    fn frame_pixels(&self, stage: &Stage, args: &Value) -> Result<Value> {
+        bae_text::read_font_names();
+        let number = |name: &str| args[name].as_f64().ok_or("expected a number");
+        let comp = PrimPath::new(args["comp"].as_str().ok_or("expected a composition")?)
+            .map_err(|e| e.to_string())?;
+        let time = bae_model::Time::from_seconds(number("time")?);
+        let resolution = bae_render::Resolution::Custom(number("every")? as u32);
+        let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
+        let (size, bytes) = if number("bits")? as u32 == 8 {
+            let image = self.drawn(stage, &comp, time, resolution, |engine, frame| {
+                let straight = bae_render::OutputAlpha::Straight;
+                engine.renderer.read_rgba8(frame, straight)
+            })?;
+            let rows = (0..image.height).flat_map(|y| {
+                let row = image.row(y);
+                &row[..4 * image.width as usize]
+            });
+            ([image.width, image.height], rows.copied().collect())
+        } else {
+            self.drawn(stage, &comp, time, resolution, |engine, frame| {
+                let gpu = engine.renderer.gpu().clone();
+                let pixels = bae_render::testing::read_pixels(&gpu, &frame.image)?;
+                let mut bytes = Vec::with_capacity(16 * pixels.len());
+                for [r, g, b, a] in pixels {
+                    let by = if a > 0.0 { 1.0 / a } else { 0.0 };
+                    for v in [r * by, g * by, b * by, a] {
+                        bytes.extend(v.to_le_bytes());
+                    }
+                }
+                Ok((frame.image.texel_size(), bytes))
+            })?
+        };
+        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(json!(size))
+    }
+
     /// A frame's working values, straight RGBA with 8 bits a channel.
     fn frame(
         &self,
@@ -500,6 +538,25 @@ impl Desktop {
         comp: &PrimPath,
         time: bae_model::Time,
     ) -> Result<bae_gpu::transfer::ImageData> {
+        let full = bae_render::Resolution::Full;
+        self.drawn(stage, comp, time, full, |engine, frame| {
+            let straight = bae_render::OutputAlpha::Straight;
+            engine.renderer.read_rgba8(frame, straight)
+        })
+    }
+
+    /// What `read` makes of a frame of `comp`.
+    fn drawn<T>(
+        &self,
+        stage: &Stage,
+        comp: &PrimPath,
+        time: bae_model::Time,
+        resolution: bae_render::Resolution,
+        read: impl Fn(
+            &mut crate::gpu_preview::RenderEngine,
+            &bae_render::RenderedFrame,
+        ) -> std::result::Result<T, bae_render::RenderError>,
+    ) -> Result<T> {
         let samples = Arc::new(bae_anim::ImageSamples::new());
         let mut drawn = None;
         self.with_engine(stage, None, |engine| {
@@ -519,6 +576,7 @@ impl Desktop {
                 let request = bae_render::RenderRequest {
                     purpose: bae_render::RenderPurpose::Final,
                     depth: crate::project::render_depth(stage),
+                    resolution,
                     ..bae_render::RenderRequest::full()
                 };
                 let mut frames = bae_render::eval::EvaluatorFrames {
@@ -528,9 +586,7 @@ impl Desktop {
                 let frame = engine
                     .renderer
                     .render_frame_with(&rc, &request, Some(&mut frames))?;
-                engine
-                    .renderer
-                    .read_rgba8(&frame, bae_render::OutputAlpha::Straight)
+                read(engine, &frame)
             })?;
             drawn = Some(image);
             Ok(())
@@ -1047,6 +1103,7 @@ impl bae_script::ScriptApplication for Desktop {
             "projectDirty" => Ok(json!(self.0.project.dirty())),
             "memoryInUse" => Ok(json!(bae_platform::memory::resident_bytes().unwrap_or(0))),
             "saveFrameToPng" => self.save_frame(stage, args),
+            "framePixels" => self.frame_pixels(stage, args),
             "quit" => self.post(bae_ui::Invocation::new(bae_ui::action::ids::QUIT)),
             // `project.close(options)`: AE's CloseOptions as Close Project's
             // `changes` (discard, save or ask).

@@ -31,9 +31,15 @@ struct Options {
 
 /// A checked-out layer render: its world (none while only the bounds are
 /// asked) and where it is in the layer's pixels.
-struct Receipt {
+pub(super) struct Receipt {
     world: ae::AEGP_WorldH,
     region: ae::A_LRect,
+}
+
+impl Receipt {
+    pub(super) fn new(world: ae::AEGP_WorldH, region: ae::A_LRect) -> ae::AEGP_FrameReceiptH {
+        Box::into_raw(Box::new(Receipt { world, region })).cast()
+    }
 }
 
 fn world_type(format: u32) -> ae::AEGP_WorldType {
@@ -44,7 +50,7 @@ fn world_type(format: u32) -> ae::AEGP_WorldType {
     }) as ae::AEGP_WorldType
 }
 
-fn format_of(ty: ae::AEGP_WorldType) -> Option<u32> {
+pub(super) fn format_of(ty: ae::AEGP_WorldType) -> Option<u32> {
     match ty as u32 {
         t if t == ae::AEGP_WorldType_8 as u32 => Some(ARGB32),
         t if t == ae::AEGP_WorldType_16 as u32 => Some(ARGB64),
@@ -738,9 +744,11 @@ type Region = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::A_LRect) -> 
 fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
     type Stamp = unsafe extern "C" fn(*mut ae::AEGP_TimeStamp) -> ae::A_Err;
     type Guid = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::AEGP_MemHandle) -> ae::A_Err;
+    let [frame, has_changed, worthwhile] = super::pictures::render_slots();
     table(
         stubs_of(ae::kAEGPRenderSuite),
         &[
+            (0, frame),
             (
                 1,
                 if async_slots == 0 {
@@ -765,6 +773,8 @@ fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
                 7 + async_slots,
                 slot!(super::script::current_timestamp, Stamp),
             ),
+            (8 + async_slots, has_changed),
+            (9 + async_slots, worthwhile),
             (11 + async_slots, slot!(receipt_guid, Guid)),
         ],
     )
