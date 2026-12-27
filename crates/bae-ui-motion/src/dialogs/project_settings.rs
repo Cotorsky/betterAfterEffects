@@ -632,3 +632,77 @@ pub(crate) const STRINGS: &[&str] = &[
     "Mercury GPU Acceleration (DirectX)",
     "Mercury Software Only",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The menus of ACES 1.2 as After Effects 26 has them, entry by entry
+    /// (docs/reference/ae/ui/dialogs/project-settings.json).
+    #[test]
+    fn menus_of_aces_12_are_after_effects() {
+        let config = ocio::config("ACES 1.2").unwrap();
+        let working = [
+            "None",
+            "color_picking: Output - sRGB",
+            "color_timing: ACES - ACEScc",
+            "compositing_linear: ACES - ACEScg",
+            "compositing_log: Input - ADX - ADX10",
+            "data: Utility - Raw",
+            "default: ACES - ACES2065-1",
+            "matte_paint: Utility - sRGB - Texture",
+            "reference: Utility - Raw",
+            "rendering: ACES - ACEScg",
+            "scene_linear: ACES - ACEScg",
+            "texture_paint: ACES - ACEScc",
+            "ACES/ACES - ACES2065-1",
+            "ACES/ACES - ACEScc",
+            "ACES/ACES - ACEScct",
+            "ACES/ACES - ACESproxy",
+            "ACES/ACES - ACEScg",
+        ];
+        let shown = |entries: &[Entry]| -> Vec<String> {
+            entries.iter().map(|e| e.shown().to_owned()).collect()
+        };
+        assert_eq!(shown(&spaces(&config, false)), working);
+        let seen = [
+            "None",
+            "ACES/sRGB",
+            "ACES/DCDM",
+            "ACES/DCDM P3D60 Limited",
+            "ACES/DCDM P3D65 Limited",
+            "ACES/P3-D60",
+            "ACES/P3-D65 ST2084 1000 nits",
+            "ACES/P3-D65 ST2084 2000 nits",
+            "ACES/P3-D65 ST2084 4000 nits",
+            "ACES/P3-DCI D60 simulation",
+            "ACES/P3-DCI D65 simulation",
+            "ACES/P3D65",
+            "ACES/P3D65 D60 simulation",
+            "ACES/P3D65 Rec.709 Limited",
+            "ACES/P3D65 ST2084 108 nits",
+            "ACES/Rec.2020",
+            "ACES/Rec.2020 P3D65 Limited",
+            "ACES/Rec.2020 Rec.709 Limited",
+            "ACES/Rec.2020 HLG 1000 nits",
+            "ACES/Rec.2020 ST2084 1000 nits",
+            "ACES/Rec.2020 ST2084 2000 nits",
+            "ACES/Rec.2020 ST2084 4000 nits",
+            "ACES/Rec.709",
+            "ACES/Rec.709 D60 sim.",
+            "ACES/sRGB D60 sim.",
+            "ACES/Raw",
+            "ACES/Log",
+        ];
+        assert_eq!(shown(&views(&config, "ACES - ACEScg")), seen);
+        // Show All: every space of the configuration besides.
+        assert_eq!(spaces(&config, true).len(), 12 + config.colorspaces.len());
+        // What a new project has is in the menus, and BAE can do it.
+        for (entries, name) in [
+            (spaces(&config, false), "ACES - ACEScg"),
+            (views(&config, "ACES - ACEScg"), "ACES/sRGB"),
+        ] {
+            assert!(entries.iter().any(|e| e.name == name && e.can), "{name}");
+        }
+    }
+}

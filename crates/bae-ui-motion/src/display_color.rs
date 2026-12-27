@@ -295,6 +295,29 @@ mod tests {
         );
     }
 
+    /// A project of OCIO is seen through its display and view, as After Effects 26.2.1 draws it,
+    /// not with display color management off, and as its numbers without a view.
+    #[test]
+    fn ocio_projects_are_seen_through_their_view() {
+        let working = || WorkingSpace::of_ocio("ACES 1.2", "ACES/ACES - ACEScg");
+        let none = SimulateOutput::None;
+        let near = |t: ColorTransform, wanted: [f32; 3]| {
+            let got = t.apply([0.18, 0.5, 0.9]);
+            let all = got.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-3);
+            assert!(all, "{got:?}, {wanted:?}");
+        };
+        let shown = transform(working(), "ACES/sRGB", true, none, None).unwrap();
+        near(shown, [0.0, 0.6657, 0.8031]);
+        assert!(transform(working(), "ACES/sRGB", false, none, None).is_none());
+        for view in ["", "ACES/Nowhere"] {
+            assert!(transform(working(), view, true, none, None).is_none());
+        }
+        // In the window's extended range: the light of those numbers.
+        let light = Some(ExtendedDisplay::LinearSrgb);
+        let shown = transform(working(), "ACES/sRGB", true, none, light).unwrap();
+        near(shown, [0.0, 0.4006, 0.6090]);
+    }
+
     #[test]
     fn managed_projects_convert_to_the_display() {
         // Linearized sRGB: linear 0.5 is shown encoded (≈ 0.735).
