@@ -4,7 +4,6 @@
 use bae_model::{PrimPath, PrimView, Stage, Value, asset};
 use bae_motion::query;
 use bae_render::model;
-use bae_ui::tr;
 
 /// The layer plays this animation of its file, by name; empty: none.
 pub(crate) const CLIP: &str = "model:clip";

@@ -140,3 +140,48 @@ pub fn file_markers(path: &std::path::Path) -> Vec<bae_motion::FootageMarker> {
         .map(|xml| xmp_markers(&xml))
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AE 26's comp markers written with Include Source XMP Metadata
+    /// (attributes, AE's own render), and Premiere's element form.
+    #[test]
+    fn xmp_markers_as_ae_reads_them() {
+        let ae = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/"><xmpDM:Tracks><rdf:Bag><rdf:li><rdf:Description xmpDM:trackName="comp_markers" xmpDM:frameRate="f30720"><xmpDM:markers><rdf:Seq>
+            <rdf:li><rdf:Description xmpDM:startTime="15360" xmpDM:duration="9216" xmpDM:comment="first comment" xmpDM:name="cue1" xmpDM:location="https://example.com" xmpDM:target="_blank" xmpDM:type="Chapter,FLVCuePoint,WebLink" xmpDM:cuePointType="Event"><xmpDM:cuePointParams><rdf:Seq><rdf:li xmpDM:key="k" xmpDM:value="v"/></rdf:Seq></xmpDM:cuePointParams></rdf:Description></rdf:li>
+            <rdf:li><rdf:Description xmpDM:startTime="36864" xmpDM:comment="plain"/></rdf:li>
+            </rdf:Seq></xmpDM:markers></rdf:Description></rdf:li></rdf:Bag></xmpDM:Tracks></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let m = xmp_markers(ae);
+        assert_eq!(m.len(), 2);
+        let sec = bae_model::Time::FLICKS_PER_SECOND;
+        assert_eq!(m[0].time, bae_model::Time::from_flicks(sec / 2));
+        assert_eq!(
+            m[0].fields.duration,
+            Some(bae_model::Time::from_flicks(sec * 3 / 10))
+        );
+        assert_eq!(m[0].fields.comment.as_deref(), Some("first comment"));
+        assert_eq!(m[0].fields.chapter.as_deref(), Some("cue1"));
+        assert_eq!(m[0].fields.cue_point_name.as_deref(), Some("cue1"));
+        assert_eq!(m[0].fields.url.as_deref(), Some("https://example.com"));
+        assert_eq!(m[0].fields.frame_target.as_deref(), Some("_blank"));
+        assert_eq!(m[1].time, bae_model::Time::from_flicks(sec * 6 / 5));
+        assert_eq!(
+            (
+                m[1].fields.comment.as_deref(),
+                m[1].fields.chapter.as_deref()
+            ),
+            (Some("plain"), None)
+        );
+        // Elements and an NTSC rate.
+        let pr = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/"><xmpDM:Tracks><rdf:Bag><rdf:li rdf:parseType="Resource"><xmpDM:trackName>Comment</xmpDM:trackName><xmpDM:frameRate>f30000s1001</xmpDM:frameRate><xmpDM:markers><rdf:Seq><rdf:li rdf:parseType="Resource"><xmpDM:startTime>30</xmpDM:startTime><xmpDM:comment>note</xmpDM:comment></rdf:li></rdf:Seq></xmpDM:markers></rdf:li></rdf:Bag></xmpDM:Tracks></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let m = xmp_markers(pr);
+        assert_eq!(m.len(), 1);
+        assert_eq!(
+            m[0].time,
+            bae_model::Time::from_flicks(30 * 1001 * sec / 30000)
+        );
+        assert_eq!(m[0].fields.comment.as_deref(), Some("note"));
+    }
+}

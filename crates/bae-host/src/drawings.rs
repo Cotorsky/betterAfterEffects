@@ -82,7 +82,7 @@ mod tests {
             text.len()
         );
         std::fs::write(&file, data).unwrap();
-        let probed = super::super::probe(&[file], &Default::default());
+        let probed = crate::import::probe(&[file], &Default::default());
         let height = probed.files[0].attrs.get("height");
         assert_eq!(height, Some(&bae_model::Value::Int(41)));
         assert_eq!(probed.notices.len(), 1);

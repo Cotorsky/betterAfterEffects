@@ -8,10 +8,8 @@
 //! AE (`shot_[0001-0024].png`); a dropped folder keeps its structure. Files no
 //! format can read are reported in an alert, like AE's import error.
 
-use bae_model::ColdSort as _;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 pub(crate) mod auto_reload;
 mod decoder;
@@ -21,8 +19,7 @@ pub use decoder::DecoderDialog;
 pub(crate) use verify::FrameChecks;
 
 use crate::actions::ids;
-use bae_media::sequence::{ScannedItem, scan_directory};
-use bae_media::{MediaFormats, OpenOptions, SequenceInfo, SequenceMode};
+use bae_media::SequenceMode;
 use bae_model::PrimPath;
 use bae_motion::{ImportFile, query};
 use bae_ui::files::{OpenRequest, SharedFilePicker};
@@ -850,136 +847,6 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(windows)]
-    #[test]
-    fn h264_422_10_import_explains_how_to_convert_the_clip() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../bae-media/tests/fixtures/h264-422-10.mp4");
-        let result = probe(&[path], &ImportDefaults::default());
-        if bae_media::component::installed() {
-            assert_eq!(result.files.len(), 1);
-            assert!(!result.needs_decoder);
-            return;
-        }
-        assert!(result.needs_decoder);
-        let message = bae_media::MediaError::UnsupportedH264422TenBit.to_string();
-        assert!(result.files.is_empty());
-        assert_eq!(
-            result.failed,
-            [format!("h264-422-10.mp4 — {}", tr(&message))]
-        );
-        assert!(crate::render_queue::ZH.iter().any(|(en, zh)| *en == message
-            && zh.contains("H.264 4:2:2 10 位")
-            && zh.contains("ProRes")));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn component_import_keeps_a_mixed_selection_in_one_batch() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bae-media/tests/fixtures");
-        let plain = dir.join("h264-192x128.mp4");
-        let paths = [plain.clone(), dir.join("h264-422-10.mp4"), plain];
-        let result = probe(&paths, &ImportDefaults::default());
-        let available = bae_media::component::installed();
-        assert_eq!(result.needs_decoder, !available);
-        assert_eq!(result.files.len(), 1 + usize::from(available));
-        assert_eq!(result.failed.len(), usize::from(!available));
-    }
-
-    #[test]
-    #[ignore = "requires the additional decoder samples and the offline component"]
-    fn component_import_probes_added_movie_and_audio_extensions() {
-        let root = PathBuf::from(std::env::var_os("BAE_DECODER_SAMPLES").unwrap());
-        let paths = [
-            "movie.mpg",
-            "dvd.vob",
-            "sorenson.flv",
-            "pal.dv",
-            "ntsc.dv",
-            "theora.ogv",
-            "tone-dolby.ac3",
-            "tone-lossless.ape",
-            "tone-pcm.w64",
-            "tone-float.caf",
-            "tone-surround.dts",
-            "tone-narrow.amr",
-            "tone-wide.awb",
-        ]
-        .map(|name| root.join(name));
-        let result = probe(&paths, &ImportDefaults::default());
-        assert!(result.failed.is_empty(), "{:?}", result.failed);
-        assert!(!result.needs_decoder);
-        assert_eq!(result.files.len(), paths.len());
-        for (i, file) in result.files.iter().enumerate() {
-            assert_eq!(
-                file.attrs.get("has_video"),
-                Some(&bae_model::Value::Bool(i < 6))
-            );
-            if i >= 6 {
-                assert_eq!(
-                    file.attrs.get("has_audio"),
-                    Some(&bae_model::Value::Bool(true))
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn component_import_names_unsupported_camera_raw_without_suggesting_a_download() {
-        let path = PathBuf::from("clip.braw");
-        let mut result = Probed::default();
-        probe_file(
-            &path,
-            None,
-            SequenceMode::Single,
-            &ImportDefaults::default(),
-            &mut HashSet::new(),
-            &mut result,
-        );
-        assert!(!result.needs_decoder);
-        assert!(result.failed[0].contains("Blackmagic RAW"));
-    }
-
-    #[test]
-    fn sequence_names_follow_ae() {
-        let seq = |pattern: &str, first, last| SequenceInfo {
-            pattern: pattern.into(),
-            first,
-            last,
-            missing: Vec::new(),
-        };
-        assert_eq!(
-            sequence_name(&seq("shot_####.png", 1, 24)),
-            "shot_[0001-0024].png"
-        );
-        assert_eq!(sequence_name(&seq("f#.exr", 7, 120)), "f[7-120].exr");
-        assert_eq!(sequence_name(&seq("plain.png", 0, 0)), "plain.png");
-    }
-
-    /// Labels ▸ 3D Model: an imported 3D model takes its own default label
-    /// (AE: Cyan), not the stills'.
-    #[test]
-    fn a_3d_model_takes_the_3d_model_label() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tri.obj");
-        std::fs::write(&path, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
-        let prefs = bae_prefs::Preferences::default();
-        let probed = probe(&[path], &ImportDefaults::of(&prefs));
-        let label = probed.files[0].attrs.get("label");
-        assert_eq!(
-            label,
-            Some(&bae_model::Value::Int(
-                prefs.int("labels.label_default_3d_model")
-            ))
-        );
-        assert_ne!(
-            label,
-            Some(&bae_model::Value::Int(
-                prefs.int("labels.label_default_still")
-            ))
-        );
-    }
 
     /// An 8×1 RGBA TIFF without `ExtraSamples`: its alpha is unlabeled.
     fn unlabeled_tiff(path: &Path) {
