@@ -116,4 +116,7 @@ CHANGE(fx, 12);
 app.project.workingSpace = "";
 app.project.linearizeWorkingSpace = false;
 app.project.bitsPerChannel = 8;
+// What changes the project comes last.
+CHANGE(fx, 20);
+CHANGE(fx, 21);
 var scenes = [{ name: "first", times: [0, 1] }, { name: "drop", times: [0.5] }, { name: "moving", times: [1] }];
