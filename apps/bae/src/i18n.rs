@@ -28,6 +28,7 @@ const ZH: &[(&str, &str)] = &[
     ("Render Templates", "渲染设置和输出模块模板"),
     ("Recent Projects", "最近的项目"),
     ("{n} added", "加了 {n} 个"),
+    ("{n} .aep", "{n} 个 .aep"),
     (
         "These After Effects projects are added to the recent projects on the Home screen and in File ▸ Open Recent. The files stay where they are.",
         "这些 AE 项目会加到主页和“文件 ▸ 打开最近的文件”里。文件还在原处，不动。",
@@ -71,10 +72,12 @@ const ZH: &[(&str, &str)] = &[
         "Folders that are not there, and what fits another computer's disk.",
         "这台电脑上没有的文件夹，和按那台电脑的硬盘定的大小。",
     ),
-    ("{n} more are the same in both.", "还有 {n} 项两边一样。"),
+    ("Setting", "设置"),
+    ("The Same in Both ({n})", "一样的（{n}）"),
+    ("In After Effects, Not in BAE", "AE 里有、BAE 没有的"),
     (
-        "Not taken over: what BAE does not have (Mercury Transmit, the sample rate and buffer of the sound hardware), and what plug-ins and scripts keep for themselves, as licenses can be in it.",
-        "不搬的：BAE 没有的（Mercury Transmit、声音硬件的采样率和缓冲区），还有插件和脚本自己存的，里面可能有授权信息。",
+        "Mercury Transmit; buffer, sample rate and clock of the sound hardware; switching to the Advanced 3D renderer; what plug-ins and scripts keep for themselves, as licenses can be in it",
+        "Mercury Transmit、声音硬件的缓冲区、采样率和时钟源、自动切换到高级 3D 渲染器，还有插件和脚本自己存的（里面可能有授权信息，不读）",
     ),
     ("Automatic", "自动"),
     ("{n} changed", "改了 {n} 项"),
@@ -125,6 +128,21 @@ const ZH: &[(&str, &str)] = &[
     ("None were open", "上次没有开着的"),
     ("{on} of {n}", "{n} 个里选了 {on} 个"),
     (
+        "{on} of {n}, then “{name}” in front",
+        "{n} 个里选了 {on} 个，导入后用“{name}”",
+    ),
+    ("{n} open: {panels}", "上次开着 {n} 个：{panels}"),
+    (
+        "{n}, from After Effects' folders",
+        "{n} 个，直接用 AE 文件夹里的",
+    ),
+    (
+        "{n}, in File ▸ Scripts and Window",
+        "{n} 个，在“文件 ▸ 脚本”和“窗口”里",
+    ),
+    ("What", "什么"),
+    ("Why", "为什么"),
+    (
         "There are no settings of an After Effects on this computer. To take over those of another computer, copy this folder here and choose it:",
         "这台电脑上没有 After Effects 的设置。要搬别的电脑上的，把那边的这个文件夹拷过来，再点“选择文件夹...”：",
     ),
@@ -169,8 +187,8 @@ const ZH: &[(&str, &str)] = &[
     ("Imported from {name}", "已从 {name} 导入"),
     ("Put Back", "还原"),
     (
-        "Put Back, below, is also there when this window is opened again.",
-        "下面的“还原”以后也在：再打开这个窗口就能看到。",
+        "It can be put back later too: open this window again.",
+        "以后也能还原：再打开这个窗口，下面有“还原”。",
     ),
     (
         "Goes back to how BAE was before the import from {name}.",

@@ -669,8 +669,8 @@ pub struct Place {
 pub struct Offers {
     /// In the order of the pages.
     pub offers: Vec<Offer>,
-    /// How many are the same.
-    pub same: usize,
+    /// Those that are the same.
+    pub same: Vec<&'static Pref>,
 }
 
 impl Values {
@@ -703,7 +703,7 @@ impl Values {
                 continue;
             };
             if current.get(pref.key) == Some(&value) {
-                found.same += 1;
+                found.same.push(pref);
                 continue;
             }
             let doubt = doubt(pref, &value, place);
@@ -1049,7 +1049,7 @@ mod tests {
             let found = v.offers(current, place);
             let offers = found.offers.into_iter();
             let list = offers.map(|o| (o.pref.key, o.value, o.doubt));
-            (list.collect::<Vec<_>>(), found.same)
+            (list.collect::<Vec<_>>(), found.same.len())
         };
         let ae = Some(Doubt::AeDefault);
         let mut mine = Preferences::default();
