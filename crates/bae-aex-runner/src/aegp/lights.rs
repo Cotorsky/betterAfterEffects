@@ -105,10 +105,10 @@ unsafe extern "C" fn set_light_source(
     if draws() {
         return locked();
     }
-    let to = match (source.is_null(), idle::layer(source)) {
-        // (AE takes neither nothing nor the light itself.)
-        (false, Some(source)) if idle::layer(layer) != Some(source) => idle::layer_expr(source),
-        _ => return bad(),
+    let (own, to) = (idle::expr_of(layer), idle::expr_of(source));
+    // (AE takes neither nothing nor the light itself.)
+    let Some(to) = to.filter(|to| own.as_ref() != Some(to)) else {
+        return bad();
     };
     change(layer, &format!("l.lightSource = {to};"))
 }

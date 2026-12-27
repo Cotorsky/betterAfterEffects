@@ -39,8 +39,19 @@ unsafe extern "C" fn new(
     let (Some(format), Some(out)) = (unsafe { (format.as_ref(), fresh(out)) }) else {
         return bad();
     };
+    let mut format = *format;
+    // As AE (26.2.1) keeps them: numbers after the point have 4 bytes, and what is no
+    // encoding is whole numbers.
+    let is = |v: u32| format.encoding as u32 == v;
+    if is(ae::AEGP_SoundEncoding_FLOAT as u32) {
+        format.bytes_per_sampleL = 4;
+    } else if !(is(ae::AEGP_SoundEncoding_UNSIGNED_PCM as u32)
+        || is(ae::AEGP_SoundEncoding_SIGNED_PCM as u32))
+    {
+        format.encoding = ae::AEGP_SoundEncoding_UNSIGNED_PCM as _;
+    }
     let made = Box::into_raw(Box::new(Sound {
-        format: *format,
+        format,
         data: Vec::new(),
         samples: 0,
     }));

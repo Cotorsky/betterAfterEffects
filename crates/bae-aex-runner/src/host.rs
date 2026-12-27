@@ -774,6 +774,7 @@ pub(crate) fn given(name: &[u8], version: i32) -> Option<*const c_void> {
         n if n == ae::kPFANSISuite && version == ae::kPFANSISuiteVersion1 as i32 => {
             Some((&raw const ANSI_SUITE).cast())
         }
+        n if n == ae::kPFANSISuite && version == 2 => Some((&raw const *ANSI_SUITE2).cast()),
         n if n == ae::kPFPathQuerySuite && version == ae::kPFPathQuerySuiteVersion1 as i32 => {
             Some((&raw const crate::paths::PATH_QUERY_SUITE).cast())
         }
@@ -5208,6 +5209,16 @@ static ANSI_SUITE: ae::PF_ANSICallbacksSuite1 = ae::PF_ANSICallbacksSuite1 {
     asin: Some(asin),
     acos: Some(acos),
 };
+
+/// The same as AE 26.2.1 gives it under version 2: without the two that write text (`sprintf`,
+/// `strcpy`), the others closed up.
+static ANSI_SUITE2: std::sync::LazyLock<[usize; 17]> = std::sync::LazyLock::new(|| {
+    const ALL: usize = size_of::<ae::PF_ANSICallbacksSuite1>() / size_of::<usize>();
+    const { assert!(ALL == 19) };
+    // SAFETY: a table of functions, each as large as an address.
+    let all: [usize; ALL] = unsafe { std::mem::transmute_copy(&ANSI_SUITE) };
+    std::array::from_fn(|i| all[if i < 15 { i } else { i + 2 }])
+});
 
 /// The utility callbacks on a draft layer: they take the nearest pixel (AE 26.2.1).
 fn draft_callbacks() -> *mut ae::_PF_UtilCallbacks {

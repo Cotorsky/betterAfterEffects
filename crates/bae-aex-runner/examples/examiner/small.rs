@@ -639,9 +639,10 @@ unsafe fn color(a: &Ask) {
         n = 77;
         let e = call!(s, AEGPD_GetGraphicsWhiteLuminance(a.id(), &mut n));
         a.note(S, "AEGPD_GetGraphicsWhiteLuminance", e, n);
-        let mut guid: ae::_AEGP_Guid = zeroed();
-        let e = call!(s, AEGPD_GetWorkingColorSpaceId(a.id(), &mut guid));
-        let bytes = std::slice::from_raw_parts((&raw const guid).cast::<u8>(), size_of_val(&guid));
+        // (How large it is the bindings do not say.)
+        let mut bytes = [0xa5u8; 64];
+        let guid = bytes.as_mut_ptr().cast();
+        let e = call!(s, AEGPD_GetWorkingColorSpaceId(a.id(), guid));
         a.note(
             S,
             "AEGPD_GetWorkingColorSpaceId",
@@ -687,18 +688,12 @@ unsafe fn color(a: &Ask) {
                     .get(at..at + 4)
                     .map(|b| String::from_utf8_lossy(b).into_owned())
             };
-            // (Its size, kind, colours and what they are linked through.)
+            // (Its kind, colours and what they are linked through.)
             a.note(
                 S,
                 &format!("AEGP_GetNewICCProfileFromColorProfile {what}"),
                 e,
-                format!(
-                    "{} bytes {:?} {:?} {:?}",
-                    bytes.len(),
-                    stamp(12),
-                    stamp(16),
-                    stamp(20)
-                ),
+                format!("{:?} {:?} {:?}", stamp(12), stamp(16), stamp(20)),
             );
             bytes
         };

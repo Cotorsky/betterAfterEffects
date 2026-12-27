@@ -98,6 +98,12 @@ unsafe extern "C" fn of_the_active(
     lasts: ae::PF_Boolean,
     out: *mut c_char,
 ) -> ae::PF_Err {
+    if comp().is_none() && !out.is_null() {
+        // (Nothing is said of a time where no comp is open, before there is a layer say.)
+        // SAFETY: the plug-in's buffer.
+        unsafe { *out = 0 };
+        return ok();
+    }
     let (rate, start) = of_comp();
     write(rate, start, (value, scale), lasts != 0, out)
 }
@@ -218,7 +224,7 @@ unsafe extern "C" fn count(
 ) -> ae::PF_Err {
     // SAFETY: the plug-in's times and out value.
     let (Some(start), Some(step), Some(out)) =
-        (unsafe { (start.as_ref(), step.as_ref(), fresh(out)) })
+        (unsafe { (start.as_ref(), step.as_ref(), out.as_mut()) })
     else {
         return bad();
     };

@@ -147,15 +147,53 @@ unsafe extern "C" fn yes(out: *mut ae::A_Boolean) -> ae::A_Err {
     }
 }
 
+/// A number as AE (26.2.1) makes a ratio of it: the pixel aspects it knows as they are called,
+/// any other by its 24 bits, or as near to them as numbers of 32 bits come.
+fn as_ratio(number: f64) -> (i32, u32) {
+    let known = [
+        (10, 11),
+        (768, 702),
+        (40, 33),
+        (4, 3),
+        (1024, 702),
+        (3, 2),
+        (2, 1),
+    ];
+    let near = |(num, den): &(i32, u32)| (f64::from(*num) / f64::from(*den) - number).abs() < 5e-5;
+    if let Some(known) = known.into_iter().find(near) {
+        return known;
+    }
+    let value = f64::from(number as f32);
+    let (mut rest, mut last, mut now) = (value.abs(), (0, 1), (1, 0));
+    // (The fractions that come nearer and nearer.)
+    while f64::from(now.0) != value.abs() * f64::from(now.1) || now.1 == 0 {
+        let whole = rest.floor();
+        let next = |a: i32, b: i32| {
+            let n = whole * f64::from(a) + f64::from(b);
+            (n <= f64::from(i32::MAX)).then_some(n as i32)
+        };
+        let (Some(num), Some(den)) = (next(now.0, last.0), next(now.1, last.1)) else {
+            break;
+        };
+        (last, now) = (now, (num, den));
+        if rest == whole {
+            break;
+        }
+        rest = 1.0 / (rest - whole);
+    }
+    let sign = if value < 0.0 { -1 } else { 1 };
+    (sign * now.0, now.1 as u32)
+}
+
 /// AEGP_ConvertFpLongToHSFRatio.
 unsafe extern "C" fn to_ratio(number: ae::A_FpLong, out: *mut ae::A_Ratio) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     match unsafe { fresh(out) } {
         Some(out) => {
-            let ratio = crate::host::aspect_ratio(number);
+            let (num, den) = as_ratio(number);
             *out = ae::A_Ratio {
-                num: ratio.num as ae::A_long,
-                den: ratio.den as ae::A_u_long,
+                num,
+                den: den as ae::A_u_long,
             };
             ok()
         }

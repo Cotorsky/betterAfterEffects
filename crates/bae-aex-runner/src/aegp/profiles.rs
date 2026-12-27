@@ -11,8 +11,9 @@ use std::sync::{Mutex, PoisonError};
 use after_effects_sys as ae;
 use bae_aex_host::ipc::{ToneCurve, WorkingColors};
 
+use super::comp::id_of;
 use super::script::{idle_comp, new_block, utf16_handle};
-use super::{bad, fresh, idle, ok, script};
+use super::{bad, draws, fresh, idle, locked, ok, script};
 use crate::host::{When, running};
 
 /// What AE (26.2.1) says a new project without a working space works in.
@@ -220,8 +221,10 @@ pub(super) unsafe extern "C" fn set_working(
     comp: ae::AEGP_CompH,
     profile: ae::AEGP_ConstColorProfileP,
 ) -> ae::A_Err {
-    let (Some(id), Some(p)) = (script::item_id(comp.cast()), of(profile)) else {
-        // (AE refuses changes to the project while it renders.)
+    if draws() {
+        return locked();
+    }
+    let (Some(id), Some(p)) = (id_of(comp), of(profile)) else {
         return bad();
     };
     let body = format!(
@@ -261,13 +264,17 @@ fn written(colors: &WorkingColors) -> Vec<u8> {
     name.extend(ascii.as_bytes());
     // (The same in Unicode and in a Macintosh's: none.)
     name.extend([0; 1 + 4 + 4 + 2 + 1 + 67]);
+    let steps = |light: &dyn Fn(f64) -> f64| {
+        let at = |i| (light(f64::from(i) / 1023.0) * 65535.0).round() as u16;
+        (0..1024).map(at).collect()
+    };
     let points: Vec<u16> = match &colors.curve {
         ToneCurve::Power(g) if (g - 1.0).abs() < 1e-9 => Vec::new(),
-        ToneCurve::Power(g) => vec![(g * 256.0).round() as u16],
+        ToneCurve::Power(g) if (g * 256.0).fract() == 0.0 => vec![(g * 256.0) as u16],
+        // (A power has 8 bits after its point: 2.4 is none.)
+        ToneCurve::Power(g) => steps(&|v| v.powf(*g)),
         ToneCurve::Points(points) => points.clone(),
-        ToneCurve::Srgb => (0..1024)
-            .map(|i| (srgb_light(f64::from(i) / 1023.0) * 65535.0).round() as u16)
-            .collect(),
+        ToneCurve::Srgb => steps(&srgb_light),
     };
     let mut curve = b"curv\0\0\0\0".to_vec();
     curve.extend((points.len() as u32).to_be_bytes());

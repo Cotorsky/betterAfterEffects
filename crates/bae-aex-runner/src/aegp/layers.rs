@@ -56,6 +56,15 @@ fn is_camera(layer: ae::AEGP_LayerH) -> bool {
     when.is_some_and(|w| w.layer.kind == bae_aex_host::ipc::LayerKind::Camera)
 }
 
+/// Whether `layer` is a camera or a light: AE (26.2.1) has no blending mode and no quality of
+/// them.
+fn has_no_picture(layer: ae::AEGP_LayerH) -> bool {
+    use bae_aex_host::ipc::LayerKind;
+    // SAFETY: layer handles are `When`s first.
+    let when = unsafe { layer.cast::<When>().as_ref() };
+    when.is_some_and(|w| matches!(w.layer.kind, LayerKind::Camera | LayerKind::Light))
+}
+
 /// AE's layer flags of a frame's layer from what BAE sent (`when`: its
 /// kind, adjustment and 3D switches).
 pub(super) fn flags_of(f: &LayerFacts, when: &When) -> ae::AEGP_LayerFlags {
@@ -498,8 +507,8 @@ unsafe extern "C" fn set_parent(layer: ae::AEGP_LayerH, parent: ae::AEGP_LayerH)
     let to = if parent.is_null() {
         "null".to_owned()
     } else {
-        match idle::layer(parent) {
-            Some(p) => idle::layer_expr(p),
+        match idle::expr_of(parent) {
+            Some(p) => p,
             None => return bad(),
         }
     };
@@ -779,11 +788,8 @@ unsafe extern "C" fn set_matte(
     if matte.is_null() {
         return change(layer, &format!("l.trackMatteType = {ty};"));
     }
-    match idle::layer(matte) {
-        Some(m) => change(
-            layer,
-            &format!("l.setTrackMatte({}, {ty});", idle::layer_expr(m)),
-        ),
+    match idle::expr_of(matte) {
+        Some(m) => change(layer, &format!("l.setTrackMatte({m}, {ty});")),
         None => bad(),
     }
 }
@@ -882,9 +888,11 @@ unsafe extern "C" fn transfer_mode(
     layer: ae::AEGP_LayerH,
     out: *mut ae::AEGP_LayerTransferMode,
 ) -> ae::A_Err {
+    if has_no_picture(layer) {
+        // SAFETY: the plug-in's out value; all-zero is a mode.
+        return unsafe { put(out, std::mem::zeroed()) };
+    }
     let mode = match sent(layer) {
-        // SAFETY: all-zero is a mode: AE's of a camera.
-        Some(_) if is_camera(layer) => Some(unsafe { std::mem::zeroed() }),
         Some((_, f)) => transfer(
             &f.blend,
             f.preserve_transparency,
@@ -925,13 +933,16 @@ unsafe extern "C" fn transfer_mode(
 
 /// AEGP_GetLayerQuality (what BAE sent for a frame's layer).
 unsafe extern "C" fn quality(layer: ae::AEGP_LayerH, out: *mut ae::AEGP_LayerQuality) -> ae::A_Err {
+    if has_no_picture(layer) {
+        // SAFETY: the plug-in's out value.
+        return unsafe { put(out, ae::AEGP_LayerQual_WIREFRAME as ae::AEGP_LayerQuality) };
+    }
     let Some((_, f)) = sent(layer) else {
         let body = "return l.quality === LayerQuality.WIREFRAME ? 0 : l.quality === LayerQuality.DRAFT ? 1 : 2;";
         // SAFETY: the plug-in's out value.
         return unsafe { answer(layer, "a layer's quality", body, out, |t| t.parse().ok()) };
     };
     let q = match f.quality.as_str() {
-        _ if is_camera(layer) => ae::AEGP_LayerQual_WIREFRAME,
         "wireframe" => ae::AEGP_LayerQual_WIREFRAME,
         "draft" => ae::AEGP_LayerQual_DRAFT,
         _ => ae::AEGP_LayerQual_BEST,
@@ -942,11 +953,16 @@ unsafe extern "C" fn quality(layer: ae::AEGP_LayerH, out: *mut ae::AEGP_LayerQua
 
 /// AEGP_SetLayerQuality.
 unsafe extern "C" fn set_quality(layer: ae::AEGP_LayerH, to: ae::AEGP_LayerQuality) -> ae::A_Err {
+    if draws() {
+        return locked();
+    }
     let name = match to as i32 {
+        // (No error in AE, which has the layer without a quality then.)
+        q if q == ae::AEGP_LayerQual_NONE as i32 => return ok(),
         q if q == ae::AEGP_LayerQual_WIREFRAME as i32 => "WIREFRAME",
         q if q == ae::AEGP_LayerQual_DRAFT as i32 => "DRAFT",
         q if q == ae::AEGP_LayerQual_BEST as i32 => "BEST",
-        _ => return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err),
+        _ => return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err),
     };
     change(layer, &format!("l.quality = LayerQuality.{name};"))
 }
@@ -956,10 +972,13 @@ unsafe extern "C" fn set_sampling_quality(
     layer: ae::AEGP_LayerH,
     to: ae::AEGP_LayerSamplingQuality,
 ) -> ae::A_Err {
+    if draws() {
+        return locked();
+    }
     let name = match to as i32 {
         q if q == ae::AEGP_LayerSamplingQual_BILINEAR as i32 => "BILINEAR",
         q if q == ae::AEGP_LayerSamplingQual_BICUBIC as i32 => "BICUBIC",
-        _ => return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err),
+        _ => return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err),
     };
     change(
         layer,
@@ -967,7 +986,8 @@ unsafe extern "C" fn set_sampling_quality(
     )
 }
 
-/// AEGP_GetLayerDancingRandValue: a number for each time, the same whenever it is asked for.
+/// AEGP_GetLayerDancingRandValue: a number of the layer's, the same whenever it is asked for;
+/// of one that is blended with Dancing Dissolve another at each time (AE 26.2.1).
 unsafe extern "C" fn dancing_number(
     layer: ae::AEGP_LayerH,
     time: *const ae::A_Time,
@@ -980,9 +1000,19 @@ unsafe extern "C" fn dancing_number(
     else {
         return bad();
     };
+    // SAFETY: all-zero is a mode; the handle is the plug-in's.
+    let mut mode: ae::AEGP_LayerTransferMode = unsafe { std::mem::zeroed() };
+    // SAFETY: as above.
+    let known = unsafe { transfer_mode(layer, &mut mode) } == ok();
+    let dances = known && mode.flags as u32 & ae::AEGP_TransferFlag_RANDOMIZE_DISSOLVE as u32 != 0;
     let mut h = std::hash::DefaultHasher::new();
     let seconds = f64::from(t.value) / f64::from(t.scale.max(1));
-    (when.layer.id, (seconds * 1e6).round() as i64).hash(&mut h);
+    let at = if dances {
+        (seconds * 1e6).round() as i64
+    } else {
+        0
+    };
+    (when.layer.id, at).hash(&mut h);
     *out = (h.finish() >> 33) as ae::A_long;
     ok()
 }
@@ -997,6 +1027,9 @@ unsafe extern "C" fn set_transfer_mode(
     let Some(to) = (unsafe { to.as_ref() }) else {
         return bad();
     };
+    if draws() {
+        return locked();
+    }
     let random = to.flags as u32 & ae::AEGP_TransferFlag_RANDOMIZE_DISSOLVE as u32 != 0;
     let mut modes = MODES.iter().filter(|m| m.1 == to.mode as u32);
     // (Only Dissolve has a random kind.)
@@ -1020,14 +1053,14 @@ unsafe extern "C" fn sampling_quality(
     layer: ae::AEGP_LayerH,
     out: *mut ae::AEGP_LayerSamplingQuality,
 ) -> ae::A_Err {
+    if has_no_picture(layer) {
+        return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
+    }
     let Some((_, f)) = sent(layer) else {
         let body = "return l.samplingQuality === LayerSamplingQuality.BICUBIC ? 1 : 0;";
         // SAFETY: the plug-in's out value.
         return unsafe { answer(layer, "a layer's quality", body, out, |t| t.parse().ok()) };
     };
-    if is_camera(layer) {
-        return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
-    }
     let q = if f.bicubic {
         ae::AEGP_LayerSamplingQual_BICUBIC
     } else {

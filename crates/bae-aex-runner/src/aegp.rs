@@ -809,10 +809,10 @@ static PF_INTERFACE_SUITE: std::sync::LazyLock<ae::AEGP_PFInterfaceSuite1> =
 /// without one); in idle time, the comp's.
 unsafe extern "C" fn comp_num_layers(comp: ae::AEGP_CompH, count: *mut ae::A_long) -> ae::A_Err {
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    let frame = unsafe { running() }.and_then(|c| c.frame.as_ref());
+    let frame = unsafe { frame_now() };
     // SAFETY: the plug-in's out value.
     let out = unsafe { count.as_mut() };
-    match (frame, out, script::item_id(comp.cast())) {
+    match (frame, out, comp::id_of(comp)) {
         (Some(frame), Some(out), _) => {
             let nested = frame.nested(comp);
             *out = nested.map_or(frame.comp.len().max(1), |n| n.layers.len()) as ae::A_long;
@@ -842,8 +842,8 @@ unsafe extern "C" fn comp_layer_by_index(
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(layer) };
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    let frame = unsafe { running() }.and_then(|c| c.frame.as_mut());
-    if let (None, Some(id)) = (&frame, script::item_id(comp.cast())) {
+    let frame = unsafe { frame_now() };
+    if let (None, Some(id)) = (&frame, comp::id_of(comp)) {
         let found = idle::layer_handle(Some(id), &format!("c.layer({})", i64::from(index) + 1));
         return match found {
             Ok(h) if h.is_null() => bad(),
@@ -924,8 +924,8 @@ unsafe extern "C" fn layer_from_id(
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(layer) };
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    let frame = unsafe { running() }.and_then(|c| c.frame.as_mut());
-    if let (None, Some(comp)) = (&frame, script::item_id(comp.cast())) {
+    let frame = unsafe { frame_now() };
+    if let (None, Some(comp)) = (&frame, comp::id_of(comp)) {
         let of = format!(
             "(function (l) {{ return l && l.containingComp.id === c.id ? l : null; }})\
              (app.project.layerByID({id}))"
@@ -1084,6 +1084,10 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         n if n == ae::kAEGPRegisterSuite && v(ae::kAEGPRegisterSuiteVersion5) => {
             (&raw const *register::REGISTER_SUITE5).cast()
         }
+        // (AE 26.2.1 has two later ones, the same but for one function.)
+        n if n == ae::kAEGPRegisterSuite && (v(7) || v(8)) => {
+            (&raw const *register::REGISTER_SUITE7).cast()
+        }
         n if n == ae::kAEGPCommandSuite && v(ae::kAEGPCommandSuiteVersion1) => {
             (&raw const *register::COMMAND_SUITE1).cast()
         }
@@ -1139,7 +1143,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         }
         n if n == ae::kAEGPItemSuite => items::suite(version)?,
         n if n == ae::kAEGPProjSuite => project::suite(version)?,
-        n if n == ae::kAEGPTextLayerSuite && v(ae::kAEGPTextLayerSuiteVersion1) => {
+        n if n == ae::kAEGPTextLayerSuite && (v(1) || v(2)) => {
             (&raw const text::TEXT_LAYER_SUITE1).cast()
         }
         n if n == ae::kAEGPTextDocumentSuite && v(ae::kAEGPTextDocumentSuiteVersion1) => {
@@ -1165,6 +1169,23 @@ pub(crate) fn ok() -> ae::A_Err {
 #[track_caller]
 pub(crate) fn bad() -> ae::A_Err {
     crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err)
+}
+
+/// A frame is drawn, or the plug-in asked about one: not while the user works with it.
+fn draws() -> bool {
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    unsafe { running() }.is_some_and(|c| c.dialog.is_none())
+}
+
+/// The frame that is open, as long as the project is as it was then ([`script::moved_on`]).
+///
+/// # Safety
+/// Called while the plug-in runs a command or an idle hook, with no other reference to the
+/// frame.
+unsafe fn frame_now<'a>() -> Option<&'a mut crate::host::FrameCall> {
+    // SAFETY: as the caller accepts.
+    let frame = unsafe { running() }.and_then(|c| c.frame.as_mut());
+    frame.filter(|_| !script::moved_on())
 }
 
 /// Changes to the project: AE (26.2.1) refuses them with this while a frame is drawn.
