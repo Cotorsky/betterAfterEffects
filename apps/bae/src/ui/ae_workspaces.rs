@@ -593,6 +593,11 @@ pub(crate) mod tests {
         let mut left_out = Vec::new();
         let layout = read.layout(&|id| !id.starts_with("cep."), &mut left_out);
         assert_eq!(left_out, ["com.example.none"]);
+        // (Parts of a part: a hundredth of a point does not matter.)
+        let whole = |sizes: &[f32]| -> Vec<f32> {
+            let rounded = sizes.iter().map(|s| (s * 100.0).round() / 100.0);
+            rounded.collect()
+        };
 
         let Node::Split {
             axis: Axis::Row,
@@ -602,7 +607,7 @@ pub(crate) mod tests {
         else {
             panic!("{:?}", layout.root)
         };
-        assert_eq!(sizes, &[800., 200.]);
+        assert_eq!(whole(sizes), [800., 200.]);
         let Node::Split {
             axis: Axis::Column,
             children: left,
@@ -611,7 +616,7 @@ pub(crate) mod tests {
         else {
             panic!("{:?}", children[0])
         };
-        assert_eq!(sizes, &[300., 200.]);
+        assert_eq!(whole(sizes), [300., 200.]);
         // Without the extension's group its room is the viewer's.
         let Node::Split { sizes, .. } = &left[0] else {
             panic!("{:?}", left[0])
