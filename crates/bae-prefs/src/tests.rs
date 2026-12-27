@@ -43,7 +43,7 @@ fn keys_unique_and_defaults_valid() {
     // the UI skin, whether BAE draws Deep Glow and LaForge's slow effects, and the
     // folders added for plug-ins and scripts, and the three of new versions of BAE (looked
     // for by itself, downloaded in the background, installed without asking).
-    assert_eq!(schema::all().len(), 230);
+    assert_eq!(schema::all().len(), 231);
     for p in schema::all() {
         assert!(seen.insert(p.key), "duplicate key {}", p.key);
         let v = defaults.get(p.key).unwrap();
