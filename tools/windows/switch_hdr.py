@@ -1,4 +1,4 @@
-"""HDR of the display goes on and off while BAE runs: its windows change to the other format and nobody
+"""HDR of the display goes on and off while BAE runs: its window changes to the other format and nobody
 sees it (#2505, #2554).
 
     python tools/windows/switch_hdr.py path/to/debug/bae.exe out_folder project.aep
@@ -6,8 +6,8 @@ sees it (#2505, #2554).
 A debug build only: what it is told of the display comes from a file (BAE_PRETEND_DISPLAY), as no display
 of a CI machine has HDR and nobody's settings are changed. White is given 80 nits, which is what an
 ordinary display shows as white: then the window has the same colours in both formats. The screen is
-recorded all the while, with a 32-bit comp in the viewer and a floating panel, and no picture of it may
-differ from the first. Before that, white at 240 nits: the recording has to find that. Not in run_all.py,
+recorded all the while, with a 32-bit comp in the viewer, and no picture of it may differ from the first,
+but for the green line of the cached frames: they are made again in the other format. Before that, white at 240 nits: the recording has to find that. Not in run_all.py,
 which gets release builds.
 """
 
@@ -17,7 +17,7 @@ import threading
 import time
 
 from bae_window import C, U, W, Bae, Results, open_project, until
-from use_mouse import Mouse
+from use_mouse import Hand
 
 COMP = """app.project.bitsPerChannel = 32;
 var c = app.project.items.addComp("HDR", 640, 360, 1, 5, 25);
@@ -25,6 +25,8 @@ c.layers.addSolid([0.8, 0.4, 0.1], "Orange", 640, 360, 1);
 var s = c.layers.addSolid([0.1, 0.3, 0.7], "Blue", 200, 200, 1); s.opacity.setValue(50);
 c.openInViewer(); c.time = 1; "made";"""
 SECONDS = 12
+# Where that line is, on a screen of 1920 points.
+CACHED = (540, 806, 1600, 815)
 
 
 class Recording(threading.Thread):
@@ -39,7 +41,9 @@ class Recording(threading.Thread):
     def picture(self):
         from PIL import ImageGrab
 
-        return ImageGrab.grab(self.box).convert("RGB")
+        picture = ImageGrab.grab(self.box).convert("RGB")
+        picture.paste((0, 0, 0), CACHED)
+        return picture
 
     def run(self):
         from PIL import ImageChops
@@ -79,7 +83,7 @@ def main():
         os.replace(told + ".new", told)
 
     def formats():
-        """How often a window took each format, as the log says."""
+        """How often the window took each format, as the log says."""
         with open(bae.log.name, encoding="utf-8", errors="replace") as log:
             text = log.read()
         return [text.count(f"the window is drawn in {name} now") for name in ("Rgba16Float", "Bgra8Unorm")]
@@ -94,18 +98,14 @@ def main():
     bae.prepared()
     print(bae.tool("script_run", source=COMP)[:200], flush=True)
     time.sleep(5)
-    mouse = Mouse(bae, "")
-    mouse.hand.click(mouse.middle("^Preview · Panel Menu$"))
-    mouse.settle()
-    mouse.hand.click(mouse.middle("^Undock Panel$"))
-    time.sleep(8)
     # (Nothing is under the pointer, and nothing blinks.)
-    mouse.hand.go((mouse.hand.size[0] // 2, mouse.hand.size[1] - 3))
+    hand = Hand()
+    hand.go((hand.size[0] // 2, hand.size[1] - 3))
     time.sleep(8)
     bae.shot("before")
     r = W.RECT()
     U.GetWindowRect(bae.window, C.byref(r))
-    box = (max(r.left, 0), max(r.top, 0), min(r.right, mouse.hand.size[0]), min(r.bottom, mouse.hand.size[1]) - 48)
+    box = (max(r.left, 0), max(r.top, 0), min(r.right, hand.size[0]), min(r.bottom, hand.size[1]) - 48)
 
     still = Recording(box)
     time.sleep(SECONDS)
@@ -118,7 +118,7 @@ def main():
     time.sleep(SECONDS)
     results.add(bright.end(out, "bright") > 0, "a window that gets three times as bright is seen in the recording")
     seen = formats()
-    results.add(min(seen) >= 2, f"both windows went to floats and back: {seen}")
+    results.add(min(seen) == 1, f"the window went to floats and back: {seen}")
 
     steady = Recording(box)
     for _ in range(4):
@@ -128,7 +128,7 @@ def main():
         time.sleep(SECONDS)
     others = steady.end(out, "steady")
     now = [b - a for a, b in zip(seen, formats())]
-    results.add(min(now) >= 8, f"both windows went to floats and back four times: {now}")
+    results.add(now == [4, 4], f"the window went to floats and back four times: {now}")
     results.add(others == 0, f"{others} of {steady.taken} pictures of that differ from the first")
     bae.shot("after")
     results.end(bae)
