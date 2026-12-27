@@ -24,6 +24,7 @@ const ZH: &[(&str, &str)] = &[
     ("Reading...", "正在读取..."),
     ("To Import", "要搬的"),
     ("In Use Already", "已经在用，不用搬"),
+    ("Workspaces", "工作区"),
     ("Where Script Panels Are", "脚本面板的位置"),
     ("Render Templates", "渲染设置和输出模块模板"),
     ("Recent Projects", "最近的项目"),
