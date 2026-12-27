@@ -6,10 +6,11 @@
 and BAE_UPDATE_KEY, the packages are signed with that key (`cargo xtask sign`), and broken.zip has a
 bae.exe that says its version and otherwise ends at once. The releases page is this program.
 
-The box comes up by itself, the new version is downloaded while the project is open, BAE restarts as
-the new version with the same project, what the user put into its folder is still there. Then there is
-the broken version: the one before is back, with its window, and says why. Takes the keyboard and the
-pointer: only for a computer nobody uses. See bae_window.py.
+The new version is downloaded while the project is open: where new.zip has a small package beside it
+for this old one, only that. The box comes up when it is ready, BAE restarts as the new version with
+the same project, what the user put into its folder is still there. Then there is the broken version:
+the one before is back, with its window, and says why. Prints how long each step took. Takes the
+keyboard and the pointer: only for a computer nobody uses. See bae_window.py.
 """
 
 import ctypes as C
@@ -23,7 +24,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bae_window import U, W, Bae, Results, click, open_project, start, until  # noqa: E402
 from press_keys import Panels  # noqa: E402
-from releases_page import Page, publish, serve  # noqa: E402
+from releases_page import Page, downloaded, publish, serve  # noqa: E402
 
 
 def version_of(exe):
@@ -42,6 +43,14 @@ def program_of(window):
     kernel.QueryFullProcessImageNameW(C.c_void_p(handle), 0, name, C.byref(length))
     kernel.CloseHandle(C.c_void_p(handle))
     return name.value, pid.value
+
+
+def moment(there, seconds):
+    """When `there` was so first, to a fiftieth of a second."""
+    end = time.time() + seconds
+    while time.time() < end and not there():
+        time.sleep(0.02)
+    return time.time()
 
 
 def title_of(window):
@@ -139,19 +148,27 @@ def main():
 
     bae = start(exe, out)
     results.add(open_project(bae, project) is not False, "a project is open")
-    box = Box(bae)
-    results.add(until(lambda: box.has(f"BAE {second}"), 150, None), "the box says by itself that there is a new version")
-    bae.shot("found")
-    box.press("Update")
-    results.add(until(lambda: box.has(" MB"), 30, None), "it says how much is downloaded")
-    bae.shot("downloading")
-    results.add(until(lambda: box.has("Restart and Update"), 240, None), "it is ready")
+    box, heard = Box(bae), []
+
+    def ready():
+        found = box.has(f"BAE {second}")
+        heard.extend([found[0]] if found else [])
+        return found and box.has("Restart and Update")
+
+    results.add(until(ready, 240, None), "the box says by itself that the new version is ready")
+    results.add({name for name in heard if "is ready" not in name} == set(), f"and nothing before: {set(heard)}")
+    small = [name for name in Page.packages if f"-from-{first}-" in name and name.endswith(".zip")]
+    wanted = small or [os.path.basename(new)]
+    results.add(downloaded() == wanted, f"downloaded: {downloaded()}")
     time.sleep(2)
     bae.shot("ready")
     results.add(version_of(exe) == first, "until then nothing is changed")
     before = bae.process.pid
     box.press("Restart and Update")
-    until(lambda: bae.process.poll() is not None, 120, "end of the old BAE")
+    clicked = time.time()
+    ended = moment(lambda: bae.process.poll() is not None, 120) - clicked
+    window = moment(lambda: Running.found(bae, before), 240) - clicked
+    print(f"TIME after the click: the old BAE ended {ended:.1f} s, the new window {window:.1f} s", flush=True)
     bae = Running(exe, bae, before)
     results.add(bae.window is not None, "BAE is there again")
     time.sleep(3)
@@ -173,7 +190,6 @@ def main():
     results.add(box.menu("Help", "Check for Updates"), "Help has “Check for Updates…”")
     results.add(until(lambda: box.has(f"BAE {third}"), 60, None), "asked for it finds the next version")
     before = bae.pid
-    box.press("Update")
     box.press("Restart and Update")
     bae = Running(exe, bae, before)
     results.add(bae.window is not None, "after a version that ends at once BAE is there again")

@@ -5,6 +5,7 @@ set to RELEASES and BAE_UPDATE_KEY to the key the packages are signed with (`car
 `cargo xtask sign`).
 """
 
+import glob
 import http.server
 import os
 import re
@@ -15,6 +16,12 @@ PORT = 8123
 RELEASES = f"http://127.0.0.1:{PORT}/releases"
 # Bytes a second, so that there is something to see of the download.
 SPEED = 12_000_000
+
+
+def downloaded():
+    """The packages that were asked for, the last one last."""
+    names = [path.rsplit("/", 1)[-1] for path, _ in Page.asked]
+    return [name for name in names if name in Page.packages and not name.endswith(".sig")]
 
 
 class Page(http.server.BaseHTTPRequestHandler):
@@ -55,9 +62,12 @@ class Page(http.server.BaseHTTPRequestHandler):
 
 
 def publish(package):
+    """`package`, and the small ones beside it for those who have an earlier version."""
     version = re.search(r"-(\d+\.\d+\.\d+)-", os.path.basename(package))[1]
-    for file in (package, package + ".sig"):
-        Page.packages[os.path.basename(file)] = file
+    small = glob.glob(os.path.join(os.path.dirname(package), f"BAE-{version}-from-*.zip"))
+    for file in (package, *small):
+        for file in (file, file + ".sig"):
+            Page.packages[os.path.basename(file)] = file
     Page.latest = version
     return version
 

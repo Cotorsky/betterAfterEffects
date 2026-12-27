@@ -4,10 +4,11 @@
 
 For the packages and how the old BAE has to be compiled see tools/windows/releases_page.py; the BAE in
 broken.dmg says its version and otherwise ends at once. With “without asking” on in Preferences the new
-version is downloaded by itself, put in place when BAE is closed, and there when it is opened again,
-with a signature that holds. Then comes the broken one: it is opened, ends, and the next time the
-version before is back. At the end BAE is told to quit with something unsaved, and stays. Puts a BAE into /Applications and opens windows: only for a computer nobody
-uses. Ends with 1 where something is not as it should be.
+version is downloaded by itself (where new.dmg has a small package beside it for this old one, only
+that), put in place when BAE is closed, and there when it is opened again, with a signature that holds. Then comes the broken one: it is opened, ends, and the next time the
+version before is back. At the end BAE is told to quit with something unsaved, and stays. Puts a BAE
+into /Applications and opens windows: only for a computer nobody uses. Ends with 1 where something is
+not as it should be.
 """
 
 import glob
@@ -21,7 +22,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "windows"))
-from releases_page import Page, publish, serve  # noqa: E402
+from releases_page import Page, downloaded, publish, serve  # noqa: E402
 
 APP = "/Applications/BAE.app"
 PROGRAM = APP + "/Contents/MacOS/bae"
@@ -131,6 +132,8 @@ def main():
     test.add(until(running, 60), "it runs")
     test.add(until(lambda: phase() == "ready", 300), "the new version is downloaded and waits")
     test.shot("ready")
+    small = [name for name in Page.packages if f"-from-{first}-" in name and name.endswith(".zip")]
+    test.add(downloaded() == (small or [os.path.basename(new)]), f"downloaded: {downloaded()}")
     test.good("while it runs", first)
     test.close()
     test.add(until(lambda: phase() == "trying", 60), "it is put in place when BAE is closed")

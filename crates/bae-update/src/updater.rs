@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -99,11 +99,16 @@ pub fn ready(
         }
     }
     let one = |file: &str, delta: bool| {
+        let began = Instant::now();
         let package = fetch_signed(product, version, file, downloads, &place, go, at)?;
+        let size = package.metadata().map_or(0, |m| m.len());
+        tracing::info!("{file}: {size} bytes in {:.1?}", began.elapsed());
         at(Status::Checking(version));
+        let began = Instant::now();
         let unpacked = stage::unpack(product, &place, (&package, delta), version, go);
-        if unpacked.is_err() {
-            place.clear();
+        match &unpacked {
+            Ok(()) => tracing::info!("{version} waits, {:.1?} later", began.elapsed()),
+            Err(_) => place.clear(),
         }
         let _ = std::fs::remove_file(&package);
         unpacked

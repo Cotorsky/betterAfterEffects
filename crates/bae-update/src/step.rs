@@ -232,6 +232,7 @@ impl Step<'_> {
         }
         (self.log)(&format!("{} becomes {}", state.from, state.to));
         state.why = None;
+        let began = Instant::now();
         if let Err(error) = exchange(place, &mut state) {
             let problem = Problem::of(&error, &place.root);
             self.back(Some(problem.clone()), then)?;
@@ -240,6 +241,7 @@ impl Step<'_> {
         state.phase = Phase::Trying;
         state.starts = 0;
         let _ = place.set_state(&state);
+        (self.log)(&format!("in place after {:.1?}", began.elapsed()));
         match then {
             Then::Nothing => Ok(()),
             Then::Try => {
@@ -270,7 +272,10 @@ impl Step<'_> {
             let ended = running.try_wait().ok().flatten();
             // (Read after that: it may say so and end at once.)
             if self.place.works() {
-                (self.log)("it works");
+                (self.log)(&format!(
+                    "it works, {:.1?} after its start",
+                    began.elapsed()
+                ));
                 return Ok(());
             }
             if let Some(status) = ended {

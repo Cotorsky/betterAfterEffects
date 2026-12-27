@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bae_update::signature::{Statement, measure, public_key, to_hex};
+use bae_update::{Product, Status, Then, Updater, Version};
 
 const SEED: [u8; 32] = [7; 32];
 const EXE: &str = std::env::consts::EXE_SUFFIX;
@@ -698,6 +699,55 @@ fn a_small_package_is_enough_where_it_fits() {
             b"mine"
         );
     }
+}
+
+/// While BAE plays, renders or saves no package is asked for; then it goes on by itself.
+/// A version that waits and is skipped is gone, so it is not there when BAE is closed.
+#[test]
+fn it_makes_room_while_bae_is_busy() {
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let exe = program(&computer.install("0.2.6"));
+    let new = Version(0, 2, 7);
+    let product = Product {
+        name: "BAE".into(),
+        version: Version(0, 2, 6),
+        releases: vec![releases.url.clone()],
+        package: "BAE-{version}.zip".into(),
+        inside: None,
+        program: "bae".into(),
+        keys: vec![public_key(SEED)],
+    };
+    let dirs = bae_platform::AppDirs::under_root(computer.at("home"));
+    let updater = Updater::new(product, exe, &dirs, || {});
+    let asked = || releases.asked.lock().unwrap().join("\n");
+    let until = |there: &dyn Fn(&Status) -> bool| {
+        let began = Instant::now();
+        while !there(&updater.status()) {
+            assert!(
+                began.elapsed() < Duration::from_secs(60),
+                "{:?}",
+                updater.status()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    updater.hold(true);
+    updater.look(false, true);
+    until(&|status| matches!(status, Status::Downloading { .. }));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!asked().contains("GET /releases/download/v0.2.7/BAE-0.2.7.zip "));
+    updater.hold(false);
+    until(&|status| *status == Status::Ready(new));
+    assert!(asked().contains("GET /releases/download/v0.2.7/BAE-0.2.7.zip "));
+    updater.skip(new);
+    assert_eq!(updater.status(), Status::Idle);
+    assert!(updater.install(&Then::Nothing).is_err());
+    // It is not named again by itself, but where the user asks for it.
+    updater.look(false, true);
+    until(&|status| *status == Status::Idle);
+    updater.look(true, false);
+    until(&|status| *status == Status::Found(new));
 }
 
 /// A place that does not answer, and one that has other files: the next one is asked.
