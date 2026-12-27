@@ -606,7 +606,6 @@ impl OutlinePen for Pen {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use bae_gpu::wgpu;
     use kurbo::{Affine, BezPath, Circle, Rect, Stroke};
     use vello::Scene;
     use vello::peniko::{Color, Fill};
