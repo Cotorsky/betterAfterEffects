@@ -4956,33 +4956,39 @@ unsafe extern "C" fn get_platform_data(
     };
     // NUL-terminated, in the plug-in's buffer of AEFX_MAX_PATH units (260
     // on Windows, the smallest).
-    let path = path.to_string_lossy();
-    let given = if wide {
-        let units: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    if wide {
+        let path = path.to_string_lossy();
+        let units: Vec<u16> = path.encode_utf16().take(259).chain(Some(0)).collect();
         // SAFETY: the plug-in passes a buffer of at least 260 UTF-16 units.
-        (units.len() <= 260).then(|| unsafe {
-            std::ptr::copy_nonoverlapping(units.as_ptr(), data.cast::<u16>(), units.len());
-        })
+        unsafe { std::ptr::copy_nonoverlapping(units.as_ptr(), data.cast::<u16>(), units.len()) };
     } else {
+        let bytes = own_path(path);
         // SAFETY: the plug-in passes a buffer of at least 260 bytes.
-        narrow_path(&path, CP_ACP).map(|bytes| unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), data.cast::<u8>(), bytes.len());
-        })
-    };
-    match given {
-        Some(()) => ae::PF_Err_NONE as ae::PF_Err,
-        None => {
-            eprintln!("bae-aex-runner: the plug-in cannot be told its path: {path}");
-            // SAFETY: as above: an empty one, of either kind.
-            unsafe { data.cast::<u8>().write_bytes(0, 2) };
-            crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err)
-        }
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), data.cast::<u8>(), bytes.len()) };
     }
+    ae::PF_Err_NONE as ae::PF_Err
+}
+
+/// `path` as a plug-in is told it in the system's text: some go by their file's name
+/// (Continuum), others open files beside it. Where that text has not all its characters, or it is
+/// too long, it is the short name Windows keeps of it, which leads to the same file; where there
+/// is none, what can be said of it.
+fn own_path(path: &Path) -> Vec<u8> {
+    let text = path.to_string_lossy();
+    if let Some(bytes) = narrow_path(&text, CP_ACP) {
+        return bytes;
+    }
+    if let Some(bytes) = short_path(&text).and_then(|short| narrow_path(&short, CP_ACP)) {
+        return bytes;
+    }
+    let bytes = cut_path(&text, CP_ACP);
+    let told = from_platform_text(&bytes[..bytes.len() - 1]);
+    eprintln!("bae-aex-runner: the system's text has not all of {text}: the plug-in gets {told}");
+    bytes
 }
 
 /// `path` in `code_page` (UTF-8 but on Windows), with a NUL, if that has all its characters and
-/// it is no longer than a plug-in has room for: some go by their file's name, and another one
-/// makes them another plug-in (Continuum).
+/// it is no longer than a plug-in has room for.
 fn narrow_path(path: &str, code_page: u32) -> Option<Vec<u8>> {
     let mut bytes = encoded(path, code_page);
     if bytes.len() > 259 || decoded(&bytes, code_page) != path {
@@ -4990,6 +4996,58 @@ fn narrow_path(path: &str, code_page: u32) -> Option<Vec<u8>> {
     }
     bytes.push(0);
     Some(bytes)
+}
+
+/// As much of `path` in `code_page` as a plug-in has room for, with a "?" for what is not in it
+/// (and not a letter that looks like it, which may be another file's name).
+fn cut_path(path: &str, code_page: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for c in path.chars() {
+        let mut buffer = [0; 4];
+        let c = &*c.encode_utf8(&mut buffer);
+        let mut said = encoded(c, code_page);
+        if decoded(&said, code_page) != c {
+            said = b"?".to_vec();
+        }
+        if bytes.len() + said.len() > 259 {
+            break;
+        }
+        bytes.extend(said);
+    }
+    bytes.push(0);
+    bytes
+}
+
+/// The path of short names (8.3) that leads to `path`, where the disk keeps them.
+fn short_path(path: &str) -> Option<String> {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetShortPathNameW(path: *const u16, short: *mut u16, len: u32) -> u32;
+        }
+        /// Before a path that is longer than others may be.
+        const LONG: &str = r"\\?\";
+        let before = match path.len() >= 248 && !path.starts_with(r"\\") {
+            true => LONG,
+            false => "",
+        };
+        let path: Vec<u16> = before
+            .encode_utf16()
+            .chain(path.encode_utf16())
+            .chain([0])
+            .collect();
+        let mut short = vec![0_u16; 1024];
+        // SAFETY: a path that ends with 0, and a buffer of the length said.
+        let len = unsafe { GetShortPathNameW(path.as_ptr(), short.as_mut_ptr(), 1024) } as usize;
+        let short = String::from_utf16_lossy(short.get(..len).filter(|s| !s.is_empty())?);
+        Some(short.strip_prefix(before).unwrap_or(&short).to_owned())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 // The C library's own: AE gives plug-ins these through `utils->ansi`.
@@ -10231,14 +10289,10 @@ pub(crate) mod tests {
         assert_eq!(instance as isize, expected);
     }
 
-    /// A plug-in's own path in the system's text (some go by their file's name): all of it, or
-    /// none, never another one.
+    /// A plug-in's own path in the system's text (some go by their file's name).
     #[test]
     fn a_narrow_path_is_the_systems_text() {
-        let ends = |mut bytes: Vec<u8>| {
-            bytes.push(0);
-            Some(bytes)
-        };
+        let ends = |bytes: &[u8]| [bytes, &[0]].concat();
         let glow = r"C:\Plug-ins\发光FG.aex";
         if cfg!(windows) {
             // Simplified Chinese (its names as they are in Continuum's library), and Western
@@ -10246,50 +10300,74 @@ pub(crate) mod tests {
             let mut chinese = br"C:\Plug-ins\".to_vec();
             chinese.extend([0xb7, 0xa2, 0xb9, 0xe2]);
             chinese.extend(b"FG.aex");
-            assert_eq!(narrow_path(glow, 936), ends(chinese));
+            assert_eq!(narrow_path(glow, 936), Some(ends(&chinese)));
             assert_eq!(narrow_path(glow, 1252), None);
+            assert_eq!(cut_path(glow, 1252), ends(br"C:\Plug-ins\??FG.aex"));
             let western = [b"C:\\Fl".as_slice(), &[0xfc], b"ssig.aex"].concat();
-            assert_eq!(narrow_path("C:\\Flüssig.aex", 1252), ends(western));
+            assert_eq!(narrow_path("C:\\Flüssig.aex", 1252), Some(ends(&western)));
             // (Windows would put an "o" there.)
             assert_eq!(narrow_path("C:\\Glōw.aex", 1252), None);
-            assert_eq!(narrow_path("C:\\Glow 🌟.aex", 936), None);
+            assert_eq!(cut_path("C:\\Glōw.aex", 1252), ends(b"C:\\Gl?w.aex"));
+            assert_eq!(cut_path("C:\\Glow 🌟.aex", 936), ends(b"C:\\Glow ?.aex"));
+            // Two bytes a character: no half of one at the end.
+            let long = format!("C:\\{}", "发".repeat(200));
+            assert_eq!(cut_path(&long, 936).len(), 3 + 2 * 128 + 1);
         } else {
-            assert_eq!(narrow_path(glow, CP_ACP), ends(glow.as_bytes().to_vec()));
+            assert_eq!(own_path(Path::new(glow)), ends(glow.as_bytes()));
         }
         let long = "x".repeat(259);
-        assert_eq!(narrow_path(&long, CP_ACP), ends(long.clone().into_bytes()));
+        assert_eq!(narrow_path(&long, CP_ACP), Some(ends(long.as_bytes())));
         assert_eq!(narrow_path(&format!("{long}x"), CP_ACP), None);
+        assert_eq!(cut_path(&format!("{long}x"), CP_ACP), ends(long.as_bytes()));
+    }
 
-        // As plug-ins ask for it.
+    /// As plug-ins ask for it: never an error, and it leads to the file where there is a way.
+    #[test]
+    fn a_plug_in_is_told_its_path() {
         let _one = ONE_CALL.lock().unwrap_or_else(|e| e.into_inner());
-        let ask = |path: &str, which: ae::PF_PlatDataID| {
-            let path = PathBuf::from(path);
-            let old = PLUGIN_PATHS.lock().unwrap().replace((path.clone(), path));
+        let ask = |path: &Path, which: u32| {
+            let paths = (path.to_owned(), path.to_owned());
+            let old = PLUGIN_PATHS.lock().unwrap().replace(paths);
             let mut said = [0xaa55_u16; 260];
+            let (none, data) = (std::ptr::null_mut(), said.as_mut_ptr().cast());
             // SAFETY: a buffer of 260 units.
-            let err =
-                unsafe { get_platform_data(std::ptr::null_mut(), which, said.as_mut_ptr().cast()) };
+            let err = unsafe { get_platform_data(none, which as ae::PF_PlatDataID, data) };
             *PLUGIN_PATHS.lock().unwrap() = old;
-            (err == ae::PF_Err_NONE as ae::PF_Err)
-                .then_some(())
-                .ok_or(said[0])?;
-            Ok(said)
+            assert_eq!(err, ae::PF_Err_NONE as ae::PF_Err);
+            said
         };
-        let which = [
-            ae::PF_PlatData_EXE_FILE_PATH_DEPRECATED,
-            ae::PF_PlatData_RES_FILE_PATH_DEPRECATED,
-        ];
-        for which in which.map(|w| w as ae::PF_PlatDataID) {
-            let said: [u16; 260] = ask("/Glow Darks.aex", which).unwrap();
-            let bytes: Vec<u8> = said.iter().flat_map(|u| u.to_ne_bytes()).collect();
-            assert!(bytes.starts_with(b"/Glow Darks.aex\0"));
-            assert_eq!(ask(&format!("{long}x"), which), Err(0));
+        let narrow = |path: &Path, which: u32| {
+            let bytes: Vec<u8> = ask(path, which)
+                .iter()
+                .flat_map(|u| u.to_ne_bytes())
+                .collect();
+            from_platform_text(CStr::from_bytes_until_nul(&bytes).unwrap().to_bytes())
+        };
+        let folder = std::env::temp_dir().join(format!("bae-aex-path-{}", std::process::id()));
+        let named = folder.join("发光 Glōw 🌟");
+        std::fs::create_dir_all(&named).unwrap();
+        let (plain, other) = (folder.join("Glow Darks.aex"), named.join("Glow.aex"));
+        let long = folder.join("x".repeat(300));
+        for file in [&plain, &other] {
+            std::fs::write(file, file.to_str().unwrap()).unwrap();
         }
-        let wide = ae::PF_PlatData_EXE_FILE_PATH_W as ae::PF_PlatDataID;
-        let said: [u16; 260] = ask(glow, wide).unwrap();
-        let units: Vec<u16> = glow.encode_utf16().chain([0]).collect();
-        assert!(said.starts_with(&units));
-        assert_eq!(ask(&format!("{long}x"), wide), Err(0));
+        for which in [
+            ae::PF_PlatData_EXE_FILE_PATH_DEPRECATED as u32,
+            ae::PF_PlatData_RES_FILE_PATH_DEPRECATED as u32,
+        ] {
+            assert_eq!(narrow(&plain, which), plain.to_str().unwrap());
+            // (Some disks keep no short names.)
+            let said = narrow(&other, which);
+            let read = std::fs::read_to_string(&said);
+            let there = read.is_ok_and(|text| text == other.to_str().unwrap());
+            assert!(there || cfg!(windows) && said.contains('?'), "{said}");
+            println!("{} is told as {said}", other.display());
+            assert!(long.to_str().unwrap().starts_with(&narrow(&long, which)));
+        }
+        let wide = ask(&other, ae::PF_PlatData_EXE_FILE_PATH_W as u32);
+        let units: Vec<u16> = other.to_str().unwrap().encode_utf16().chain([0]).collect();
+        assert!(wide.starts_with(&units));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// Names are cut where a character ends.
