@@ -99,6 +99,10 @@ def put(name, text):
 def settings(out):
     """The settings of an AE that somebody has worked with."""
     main = '["Workspace Preference Section 4"]\r\t"Current Workspace3" = ' + written(WORKSPACE) + "\r"
+    # Tool tips are off and the grid is red; the time between two auto-saves is as AE comes.
+    general = '["Auto Save"]\r\t"Auto Save Interval" = "20"\r["Main Pref Section v2"]\r'
+    general += '\t"Pref_TOOL_TIPS" = 00\r\t"Pref_GRID_COLOR" = "0xffff0000"\r\t"Enable Gradients" = 01\r'
+    put("Adobe After Effects 26.2 Prefs-indep-general.txt", general)
     # AE's own shortcuts, and the user's: Composition Settings has another key, a command BAE does not have as well.
     table = '["CEggApp"]\r\t"ToggleTransmit" = "({})"\r["CSwitchboard"]\r\t"CompSettings" = "({})"\r'.format
     put("aeks/After Effects Default.txt", table("PadSlash", "Ctrl+K"))
@@ -209,7 +213,7 @@ def run(exe, out, results):
     found = me.sees(WORKSPACE)
     results.add(bool(found) and bool(me.sees(SCRIPT, 2)), f"it lists what this After Effects has: {found}")
     me.shot("window")
-    for kind in ("Keyboard Shortcuts", "Workspaces"):
+    for kind in ("Preferences", "Keyboard Shortcuts", "Workspaces"):
         me.click(kind)
         me.shot(kind.lower().replace(" ", "_"))
     me.click("Import")
@@ -227,6 +231,10 @@ def run(exe, out, results):
     results.add(me.dialog_of_key(), f"{KEY}, the user's key in After Effects, opens Composition Settings")
     imported = me.kept()
     changed = different(before, imported)
+    mine = json.dumps(imported)
+    results.add('"appearance.show_tool_tips": false' in mine and '"grids_guides.grid_color": "#ff0000"' in mine,
+                "the preferences changed in After Effects are BAE's")
+    results.add("auto_save_interval" not in mine, "After Effects' defaults are left alone")
     results.add(bool(changed), f"BAE has written what it took over: {changed}")
 
     me.open()
