@@ -484,6 +484,8 @@ impl Workspace {
                     IMPORT_FROM_AE,
                     bae_ui::settings::EXPORT_SKIN,
                     crate::updates::CHECK_NOW,
+                    super::downloads::BUTTONS[0],
+                    super::downloads::BUTTONS[1],
                     crate::folders::ADD,
                     crate::folders::AGAIN,
                 ])
@@ -574,6 +576,10 @@ impl Workspace {
             }
             if id == crate::updates::CHECK_NOW {
                 self.check_for_updates();
+                return false;
+            }
+            if let Some(page) = super::downloads::page_of(id) {
+                bae_platform::open(std::path::Path::new(&page));
                 return false;
             }
             if super::clear_cache::SETTINGS_BUTTONS.contains(&id.as_str())
