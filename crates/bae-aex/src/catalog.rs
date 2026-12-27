@@ -220,6 +220,8 @@ pub struct Registered {
     /// Effects that come with AE (in its application folder) that BAE does
     /// not have, registered from the installed plug-in.
     pub from_ae: Vec<String>,
+    /// The files with general plug-ins ([`crate::stay`]).
+    pub general: Vec<PathBuf>,
 }
 
 /// The description cache for one scan. The app can save a partial scan
@@ -465,6 +467,7 @@ fn register_known(
     } = found;
     let mut done = Registered {
         problems: skipped,
+        general: general.clone(),
         ..Registered::default()
     };
     let runner = stamp(runner_exe);
@@ -522,11 +525,7 @@ fn register_known(
     cache.general = general.into_iter().map(|(_, path, f)| (path, f)).collect();
     for (path, in_ae) in unread {
         match says_itself(&path, in_ae, &mut cache, &describe) {
-            // (BAE has Adobe's own effects itself.)
-            Ok(effects) => found.extend(
-                (effects.into_iter())
-                    .filter(|e| !(in_ae && e.descriptor.match_name.as_str().starts_with("ADBE "))),
-            ),
+            Ok(effects) => found.extend(effects),
             Err(e) => done.problems.push(e),
         }
     }
