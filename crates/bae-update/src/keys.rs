@@ -2,8 +2,11 @@
 //! are with whoever publishes, never in this repository.
 
 /// A package signed with any of these is BAE's. (Several, so that a key can be changed: the
-/// new one goes into a release that the old one signs.) Without any BAE does not update itself.
-const RELEASES: &[&str] = &[];
+/// new one goes into a release that the old one signs.)
+const RELEASES: &[&str] = &[
+    // From 0.2.6 on.
+    "28ddfbc7680f5c090133017f798fd74bc64413d5510e7fc9470f32cb052174c1",
+];
 
 /// Those of the releases. A program that was built to try updating on releases of its own
 /// (`BAE_UPDATE_KEY` set while it is compiled, never when it runs) has the key of these.
@@ -18,13 +21,16 @@ pub fn releases() -> Vec<[u8; 32]> {
 
 #[cfg(test)]
 mod tests {
+    /// A key that is none would make every signature a wrong one.
     #[test]
     fn every_key_is_one() {
-        assert_eq!(
-            super::releases().len(),
-            super::RELEASES
-                .len()
-                .max(option_env!("BAE_UPDATE_KEY").iter().len())
-        );
+        for key in super::RELEASES {
+            let bytes = crate::signature::from_hex(key).expect("hexadecimal");
+            assert!(
+                ed25519_compact::PublicKey::from_slice(&bytes).is_ok(),
+                "{key}"
+            );
+        }
+        assert!(!super::releases().is_empty());
     }
 }

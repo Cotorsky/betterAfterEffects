@@ -181,9 +181,28 @@ impl Updater {
     /// (Also for what the interface knows by itself: a version that waited at the start.)
     pub fn set(&self, status: Status) {
         let mut now = self.status.lock().unwrap();
-        if *now != status {
-            *now = status;
-            drop(now);
+        // Of a download every percent is news, not every byte: whoever hears of it draws.
+        let same = match (&*now, &status) {
+            (
+                Status::Downloading {
+                    version,
+                    done,
+                    size,
+                },
+                Status::Downloading {
+                    version: other,
+                    done: more,
+                    size: whole,
+                },
+            ) => {
+                let percent = |done: u64, size: u64| (done * 100).checked_div(size);
+                version == other && percent(*done, *size) == percent(*more, *whole)
+            }
+            (now, status) => now == status,
+        };
+        *now = status;
+        drop(now);
+        if !same {
             (self.changed)();
         }
     }
