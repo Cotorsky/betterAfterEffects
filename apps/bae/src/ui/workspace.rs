@@ -33,9 +33,17 @@ pub struct StatusInfo {
     pub notice_at: Option<std::time::Instant>,
     /// The notice's action, a link after its text ([`edit_notice_action`]).
     pub notice_action: Option<NoticeAction>,
+    /// The notice stays until another comes: it is true for as long as it is there.
+    pub notice_stays: bool,
 }
 
 impl StatusInfo {
+    /// Whether no notice shows, or only one that is about to go.
+    pub fn is_free(&self) -> bool {
+        let read = |at: std::time::Instant| at.elapsed().as_secs_f32() > NOTICE_WITH_ACTION_SECONDS;
+        self.notice.is_empty() || self.notice_stays || self.notice_at.is_none_or(read)
+    }
+
     /// Shows `notice` for its few seconds. False: it is what shows already (a key that
     /// repeats), and only stays longer.
     pub fn say(&mut self, notice: String) -> bool {
@@ -44,6 +52,7 @@ impl StatusInfo {
         self.notice_at = (!notice.is_empty()).then(std::time::Instant::now);
         self.notice = notice;
         self.notice_action = None;
+        self.notice_stays = false;
         new
     }
 }
@@ -1206,11 +1215,13 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
         (at, _) => at,
     };
     let age = since.map_or(0.0, |at| at.elapsed().as_secs_f32());
-    if age > limit {
-        return None;
+    if !status.notice_stays {
+        if age > limit {
+            return None;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f32((limit - age).max(0.05)));
     }
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_secs_f32((limit - age).max(0.05)));
     let shown = egui::Frame::new()
         .fill(bae_ui::theme::color::FIELD)
         .stroke(egui::Stroke::new(1.0, bae_ui::theme::color::FIELD_BORDER))

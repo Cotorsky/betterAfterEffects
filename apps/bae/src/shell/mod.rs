@@ -1279,6 +1279,11 @@ impl Shell {
                     self.workspace.alert(PendingAlert::new(alert));
                 }
             }
+            crate::plugin_waits::SHOW => {
+                if let Some(plugin) = inv.params.get("plugin").and_then(|p| p.as_str()) {
+                    bae_aex::windows::show(std::path::Path::new(plugin));
+                }
+            }
             crate::unlike_illustrator::SHOW => {
                 self.set_notice(String::new());
                 if let Some(alert) = self.unlike_illustrator.take_alert() {
@@ -2718,6 +2723,28 @@ impl Shell {
         }
     }
 
+    /// The plug-in that waits for the user, whenever nothing else is said.
+    fn show_waiting_plugins(&mut self) {
+        let waiting = bae_aex::windows::waiting();
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        let status = &mut view.status;
+        match waiting.first() {
+            Some(waiting) if status.is_free() => {
+                let (text, action) = crate::plugin_waits::notice(waiting);
+                if !status.notice_stays || status.notice != text {
+                    status.say(text);
+                    (status.notice_action, status.notice_stays) = (Some(action), true);
+                }
+            }
+            None if status.notice_stays => {
+                status.say(String::new());
+            }
+            _ => {}
+        }
+    }
+
     /// A GPU allocation failed (once per run): caches already gave memory
     /// back, BAE goes on; the user learns why frames may have gone missing.
     fn show_gpu_memory_notice(&mut self) {
@@ -3608,6 +3635,7 @@ impl Shell {
             locks.set_caps_lock(caps_lock::on());
         }
         self.show_plugin_notices();
+        self.show_waiting_plugins();
         self.show_gpu_memory_notice();
         self.show_storage_notice();
         let Some(view) = self.view.as_mut() else {
