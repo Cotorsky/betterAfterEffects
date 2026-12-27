@@ -62,6 +62,8 @@ pub(crate) fn hlg_1000() -> [ColorOp; 4] {
         ColorOp::LuminanceGamma(crate::ops::LuminanceGammaOp {
             weights: [0.2627, 0.6780, 0.0593],
             gamma: 1.0 / 1.2,
+            // (OpenColorIO's 0.0001, where it counts HLG's light to 3.)
+            least: 1e-4 / 3f64.powf(1.2),
         }),
         ColorOp::Encode(TransferFunction::Hlg),
     ]
@@ -177,6 +179,8 @@ pub fn expand(style: &str) -> Result<ColorTransform, ColorError> {
             ]
         }
         "CURVE - CANON_CLOG3_to_LINEAR" => vec![ColorOp::Decode(T::CanonLog3)],
+        "ADX10_to_ACES2065-1" => super::tables::adx(1023.0 / 500.0),
+        "ADX16_to_ACES2065-1" => super::tables::adx(65535.0 / 8000.0),
         "CURVE - ST-2084_to_LINEAR" => vec![ColorOp::Decode(T::Pq)],
         "CURVE - LINEAR_to_ST-2084" => vec![ColorOp::Encode(T::Pq)],
         "CURVE - HLG-OETF" => vec![ColorOp::Encode(T::Hlg)],

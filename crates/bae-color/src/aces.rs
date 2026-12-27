@@ -577,6 +577,7 @@ fn dimmed() -> ColorOp {
     ColorOp::LuminanceGamma(LuminanceGammaOp {
         weights: LUMINANCE,
         gamma: DIM_GAMMA,
+        least: 0.0,
     })
 }
 
@@ -612,7 +613,7 @@ impl Device {
 /// 100 nits of what is brighter: the Reference Rendering
 /// Transform and the Output Device Transform of `device`.
 pub fn output(device: Device) -> ColorTransform {
-    use crate::ocio::builtin::{ap0_to_ap1, xyz_to};
+    use crate::ocio::builtin::ap0_to_ap1;
     let clamp = |max: f64| ColorOp::Clamp { min: 0.0, max };
     let mut ops = vec![
         ColorOp::Aces(AcesOp::Look),
@@ -637,11 +638,23 @@ pub fn output(device: Device) -> ColorTransform {
         ops.push(dimmed());
         ops.push(saturation(DIM_SATURATION));
     }
-    ops.push(to_display(device));
+    // Of the bright ones the colours are limited under the scene's white.
+    let limited_first = device.bright.is_some();
+    let scene = Device {
+        scene_white: device.scene_white || limited_first,
+        ..device
+    };
+    ops.push(to_display(scene));
     if let Some(primaries) = device.limit {
-        let to = xyz_to(&primaries);
+        let to = ColorOp::Matrix(Affine::from_mat3(primaries.xyz_to_rgb()));
         let back = to.inverse().expect("primaries that are a triangle");
         ops.extend([to, clamp(1.0), back]);
+    }
+    if limited_first {
+        let back = to_display(scene)
+            .inverse()
+            .expect("primaries that are a triangle");
+        ops.extend([back, to_display(device)]);
     }
     if let Some(device) = device.bright {
         ops.push(ColorOp::Matrix(Affine {

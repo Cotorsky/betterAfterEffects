@@ -343,6 +343,31 @@ fn log2_shaper(nits: &str) -> Option<ColorOp> {
     Some(ColorOp::Log(op.inverse()))
 }
 
+/// The numbers of a film scan (ADX), `density` of them to 1, → ACES2065-1.
+pub(super) fn adx(density: f64) -> Vec<ColorOp> {
+    let matrix = |m| {
+        ColorOp::Matrix(Affine {
+            m,
+            offset: [0.0; 3],
+        })
+    };
+    vec![
+        scaled(density, -0.19),
+        matrix([
+            [0.75573, 0.22197, 0.0223],
+            [0.05901, 0.96928, -0.02829],
+            [0.16134, 0.07406, 0.7646],
+        ]),
+        film(),
+        ColorOp::Log(LogOp::log(10.0).inverse()),
+        matrix([
+            [0.72286, 0.1263, 0.15084],
+            [0.11923, 0.76418, 0.11659],
+            [0.01427, 0.08213, 0.90359],
+        ]),
+    ]
+}
+
 /// Density of a film scan (ADX) → log10 of exposure, as the Academy's `ADX10_to_ACES` has it.
 fn film() -> ColorOp {
     const POINTS: [(f64, f64); 11] = [
