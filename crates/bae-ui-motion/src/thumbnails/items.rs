@@ -351,10 +351,18 @@ fn make_it(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
         _ => Some(Media::of(&stage.prim(&job.item)?)),
     };
     let file = job.files.get(&job.item);
-    if let Some(file) = file
-        && let Ok(source) = job.library.source_info(file, &OpenOptions::default())
-    {
-        facts.read(&source.info);
+    let info = file.and_then(|file| match media {
+        // (The library reads pictures: it would take any other file for a broken one, and the
+        // panels say so.)
+        Some(Media::Video | Media::Picture | Media::Sequence) => {
+            let source = job.library.source_info(file, &OpenOptions::default());
+            source.ok().map(|source| source.info)
+        }
+        Some(Media::Sound) => bae_media::audio::file_info(file),
+        _ => None,
+    });
+    if let Some(info) = &info {
+        facts.read(info);
     }
     let picture = match (media, job.renderer) {
         (_, None) => None,
@@ -564,6 +572,63 @@ fn sound(file: &Path, columns: u32, wanted: &dyn Fn() -> bool) -> Option<Vec<[f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is said of a sound comes from the sound, and nobody takes it or a 3D model for a
+    /// picture that cannot be read (their rows had colour bars once they were selected).
+    #[test]
+    fn a_sound_and_a_model_are_not_broken_pictures() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let samples: Vec<u8> = (0..48_000_i32)
+            .flat_map(|i| ((i % 100 * 200) as i16).to_le_bytes().repeat(2))
+            .collect();
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + samples.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+        wav.extend(48_000_u32.to_le_bytes());
+        wav.extend(192_000_u32.to_le_bytes());
+        wav.extend(b"\x04\0\x10\0data");
+        wav.extend((samples.len() as u32).to_le_bytes());
+        wav.extend(samples);
+        std::fs::write(at("Music.wav"), wav).unwrap();
+        std::fs::write(at("Cube.glb"), b"glTF").unwrap();
+
+        let mut registry = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut registry);
+        let mut stage = Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let kind = |kind: &str| serde_json::json!({"type": "enum", "value": kind});
+        let is = |is: bool| serde_json::json!({"type": "bool", "value": is});
+        let files = serde_json::json!({"files": [
+            {"path": at("Music.wav"), "attrs": {"has_audio": is(true), "has_video": is(false)}},
+            {"path": at("Cube.glb"), "attrs": {"kind": kind("model")}},
+        ]});
+        let made = registry
+            .execute(&mut stage, &author, "item.import", files)
+            .unwrap();
+        let library = Arc::new(MediaLibrary::new(
+            bae_media::MediaFormats::builtin(),
+            Arc::new(bae_media::FrameCache::new(1 << 20)),
+        ));
+        for (i, name) in ["Music.wav", "Cube.glb"].into_iter().enumerate() {
+            let item = PrimPath::new(made["items"][i].as_str().unwrap()).unwrap();
+            let job = Job {
+                item: item.clone(),
+                stage: stage.snapshot_reader(),
+                files: Arc::new([(item, at(name))].into()),
+                library: library.clone(),
+                renderer: None,
+                sources: None,
+                effects: None,
+                size: SIZE,
+                ctx: Context::default(),
+            };
+            let facts = make(job, &|| true).unwrap().facts;
+            let sound = (name == "Music.wav").then_some((48_000, Some(16), 2));
+            assert_eq!(facts.sound, sound, "{name}");
+            assert_eq!(library.open_error(&at(name)), None, "{name}");
+        }
+    }
 
     /// The selection goes on from one item to the next faster than their pictures are made:
     /// what was begun is thrown away, those between are never begun, the last one comes.
