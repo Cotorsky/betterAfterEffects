@@ -137,6 +137,25 @@ impl Writer {
         settings: &EncodeSettings,
         video_input: VideoInput,
     ) -> Result<Self, MediaError> {
+        // AE's Bitrate Encoding ▸ CBR: not found out in the middle of an export.
+        if settings.constant_bit_rate
+            && settings.bit_rate.is_some()
+            && let Err(error) = try_held_rate(settings, video_input)
+        {
+            tracing::warn!(
+                "{:?}: this encoder fails at a constant bit rate ({error}), variable instead",
+                settings.codec
+            );
+            let settings = EncodeSettings {
+                constant_bit_rate: false,
+                ..settings.clone()
+            };
+            return Self::open(&settings, video_input);
+        }
+        Self::open(settings, video_input)
+    }
+
+    fn open(settings: &EncodeSettings, video_input: VideoInput) -> Result<Self, MediaError> {
         settings.validate()?;
         let subtype = subtype(settings.codec)
             .ok_or_else(|| MediaError::Unsupported(format!("{:?}", settings.codec)))?;
@@ -272,6 +291,70 @@ impl Writer {
                 platform,
             })
         }
+    }
+}
+
+/// How many pictures an encoder is tried with: more than it holds back.
+const TRIED: usize = 24;
+
+/// Writes a few pictures at a constant bit rate, half of them even and half full of grain, to a
+/// file that is not kept. An encoder can take the setting and fail once it has to do it, in the
+/// middle of somebody's export.
+fn try_held_rate(settings: &EncodeSettings, input: VideoInput) -> Result<(), MediaError> {
+    let started = std::time::Instant::now();
+    // (Removed with what is in it, whatever comes of the trial: the writer is closed first.)
+    let Ok(dir) = tempfile::tempdir() else {
+        return Ok(());
+    };
+    let path = dir.path().join("trial.mp4");
+    let trial = EncodeSettings {
+        path: path.clone(),
+        audio: None,
+        ..settings.clone()
+    };
+    let mut writer = Writer::open(&trial, input)?;
+    if !writer.settings.constant_bit_rate {
+        // It says so itself, and will again.
+        return Ok(());
+    }
+    let pixels = settings.width as usize * settings.height as usize;
+    let bytes = match input {
+        VideoInput::Bgra => pixels * 4,
+        VideoInput::LimitedNv12 => pixels * 3 / 2,
+        VideoInput::P010 => pixels * 3,
+    };
+    let even = vec![0x60; bytes];
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut grain = Vec::with_capacity(bytes + 8);
+    while grain.len() < bytes {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        // (Around the same grey, within what video levels have.)
+        grain.extend(((seed & 0x3f3f_3f3f_3f3f_3f3f) | 0x4040_4040_4040_4040).to_le_bytes());
+    }
+    grain.truncate(bytes);
+    for index in 0..TRIED {
+        writer.write_video(if index < TRIED / 2 { &even } else { &grain })?;
+    }
+    Box::new(writer).finish()?;
+    let written = crate::mp4::read_moov(&path)
+        .and_then(|moov| Some(crate::mp4::video_sample_sizes(&moov)?.len()));
+    match written {
+        Some(TRIED) => {
+            tracing::debug!(
+                "{:?} {}x{}: a constant bit rate tried in {:?}",
+                settings.codec,
+                settings.width,
+                settings.height,
+                started.elapsed()
+            );
+            Ok(())
+        }
+        written => Err(MediaError::Unsupported(format!(
+            "{} of {TRIED} pictures at a constant bit rate",
+            written.unwrap_or(0)
+        ))),
     }
 }
 
