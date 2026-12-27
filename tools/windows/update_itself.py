@@ -55,13 +55,14 @@ def moment(there, seconds):
 
 def why(bae, box):
     """BAE was asked to end and is still there: what is to see, and what each of its threads does."""
+    pid = program_of(bae.window)[1] if U.IsWindow(bae.window) else bae.process.pid
     results = [name for name, *_ in box.panels.read()] if U.IsWindowVisible(bae.window) else "its window is gone"
     print("RESULT BAD the old BAE does not end:", results, flush=True)
     bae.shot("does_not_end")
     look = r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
     if os.path.isfile(look):
         with open(os.path.join(bae.out, "threads.txt"), "wb") as file:
-            subprocess.run([look, "-p", str(bae.process.pid), "-pv", "-c", "~*kn 50; q"], stdout=file, timeout=240)
+            subprocess.run([look, "-p", str(pid), "-pv", "-c", "~*kn 50; q"], stdout=file, timeout=240)
 
 
 def title_of(window):
@@ -117,7 +118,8 @@ class Box:
             places = [place for name, *place in self.panels.read() if name == text and place[2] > place[0]]
             return sorted(places, key=lambda place: place[1])[-1 if last else 0] if places else None
 
-        found = until(there, 60, f"button “{text}”")
+        # (Where it is once nothing moves any more, as somebody clicks who has seen it.)
+        found = until(there, 60, f"button “{text}”") and there()
         if found:
             left, top, right, bottom = found
             click((left + right) // 2, (top + bottom) // 2)
@@ -180,6 +182,7 @@ def main():
     ended = moment(lambda: bae.process.poll() is not None, 60) - clicked
     if bae.process.poll() is None:
         why(bae, box)
+    bae.exe = os.path.normcase(exe)
     window = moment(lambda: Running.found(bae, before), 240) - clicked
     print(f"TIME after the click: the old BAE ended {ended:.1f} s, the new window {window:.1f} s", flush=True)
     bae = Running(exe, bae, before)
@@ -204,6 +207,9 @@ def main():
     results.add(until(lambda: box.has(f"BAE {third}"), 60, None), "asked for it finds the next version")
     before = bae.pid
     box.press("Restart and Update")
+    moment(lambda: not U.IsWindow(bae.window), 60)
+    if U.IsWindow(bae.window):
+        why(bae, box)
     bae = Running(exe, bae, before)
     results.add(bae.window is not None, "after a version that ends at once BAE is there again")
     bae.front()
