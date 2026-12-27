@@ -2740,6 +2740,12 @@ unsafe extern "C" fn checkout_layer_pixels(
         && let Some(whole) = frame.checked_out(asked.1)
     {
         let rect = frame.part_of(&asked).unwrap_or(world_rect(whole));
+        // (Nothing of a layer parameter's layer: no picture, as in AE.)
+        let of_param = matches!(asked.1, Checkout::Other(i) if frame.others[i].0 != 0);
+        if of_param && (rect.left >= rect.right || rect.top >= rect.bottom) {
+            *out = std::ptr::null_mut();
+            return ae::PF_Err_NONE as ae::PF_Err;
+        }
         let part = Part::of(whole, rect);
         frame.parts.push((checkout_id, part));
     }

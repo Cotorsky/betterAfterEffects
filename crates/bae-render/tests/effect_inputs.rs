@@ -446,6 +446,38 @@ impl CompFrames for Later {
     }
 }
 
+/// Frames in which a layer goes on before its in point and after its out point.
+struct GoesOn(RenderComp);
+
+impl CompFrames for GoesOn {
+    fn comp_at(&mut self, _: &PrimPath, _: Time) -> Result<Option<RenderComp>, RenderError> {
+        Ok(None)
+    }
+
+    fn comp_beyond(
+        &mut self,
+        _: &PrimPath,
+        _: Time,
+        layer: &PrimPath,
+    ) -> Result<Option<RenderComp>, RenderError> {
+        assert_eq!(layer.name(), "a");
+        Ok(Some(self.0.clone()))
+    }
+}
+
+/// A layer that is over, or has not begun, is read all the same (AE 26.2.1).
+#[test]
+fn a_layer_is_read_outside_its_time() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let all = scene(RED, read("a", 0, 0.0, false));
+    let mut over = all.clone();
+    over.layers[1].active = false;
+    over.layers[1].content = LayerContent::None;
+    let read = pixel(&mut r, &over, Some(&mut GoesOn(all)));
+    assert_eq!(read, [[255, 0, 0, 255]; 2]);
+}
+
 #[test]
 fn other_frames_come_from_the_frame_source() {
     let Some(gpu) = gpu() else { return };

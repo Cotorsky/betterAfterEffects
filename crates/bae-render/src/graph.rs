@@ -6651,9 +6651,25 @@ impl Builder<'_, '_> {
         scale: f64,
         depth: usize,
     ) -> Result<Option<(NodeId, bool)>, RenderError> {
-        let other;
+        let (other, beyond);
         let at = if dep.time == comp.time {
-            comp
+            // An effect reads a layer before its in point and after its out point too: its
+            // source goes on there (AE 26.2.1).
+            let over = by.is_some() && {
+                let mut layers = comp.layers.iter();
+                layers.any(|l| l.path == dep.layer && !l.active)
+            };
+            let found = match self.frames.as_mut() {
+                Some(frames) if over => frames.comp_beyond(&comp.path, dep.time, &dep.layer)?,
+                _ => None,
+            };
+            match found {
+                Some(found) => {
+                    beyond = found;
+                    &beyond
+                }
+                None => comp,
+            }
         } else {
             let found = match self.frames.as_mut() {
                 Some(frames) => dep.comp_from(&mut **frames, &comp.path)?,
