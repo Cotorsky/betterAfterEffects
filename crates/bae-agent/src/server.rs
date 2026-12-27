@@ -108,6 +108,7 @@ const HOST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 pub struct BaeMcpServer {
     host: Arc<dyn Host>,
     session: Arc<Mutex<Option<AgentSession>>>,
+    effects: Option<crate::EffectLookup>,
     options: Arc<McpOptions>,
     audit: Arc<AuditLog>,
     renderer: Arc<dyn FrameRenderer>,
@@ -390,6 +391,7 @@ impl BaeMcpServer {
         BaeMcpServer {
             host,
             session: Arc::new(Mutex::new(None)),
+            effects: None,
             options: Arc::new(options),
             audit: Arc::new(AuditLog::new()),
             renderer: Arc::new(PlaceholderRenderer),
@@ -415,6 +417,13 @@ impl BaeMcpServer {
     /// Scripts can open and save projects: `scripts` does it.
     pub fn with_script_host(mut self, scripts: Arc<dyn ScriptHost>) -> Self {
         self.scripts = Some(scripts);
+        self
+    }
+
+    /// The effects there are: what is set of their parameters is within the limits
+    /// these say.
+    pub fn with_effects(mut self, effects: crate::EffectLookup) -> Self {
+        self.effects = Some(effects);
         self
     }
 
@@ -461,7 +470,8 @@ impl BaeMcpServer {
         );
         *slot = Some(
             AgentSession::new(identity.clone(), self.options.permission)
-                .with_as_user(self.options.as_user),
+                .with_as_user(self.options.as_user)
+                .with_effects(self.effects.clone()),
         );
         Ok(identity)
     }
