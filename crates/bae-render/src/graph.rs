@@ -1543,6 +1543,22 @@ fn alone(comp: &RenderComp, path: &PrimPath, source: bool) -> RenderComp {
     out
 }
 
+/// `comp` with layer `path` as an effect that is set to it reads it: on, without its
+/// effects, and of its `source` without its masks.
+fn as_read(comp: &RenderComp, path: &PrimPath, source: bool) -> RenderComp {
+    let mut out = comp.clone();
+    for layer in out.layers.iter_mut().filter(|l| l.path == *path) {
+        layer.active = true;
+        layer.visible = true;
+        layer.effects.clear();
+        layer.effect_masks.clear();
+        if source {
+            layer.masks.clear();
+        }
+    }
+    out
+}
+
 /// A graph whose output is `region` (layer texels at `request`'s resolution) of
 /// one layer of `comp` in its layer space, as an effect layer input reads it
 /// (`dep`: which layer, at which comp time, how far through masks and effects),
@@ -6708,6 +6724,26 @@ impl Builder<'_, '_> {
                 ..
             }
         );
+        // An effect gets text and shapes where they are in the comp, also without
+        // masks and effects, and before and after their time (AE 26.2.1).
+        let source = stage == LayerStage::Source;
+        let bare = match stage {
+            LayerStage::Source | LayerStage::Masks => true,
+            LayerStage::EffectsAndMasks => layer.effects.is_empty(),
+            LayerStage::Rendered | LayerStage::BeforeEffect { .. } => false,
+        };
+        let placed;
+        let at = if by.is_some() && bare && comp_space_effects(layer) {
+            stage = LayerStage::Rendered;
+            placed = as_read(at, &dep.layer, source);
+            &placed
+        } else {
+            at
+        };
+        let layer = match at.layers.iter().find(|l| l.path == dep.layer) {
+            Some(own) if stage == LayerStage::Rendered => own,
+            _ => layer,
+        };
         let result = self.layer_image(at, layer, stage, scale, depth);
         self.native_motion_blur = native;
         Ok(result?.map(|id| (id, false)))

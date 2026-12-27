@@ -182,6 +182,23 @@ fn solid(name: &str, color: [f32; 4]) -> RenderLayer {
     )
 }
 
+/// Shape layers: an opaque card.
+struct Cards;
+
+impl bae_render::source::SourceProvider for Cards {
+    fn id(&self) -> &str {
+        bae_render::anim::SHAPE_PROVIDER
+    }
+
+    fn source(
+        &self,
+        content: &bae_render::CustomContent,
+    ) -> Result<Arc<dyn bae_render::LayerSource>, RenderError> {
+        let size = content.size.unwrap();
+        Ok(Arc::new(bae_render::bars::ColorBars::new(size, None)))
+    }
+}
+
 /// A mask over the left half of a layer.
 fn left_half(layer: &str) -> RenderMask {
     RenderMask {
@@ -324,6 +341,37 @@ fn a_whole_surface_is_shared_by_the_tiles() {
         r.render_frame(&comp, &request).unwrap();
     }
     assert_eq!(renders.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+/// Text and shapes are read where they are in the comp, at every stage, before their
+/// time and hidden or not (AE 26.2.1); a solid is read as it is.
+#[test]
+fn a_shape_is_read_where_it_is_in_the_comp() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    r.providers_mut().register(Arc::new(Cards));
+    let mut comp = scene(RED, read("a", 0, 0.0, false));
+    // 24 by 24 pixels, from 36 on: over the right point only.
+    let a = &mut comp.layers[1];
+    a.content = LayerContent::Custom(bae_render::CustomContent {
+        provider: bae_render::anim::SHAPE_PROVIDER.into(),
+        prim: a.path.clone(),
+        size: Some([24, 24]),
+        hash: 7,
+        data: Arc::new(()),
+    });
+    a.transform = glam::DAffine2::from_translation(glam::DVec2::new(36.0, 4.0));
+    a.active = false;
+    let alpha = |r: &mut Renderer, comp: &RenderComp| pixel(r, comp, None).map(|p| p[3]);
+    // Its source: the mask (over its left 32 pixels, inverted: over all of it) is not on.
+    comp.layers[1].masks[0].inverted = true;
+    assert_eq!(alpha(&mut r, &comp), [0, 255]);
+    comp.layers[0].effects = vec![read("a", 1, 0.0, false)];
+    assert_eq!(alpha(&mut r, &comp), [0, 0]);
+    comp.layers[1].masks[0].inverted = false;
+    assert_eq!(alpha(&mut r, &comp), [0, 255]);
+    comp.layers[0].effects = vec![read("a", 2, 0.0, false)];
+    assert_eq!(alpha(&mut r, &comp), [0, 255]);
 }
 
 #[test]
