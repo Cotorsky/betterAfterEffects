@@ -358,7 +358,7 @@ fn name_text(
 /// room for the arrow, the icon and some letters: AE goes on, and has nothing in a row then.
 fn indent(depth: usize, right: f32, icon: f32) -> f32 {
     const ARROW: f32 = 16.0;
-    const LETTERS: f32 = 36.0;
+    const LETTERS: f32 = 44.0;
     let most = (right - ARROW - icon - LETTERS).max(0.0);
     (depth as f32 * 19.0).min(most)
 }
