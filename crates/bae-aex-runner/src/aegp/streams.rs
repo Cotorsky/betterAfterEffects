@@ -303,7 +303,7 @@ const MASK_FEATHER: i32 = ae::AEGP_MaskStream_FEATHER as i32;
 const MASK_EXPANSION: i32 = ae::AEGP_MaskStream_EXPANSION as i32;
 
 const AUDIO: i32 = ae::AEGP_LayerStream_AUDIO as i32;
-const MARKER: i32 = ae::AEGP_LayerStream_MARKER as i32;
+pub(super) const MARKER: i32 = ae::AEGP_LayerStream_MARKER as i32;
 const TIME_REMAP: i32 = ae::AEGP_LayerStream_TIME_REMAP as i32;
 const SOURCE_TEXT: i32 = ae::AEGP_LayerStream_SOURCE_TEXT as i32;
 
@@ -428,7 +428,7 @@ fn has_idle(which: i32) -> bool {
 
 /// Runs the ExtendScript `body` in idle time with `p` the property stream
 /// `s` is (`l` the layer, `j` writing JSON): what it returns.
-fn on_stream(s: StreamRef, body: &str) -> Result<String, ae::A_Err> {
+pub(super) fn on_stream(s: StreamRef, body: &str) -> Result<String, ae::A_Err> {
     match s {
         StreamRef::Layer { layer, which } => on_property(layer, which, body),
         StreamRef::Of { effect, param } => super::idle_effects::on_param(effect, param, body),

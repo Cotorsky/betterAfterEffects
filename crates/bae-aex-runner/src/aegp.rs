@@ -1003,6 +1003,7 @@ mod idle_effects;
 mod items;
 mod iterate;
 mod keyframes;
+mod keys_idle;
 mod layers;
 mod library;
 mod lights;
