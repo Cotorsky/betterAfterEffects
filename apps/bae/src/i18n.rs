@@ -192,6 +192,10 @@ const ZH: &[(&str, &str)] = &[
     ("The way back to before the import", "还原用的记录"),
     ("BAE is as it was before the import.", "已还原到导入前。"),
     (
+        "Put Back deletes the {n} workspaces that were imported, also what you changed in them since: {names}.",
+        "还原会删掉导入的 {n} 个工作区，包括你后来改过的：{names}。",
+    ),
+    (
         "Not everything could be put back: {why}",
         "没能全部还原：{why}",
     ),
