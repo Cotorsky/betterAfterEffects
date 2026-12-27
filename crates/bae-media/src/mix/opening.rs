@@ -376,4 +376,55 @@ mod tests {
             assert!(sound(&mut mix, 0.0, 9.0) == whole, "{i}: sounds other");
         }
     }
+
+    /// What playback waits for before its first sound, with four hidden pre-comps of six clips
+    /// each, at the playhead or not: `cargo test --release -p bae-media -- --ignored first_sound`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn first_sound() {
+        for start in [0.0, 6.0] {
+            let mut scene = Scene::new();
+            for k in 0..4 {
+                let comp = format!("/v{k}");
+                scene.run("prim.create", json!({"path": comp, "prim_type": "Comp"}));
+                let layers = format!("{comp}/layers");
+                scene.run(
+                    "prim.create",
+                    json!({"path": layers, "prim_type": "Folder"}),
+                );
+                scene.set(&comp, "duration", seconds(10.0));
+                for i in 0..6 {
+                    let clip = scene.clip(&format!("v{k}-{i}"), 200.0 + 40.0 * f64::from(i));
+                    scene.layer(&format!("{layers}/l{i}"), "footage", &clip);
+                }
+                let layer = format!("/main/layers/v{k}");
+                scene.layer(&layer, "pre_comp", &comp);
+                scene.set(&layer, "enabled", Value::Bool(false));
+                scene.set(&layer, "in_point", seconds(start));
+            }
+            let ms = |times: &mut Vec<f64>| {
+                times.sort_by(f64::total_cmp);
+                format!("{:.2} ms, best {:.2}", times[times.len() / 2], times[0])
+            };
+            let (mut all, mut first) = (Vec::new(), Vec::new());
+            for _ in 0..30 {
+                // As it was: every file, one after the other.
+                let mut mix = scene.mix();
+                let began = std::time::Instant::now();
+                for one in mix.wanted(at(0.0), at(10.0)) {
+                    mix.opened.open(&one, None);
+                }
+                all.push(began.elapsed().as_secs_f64() * 1e3);
+                let mut mix = scene.mix();
+                let began = std::time::Instant::now();
+                mix.open_now(at(0.0), at(0.1));
+                first.push(began.elapsed().as_secs_f64() * 1e3);
+            }
+            println!(
+                "from {start} s on: all {}; now {}",
+                ms(&mut all),
+                ms(&mut first)
+            );
+        }
+    }
 }
