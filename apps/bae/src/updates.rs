@@ -38,6 +38,11 @@ enum News {
     },
     /// Neither version is there as a whole.
     Incomplete,
+    /// It could not be put in place when BAE was closed the last time.
+    NotYet {
+        version: Version,
+        why: Problem,
+    },
 }
 
 pub struct Updates {
@@ -82,7 +87,11 @@ impl Updates {
             Start::Nothing => {}
             Start::First => news = Some(News::Updated),
             // (It is put in place when BAE is closed, or now.)
-            Start::Waiting(version) => updater.set(Status::Ready(version)),
+            Start::Waiting { version, why } => {
+                updater.set(Status::Ready(version));
+                // (BAE was closed: nobody heard of it then.)
+                news = why.map(|why| News::NotYet { version, why });
+            }
             Start::Incomplete => news = Some(News::Incomplete),
             Start::WentBack { version, why } => {
                 // (What only could not be put in place is offered again.)
@@ -306,6 +315,11 @@ impl Updates {
                 String::new(),
                 Some(mine),
             ),
+            News::NotYet { version, why } => (
+                tr("BAE {version} was not installed").replace("{version}", &version.to_string()),
+                why.sentence(),
+                None,
+            ),
             News::Incomplete => (
                 tr("BAE was not updated completely").to_owned(),
                 tr("Some of its files could not be replaced. Please download BAE and put it in place by hand.").to_owned(),
@@ -331,6 +345,7 @@ impl Updates {
             ui.add_space(8.0);
             let label = match news {
                 News::Updated => "What’s New",
+                News::NotYet { .. } => return,
                 News::WentBack { .. } | News::Incomplete => "Open Download Page",
             };
             self.link(ui, label, page);
@@ -535,7 +550,7 @@ mod tests {
     ) -> Harness<'static, Shown> {
         let mut product = Product::bae("0.2.6");
         // (Nobody is there: no test asks anything of the real page.)
-        product.releases = "http://127.0.0.1:9/releases".into();
+        product.releases = vec!["http://127.0.0.1:9/releases".into()];
         product.keys = vec![[1; 32]];
         let dirs = AppDirs::under_root(folder.path());
         dirs.create_all().unwrap();
@@ -745,6 +760,12 @@ mod tests {
             &h,
             &tr("BAE {version} was not installed").replace("{version}", "0.2.7")
         ));
+        let why = Problem::InUse("bae-aex-runner.exe".into());
+        let version = Version::parse("0.2.7").unwrap();
+        h.state_mut().updates.news = Some(News::NotYet { version, why });
+        h.run_steps(3);
+        assert!(says(&h, "0.2.7") && says(&h, "bae-aex-runner.exe"));
+        assert!(h.query_by_label(tr("Open Download Page")).is_none());
         h.state_mut().updates.news = Some(News::Incomplete);
         h.run_steps(3);
         assert!(says(&h, tr("BAE was not updated completely")));

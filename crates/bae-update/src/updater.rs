@@ -62,8 +62,13 @@ pub struct Updater {
 
 /// The newest release of `product`, if it is newer than this one.
 pub fn newest(product: &Product) -> Result<Option<Version>, Problem> {
-    let version = fetch::latest(&product.releases)?;
+    let version = fetch::first(&product.releases, fetch::latest)?;
     Ok((version > product.version).then_some(version))
+}
+
+/// Where a file of `version` is among `releases`.
+fn url_of(releases: &str, version: Version, file: &str) -> String {
+    format!("{releases}/download/v{version}/{file}")
 }
 
 /// Downloads `version`, checks it and has it wait beside `exe`. `at` hears how far it is.
@@ -84,15 +89,16 @@ pub fn ready(
         size: 0,
     });
     let file = product.package_of(version);
-    let url = product.url_of(version, &file);
-    let signed = fetch::text(&format!("{url}.sig"), 65536)?;
-    let statement = Statement::read(&signed, &product.keys).ok_or(Problem::NotSigned)?;
-    // Signed, but for something else.
-    if (&statement.product, &statement.version, &statement.file)
-        != (&product.name, &version.to_string(), &file)
-    {
-        return Err(Problem::NotSigned);
-    }
+    let statement = fetch::first(&product.releases, |releases| {
+        let signed = fetch::text(&url_of(releases, version, &format!("{file}.sig")), 65536)?;
+        let statement = Statement::read(&signed, &product.keys).ok_or(Problem::NotSigned)?;
+        // (One that is signed, but for something else.)
+        let of = (&statement.product, &statement.version, &statement.file);
+        match of == (&product.name, &version.to_string(), &file) {
+            true => Ok(statement),
+            false => Err(Problem::NotSigned),
+        }
+    })?;
     let other = |error: std::io::Error| Problem::of(&error, downloads);
     std::fs::create_dir_all(downloads).map_err(other)?;
     // Of other versions nothing is needed any more.
@@ -117,12 +123,19 @@ pub fn ready(
             size,
         })
     };
-    fetch::file(&url, &part, size, stop, &progress)?;
-    at(Status::Checking(version));
-    if !statement.is_of(&part).map_err(other)? {
-        let _ = std::fs::remove_file(&part);
-        return Err(Problem::Damaged);
-    }
+    fetch::first(&product.releases, |releases| {
+        let url = url_of(releases, version, &file);
+        // (It goes on where another place stopped: the file is the same.)
+        fetch::file(&url, &part, size, stop, &progress)?;
+        at(Status::Checking(version));
+        match statement.is_of(&part).map_err(other)? {
+            true => Ok(()),
+            false => {
+                let _ = std::fs::remove_file(&part);
+                Err(Problem::Damaged)
+            }
+        }
+    })?;
     let package = downloads.join(&file);
     patiently(|| std::fs::rename(&part, &package)).map_err(other)?;
     let unpacked = stage::unpack(product, &place, &package, version);
@@ -151,7 +164,15 @@ pub fn install_now(product: &Product, exe: &Path, then: &Then) -> Result<(), Pro
         .iter()
         .any(|(_, p)| same(p) && !p.starts_with(&place.waiting))
     {
-        return Err(Problem::InUse);
+        let problem = Problem::in_use(&running, &place);
+        // (Nobody sees it now: BAE is being closed.)
+        if *then == Then::Nothing
+            && let Ok(Some(mut state)) = place.state()
+        {
+            state.why = Some(problem.clone());
+            let _ = place.set_state(&state);
+        }
+        return Err(problem);
     }
     step::begin(product, &place, false, then).map_err(|e| Problem::of(&e, &place.root))
 }

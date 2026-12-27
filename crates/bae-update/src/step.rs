@@ -182,12 +182,17 @@ impl Step<'_> {
         while others_run(place) {
             if Instant::now() > until {
                 // (It goes on waiting for the next time.)
+                let running = bae_platform::process::run_from(&place.root);
+                let problem = Problem::in_use(&running, place);
+                state.why = Some(problem.clone());
+                let _ = place.set_state(&state);
                 self.start(then);
-                return Err(Problem::InUse);
+                return Err(problem);
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         (self.log)(&format!("{} becomes {}", state.from, state.to));
+        state.why = None;
         if let Err(error) = exchange(place, &mut state) {
             let problem = Problem::of(&error, &place.root);
             self.back(Some(problem.clone()), then)?;

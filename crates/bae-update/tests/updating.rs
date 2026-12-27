@@ -396,8 +396,9 @@ fn a_version_is_put_in_place_when_bae_is_closed() {
         let before = contents(&folder);
         computer.update(&program(&folder), &releases, "nothing");
         let began = Instant::now();
+        // (Windows may not let it be read while it is replaced.)
         while !std::fs::read_to_string(folder.join(".update/state.json"))
-            .unwrap()
+            .unwrap_or_default()
             .contains("trying")
         {
             assert!(began.elapsed() < Duration::from_secs(60));
@@ -443,7 +444,8 @@ fn a_power_cut_leaves_the_old_version() {
             .env("BAE_UPDATE_TEST_CUT", at)
             .output()
             .unwrap();
-        let state = || std::fs::read_to_string(folder.join(".update/state.json")).unwrap();
+        let state =
+            || std::fs::read_to_string(folder.join(".update/state.json")).unwrap_or_default();
         let began = Instant::now();
         while !state().contains("swapping") {
             assert!(began.elapsed() < Duration::from_secs(60));
@@ -493,7 +495,8 @@ fn a_step_that_cannot_begin_leaves_nobody_without_bae() {
     let before = contents(&folder);
     std::fs::create_dir_all(folder.join(".update/lock")).unwrap();
     computer.update(&program(&folder), &releases, "start");
-    let log = computer.hears(r#"0.2.6 Waiting(Version(0, 2, 7)) ["a project.bae"]"#);
+    let log = computer.hears(r#"0.2.6 Waiting"#);
+    assert!(log.contains(r#"["a project.bae"]"#), "{log}");
     assert!(!log.contains("becomes"), "{log}");
     assert_eq!(contents(&folder), before);
 }
@@ -606,6 +609,26 @@ fn only_what_bae_signed_is_installed() {
     assert_eq!(computer.log(), "");
 }
 
+/// A place that does not answer, and one that has other files: the next one is asked.
+#[test]
+fn another_place_is_asked_when_one_does_not_have_it() {
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    // (Signed by somebody else.)
+    let false_one = Releases::new("v0.2.7");
+    false_one.publish_as(&computer.package("0.2.7", ""), "0.2.7", "0.2.7", [8; 32]);
+    let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = nobody.local_addr().unwrap().port();
+    drop(nobody);
+    let nobody = format!("http://127.0.0.1:{port}/releases");
+    let folder = computer.install("0.2.6");
+    let mut all = Releases::new("v0.2.7");
+    all.url = format!("{nobody} {} {}", false_one.url, releases.url);
+    let said = computer.update(&program(&folder), &all, "start");
+    assert!(!said.contains("problem"), "{said}");
+    computer.hears("step: it works");
+}
+
 /// What was there already is not asked for again.
 #[test]
 fn a_download_goes_on_where_it_stopped() {
@@ -677,7 +700,25 @@ fn what_is_in_the_way_is_said() {
         let said = computer.update(&program, &good, "start");
         other.kill().unwrap();
         other.wait().unwrap();
-        assert!(said.contains("problem InUse"), "{said}");
+        assert!(said.contains("problem InUse(\"bae"), "{said}");
+        // Closed while the other one runs, BAE says the next time why it was not installed.
+        assert_eq!(computer.log(), "");
+        computer.run(&program, &["x.bae"]);
+        assert!(computer.log().contains("why: None"), "{}", computer.log());
+        let mut other = Command::new(&program)
+            .arg("sleep")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = other.stdout.as_mut().unwrap().read(&mut [0; 8]);
+        computer.update(&program, &good, "nothing");
+        other.kill().unwrap();
+        other.wait().unwrap();
+        for (said, times) in [("why: Some(InUse(\"bae", 1), ("why: None", 2)] {
+            computer.run(&program, &["x.bae"]);
+            let log = computer.log();
+            assert_eq!(log.matches(said).count(), times, "{log}");
+        }
     }
     assert_eq!(contents(&folder), before);
     // A folder of somebody else's.
