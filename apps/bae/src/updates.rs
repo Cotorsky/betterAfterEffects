@@ -330,11 +330,11 @@ impl Updates {
 
     fn tell_news(&mut self, ui: &mut egui::Ui, news: &News) -> Option<Invocation> {
         let mine = self.updater.product.version;
-        let (title, text, page) = match news {
+        let (title, text, by_hand_version) = match news {
             News::Updated => (
                 tr("BAE was updated to {version}").replace("{version}", &mine.to_string()),
                 String::new(),
-                Some(mine),
+                None,
             ),
             News::NotYet { version, why } => (
                 tr("BAE {version} was not installed").replace("{version}", &version.to_string()),
@@ -363,20 +363,21 @@ impl Updates {
             if dialog::pill(ui, tr("OK"), true, true).clicked() {
                 self.news = None;
             }
-            ui.add_space(8.0);
-            let label = match news {
-                News::Updated => "What’s New",
-                News::NotYet { .. } => return,
-                News::WentBack { .. } | News::Incomplete => "Open Download Page",
-            };
-            self.link(ui, label, page);
+            if matches!(news, News::Updated) {
+                ui.add_space(8.0);
+                self.whats_new(ui, mine);
+            }
         });
+        if matches!(news, News::WentBack { .. } | News::Incomplete) {
+            by_hand(ui, by_hand_version);
+        }
         None
     }
 
-    fn link(&self, ui: &mut egui::Ui, label: &str, version: Option<Version>) {
-        if widgets::link(ui, tr(label)).clicked() {
-            bae_platform::open(std::path::Path::new(&self.updater.product.page_of(version)));
+    fn whats_new(&self, ui: &mut egui::Ui, version: Version) {
+        if widgets::link(ui, tr("What’s New")).clicked() {
+            let page = self.updater.product.page_of(Some(version));
+            bae_platform::open(std::path::Path::new(&page));
         }
     }
 
@@ -408,17 +409,12 @@ impl Updates {
                         self.asked = true;
                         self.updater.download(*version);
                     }
-                } else if dialog::pill(ui, tr("Open Download Page"), true, true).clicked() {
-                    bae_platform::open(std::path::Path::new(
-                        &self.updater.product.page_of(Some(*version)),
-                    ));
-                    self.close(status);
                 }
                 if dialog::pill(ui, tr("Later"), false, true).clicked() {
                     self.close(status);
                 }
                 ui.add_space(4.0);
-                self.link(ui, "What’s New", Some(*version));
+                self.whats_new(ui, *version);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let more = widgets::menu_button(ui, "⋯", |ui| {
                         ui.button(tr("Skip This Version")).clicked()
@@ -444,7 +440,7 @@ impl Updates {
                     self.close(status);
                 }
                 ui.add_space(4.0);
-                self.link(ui, "What’s New", Some(*version));
+                self.whats_new(ui, *version);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let more = widgets::menu_button(ui, "⋯", |ui| {
                         ui.button(tr("Skip This Version")).clicked()
@@ -464,12 +460,15 @@ impl Updates {
                 if dialog::pill(ui, tr("Close"), false, true).clicked() {
                     self.close(status);
                 }
-                if problem.by_hand() || version.is_none() {
-                    ui.add_space(4.0);
-                    self.link(ui, "Open Download Page", *version);
-                }
             }
         });
+        match status {
+            Status::Found(version) | Status::Ready(version) => by_hand(ui, Some(*version)),
+            Status::Failed { version, problem } if problem.by_hand() || version.is_none() => {
+                by_hand(ui, *version);
+            }
+            _ => {}
+        }
         answer
     }
 
@@ -492,6 +491,12 @@ fn heading(ui: &mut egui::Ui, title: &str, text: &str) {
         ui.add_space(3.0);
         ui.add(egui::Label::new(egui::RichText::new(text).color(color::TEXT)).wrap());
     }
+}
+
+/// Where `version`, or the newest one, is to be had with a browser.
+fn by_hand(ui: &mut egui::Ui, version: Option<Version>) {
+    ui.add_space(7.0);
+    crate::ui::downloads::links(ui, version.map(|v| v.to_string()).as_deref());
 }
 
 fn progress(ui: &mut egui::Ui, part: f32, name: &str) {
