@@ -155,6 +155,7 @@ pub(super) fn comp(id: u32) -> Option<CompInfo> {
         },
         // (They are asked for on their own: [`markers`].)
         markers: Vec::new(),
+        colors: idle_comp().and_then(|c| c.colors),
         project: None,
     };
     cache.push((stamp.now, info.clone()));

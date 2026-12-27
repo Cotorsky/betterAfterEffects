@@ -25,7 +25,7 @@ use crate::host::{Call, OtherEffect, When, call, running, unsupported};
 /// Suites AE always has whose functions the runner does not give yet:
 /// plug-ins get them, and every function says which one was called (its
 /// slot in the suite) and fails, so a log shows what to implement next.
-const STUBBED_SUITES: [&[u8]; 36] = [
+const STUBBED_SUITES: [&[u8]; 37] = [
     b"AEGP Stream Suite\0",
     b"AEGP Keyframe Suite\0",
     b"AEGP Dynamic Stream Suite\0",
@@ -62,10 +62,8 @@ const STUBBED_SUITES: [&[u8]; 36] = [
     b"AEGP Item View Suite\0",
     b"AEGP QueryXform Suite\0",
     b"PF AE App Suite\0",
+    b"PF AE Adv Time Suite\0",
 ];
-
-/// Where the Color Settings suite is in [`STUBBED_SUITES`].
-const COLOR_SETTINGS_STUBS: usize = 5;
 
 /// Function slots of a stubbed suite (more than any of them has).
 pub(crate) const STUB_SLOTS: usize = 64;
@@ -635,61 +633,6 @@ fn nested_comp(layer: ae::AEGP_LayerH) -> Option<ae::AEGP_CompH> {
     Some(std::ptr::from_ref(nested).cast_mut().cast())
 }
 
-/// The working colour space's approximate gamma: what a colour profile
-/// handle points to. (AE 26.2.1's number for its usual space, sRGB: the exponent in
-/// that curve, not 2.2, what it all comes near to.)
-static LINEAR_GAMMA: f32 = 1.0;
-static ENCODED_GAMMA: f32 = 2.399_993_7;
-
-/// AEGP_GetNewWorkingSpaceColorProfile: the comp's working space.
-unsafe extern "C" fn working_space_profile(
-    _: ae::AEGP_PluginID,
-    comp: ae::AEGP_CompH,
-    profile: *mut ae::AEGP_ColorProfileP,
-) -> ae::A_Err {
-    // SAFETY: the plug-in's out value.
-    let _ = unsafe { fresh(profile) };
-    if script::item_id(comp.cast()).is_some() {
-        eprintln!("bae-aex-runner: BAE does not give the working space in idle time yet");
-        return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
-    }
-    // SAFETY: the comp handle is a `When` from `layer_parent_comp`;
-    // `profile` is the plug-in's out handle.
-    match unsafe { (comp.cast::<When>().as_ref(), fresh(profile)) } {
-        (Some(when), Some(out)) => {
-            // (AE's profile of an OCIO project is that of Rec. 709, whatever it works in.)
-            let gamma = if when.linear && ocio().is_none() {
-                &LINEAR_GAMMA
-            } else {
-                &ENCODED_GAMMA
-            };
-            *out = std::ptr::from_ref(gamma).cast_mut().cast();
-            ae::A_Err_NONE as ae::A_Err
-        }
-        _ => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::A_Err),
-    }
-}
-
-/// AEGP_DisposeColorProfile: profiles are static.
-unsafe extern "C" fn dispose_profile(_: ae::AEGP_ColorProfileP) -> ae::A_Err {
-    ae::A_Err_NONE as ae::A_Err
-}
-
-/// AEGP_GetColorProfileApproximateGamma.
-unsafe extern "C" fn profile_gamma(
-    profile: ae::AEGP_ConstColorProfileP,
-    gamma: *mut ae::A_FpShort,
-) -> ae::A_Err {
-    // SAFETY: profiles point to a gamma; `gamma` is the plug-in's out value.
-    match unsafe { (profile.cast::<f32>().as_ref(), fresh(gamma)) } {
-        (Some(g), Some(out)) => {
-            *out = *g;
-            ae::A_Err_NONE as ae::A_Err
-        }
-        _ => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::A_Err),
-    }
-}
-
 /// What OCIO does in the project the plug-in draws for. (As AE 26.2.1 answers, asked with a
 /// plug-in of our own: `docs/spec/aex-compat.md`.)
 fn ocio() -> Option<bae_aex_host::ipc::OcioNames> {
@@ -710,6 +653,16 @@ unsafe fn tell<T>(to: *mut T, value: T) -> ae::A_Err {
         }
         None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::A_Err),
     }
+}
+
+/// A function in a stub table's slot.
+macro_rules! slot {
+    ($f:expr, $ty:ty) => {{
+        let f: $ty = $f;
+        // SAFETY: the slot is called with this function's signature; the
+        // table only stores it.
+        unsafe { std::mem::transmute::<$ty, Stub>(f) }
+    }};
 }
 
 /// AEGP_IsOCIOColorManagementUsed.
@@ -793,41 +746,55 @@ unsafe extern "C" fn ocio_aware(_: ae::AEGP_PluginID, aware: *mut ae::A_Boolean)
     unsafe { tell(aware, 0) }
 }
 
-/// The PF Color Settings suite: stubs, but for the functions given (their
-/// slots are the same in AEGP_ColorSettingsSuite2 to 5, versions 3 to 6;
-/// OCIO's is only in 5).
-static COLOR_SETTINGS_SUITE: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
-    std::sync::LazyLock::new(|| {
-        let mut table = STUB_TABLES[COLOR_SETTINGS_STUBS];
-        type Profile = unsafe extern "C" fn(
-            ae::AEGP_PluginID,
-            ae::AEGP_CompH,
-            *mut ae::AEGP_ColorProfileP,
-        ) -> ae::A_Err;
-        type Dispose = unsafe extern "C" fn(ae::AEGP_ColorProfileP) -> ae::A_Err;
-        type Gamma =
-            unsafe extern "C" fn(ae::AEGP_ConstColorProfileP, *mut ae::A_FpShort) -> ae::A_Err;
-        type Ocio = unsafe extern "C" fn(ae::AEGP_PluginID, *mut ae::A_Boolean) -> ae::A_Err;
-        type Name = unsafe extern "C" fn(ae::AEGP_PluginID, *mut ae::AEGP_MemHandle) -> ae::A_Err;
-        type Names = unsafe extern "C" fn(
-            ae::AEGP_PluginID,
-            *mut ae::AEGP_MemHandle,
-            *mut ae::AEGP_MemHandle,
-        ) -> ae::A_Err;
-        // SAFETY: each slot gets a function of that slot's signature.
-        unsafe {
-            table[3] = std::mem::transmute::<Profile, Stub>(working_space_profile);
-            table[7] = std::mem::transmute::<Dispose, Stub>(dispose_profile);
-            table[8] = std::mem::transmute::<Gamma, Stub>(profile_gamma);
-            table[11] = std::mem::transmute::<Ocio, Stub>(ocio_used);
-            table[12] = std::mem::transmute::<Name, Stub>(ocio_configuration);
-            table[13] = std::mem::transmute::<Name, Stub>(ocio_file);
-            table[14] = std::mem::transmute::<Name, Stub>(ocio_working);
-            table[15] = std::mem::transmute::<Names, Stub>(ocio_display);
-            table[16] = std::mem::transmute::<Ocio, Stub>(ocio_aware);
-        }
-        table
-    });
+/// AEGPD_GetLUTInterpolationMethod: 0 between eight points, 1 between four.
+unsafe extern "C" fn lut_method(_: ae::AEGP_PluginID, out: *mut ae::A_u_short) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    unsafe { tell(out, 0) }
+}
+
+/// AEGPD_GetGraphicsWhiteLuminance: that of a new project, in cd/m².
+unsafe extern "C" fn graphics_white(_: ae::AEGP_PluginID, out: *mut ae::A_u_short) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    unsafe { tell(out, 203) }
+}
+
+static COLOR_TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
+
+/// The PF Color Settings suite at `version`.
+fn color_settings_suite(version: i32) -> Option<*const c_void> {
+    type E = ae::A_Err;
+    type Id = ae::AEGP_PluginID;
+    type Of = ae::AEGP_ConstColorProfileP;
+    type Made = *mut ae::AEGP_ColorProfileP;
+    type Text = *mut ae::AEGP_MemHandle;
+    type Is = *mut ae::A_Boolean;
+    type N = *mut ae::A_u_short;
+    macro_rules! f {
+        ($name:literal, $f:expr $(, $t:ty)*) => {
+            ($name, slot!($f, unsafe extern "C" fn($($t),*) -> E))
+        };
+    }
+    #[rustfmt::skip]
+    let given = [
+        f!("AEGP_GetNewWorkingSpaceColorProfile", profiles::working, Id, ae::AEGP_CompH, Made),
+        f!("AEGP_GetNewColorProfileFromICCProfile", profiles::from_icc, Id, ae::A_long, *const c_void, Made),
+        f!("AEGP_GetNewICCProfileFromColorProfile", profiles::to_icc, Id, Of, Text),
+        f!("AEGP_GetNewColorProfileDescription", profiles::description, Id, Of, Text),
+        f!("AEGP_DisposeColorProfile", profiles::dispose, ae::AEGP_ColorProfileP),
+        f!("AEGP_GetColorProfileApproximateGamma", profiles::approximate_gamma, Of, *mut ae::A_FpShort),
+        f!("AEGP_IsRGBColorProfile", profiles::is_rgb, Of, Is),
+        f!("AEGP_SetWorkingColorSpace", profiles::set_working, Id, ae::AEGP_CompH, Of),
+        f!("AEGP_IsOCIOColorManagementUsed", ocio_used, Id, Is),
+        f!("AEGP_GetOCIOConfigurationFile", ocio_configuration, Id, Text),
+        f!("AEGP_GetOCIOConfigurationFilePath", ocio_file, Id, Text),
+        f!("AEGPD_GetOCIOWorkingColorSpace", ocio_working, Id, Text),
+        f!("AEGPD_GetOCIODisplayColorSpace", ocio_display, Id, Text, Text),
+        f!("AEGPD_IsColorSpaceAwareEffectsEnabled", ocio_aware, Id, Is),
+        f!("AEGPD_GetLUTInterpolationMethod", lut_method, Id, N),
+        f!("AEGPD_GetGraphicsWhiteLuminance", graphics_white, Id, N),
+    ];
+    by_name(ae::kAEGPColorSettingsSuite, version, &given, &COLOR_TABLES)
+}
 
 static PF_INTERFACE_SUITE: std::sync::LazyLock<ae::AEGP_PFInterfaceSuite1> =
     std::sync::LazyLock::new(|| ae::AEGP_PFInterfaceSuite1 {
@@ -994,16 +961,6 @@ fn table(stubs: usize, slots: &[(usize, Stub)]) -> [Stub; STUB_SLOTS] {
     table
 }
 
-/// A function in a stub table's slot.
-macro_rules! slot {
-    ($f:expr, $ty:ty) => {{
-        let f: $ty = $f;
-        // SAFETY: the slot is called with this function's signature; the
-        // table only stores it.
-        unsafe { std::mem::transmute::<$ty, Stub>(f) }
-    }};
-}
-
 /// Builds `suite`'s table at `version`: each slot by its function's name
 /// in that version's SDK struct; the rest report.
 fn by_name(
@@ -1050,6 +1007,7 @@ mod masks;
 mod math;
 mod places;
 mod preferences;
+mod profiles;
 mod project;
 mod register;
 pub(crate) mod render;
@@ -1057,6 +1015,7 @@ mod script;
 mod sounds;
 mod streams;
 mod text;
+mod times;
 
 pub use application::wants_idle_time;
 pub use register::over;
@@ -1112,7 +1071,8 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         n if n == ae::kAEGPPFInterfaceSuite => (&raw const *PF_INTERFACE_SUITE).cast(),
         n if n == ae::kAEGPLayerSuite => layers::suite(version)?,
         n if n == ae::kAEGPCollectionSuite => collections::suite(version)?,
-        n if n == ae::kAEGPColorSettingsSuite => (&raw const *COLOR_SETTINGS_SUITE).cast(),
+        n if n == ae::kAEGPColorSettingsSuite => color_settings_suite(version)?,
+        n if n == ae::kPFAdvTimeSuite => times::suite(version)?,
         n if n == ae::kAEGPPersistentDataSuite && v(ae::kAEGPPersistentDataSuiteVersion4) => {
             (&raw const *PERSISTENT_DATA_SUITE4).cast()
         }

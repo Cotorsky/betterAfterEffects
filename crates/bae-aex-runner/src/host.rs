@@ -5174,7 +5174,7 @@ fn util_callbacks() -> ae::_PF_UtilCallbacks {
     // As the layer's quality is, in AE; BAE draws every layer at its best.
     u.copy = Some(copy_hq);
     u.fill = Some(fill8);
-    u.gaussian_kernel = missing!(gaussian_kernel);
+    u.gaussian_kernel = Some(blur::gaussian_kernel);
     u.premultiply = Some(premultiply);
     u.premultiply_color = Some(premultiply_color8);
     u.iterate_origin = Some(iterate_origin8);

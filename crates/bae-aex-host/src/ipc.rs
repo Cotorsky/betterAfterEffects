@@ -592,6 +592,26 @@ pub struct TimeDisplay {
     pub drop_frame: bool,
 }
 
+/// The colour space a project works in, as an ICC profile says it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkingColors {
+    /// Its name, AE's where it has one.
+    pub name: String,
+    /// Red, green and blue as XYZ under a white of D50.
+    pub colorants: [[f64; 3]; 3],
+    pub curve: ToneCurve,
+}
+
+/// From a colour's code to light.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ToneCurve {
+    /// 1: it is light.
+    Power(f64),
+    Srgb,
+    /// The light of codes from 0 to 1, evenly.
+    Points(Vec<u16>),
+}
+
 /// A comp as AEGP's comp queries see it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CompInfo {
@@ -650,6 +670,9 @@ pub struct CompInfo {
     /// Its markers in the order of their times.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<Marker>,
+    /// The project's working space, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colors: Option<WorkingColors>,
 }
 
 /// What the effect's parameters do over time, for AE's Param Utils suite:

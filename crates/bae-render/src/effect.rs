@@ -650,6 +650,8 @@ pub struct CompFacts {
     /// The project shows time in frames, not in timecode.
     pub in_frames: bool,
     pub markers: Vec<MarkerFacts>,
+    /// The project's working space and its name, if it has one of three colours and a curve.
+    pub working_space: Option<(String, bae_color::ColorSpace)>,
 }
 
 impl NestedScene {

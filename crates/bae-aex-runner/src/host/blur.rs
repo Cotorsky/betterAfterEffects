@@ -247,9 +247,94 @@ pub(super) unsafe extern "C" fn blur(
     ae::PF_Err_NONE as ae::PF_Err
 }
 
+/// What a kernel is `distance` pixels off its middle, of `wide`: a bell that ends there at
+/// nothing.
+fn bell(distance: f64, wide: f64) -> f64 {
+    const STEEP: f64 = 2.375;
+    let end = (-STEEP).exp();
+    let at = distance / wide;
+    ((-STEEP * at * at).exp() - end).max(0.0) / (1.0 - end)
+}
+
+/// The kernel of `radius`, 255 in the middle times `times`: a row of it (`one`), or all of
+/// a square. (`even`: a value is 255 in the middle of all of them.)
+fn bells(radius: f64, times: f64, one: bool, even: bool) -> (usize, Vec<i32>) {
+    let reach = radius.max(0.0).ceil();
+    let across = -reach as i64..=reach as i64;
+    let down = if one { 0..=0 } else { across.clone() };
+    let at = |x: i64, y: i64| bell((x as f64).hypot(y as f64), radius.max(0.0) + 1.0);
+    let all: Vec<f64> = down
+        .flat_map(|y| across.clone().map(move |x| (x, y)))
+        .map(|(x, y)| at(x, y) * 255.0 * times)
+        .collect();
+    let scale = 255.0 * all.len() as f64 / all.iter().sum::<f64>();
+    let whole = |v: &f64| {
+        // (AE cuts them at 255, whatever the flags say.)
+        let v = (v + 0.5).floor().clamp(0.0, 255.0);
+        (if even { v * scale } else { v }) as i32
+    };
+    (across.count(), all.iter().map(whole).collect())
+}
+
+/// `gaussian_kernel` of the utility callbacks: numbers of 32 bits, whatever kind the flags
+/// say (AE 26.2.1).
+pub(super) unsafe extern "C" fn gaussian_kernel(
+    _: ae::PF_ProgPtr,
+    radius: f64,
+    flags: ae::PF_KernelFlags,
+    times: f64,
+    diameter: *mut ae::A_long,
+    kernel: *mut c_void,
+) -> ae::PF_Err {
+    let is = |flag: u32| flags as u32 & flag != 0;
+    if diameter.is_null() || !radius.is_finite() || radius > 10_000.0 {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    }
+    let (one, even) = (
+        is(ae::PF_KernelFlag_1D as u32),
+        is(ae::PF_KernelFlag_NORMALIZED as u32),
+    );
+    let (wide, values) = bells(radius, times, one, even);
+    // SAFETY: the plug-in's out value, and its room for a kernel of that radius.
+    unsafe {
+        diameter.write(wide as ae::A_long);
+        if !kernel.is_null() {
+            std::ptr::copy_nonoverlapping(values.as_ptr(), kernel.cast(), values.len());
+        }
+    }
+    ae::PF_Err_NONE as ae::PF_Err
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AE 26.2.1's: rows, and the first row of squares.
+    #[test]
+    fn kernels_are_aes() {
+        let ae: [(f64, f64, bool, bool, &[i32]); 9] = [
+            (0.0, 1.0, false, false, &[255]),
+            (0.0, 2.0, false, true, &[127]),
+            (0.3, 2.0, false, true, &[0, 231, 0]),
+            (1.0, 1.0, true, false, &[129, 255, 129]),
+            (1.0, 1.0, false, true, &[136, 293, 136]),
+            (1.0, 2.0, false, true, &[135, 289, 135]),
+            (2.5, 1.0, true, false, &[23, 103, 205, 255, 205, 103, 23]),
+            (2.5, 1.0, false, true, &[0, 0, 55, 91, 55, 0, 0]),
+            (
+                5.0,
+                2.0,
+                false,
+                true,
+                &[0, 0, 11, 52, 82, 94, 82, 52, 11, 0, 0],
+            ),
+        ];
+        for (radius, times, one, even, want) in ae {
+            let (wide, all) = bells(radius, times, one, even);
+            assert_eq!((wide, &all[..wide]), (want.len(), want), "{radius} {times}");
+            assert_eq!(all.len(), if one { wide } else { wide * wide });
+        }
+    }
 
     /// AE 26.2.1's weights, the middle first.
     #[test]

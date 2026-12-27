@@ -1043,6 +1043,18 @@ fn markers(stage: &Stage, owner: &PrimPath) -> Vec<crate::effect::MarkerFacts> {
     all
 }
 
+/// The project's working space, where an ICC profile can say it, and AE's name of it.
+fn named_working_space(stage: &Stage) -> Option<(String, bae_color::ColorSpace)> {
+    let working = crate::input::project_working_space(stage);
+    let space = working.space.filter(|_| working.ocio.is_none())?;
+    if !matches!(space.kind, bae_color::ColorSpaceKind::Rgb { .. }) {
+        return None;
+    }
+    let project = stage.prim(&PrimPath::new("/project").ok()?)?;
+    let name = string(&project, "working_space", Time::ZERO)?;
+    Some((name, space))
+}
+
 /// What AE's comp queries say of comp `path` (its settings, not animated).
 pub fn comp_facts(stage: &Stage, path: &PrimPath) -> Option<crate::effect::CompFacts> {
     let view = stage.prim(path)?;
@@ -1092,6 +1104,7 @@ pub fn comp_facts(stage: &Stage, path: &PrimPath) -> Option<crate::effect::CompF
             .and_then(|p| string(&stage.prim(&p)?, "time_display", t))
             .is_some_and(|shown| shown == "frames"),
         markers: markers(stage, path),
+        working_space: named_working_space(stage),
     })
 }
 
