@@ -543,7 +543,6 @@ pub const ZH: &[(&str, &str)] = &[
         "有些文件没能换成功。请下载 BAE，手动覆盖一次。",
     ),
     ("What’s New", "看看更新了什么"),
-    ("Open Download Page", "打开下载页"),
     ("Update", "更新"),
     ("Later", "稍后"),
     ("Skip This Version", "跳过这一版"),
@@ -793,7 +792,9 @@ mod tests {
         h.run_steps(3);
         assert!(says(&h, &Problem::NotInstalled.sentence()));
         assert!(h.query_by_label(tr("Update")).is_none());
-        h.get_by_label(tr("Open Download Page"));
+        for place in ["GitHub Downloads", "rimlight.studio Downloads"] {
+            h.get_by_label(tr(place));
+        }
     }
 
     #[test]
@@ -832,10 +833,12 @@ mod tests {
         h.state_mut().updates.news = Some(News::NotYet { version, why });
         h.run_steps(3);
         assert!(says(&h, "0.2.7") && says(&h, "bae-aex-runner.exe"));
-        assert!(h.query_by_label(tr("Open Download Page")).is_none());
+        assert!(h.query_by_label(tr("GitHub Downloads")).is_none());
         h.state_mut().updates.news = Some(News::Incomplete);
         h.run_steps(3);
         assert!(says(&h, tr("BAE was not updated completely")));
-        h.get_by_label(tr("Open Download Page"));
+        for place in ["GitHub Downloads", "rimlight.studio Downloads"] {
+            h.get_by_label(tr(place));
+        }
     }
 }

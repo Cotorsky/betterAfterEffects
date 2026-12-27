@@ -12,6 +12,16 @@ pub const ZH: &[(&str, &str)] = &[
     ("rimlight.studio Downloads", "rimlight.studio 下载页"),
 ];
 
+/// Their buttons in Preferences ▸ Updates.
+pub const BUTTONS: [&str; 2] = ["updates.github", "updates.site"];
+
+/// The page of the button `id`.
+pub fn page_of(id: &str) -> Option<String> {
+    let pages = [links::github_downloads(None), links::DOWNLOADS.to_owned()];
+    let mut both = BUTTONS.into_iter().zip(pages);
+    both.find_map(|(button, page)| (button == id).then_some(page))
+}
+
 /// Draws both links; `version` is the one GitHub's page is of, the newest without one.
 pub(crate) fn links(ui: &mut Ui, version: Option<&str>) {
     let both = [
