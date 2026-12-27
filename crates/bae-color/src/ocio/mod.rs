@@ -736,6 +736,25 @@ impl Config {
         Some(hashed(self.display_view(src, display, view).ok()?))
     }
 
+    /// `src` → the output a project calls `chosen`: `display/view`, or a colour space. `None`:
+    /// it stays, where nothing or nothing BAE can do was chosen.
+    pub fn into_output(&self, src: &str, chosen: &str) -> Option<ColorTransform> {
+        if self.view_called(chosen).is_some() {
+            return self.seen(src, chosen);
+        }
+        let to = self.labelled(chosen).filter(|_| !chosen.is_empty())?;
+        self.processor(src, &to.name).ok()
+    }
+
+    /// Whether BAE can make the output `chosen` of `src`.
+    pub fn can_output(&self, src: &str, chosen: &str) -> bool {
+        if self.view_called(chosen).is_some() {
+            return self.can_show(src, chosen);
+        }
+        let to = self.labelled(chosen);
+        to.is_some_and(|to| trial(|| self.processor(src, &to.name)))
+    }
+
     /// Whether a project can have the colour space `name` as its own: whether BAE knows the way
     /// there and back. (No table is made for the answer.)
     pub fn can_work_in(&self, name: &str) -> bool {
@@ -744,6 +763,14 @@ impl Config {
         };
         let both = || Ok((self.to_reference(space)?, self.from_reference(space)?));
         space.is_data || trial(both)
+    }
+
+    /// Whether a file can be in the colour space `name`: whether BAE knows the way out of it.
+    pub fn can_read(&self, name: &str) -> bool {
+        let Ok(space) = self.space(name) else {
+            return false;
+        };
+        space.is_data || trial(|| self.to_reference(space))
     }
 
     /// Whether BAE can show `src` through `display/view`.
