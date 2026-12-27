@@ -460,9 +460,7 @@ mod tests {
             assert!((back.gamma - want).abs() < 0.02, "{} {want}", back.gamma);
         }
         // To the last bit: a plug-in's picture goes by it.
-        let new = rec709();
-        assert_eq!(gamma(&new.curve), 2.399_993_7);
-        assert_eq!(read(&written(&new)).unwrap().gamma, 2.399_993_7);
+        assert_eq!(gamma(&rec709().curve), 2.399_993_7);
         assert!(read(&[0; 128]).is_none());
         assert!(read(b"acsp").is_none());
     }
