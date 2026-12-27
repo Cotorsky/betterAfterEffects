@@ -95,3 +95,45 @@ fn names_deep_in_folders_stay_in_their_column() {
         .unwrap();
     assert!((width - 303.0).abs() < 1.0, "{width}");
 }
+
+/// The edge of a column is dragged as far as the hand went, also where a frame takes so long
+/// that the press, the way and the release are all in the next one.
+#[test]
+fn a_column_is_dragged_in_a_slow_frame() {
+    for (what, at_once) in [("slowly", false), ("in one frame", true)] {
+        let mut h = Harness::new();
+        h.run("folder.create", json!({"name": "Level 1"}));
+        bae_ui::clicks::split_passes(&h.ctx);
+        let mut panel = ProjectPanel::default();
+        drawn(&h, &mut panel, Vec::new());
+        let shapes = drawn(&h, &mut panel, Vec::new());
+        let of_type = texts(&shapes, "Type")[0].1.left();
+        let from = pos2(
+            texts(&shapes, "Level")[0].2.right() + 1.0,
+            texts(&shapes, "Name")[0].1.center().y,
+        );
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut events = vec![Event::PointerMoved(from), button(from, true)];
+        let way = (1..=10).map(|i| from + vec2(17.0 * i as f32, 0.0));
+        events.extend(way.map(Event::PointerMoved));
+        events.push(button(from + vec2(170.0, 0.0), false));
+        if at_once {
+            drawn(&h, &mut panel, events);
+        } else {
+            for event in events {
+                drawn(&h, &mut panel, vec![event]);
+            }
+        }
+        for _ in 0..3 {
+            drawn(&h, &mut panel, Vec::new());
+        }
+        let shapes = drawn(&h, &mut panel, Vec::new());
+        let moved = texts(&shapes, "Type")[0].1.left() - of_type;
+        assert!((moved - 170.0).abs() < 1.0, "{what}: {moved}");
+    }
+}

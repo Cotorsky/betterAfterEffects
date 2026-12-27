@@ -126,6 +126,8 @@ pub struct ProjectPanel {
     columns: Columns,
     /// Of the columns the user made wider or narrower.
     widths: std::collections::BTreeMap<String, f32>,
+    /// While the edge of a column is dragged: how wide it was, and where it was taken.
+    edge: Option<(f32, f32)>,
     thumbnail_grid: bool,
     /// Edit ▸ Find: focus the search field next frame.
     focus_search: bool,
@@ -1028,9 +1030,16 @@ impl Panel for ProjectPanel {
                 let resp = ui.interact(edge, ui.id().with(("column edge", col.title)), Sense::drag())
                     .labeled(egui::WidgetType::ResizeHandle, &name)
                     .on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
-                if resp.dragged() {
+                if resp.drag_started() {
+                    let taken = ui.input(|i| i.pointer.press_origin());
+                    self.edge = taken.map(|taken| (width, taken.x));
+                }
+                // (From where it was taken: a frame may have more than one bit of the way.)
+                if (resp.dragged() || resp.drag_stopped())
+                    && let Some(((was, taken), at)) = self.edge.zip(resp.interact_pointer_pos())
+                {
                     let least = if col.title == "Name" { 60.0 } else { 20.0 };
-                    let width = (width + resp.drag_delta().x).clamp(least, 2000.0);
+                    let width = (was + at.x - taken).clamp(least, 2000.0);
                     self.widths.insert(col.title.to_owned(), width);
                 }
             }
