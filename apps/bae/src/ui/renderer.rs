@@ -1397,7 +1397,17 @@ mod tests {
                 assert_eq!(image.pixel(6, 5)[..3], [0, 0, 0], "beside the frame");
             }
             // The viewer has made one in 8 bits: nothing of HDR is left.
-            let eight = window(&gpu, F::Rgba8Unorm).create_view(&Default::default());
+            let eight = gpu.device().create_texture(&wgpu::TextureDescriptor {
+                label: Some("test frame"),
+                size: window(&gpu, F::Rgba8Unorm).size(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: F::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let eight = eight.create_view(&Default::default());
             let nearest = wgpu::FilterMode::Nearest;
             registry
                 .publish_view(viewer, eight, [8, 8], F::Rgba8Unorm, nearest)
