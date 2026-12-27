@@ -24,7 +24,6 @@ from bae_window import CTRL, ESC, Results, U, W, click, press, start, until, wri
 COMP = """var c = app.project.items.addComp("Film", 320, 180, 1, 5, 25), l = c.layers.addSolid([1, 0, 0], "Red", 320, 180, 1);
 l.property("ADBE Effect Parade").addProperty("BAE Opens Windows"); c.openInViewer(); l.selected = true; "made";"""
 CHANGE = """var p = app.project.activeItem.layer(1).property("ADBE Effect Parade").property(1).property(2); p.setValue(p.value ? 0 : 1); "set";"""
-AGAIN = """var l = app.project.activeItem.layer(1); l.selected = false; l.selected = true; app.project.activeItem.time = 1; "selected";"""
 NAME = """app.project.activeItem.comment = "another"; "changed";"""
 STATE = """var n = 0, said = ""; for (var i = 1; i <= app.project.numItems; i++) { var c = app.project.item(i); said += c.comment;
 if (c instanceof CompItem) for (var k = 1; k <= c.numLayers; k++) n += c.layer(k).property("ADBE Effect Parade").numProperties; } "effects " + n + " " + said;"""
@@ -70,14 +69,14 @@ class Names:
         self.a = comtypes.client.CreateObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", interface=A.IUIAutomation)
         self.window = window
 
-    def find(self, part):
-        """The name that has `part` in it, and its middle."""
+    def find(self, part, whole=False):
+        """The name that has `part` in it, or that is it, and its middle."""
         root = self.a.ElementFromHandle(self.window)
         found = root.FindAll(4, self.a.CreateTrueCondition())
         for i in range(found.Length):
             e = found.GetElement(i)
             name = e.CurrentName or ""
-            if part in name:
+            if name == part if whole else part in name:
                 r = e.CurrentBoundingRectangle
                 return name, ((r.left + r.right) / 2, (r.top + r.bottom) / 2)
         return None
@@ -239,21 +238,23 @@ def asked_later(results, front, bae, names, said, ours, asks):
     # The user changes something of the effect's: what that opens is for them, and there at once.
     press(0x72)  # F3: the effect's controls.
     time.sleep(2)
-    box = until(lambda: names.find("Asks"), 20, None)
+    # (F3 closes them, too, where they were open.)
+    box = until(lambda: names.find("Asks", True), 20, None)
+    if not box:
+        press(0x72)
+        box = until(lambda: names.find("Asks", True), 20, None)
     print("checkbox", box)
     bae.shot("controls")
     if box:
         click(*box[1])
-    if not until(seen, 15, None):
-        print("the checkbox is not where its name is: by a script")
-        print(bae.tool("script_run", source=CHANGE)[:300])
     found = until(seen, 60, None)
+    bae.shot("clicked")
     results.add(bool(found), f"change: the question is in front: {about(U.GetForegroundWindow())}")
     if found:
         answered("change")
 
-    # What it asks when it only updates its controls, or in its idle time, is said in the corner first.
-    for what, script in (("update", AGAIN), ("idle", NAME)):
+    # What it asks when it only updates its controls (a script changed one), or in its idle time, is said in the corner first.
+    for what, script in (("update", CHANGE), ("idle", NAME)):
         starts = len([line for line in said() if line.startswith("starts")])
         with open(asks, "w") as file:
             file.write(what)
