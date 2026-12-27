@@ -184,6 +184,14 @@ fn a_package_its_author_has_is_found_beside_the_catalog_when_they_are_away() {
     assert!(text.contains(&here));
     fs::write(&entry, text.replace(&here, away)).unwrap();
     world.publish(1, "{}");
+    // Whoever keeps it there cannot give another one away, of the same size, either.
+    let name = format!("packages/{ID}-1.0.0.baeplugin");
+    let right = fs::read(world.folder().join(&name)).unwrap();
+    let mut other = right.clone();
+    *other.last_mut().unwrap() ^= 1;
+    world.server.put(&name, other);
+    assert!(world.install().is_err() && world.market.store.all().is_empty());
+    world.server.put(&name, right);
     assert_eq!(world.install(), Ok(Done::Installed));
 }
 
