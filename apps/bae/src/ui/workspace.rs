@@ -353,6 +353,8 @@ pub(crate) fn hardware_information(
 
 /// Preferences ▸ Startup & Repair ▸ Import from After Effects....
 const IMPORT_FROM_AE: &str = "startup_repair.import_from_ae";
+/// Parameter of `app.import_from_ae`: the last import is put back, once that was asked.
+const PUT_BACK: &str = "put_back";
 
 /// The workbench plus shell-owned windows.
 pub struct Workspace {
@@ -381,6 +383,8 @@ pub struct Workspace {
     ae_import: Option<crate::ae_import::Window>,
     /// It is to be opened in the next frame.
     ae_import_asked: bool,
+    /// The last import is to be put back whatever goes with it: the user was asked.
+    ae_put_back_asked: bool,
     /// Requests for the shell from the workspace's own dialogs (answered with
     /// the Preferences buttons' requests).
     host_requests: Vec<String>,
@@ -455,6 +459,7 @@ impl Workspace {
             clear_cache: None,
             ae_import: None,
             ae_import_asked: false,
+            ae_put_back_asked: false,
             host_requests: Vec::new(),
             aep_query: false,
             settings_page: None,
@@ -674,6 +679,21 @@ impl Workspace {
         pending.then.get_mut(chosen).and_then(Option::take)
     }
 
+    /// Asks whether the last import is to be put back though that takes `lost` away.
+    fn ask_before_put_back(&mut self, lost: String) {
+        use bae_ui::dialog::{Alert, AlertButton, AlertKind};
+        let buttons = vec![
+            AlertButton::new(tr("Put Back")).default(),
+            AlertButton::new(tr("Cancel")).cancel(),
+        ];
+        let id = bae_ui::action::ids::IMPORT_FROM_AE;
+        let sure = Invocation::with_params(id, serde_json::json!({ PUT_BACK: true }));
+        self.alert(PendingAlert {
+            alert: Alert::new(AlertKind::Warning, lost, buttons),
+            then: vec![Some(sure), None],
+        });
+    }
+
     /// Opens "Import from After Effects".
     fn open_ae_import(&mut self, ctx: &egui::Context, resources: &Resources) {
         if self.ae_import.is_some() {
@@ -702,11 +722,13 @@ impl Workspace {
         if std::mem::take(&mut self.ae_import_asked) {
             self.open_ae_import(ctx, resources);
         }
+        let sure = std::mem::take(&mut self.ae_put_back_asked);
         let Some(window) = &mut self.ae_import else {
             return;
         };
         let known = |id: &str| self.workbench.has_panel(id);
-        let Some(answer) = window.show(ctx, &known) else {
+        let shown = window.show(ctx, &known);
+        let Some(answer) = sure.then_some(Answer::PutBack).or(shown) else {
             return;
         };
         let records = Self::ae_imports(resources);
@@ -723,6 +745,12 @@ impl Workspace {
                 let Some(records) = &records else {
                     return;
                 };
+                let lost = ae_import::lost_by_put_back(&self.workbench, records);
+                if let Some(lost) = lost.filter(|_| !sure) {
+                    self.ask_before_put_back(lost);
+                    ctx.request_repaint();
+                    return;
+                }
                 let put_back = ae_import::put_back(&mut self.workbench, records);
                 window.was_put_back(last());
                 use bae_ui::dialog::{Alert, AlertKind};
@@ -1304,7 +1332,10 @@ impl Workspace {
             dirty: false,
         };
         if inv.id == bae_ui::action::ids::IMPORT_FROM_AE {
-            self.ae_import_asked = true;
+            match inv.params[PUT_BACK] == true {
+                true => self.ae_put_back_asked = true,
+                false => self.ae_import_asked = true,
+            }
             return None;
         }
         if self.workbench.handle(&inv, &cx) {
@@ -1390,6 +1421,11 @@ impl Workspace {
     #[cfg(target_os = "macos")]
     pub fn set_standard_system_shortcuts(&mut self, standard: bool) {
         self.workbench.set_standard_system_shortcuts(standard);
+    }
+
+    #[cfg(test)]
+    pub fn workbench(&mut self) -> &mut Workbench {
+        &mut self.workbench
     }
 
     pub fn keymap(&self) -> &bae_ui::Keymap {

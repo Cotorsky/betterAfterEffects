@@ -10,7 +10,7 @@ use egui::Ui;
 use super::{CustomWorkspace, Workbench};
 use crate::a11y::Accessible as _;
 use crate::dialog::{self, Outcome};
-use crate::dock::Layout;
+use crate::dock::{Dock, Layout, Node};
 use crate::i18n::tr;
 use crate::theme::color;
 use crate::workspace::WorkspacePreset;
@@ -34,6 +34,40 @@ impl Dialogs {
     pub(super) fn start_naming(&mut self) {
         self.new_title = Some(tr("Untitled Workspace").to_owned());
     }
+}
+
+/// Which panels stand where in `layout`, and the shares they have in hundredths. A viewer is
+/// the same one whatever it shows.
+fn arrangement(layout: &Layout) -> String {
+    fn of(node: &Node, out: &mut String) {
+        match node {
+            Node::Frame(frame) => {
+                let mut kinds: Vec<_> = frame.tabs.iter().map(|tab| tab.kind()).collect();
+                kinds.dedup();
+                out.push_str(&kinds.join(" "));
+            }
+            Node::Split {
+                axis,
+                children,
+                sizes,
+            } => {
+                let whole = sizes.iter().sum::<f32>().max(1e-6);
+                out.push_str(&format!("{axis:?}"));
+                for (child, size) in children.iter().zip(sizes) {
+                    out.push_str(&format!(" {:.0}(", 100.0 * size / whole));
+                    of(child, out);
+                    out.push(')');
+                }
+            }
+        }
+    }
+    let mut out = String::new();
+    of(&layout.root, &mut out);
+    for window in &layout.floating {
+        out.push_str(" window ");
+        of(&window.root, &mut out);
+    }
+    out
 }
 
 impl Workbench {
@@ -100,6 +134,22 @@ impl Workbench {
         self.rebuild_workspaces();
         self.register_workspace_menu(&id, title);
         id
+    }
+
+    /// Whether the user has moved, opened or closed panels in the workspace `id` of the
+    /// user's since it was made. Which tab is in front is not a change.
+    pub fn is_workspace_changed(&self, id: &str) -> bool {
+        let Some(custom) = self.state.custom.get(id) else {
+            return false;
+        };
+        let now = match id == self.active {
+            true => Some(&self.dock.layout),
+            false => self.state.current.get(id),
+        };
+        // (As the dock takes it.)
+        let made = arrangement(&Dock::from_layout(custom.layout.clone()).layout);
+        let mut kept = now.into_iter().chain(self.state.saved.get(id));
+        kept.any(|layout| arrangement(layout) != made)
     }
 
     /// How large the place of the panels is, in points; zero before it was drawn.

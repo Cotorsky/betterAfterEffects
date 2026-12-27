@@ -260,7 +260,7 @@ impl AeWorkspace {
             left_out,
             there: Vec::new(),
         };
-        let [x, y, width, height] = self.main.place;
+        let [.., width, height] = self.main.place;
         let root = made.node(&self.main.area, size.unwrap_or([width, height]));
         let mut layout = Layout {
             root: root.unwrap_or_else(|| Node::tabs(&["composition"])),
@@ -270,7 +270,8 @@ impl AeWorkspace {
             let [left, top, width, height] = window.place;
             let size = [width.max(160.), height.max(80.)];
             if let Some(root) = made.node(&window.area, size) {
-                let at = Some([left - x, top - y]);
+                // (On the screen, as AE's; off every screen, BAE opens it over its window.)
+                let at = Some([left, top]);
                 let mut frame = FloatingFrame::new(Frame::new(&[]), at, size);
                 frame.root = root;
                 layout.floating.push(frame);
@@ -588,7 +589,7 @@ pub(crate) mod tests {
         assert_eq!(open, ["properties", "character"]);
         // The window of its own; the Project panel is docked already.
         assert_eq!(layout.floating.len(), 1);
-        assert_eq!(layout.floating[0].pos, Some([700., 100.]));
+        assert_eq!(layout.floating[0].pos, Some([700., 130.]));
         assert_eq!(tabs(4), ["preview"]);
         // In a larger window the shares are the same.
         let larger = read.layout(&known, &mut left_out, Some([2000., 500.]));

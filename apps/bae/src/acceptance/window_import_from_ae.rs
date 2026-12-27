@@ -142,6 +142,44 @@ fn imports_are_put_back_one_by_one() {
     assert_eq!(titles(&h), first);
 }
 
+/// Workspaces that were changed since they were imported do not go without a word.
+#[test]
+fn put_back_asks_before_changed_workspaces_go() {
+    let root = tempfile::tempdir().unwrap();
+    let mut gui = Gui::new();
+    let dirs = bae_platform::AppDirs::under_root(root.path().join("bae"));
+    gui.app.insert_resource(dirs);
+    let mut h = gui_with(gui);
+    let folder = settings(root.path(), "One", &["One"]);
+    let titles = |h: &Ui| h.state().workspace.workspace_titles();
+    let first = titles(&h);
+    open(&mut h);
+    h.state_mut().workspace.add_ae_folder(&folder);
+    h.state_mut().workspace.ae_import().unwrap().wait();
+    settle(&mut h);
+    button(&mut h, "Import");
+    let workbench = h.state_mut().workspace.workbench();
+    let id = workbench.active_workspace().to_owned();
+    assert!(!workbench.is_workspace_changed(&id));
+    workbench.take_out_panel(&bae_ui::PanelId::new("info"));
+    assert!(workbench.is_workspace_changed(&id));
+
+    button(&mut h, "Put Back");
+    let asked = h.state().workspace.current_alert().unwrap();
+    assert!(asked.message.contains("One"), "{}", asked.message);
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    settle(&mut h);
+    assert!(h.state().workspace.current_alert().is_none());
+    assert_eq!(titles(&h).len(), first.len() + 1);
+
+    button(&mut h, "Put Back");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    settle(&mut h);
+    assert_eq!(titles(&h), first);
+    let said = &h.state().workspace.current_alert().unwrap().message;
+    assert_eq!(said, bae_ui::tr("BAE is as it was before the import."));
+}
+
 #[test]
 fn home_offers_the_import_until_it_is_told_not_to() {
     let mut gui = Gui::new();
