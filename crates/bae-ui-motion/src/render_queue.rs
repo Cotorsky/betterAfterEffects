@@ -5176,7 +5176,7 @@ mod tests {
         let mut views = std::collections::HashMap::<u64, ItemView>::new();
         let mut draw = |q: &mut RenderQueue| {
             for _ in 0..100 {
-                let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
                     for (i, item) in q.items.iter_mut().enumerate() {
                         let view = views.entry(item.id).or_default();
                         ui.push_id(item.id, |ui| {
@@ -5197,6 +5197,7 @@ mod tests {
                         });
                     }
                 });
+                drawn.textures_delta.clear();
             }
         };
         let times = |n: usize| {
