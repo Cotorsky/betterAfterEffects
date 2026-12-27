@@ -38,6 +38,7 @@ use crate::trace::{self, trace};
 
 pub(crate) mod beside;
 mod blur;
+pub(crate) use blur::blur_all;
 #[cfg(test)]
 mod copy_test;
 pub(crate) mod dialog;

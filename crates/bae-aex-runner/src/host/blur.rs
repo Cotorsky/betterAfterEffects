@@ -247,6 +247,25 @@ pub(super) unsafe extern "C" fn blur(
     ae::PF_Err_NONE as ae::PF_Err
 }
 
+/// [`blur`] of every channel both ways; beyond the edges is nothing.
+///
+/// # Safety
+/// `world` is null or a live world.
+pub(crate) unsafe fn blur_all(radius: f64, world: *mut ae::PF_EffectWorld) -> ae::PF_Err {
+    let none = std::ptr::null_mut::<c_void>();
+    // SAFETY: as the caller accepts.
+    unsafe {
+        blur(
+            none.cast(),
+            none.cast(),
+            radius,
+            none,
+            0xf | DOWN | ACROSS,
+            world,
+        )
+    }
+}
+
 /// What a kernel is `distance` pixels off its middle, of `wide`: a bell that ends there at
 /// nothing.
 fn bell(distance: f64, wide: f64) -> f64 {

@@ -994,6 +994,7 @@ mod camera;
 mod collections;
 mod comp;
 mod composite;
+mod dialogs;
 mod dynamic;
 mod hash;
 mod idle;
@@ -3285,6 +3286,22 @@ fn app_suite(version: i32) -> Option<*const c_void> {
     type Cursor = unsafe extern "C" fn(ae::PF_CursorType) -> ae::PF_Err;
     type Mouse = unsafe extern "C" fn(*mut ae::PF_Point) -> ae::PF_Err;
     type ToGlobal = unsafe extern "C" fn(*const ae::PF_Point, *mut ae::PF_Point) -> ae::PF_Err;
+    type Font = unsafe extern "C" fn(
+        ae::PF_FontStyleSheet,
+        *mut ae::PF_FontName,
+        *mut ae::A_short,
+        *mut ae::A_short,
+        *mut ae::A_short,
+    ) -> ae::PF_Err;
+    type NewProgress = unsafe extern "C" fn(
+        *const ae::A_UTF16Char,
+        *const ae::A_UTF16Char,
+        ae::PF_Boolean,
+        *mut ae::PF_AppProgressDialogP,
+    ) -> ae::PF_Err;
+    type Update =
+        unsafe extern "C" fn(ae::PF_AppProgressDialogP, ae::A_long, ae::A_long) -> ae::PF_Err;
+    type EndProgress = unsafe extern "C" fn(ae::PF_AppProgressDialogP) -> ae::PF_Err;
     by_name(
         ae::kPFAppSuite,
         version,
@@ -3299,6 +3316,19 @@ fn app_suite(version: i32) -> Option<*const c_void> {
             ("PF_SetCursor", slot!(set_cursor, Cursor)),
             ("PF_GetMouse", slot!(mouse, Mouse)),
             ("PF_ConvertLocalToGlobal", slot!(local_to_global, ToGlobal)),
+            ("PF_GetFontStyleSheet", slot!(dialogs::font, Font)),
+            (
+                "PF_CreateNewAppProgressDialog",
+                slot!(dialogs::new_progress, NewProgress),
+            ),
+            (
+                "PF_AppProgressDialogUpdate",
+                slot!(dialogs::update_progress, Update),
+            ),
+            (
+                "PF_DisposeAppProgressDialog",
+                slot!(dialogs::end_progress, EndProgress),
+            ),
         ],
         &APP_TABLES,
     )

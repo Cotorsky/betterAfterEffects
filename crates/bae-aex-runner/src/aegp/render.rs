@@ -596,6 +596,17 @@ unsafe extern "C" fn fill_out(world: ae::AEGP_WorldH, pf: *mut ae::PF_EffectWorl
     }
 }
 
+/// AEGP_FastBlur: AE's own blur, all of the picture and what is around it, nothing.
+unsafe extern "C" fn fast_blur(
+    radius: ae::A_FpLong,
+    _: ae::PF_ModeFlags,
+    _: ae::PF_Quality,
+    world: ae::AEGP_WorldH,
+) -> ae::A_Err {
+    // SAFETY: a world.
+    unsafe { crate::host::blur_all(radius, world.cast()) }
+}
+
 /// AEGP_NewPlatformWorld: a world as those of AEGP_New, but known by another handle: the
 /// address of its pointer.
 unsafe extern "C" fn new_platform_world(
@@ -787,6 +798,12 @@ type Reference = unsafe extern "C" fn(
     ae::AEGP_PlatformWorldH,
     *mut ae::AEGP_WorldH,
 ) -> ae::A_Err;
+type FastBlur = unsafe extern "C" fn(
+    ae::A_FpLong,
+    ae::PF_ModeFlags,
+    ae::PF_Quality,
+    ae::AEGP_WorldH,
+) -> ae::A_Err;
 type FillOut = unsafe extern "C" fn(ae::AEGP_WorldH, *mut ae::PF_EffectWorld) -> ae::A_Err;
 
 /// The World suite: version 3 added GetBaseAddr32 after GetBaseAddr16.
@@ -801,6 +818,7 @@ fn world_table(version: u32) -> [Stub; STUB_SLOTS] {
         (5, slot!(base_addr::<ARGB32>, BaseAddr)),
         (6, slot!(base_addr::<ARGB64>, BaseAddr)),
         (7 + float, slot!(fill_out, FillOut)),
+        (8 + float, slot!(fast_blur, FastBlur)),
     ];
     if float == 1 {
         slots.push((7, slot!(base_addr::<ARGB128>, BaseAddr)));
