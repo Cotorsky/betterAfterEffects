@@ -1662,7 +1662,7 @@ mod tests {
             format!("it failed; {NOT_PROVIDED}A Suite v1"),
             format!("SETUP {CLOSED}"),
         ] {
-            std::fs::write(&path.join("Contents/again"), &text).unwrap();
+            std::fs::write(path.join("Contents/again"), &text).unwrap();
             std::fs::remove_file(root.join("cache.json")).unwrap();
             assert_eq!(start(Err(&text), false).0, 1);
             assert_eq!(start(Err(&text), false).0, 0, "{text}");
