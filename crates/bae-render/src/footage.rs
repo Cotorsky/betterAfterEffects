@@ -905,13 +905,14 @@ mod imp {
     impl FootageCache {
         pub fn new(gpu: Arc<GpuContext>) -> Self {
             let (library, gpu) = shared_library(&gpu);
+            let generation = library.generation();
             Self {
                 background: false,
                 library,
                 gpu,
                 revisions: FxHashMap::default(),
                 sources: FxHashMap::default(),
-                generation: 0,
+                generation,
             }
         }
 
@@ -946,6 +947,19 @@ mod imp {
             self.sources.clear();
         }
 
+        /// Whether the library has forgotten files since this was asked last: they changed, or
+        /// can be read now. What is known of them here is, too, then. (A viewer is told of
+        /// it: [`Self::refresh_preview`].)
+        pub fn outdated(&mut self) -> bool {
+            let generation = self.library.generation();
+            let outdated = std::mem::replace(&mut self.generation, generation) != generation;
+            if self.background || !outdated {
+                return false;
+            }
+            self.sources.clear();
+            true
+        }
+
         /// The library footage is decoded through.
         pub fn library(&self) -> &Arc<MediaLibrary> {
             &self.library
@@ -972,13 +986,6 @@ mod imp {
             let options = options_of(footage);
             if footage.pass.is_some() {
                 self.library.looped(path, &options);
-            }
-            // A viewer is told of files that changed ([`Self::refresh_preview`]), others see
-            // it here: a file that could not be read may be there now.
-            let generation = self.library.generation();
-            if std::mem::replace(&mut self.generation, generation) != generation && !self.background
-            {
-                self.sources.clear();
             }
             let key = (path.to_path_buf(), options, footage.color.clone(), depth);
             if let Some(entry) = self.sources.get(&key) {
