@@ -589,8 +589,14 @@ mod tests {
             selection[..4].copy_from_slice(&chosen);
             let to = operation.transform(&[], selection, Some(&project)).unwrap();
             let got = to.apply_f64([0.18, 0.5, 0.9]);
+            // (ACESproxy, the 16th, is of 10-bit codes: AE's table of it has their steps.)
+            let close = if chosen[1] == 16 {
+                1.0 / 1023.0
+            } else {
+                0.0005
+            };
             for (got, ae) in got.iter().zip(ae) {
-                let near = (got - ae).abs() < 0.0005 * ae.abs().max(1.0);
+                let near = (got - ae).abs() < close * ae.abs().max(1.0);
                 assert!(near, "{operation:?} {chosen:?}: {got}, AE {ae}");
             }
         }
