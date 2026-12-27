@@ -1014,7 +1014,7 @@ mod tests {
             let color = v.preference("scripting_expressions.expr_color_default");
             assert_eq!(color, is("#ff8000").filter(|_| own));
             let alpha = v.preference("scripting_expressions.expr_selection_alpha");
-            assert_eq!(alpha, Some(0.6.into()).filter(|_| own));
+            assert_eq!(alpha, own.then(|| Value::from(0.6)));
         }
 
         let mut v = Values::default();
