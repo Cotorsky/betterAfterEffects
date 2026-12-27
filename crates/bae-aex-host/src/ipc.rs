@@ -408,8 +408,9 @@ pub struct FrameContext {
 pub struct Moment {
     /// Comp time, seconds.
     pub time: f64,
-    /// As the frame's.
+    /// The comp's layers then.
     pub layers: Vec<CompLayer>,
+    /// The masks then ([`FrameContext::masks`]).
     pub masks: Vec<MaskPath>,
 }
 
@@ -617,6 +618,7 @@ pub struct WorkingColors {
     pub name: String,
     /// Red, green and blue as XYZ under a white of D50.
     pub colorants: [[f64; 3]; 3],
+    /// From its codes to light.
     pub curve: ToneCurve,
 }
 
@@ -625,6 +627,7 @@ pub struct WorkingColors {
 pub enum ToneCurve {
     /// 1: it is light.
     Power(f64),
+    /// That of sRGB.
     Srgb,
     /// The light of codes from 0 to 1, evenly.
     Points(Vec<u16>),

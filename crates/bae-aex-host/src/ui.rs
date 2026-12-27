@@ -167,6 +167,7 @@ pub struct UiAnswer {
 pub struct Info {
     /// A colour (red, green, blue, alpha).
     pub color: Option<[u8; 4]>,
+    /// Its lines, from the top.
     pub lines: Vec<String>,
 }
 
