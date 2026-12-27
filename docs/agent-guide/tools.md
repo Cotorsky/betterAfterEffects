@@ -71,6 +71,7 @@
 |---|---|---|---|
 | 新建合成（同时建 `layers` 文件夹，默认放在 `/comps`） | `comp_create` | `name`、`width`、`height`、`fps`、`duration`（默认 10 秒）、`bg_color`（RGBA 0–1） | 可用 |
 | 设置工作区域 / 修剪合成到工作区域 | `comp_set_work_area` / `comp_trim_to_work_area` | `comp`、`start`、`end` | 可用 |
+| 导入素材 | `item_import` | `files`（`[{"path": "完整路径"}]`；图片序列写其中一帧，加 `"attrs": {"kind": {"type": "enum", "value": "sequence"}}`）、`comp`（同时放进这个合成）、`create_comp`（按素材建合成）。大小、时长、帧率、声音、透明由 BAE 读文件得到，读不了就报错 | 可用（0.2.6 和更早的版本只写路径会得到 1×1 的空壳，用 `script_run` 里的 `importFile`） |
 | 新建文件夹 | `folder_create` | `name`、`parent` | 可用 |
 | 新建图层 | `layer_create` | `comp`、`kind`（`shape` / `text` / `solid` / `null` / `camera` / `light` / `adjustment` / `pre_comp` / `footage` / `audio`）、`name`、`source`、`index`（0 = 最上）、`color`、`size`、`text`、`font_size`、`shape`（`rect` / `ellipse` / `star`）、`position`、`start`（合成时间） | 可用 |
 | 调整图层顺序 / 复制 / 拆分 | `layer_reorder` / `layer_duplicate` / `layer_split` | `layers`、`index` / `time` | 可用 |
@@ -84,6 +85,12 @@
 | 预合成 | `layer_precompose` | — | **未提供**（12 下一阶段） |
 | 添加合成标记 / 图层标记 | `marker_add` | — | **未提供**（12 下一阶段） |
 | 给文本图层添加动画制作工具 | `text_add_animator` | — | **未提供**（12 下一阶段） |
+| 新建跟踪器 / 改它的方式和目标 / 把结果写到目标上 | `tracker_create` / `tracker_configure` / `tracker_apply` | `layer`、`center`（素材像素）/ `tracker`、`values` / `tracker`、`axes`（`xy` / `x` / `y`） | 可用 |
+| 开始分析：跟踪点、蒙版、三维摄像机、画面稳定 | `track_start` | `targets`、`frame`（合成帧号）、`direction`（`forward` / `backward` / `both`）、`method`（只有蒙版用） | 可用，没有窗口也能用。立即返回 `job` |
+| 问进度；算完就写进工程（一步，能撤销） | `track_status` | `job`、`wait_seconds`（默认 20） | 可用。`done` 时带每一帧的可信度 |
+| 停下分析 | `track_cancel` | `job`、`keep`（留下已经算好的帧） | 可用 |
+
+跟踪的完整做法见 [把图或字挂到实拍上](recipes/hang-on-footage.md)。
 
 `key_ease` 只设影响、速度固定为 0，正好覆盖指南的缓动预设（见 [03 动画规范](03-animation.md) 2.4）。`key_delete` 和 02 的 `key_remove` 的区别：删光关键帧时 `key_delete` 会关掉秒表并保留当前值。
 

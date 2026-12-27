@@ -177,6 +177,64 @@ fn collection_loops_ask_the_host_a_few_times_and_refresh_after_edits() {
     );
 }
 
+/// A script asks where the controls of its window are and how large (AE 26.2.1): there is no size
+/// before the first layout, one that is set holds, `notify` clicks as a user does.
+#[test]
+fn script_windows_have_sizes() {
+    let out = Fx::new().ok(r#"
+        var w = new Window("palette", "Sizes"), g = w.add("group"), ok = g.add("button", undefined, "OK"), check = g.add("checkbox", undefined, "Check me");
+        var p = w.add("panel", undefined, "Panel"), wide = p.add("button", undefined, "x");
+        wide.size = [200, 40];
+        var r = [ok.size === undefined, p.bounds === undefined, String(wide.size)];
+        w.layout.layout(true);
+        r.push(String(ok.size), String(wide.size), String(p.size), String(p.location), String(w.size), ok.bounds.right, wide.windowBounds.left);
+        p.size.height = Math.min(p.size.height, 30);
+        r.push(String(p.size), p.bounds.bottom - p.bounds.top);
+        w.layout.layout(true);
+        r.push(String(p.size));
+        ok.bounds = [1, 2, 51, 22];
+        ok.size.width = 77;
+        r.push(String(ok.bounds), ok.bounds[2], ok.size.length);
+        check.onClick = function () { r.push("click " + this.value); };
+        check.notify(); check.notify("onClick"); check.notify("onChange");
+        var fill = new Window("palette", "Fill");
+        fill.alignChildren = ["fill", "fill"];
+        var a = fill.add("button", undefined, "a"), row = fill.add("group"), b = row.add("button", undefined, "b");
+        b.alignment = ["fill", "bottom"];
+        fill.layout.layout(true);
+        fill.size = [400, 300];
+        fill.layout.resize();
+        r.push(String(a.size), String(b.location), String(b.size));
+        r
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            true,
+            true,
+            "200,40",
+            "80,31",
+            "200,40",
+            "230,60",
+            "15,61",
+            "260,136",
+            80,
+            30,
+            "230,30",
+            30,
+            "230,60",
+            "1,2,78,22",
+            78,
+            2,
+            "click true",
+            "click false",
+            "370,128",
+            "0,97",
+            "370,31"
+        ]))
+    );
+}
+
 #[test]
 fn creates_comps_and_layers_like_ae() {
     let mut fx = Fx::new();
@@ -238,6 +296,38 @@ fn unused_styles_and_markers_are_as_they_start() {
     assert_eq!(
         out,
         norm(json!([false, 5, 5, false, 100, true, 9, false, true]))
+    );
+}
+
+/// A layer that is not 3D has no depth (AE 26.2.1): an expression's third number is dropped, a
+/// script's too, and it is not there when the layer becomes 3D. A layer has its item's label.
+#[test]
+fn flat_layers_have_no_depth_and_layers_their_items_label() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 640, 360, 1, 4, 25), l = c.layers.addSolid([1, 1, 1], "S", 40, 40, 1);
+        var r = [];
+        l.position.expression = "[1, 2, 3]"; r.push(l.position.value, l.position.valueAtTime(1, false)); l.position.expression = "";
+        l.scale.expression = "[50, 60, 70]"; r.push(l.scale.value); l.scale.expression = "";
+        l.position.setValue([7, 8, 9]); l.threeDLayer = true; r.push(l.position.value);
+        l.position.expression = "[1, 2, 3]"; r.push(l.position.value);
+        r.push(l.label, l.source.label, c.layers.add(l.source).label, c.layers.addNull().source.label);
+        l.source.label = 9; r.push(c.layers.add(l.source).label);
+        r
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            [1, 2, 0],
+            [1, 2, 0],
+            [50, 60, 100],
+            [7, 8, 0],
+            [1, 2, 3],
+            1,
+            1,
+            1,
+            1,
+            9
+        ]))
     );
 }
 
