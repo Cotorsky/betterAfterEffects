@@ -471,7 +471,10 @@ pub fn put_back_preferences(store: &PrefsStore, import: &Import) -> io::Result<V
     let mut values = store.current().to_json();
     let mut kept = Vec::new();
     for (key, changed) in &import.preferences {
-        if values.get(key) != Some(&changed.after) {
+        let now = values.get(key).unwrap_or(&Value::Null);
+        if *now == changed.before {
+            // (Putting it back did not come to its end before.)
+        } else if *now != changed.after {
             kept.push(key.clone());
         } else if changed.before.is_null() {
             values.remove(key);
@@ -547,6 +550,10 @@ mod tests {
         mine.set("project.auto_save_interval_minutes", 10);
         assert_eq!(store.current().to_json(), mine.to_json());
         assert_eq!(store.current().explicit_disk_limit_gb(), None);
+        // Once more, as after an error on the way: only that one is the user's.
+        let kept = put_back_preferences(&store, &import).unwrap();
+        assert_eq!(kept, ["project.auto_save_interval_minutes"]);
+        assert_eq!(store.current().to_json(), mine.to_json());
     }
 
     #[test]
