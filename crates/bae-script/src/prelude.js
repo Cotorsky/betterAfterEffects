@@ -2730,14 +2730,14 @@
   // A layer's switches as AE's plug-ins are told of them and set them, by BAE's names: scripts
   // have no words for some.
   Object.defineProperty(Layer.prototype, "__switches", { value: function () {
-    var path = this._path;
+    var path = this._p;
     return ["audio_enabled", "effects_enabled", "collapse_transformation", "guide", "environment_layer",
       "markers_locked", "hide_locked_masks", "time_remap_enabled", "frame_blending"].map(function (a) {
       return H("sample", { path: path, attr: a });
     });
   } });
   Object.defineProperty(Layer.prototype, "__switch", { value: function (attr, value) {
-    H("set", { path: this._path, attr: attr, value: value });
+    H("set", { path: this._p, attr: attr, value: value });
   } });
   refuseLocked(Layer.prototype, "name comment startTime inPoint outPoint stretch parent",
     "remove moveToBeginning moveToEnd moveBefore moveAfter setParentWithJump");

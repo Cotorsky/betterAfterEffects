@@ -1152,6 +1152,8 @@ unsafe extern "C" fn new_mask_stream(
     which: ae::AEGP_MaskStream,
     out: *mut ae::AEGP_StreamRefH,
 ) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    let _ = unsafe { fresh(out) };
     if !draws() {
         let name = match which as i32 {
             OUTLINE => "ADBE Mask Shape",
