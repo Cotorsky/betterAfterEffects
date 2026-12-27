@@ -485,7 +485,10 @@ impl Window {
         job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 38.0);
         let galley = ui.painter().layout_job(job);
         let at = pos2(text.x, rect.top() + 24.0);
+        let place = Rect::from_min_size(at, galley.size());
         ui.painter().galley(at, galley, color::TEXT_DIM);
+        let read = ui.interact(place, resp.id.with("said"), Sense::hover());
+        read.labeled(egui::WidgetType::Label, said);
         let square = Rect::from_center_size(pos2(rect.left() + 15.0, text.y), Vec2::splat(16.0));
         match mark {
             Mark::Done => icons::paint(ui.painter(), square, Icon::Checkmark, color::CACHE_GREEN),

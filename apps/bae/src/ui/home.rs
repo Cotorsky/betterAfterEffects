@@ -227,16 +227,17 @@ fn offer(ui: &egui::Ui, r: Rect, ae: &str) -> Option<Choice> {
     let text = tr(
         "{name} is on this computer. Its preferences, keyboard shortcuts and workspaces can be taken over.",
     );
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        text.replace("{name}", ae),
-        FontId::proportional(13.0),
-        ART,
-    );
+    let text = text.replace("{name}", ae);
+    let font = FontId::proportional(13.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), font, ART);
     let room = link.left() - r.left() - 24.0;
     job.wrap = egui::text::TextWrapping::truncate_at_width(room);
     let galley = p.layout_job(job);
     let at = pos2(r.left() + 14.0, r.center().y - galley.size().y / 2.0);
+    let place = Rect::from_min_size(at, galley.size());
     p.galley(at, galley, ART);
+    let said = ui.interact(place, ui.id().with("ae-offer-text"), Sense::hover());
+    said.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
     if asked
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
