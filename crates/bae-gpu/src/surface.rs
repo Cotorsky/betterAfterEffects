@@ -121,7 +121,7 @@ impl SurfaceColorInfo {
     /// available on the main thread (wgpu returns "unknown" elsewhere).
     pub fn query(surface: &wgpu::Surface<'_>, adapter: &wgpu::Adapter) -> Self {
         let caps = surface.get_capabilities(adapter);
-        let hdr = surface.display_hdr_info(adapter);
+        let hdr = display_of(surface, adapter);
         let spaces_of = |format| {
             caps.format_capabilities
                 .iter()
@@ -185,6 +185,38 @@ impl SurfaceColorInfo {
         self.max_nits = hdr.luminance.and_then(|l| l.max_nits);
         self.sdr_white_nits = hdr.luminance.and_then(|l| l.sdr_white_nits);
     }
+}
+
+/// What the system says of the display `surface` is on.
+fn display_of(surface: &wgpu::Surface<'_>, adapter: &wgpu::Adapter) -> wgpu::DisplayHdrInfo {
+    #[cfg(debug_assertions)]
+    if let Some(pretended) = pretended_display() {
+        return pretended;
+    }
+    surface.display_hdr_info(adapter)
+}
+
+/// Debug builds: the file `BAE_PRETEND_DISPLAY` speaks for the display, "hdr 240" for one in
+/// HDR whose windows' white has 240 nits, anything else for one that is not. A test switches HDR
+/// on and off with it where no display has any (`tools/windows/switch_hdr.py`).
+#[cfg(debug_assertions)]
+fn pretended_display() -> Option<wgpu::DisplayHdrInfo> {
+    let said = std::fs::read_to_string(std::env::var_os("BAE_PRETEND_DISPLAY")?).ok()?;
+    let nits = said
+        .trim()
+        .strip_prefix("hdr ")
+        .and_then(|n| n.parse().ok());
+    Some(wgpu::DisplayHdrInfo {
+        luminance: Some(wgpu::DisplayLuminance {
+            sdr_white_nits: nits,
+            ..Default::default()
+        }),
+        coarse: Some(wgpu::DisplayCoarseRange {
+            high_dynamic_range: Some(nits.is_some()),
+            gamut: None,
+        }),
+        ..Default::default()
+    })
 }
 
 /// The white of a program's window on a display in HDR where the system does not say it: what
@@ -398,7 +430,7 @@ impl WindowSurface {
             return false;
         }
         let before = (self.white(), self.config.format);
-        let about = self.surface.display_hdr_info(self.ctx.adapter());
+        let about = display_of(&self.surface, self.ctx.adapter());
         self.color.set_display(&about);
         self.look_at = now
             + match self.color.display_hdr {
