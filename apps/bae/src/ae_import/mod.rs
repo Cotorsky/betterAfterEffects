@@ -185,9 +185,10 @@ fn take_workspaces(
     let before = workbench.active_workspace().to_owned();
     let (mut made, mut names, mut left_out) = (Vec::new(), Vec::new(), Vec::new());
     let mut front = 0;
+    let size = Some(workbench.panels_size()).filter(|s| s.min_elem() > 0.0);
     for (at, (workspace, whose)) in chosen.iter().enumerate() {
         let known = |id: &str| workbench.has_panel(id);
-        let layout = workspace.layout(&known, &mut left_out);
+        let layout = workspace.layout(&known, &mut left_out, size.map(Into::into));
         let taken = |title: &str| {
             let mut there = workbench.workspaces();
             there.any(|(_, w)| w.title == title || tr(&w.title) == title)

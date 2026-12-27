@@ -77,7 +77,7 @@ def workspace(name):
                  group(f"Adobe Scripting-{SCRIPT}.jsx", "AE CEP Extension-com.example.library"))
     top = split(True, 0.3, left, group("AE Composition", "AE Layer"))
     main = split(False, 0.6, top, group("AE Timeline"))
-    stack = group("AEGP_Info", "AEGP_CharacterPalette", "AEGP_AlignPalette", front=1, flags=5, opened=("false", "true", "true"))
+    stack = group("AEGP_Info", "AEGP_CharacterPalette", "AEGP_Align", front=1, flags=5, opened=("false", "true", "true"))
     window = things(SzPos=array("float", (0, 30, 1000, 500)))
     area = split(False, 0.5, split(True, 0.8, main, stack)).removeprefix("<prop.list>\n")
     window = window.removesuffix("</prop.list>") + area
@@ -247,7 +247,7 @@ def imports(me, results):
     now = me.tabs()
     print("imported:", now, flush=True)
     me.shot("workspace")
-    looks_the_same(results, now)
+    looks_the_same(results, now, me)
     results.add(me.sees("The panel is open", 10) is not None, "the panel of the script is open")
     print("comp:", bae.tool("script_run", source=NEW_COMP)[:200], bae.tool("script_run", source=OPEN_FIRST_COMP)[:200], flush=True)
     me.mouse.settle()
@@ -273,7 +273,20 @@ def imports(me, results):
     me.shot("before_again")
     results.add(not me.dialog_of_key(), f"after Put Back {KEY} does that no longer")
     results.add(sorted(back.values()) == sorted(places.values()), "the panels are where they were before the import")
+    # A new BAE has written nothing before: what it writes then is compared from the first to the second time.
+    first = me.kept()
+    me.open()
+    me.click("Import")
+    me.sees(said("Done"))
+    me.click("Done")
+    me.open()
+    me.click("Put Back")
+    press(ENTER)
+    time.sleep(1)
+    press(ESC)
+    me.mouse.settle()
     after = me.kept()
+    before = {**first, **before}
     left_over = [n for n in different(before, after) if not n.endswith("ae-import.json")]
     for name in left_over:
         print(name, json.dumps(before.get(name))[:3000], "\n  now", json.dumps(after.get(name))[:3000], flush=True)
@@ -281,7 +294,7 @@ def imports(me, results):
     results.add(files(AE) == of_ae, "After Effects' files are untouched")
 
 
-def looks_the_same(results, places):
+def looks_the_same(results, places, me):
     """The shares the workspace has in AE, of the part of the window that has panels."""
     def place(name):
         return next((at for tab, at in places.items() if tab.startswith(said(name))), None)
@@ -296,8 +309,8 @@ def looks_the_same(results, places):
     height = U.GetSystemMetrics(1) - 48 - project[1]
     share = (timeline[1] - project[1]) / height
     results.add(abs(share - 0.6) < 0.04, f"the timeline begins at {share:.2f} of the height, in After Effects at 0.60")
-    share = stack[0] / U.GetSystemMetrics(0)
-    results.add(0.8 <= share < 0.9, f"the stack is in the last fifth of the width: {share:.2f}")
+    share = min(r[0] for r in me.mouse.rects(f"^{said('Character')}")) / U.GetSystemMetrics(0)
+    results.add(abs(share - 0.8) < 0.02, f"the stack begins at {share:.2f} of the width, in After Effects at 0.80")
 
 
 if __name__ == "__main__":
