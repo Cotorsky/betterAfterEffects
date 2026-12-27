@@ -326,7 +326,7 @@ pub fn run(start: &Start, input: Vec<u8>, limit: Option<Duration>) -> io::Result
         .map(|(errors, mut stream)| {
             let read = read.clone();
             std::thread::spawn(move || {
-                let mut buf = [0u8; 65536];
+                let mut buf = [0u8; 16384];
                 while let Ok(n @ 1..) = stream.read(&mut buf) {
                     read.lock().unwrap()[usize::from(errors)].extend_from_slice(&buf[..n]);
                 }
