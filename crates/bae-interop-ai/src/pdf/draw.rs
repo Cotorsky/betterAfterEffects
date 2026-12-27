@@ -1341,7 +1341,8 @@ impl<'a, 'f> Painter<'a, 'f> {
                     let to_user = matrix(&pdf.dict_get(d, b"Matrix")).unwrap_or_default();
                     self.count((gs.ctm * to_user).transform_rect_bbox(edge), 0.0);
                 }
-                let counted = std::mem::replace(&mut self.counted, self.counted || counts);
+                let counted = self.counted;
+                self.counted |= counts;
                 self.form(&object, resources, gs, out, depth);
                 self.counted = counted;
             }
