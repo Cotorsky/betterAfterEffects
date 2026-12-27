@@ -435,13 +435,25 @@ unsafe fn change(a: &Ask, s: &Suites, root: ae::AEGP_StreamRefH, layer: &str) {
                 set("the feather of its second mask", feather, &|v| {
                     v.two_d = ae::AEGP_TwoDVal { x: 4.0, y: 8.0 };
                 });
-                // The first one goes; what is held is the second one still.
+                // The first one goes. (After Effects does not live through another question to
+                // what was held of the second one.)
                 let e = call!(s.tree, AEGP_DeleteStream(mask));
                 a.note(D, "a mask deleted as a stream", e, "");
-                let mut at = -7;
-                let e = call!(s.tree, AEGP_GetStreamIndexInParent(second, &mut at));
-                a.note(D, "where the second one is then", e, at);
-                a.note(S, "its opacity then", 0, value(a, s, opacity, 5, 0));
+                let mut n = -7;
+                call!(s.tree, AEGP_GetNumStreamsInGroup(parade, &mut n));
+                a.note(D, "how many masks then are", 0, n);
+                let opacity = find(
+                    a,
+                    s,
+                    root,
+                    &[c"ADBE Mask Parade", atom, c"ADBE Mask Opacity"],
+                );
+                a.note(
+                    S,
+                    "the opacity of the first then",
+                    0,
+                    value(a, s, opacity, 5, 0),
+                );
             }
         }
         let text = find(
