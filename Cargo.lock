@@ -760,6 +760,7 @@ dependencies = [
  "bae-app",
  "bae-color",
  "bae-gpu",
+ "bae-i18n",
  "bae-media",
  "bae-model",
  "bae-motion",
