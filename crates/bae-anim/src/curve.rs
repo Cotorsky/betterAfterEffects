@@ -214,6 +214,11 @@ impl Curve {
         self.keys.iter().map(|k| (k.time, &k.value))
     }
 
+    /// The keyframe `index`, from 0.
+    pub fn key(&self, index: usize) -> Option<(Time, &Value)> {
+        self.keys.get(index).map(|k| (k.time, &k.value))
+    }
+
     /// Number of keyframes.
     pub fn len(&self) -> usize {
         self.keys.len()
@@ -719,13 +724,13 @@ mod tests {
     #[test]
     fn a_plugins_data_goes_as_ae_says() {
         let key = |(speed_in, influence_in): (f64, f64), (speed, influence): (f64, f64)| {
-            let mut k = Keyframe::linear(Value::Bytes(Vec::new()));
+            let mut k = Keyframe::linear(Value::Bytes(Vec::new().into()));
             let ease = |speed, influence| vec![Ease { speed, influence }];
             (k.interp_in, k.ease_in) = (Interpolation::Bezier, ease(speed_in, influence_in));
             (k.interp_out, k.ease_out) = (Interpolation::Bezier, ease(speed, influence));
             k
         };
-        let linear = Keyframe::linear(Value::Bytes(Vec::new()));
+        let linear = Keyframe::linear(Value::Bytes(Vec::new().into()));
         let easy = key((0.0, 33.3333), (0.0, 33.3333));
         let fast = key((1.0, 50.0), (2.0, 25.0));
         for (k, long, at, want) in [

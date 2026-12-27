@@ -6,9 +6,7 @@
 //! egui, menus) is in [`shell`]; startup (logging, crash reports, command line)
 //! in [`startup`]. See `docs/spec/app-shell.md`.
 
-// Release builds on Windows are GUI-subsystem executables (no console window on
-// double-click); `bae_platform::console` re-attaches to a parent terminal.
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// (The crate `bae-shell`, crates/bae-shell, begins here; the program is apps/bae/main.rs.)
 
 // 0.0.1 acceptance suite (macOS run): see `acceptance/mod.rs`. The harness
 // builds everywhere: the AE shortcut sweep runs on both CI platforms.
@@ -17,6 +15,7 @@ mod acceptance;
 mod agent_feed;
 mod agent_host;
 mod agent_render;
+mod agent_track;
 mod autosave;
 mod cep;
 mod collab;
@@ -35,6 +34,7 @@ mod misplaced;
 mod model_cli;
 mod pack_cli;
 mod plugin_failures;
+mod plugin_waits;
 mod recent;
 #[cfg(test)]
 mod save_roundtrip;
@@ -51,6 +51,7 @@ mod ui;
 #[cfg(test)]
 mod ui_text;
 mod unlike_illustrator;
+mod updates;
 mod view_state;
 mod windowless;
 
@@ -59,7 +60,7 @@ use std::process::ExitCode;
 use bae_app::AppBuilder;
 use bae_host::file_error;
 
-fn main() -> ExitCode {
+pub fn main() -> ExitCode {
     #[cfg(windows)]
     if let [flag, directory] = std::env::args_os().skip(1).collect::<Vec<_>>().as_slice()
         && flag == "--bake-fxc"
