@@ -635,6 +635,9 @@ impl RunState<'_, '_, '_> {
     /// of its comp and turns around the middle of its source.
     fn starting_value(&self, path: &PrimPath, attr: &str) -> Option<Value> {
         let stage = self.stage();
+        if let Some(style) = style_value(path, attr) {
+            return Some(style.initial());
+        }
         let middle = |[w, h]: [f64; 2]| Some(Value::Vec3([w / 2.0, h / 2.0, 0.0]));
         match attr {
             "transform:position" => {
@@ -1679,6 +1682,13 @@ fn style_field(attr: &str) -> Result<&'static layer_styles::Field, String> {
         .ok_or_else(|| format!("{attr} is not a layer style value"))
 }
 
+/// The style value `attr` of a layer's styles, at `path` whether the layer has them yet or not.
+fn style_value(path: &PrimPath, attr: &str) -> Option<&'static layer_styles::Field> {
+    (path.name() == layer_styles::PRIM)
+        .then(|| style_field(attr).ok())
+        .flatten()
+}
+
 /// A style value as AE scripts read it: switches 0/1, menus numbers.
 fn style_to_script(field: &layer_styles::Field, value: &Value) -> Json {
     match (field.kind, value) {
@@ -2076,6 +2086,8 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }
             let start = s.starting_value(&prim, &attr);
             let now = s.sample(&prim, &attr, s.now(&prim));
+            // A layer that has no styles yet has AE's, as they start.
+            let now = now.or_else(|| style_value(&prim, &attr).map(layer_styles::Field::initial));
             Ok(json!(start.is_none() || now != start))
         }
         // `AVItem.proxySource`: the proxy's own footage.
@@ -2238,10 +2250,12 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             Ok(Json::Null)
         }
         "sample" => {
-            let p = path(args, "path")?;
+            let (p, attr) = (path(args, "path")?, string(args, "attr")?);
+            if let Some(style) = style_value(&p, &attr).filter(|_| !s.stage().has_prim(&p)) {
+                return Ok(style_to_script(style, &style.initial()));
+            }
             view(s.stage(), &p)?;
             let t = seconds(args, "time").unwrap_or_else(|| s.now(&p));
-            let attr = string(args, "attr")?;
             let value = if args["preExpression"].as_bool() == Some(true) {
                 s.sample(&p, &attr, t)
             } else {

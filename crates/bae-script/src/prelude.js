@@ -1409,6 +1409,7 @@
       return row;
     }
     Object.defineProperty(p, "numKeys", {get: function () { return size(rows()); }});
+    Object.defineProperty(p, "isModified", {get: function () { return size(rows()) > 0; }});
     p.keyTime = function (i) { return at(i).time; };
     p.keyValue = function (i) {
       var row = Object.assign({}, at(i).value), v = new MarkerValue();
@@ -2454,6 +2455,8 @@
       }
       return null;
     },
+    // `layer("opacity")` (AE 26.2.1; the native engine calls this).
+    _called: function (which) { return this.property(which); },
     get transform() { return transformGroup(this); },
     get audio() { return this._group("ADBE Audio Group"); },
     get geometryOption() { return this._group("ADBE Plane Options Group") || this._group("ADBE Extrsn Options Group"); },

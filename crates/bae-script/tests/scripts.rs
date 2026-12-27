@@ -223,6 +223,24 @@ fn creates_comps_and_layers_like_ae() {
     assert!(!fx.stage.can_undo(&fx.author));
 }
 
+/// A layer that has no layer styles yet has AE's values all the same, at any time and unchanged; its
+/// markers are changed when there are some (AE 26.2.1).
+#[test]
+fn unused_styles_and_markers_are_as_they_start() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 2, 25), l = c.layers.addSolid([1, 1, 1], "S", 10, 10, 1);
+        var shadow = l.property("ADBE Layer Styles").property("dropShadow/enabled"), blur = shadow.property("dropShadow/blur");
+        var r = [blur.isModified, blur.valueAtTime(1, false), blur.value, l.marker.isModified, l("opacity").value];
+        blur.setValue(9);
+        l.marker.setValueAtTime(0, new MarkerValue("m"));
+        r.concat([blur.isModified, blur.valueAtTime(1, false), shadow.property("dropShadow/distance").isModified, l.marker.isModified])
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([false, 5, 5, false, 100, true, 9, false, true]))
+    );
+}
+
 /// A script reads AE's small integer ids of what it just made, and they
 /// stay those ids after the script (plug-ins and later scripts find them).
 #[test]
