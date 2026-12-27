@@ -469,15 +469,10 @@ fn a_plug_in_that_looks_at_other_layers_finds_them() {
 /// is used or said when the plug-in is found, long after the project was opened.
 #[test]
 fn a_kept_frame_is_made_again_for_a_plug_in_that_looks_at_other_layers() {
-    let says: [(&str, fn(&str)); 2] = [
-        (
-            "test.found_later",
-            bae_render::effect::looks_around_from_now,
-        ),
-        ("test.said_later", |name| {
-            assert!(bae_render::effect::known_to_look_around(name));
-        }),
-    ];
+    let found = bae_render::effect::looks_around_from_now;
+    let said = |name: &str| assert!(bae_render::effect::known_to_look_around(name));
+    type Say<'a> = &'a dyn Fn(&str);
+    let says: [(&str, Say<'_>); 2] = [("test.found_later", &found), ("test.said_later", &said)];
     for (name, say) in says {
         let mut scene = Scene::new();
         scene.effect(&scene.top.clone(), name, &scene.top.clone());
