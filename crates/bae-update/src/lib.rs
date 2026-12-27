@@ -141,6 +141,7 @@ pub fn at_start(product: &Product, exe: &std::path::Path, arguments: &[OsString]
         // Interrupted.
         Phase::Swapping | Phase::Returning => {
             state.returns += 1;
+            state.why.get_or_insert(Problem::Interrupted);
             if state.returns > RETURNS || place.set_state(&state).is_err() {
                 return Start::Incomplete;
             }
@@ -148,7 +149,7 @@ pub fn at_start(product: &Product, exe: &std::path::Path, arguments: &[OsString]
         }
         Phase::Trying if state.to == now => {
             if state.starts > 0 {
-                return back(&state);
+                return back(&state); // (It ended, nobody knows how: without a reason.)
             }
             state.starts = 1;
             match place.set_state(&state) {

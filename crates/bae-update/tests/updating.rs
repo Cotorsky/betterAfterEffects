@@ -452,7 +452,10 @@ fn a_power_cut_leaves_the_old_version() {
         std::thread::sleep(Duration::from_millis(300));
         computer.run(&program(&folder), &["x.bae"]);
         let log = computer.hears("0.2.6 WentBack");
-        assert!(log.contains("End"), "{at}: {log}");
+        assert!(
+            log.contains("End") && log.contains("Interrupted"),
+            "{at}: {log}"
+        );
         assert_eq!(contents(&folder), before, "{at}");
     }
 }
