@@ -27,6 +27,8 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 | `auto_save.py` | 自动保存会不会丢工作：没存过的工程自动保存以后，把 BAE 强行结束；再打开时会问，不回答就一直留着那份副本，做多少新工程都顶不掉；从副本打开、按 Ctrl+S 会问存哪里，存好的文件以后不会被 BAE 删。间隔设成 1 分钟，约 10 分钟。这两种丢法用 0.2.6 的 Mac 正式包重现过；这个脚本没有在 0.2.6 上跑过 |
 | `import_from_ae.py` | 从 After Effects 导入：在 `%APPDATA%` 造一套 AE 的设置，从欢迎页的那一行点进去；导入以后面板的位置和 AE 里一样，没搬的写明；“还原”以后 BAE 的设置和导入前一字不差，AE 的文件没有动过。电脑上有 AE 的设置就什么也不做。`BAE_LANG=zh-CN` 用中文界面跑同样的 |
 | `update_itself.py` | BAE 自己更新：小框自己出来、下载有进度、重启成新版并打开原来的工程、用户放的文件还在；再来一个一启动就退出的新版，换回上一版并说明。要两份用测试公钥编的 BAE（文件开头写着怎么编），所以不在总入口里 |
+| `panel_checks.py` | 扩展面板里的 Node：打开 `crates/bae-cep/tests/panel` 那个扩展，让它启动程序、读写文件、加密、收发 HTTP，结果和 AE 的（`expected.json`）逐项比。约半分钟 |
+| `covered_panel.py` | 两个扩展面板，一个浮动着盖住另一个的一角（#2273）：数屏幕上两种颜色各剩多少，点被盖住的地方算谁的；菜单、对话框盖上去也一样，开着对话框时页面不收点击 |
 | `test_plug_in.rs` | `own_folders.py` 用的 AE 插件：把图层涂成一种颜色 |
 | `plugin_windows.py` | 插件自己开的窗口：读取、画帧时不露面、不抢键盘；真在等人的（注册框、消息框）从左下角点出来，填字、点确定或关掉，插件和 BAE 都接着能用。要另给 `--plugin`（`crates/bae-aex-runner/examples/opens_windows.rs` 编出来的，改名 `.aex`），所以不在总入口里 |
 | `releases_page.py` | `update_itself.py` 用的假发布页，Mac 那边（`tools/mac/update_itself.py`）也用它 |
