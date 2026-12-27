@@ -42,7 +42,7 @@ pub(crate) fn scene_at(comp: u32, t: f64) -> Option<Scene> {
 }
 
 /// The comp layer `layer` is in, as it is now.
-fn comp_of<'a>(layer: u32) -> Option<&'a mut FrameCall> {
+pub(super) fn comp_of<'a>(layer: u32) -> Option<&'a mut FrameCall> {
     let now = script::idle_stamp()?.now;
     let known = |all: &mut Vec<(u64, Box<FrameCall>)>| {
         let found = all.iter_mut().find(|(at, f)| *at == now && f.has(layer));
@@ -148,9 +148,17 @@ pub(super) fn found(node: u32) -> Option<(u32, u32)> {
     Some((layer, at))
 }
 
+/// The layer of property `node`, and its place in the group it is in.
+pub(super) fn place(node: u32) -> Option<(u32, usize)> {
+    let all = nodes();
+    let node = all.get(node as usize)?;
+    let place = node.path.last()?.1;
+    (place != u32::MAX).then_some((node.layer, place as usize))
+}
+
 /// The members of the group `node` is in are at other places now: `to` says where the one at
 /// a place is, none if it is gone. (What a plug-in holds goes with them.)
-pub(super) fn moved(node: u32, to: impl Fn(u32) -> Option<u32>) {
+fn moved(node: u32, to: impl Fn(u32) -> Option<u32>) {
     let mut all = nodes();
     let Some(Node { layer, path }) = all.get(node as usize).cloned() else {
         return;
@@ -162,9 +170,37 @@ pub(super) fn moved(node: u32, to: impl Fn(u32) -> Option<u32>) {
         if n.layer == layer && n.path.len() > around.len() && n.path.starts_with(around) {
             // (A place nothing is at.)
             let place = &mut n.path[around.len()].1;
-            *place = to(*place).unwrap_or(u32::MAX);
+            if *place != u32::MAX {
+                *place = to(*place).unwrap_or(u32::MAX);
+            }
         }
     }
+}
+
+/// The member at place `at` of the group `node` is in is gone.
+pub(super) fn taken(node: u32, at: u32) {
+    moved(node, |place| match place.cmp(&at) {
+        std::cmp::Ordering::Less => Some(place),
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some(place - 1),
+    });
+}
+
+/// There is another member in the group `node` is in, at place `at`.
+pub(super) fn put_in(node: u32, at: u32) {
+    moved(node, |place| Some(place + u32::from(place >= at)));
+}
+
+/// The member of the group at place `from` is at place `to` of it now.
+pub(super) fn carried(node: u32, from: u32, to: u32) {
+    moved(node, |place| {
+        Some(match place {
+            p if p == from => to,
+            p if from < p && p <= to => p - 1,
+            p if to <= p && p < from => p + 1,
+            p => p,
+        })
+    });
 }
 
 /// The ExtendScript expression for property `index` of `layer`'s tree, with `l` the layer.

@@ -130,6 +130,41 @@ impl FrameCall {
         masks.map_or(&[], |(_, masks)| masks)
     }
 
+    /// The masks of layer `id`, any of the comp's, as its property tree and [`Self::mask_facts`]
+    /// say them.
+    pub(crate) fn masks_of(&self, id: u32) -> Vec<MaskPath> {
+        let Some(slot) = self.slot(id) else {
+            return Vec::new();
+        };
+        let tree = slot.entries();
+        let parade = tree.iter().find(|e| e.match_name == *"ADBE Mask Parade");
+        let masks = parade.map_or(&[][..], |p| &p.children);
+        let one = |(i, at): (usize, &u32)| {
+            let parts = &tree[*at as usize].children;
+            let part = |name: &str| {
+                let mut parts = parts.iter().map(|c| &tree[*c as usize]);
+                parts.find(|e| e.match_name == *name)
+            };
+            let value = |name: &str| part(name).map_or([0.0; 4], |e| e.value);
+            let path = part("ADBE Mask Shape").and_then(|e| e.path.as_ref());
+            let fact = self.mask_facts(id).get(i).cloned().unwrap_or_default();
+            MaskPath {
+                id: i as u32 + 1,
+                name: fact.name,
+                closed: path.is_none_or(|p| p.closed),
+                inverted: fact.inverted,
+                mode: fact.mode,
+                vertices: path.map_or_else(Vec::new, |p| p.vertices.clone()),
+                opacity: value("ADBE Mask Opacity")[0],
+                feather: [0, 1].map(|k| value("ADBE Mask Feather")[k]),
+                expansion: value("ADBE Mask Offset")[0],
+                linear_falloff: fact.linear_falloff,
+                feathers: path.map_or_else(Vec::new, |p| p.feathers.clone()),
+            }
+        };
+        masks.iter().enumerate().map(one).collect()
+    }
+
     /// The comp at second `t`, where nothing is drawn: BAE is asked for it at once.
     pub(super) fn moment_of_still(&mut self, t: f64) -> Option<()> {
         let comp = self.still.as_ref()?.comp;

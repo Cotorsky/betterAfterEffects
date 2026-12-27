@@ -1150,6 +1150,23 @@ unsafe extern "C" fn new_mask_stream(
     which: ae::AEGP_MaskStream,
     out: *mut ae::AEGP_StreamRefH,
 ) -> ae::A_Err {
+    if !draws() {
+        let name = match which as i32 {
+            OUTLINE => "ADBE Mask Shape",
+            MASK_OPACITY => "ADBE Mask Opacity",
+            MASK_FEATHER => "ADBE Mask Feather",
+            MASK_EXPANSION => "ADBE Mask Offset",
+            _ => return bad(),
+        };
+        // SAFETY: the plug-in's mask handle and out value, in a command or an idle hook.
+        return match unsafe { (super::masks::property(m, Some(name)), fresh(out)) } {
+            (Some(s), Some(out)) => {
+                *out = new_stream(s);
+                ok()
+            }
+            _ => bad(),
+        };
+    }
     // SAFETY: the plug-in's mask handle and out value, in a command.
     match unsafe { (mask(m), fresh(out)) } {
         (Some((index, _)), Some(out)) if (OUTLINE..=MASK_EXPANSION).contains(&(which as i32)) => {
@@ -1910,6 +1927,8 @@ unsafe extern "C" fn unique_id(h: ae::AEGP_StreamRefH, id: *mut i32) -> ae::A_Er
     // SAFETY: the plug-in's handle and out value.
     match unsafe { (stream(h), fresh(id)) } {
         (Some(s), Some(out)) => {
+            // SAFETY: as above.
+            let node = unsafe { node(h) };
             *out = match s {
                 StreamRef::Param(i) => i as i32,
                 StreamRef::Layer { layer, which } => {
@@ -1918,12 +1937,9 @@ unsafe extern "C" fn unique_id(h: ae::AEGP_StreamRefH, id: *mut i32) -> ae::A_Er
                 StreamRef::Mask { index, which } => {
                     (1 << 30) + (index as i32) * 8 + (which - OUTLINE)
                 }
-                // SAFETY: as above.
-                StreamRef::Tree { .. } if let Some(node) = unsafe { node(h) } => {
-                    (1 << 29) + node as i32
-                }
                 StreamRef::Tree { layer, index } => {
-                    (1 << 29) + ((i64::from(layer) * 4096 + i64::from(index)) % (1 << 28)) as i32
+                    let place = i64::from(layer) * 4096 + i64::from(index);
+                    (1 << 29) + node.map_or((place % (1 << 28)) as i32, |n| n as i32)
                 }
                 StreamRef::CompMarkers { comp } => (1 << 28) + (comp % (1 << 28)) as i32,
                 StreamRef::Of { effect, param } => {

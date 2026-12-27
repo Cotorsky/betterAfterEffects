@@ -39,7 +39,7 @@ pub(super) unsafe fn here(h: Stream) -> Option<StreamRef> {
     let known = match s {
         StreamRef::Layer { which, .. } => which != MARKER,
         StreamRef::Param(i) => i > 0,
-        StreamRef::Of { .. } => true,
+        StreamRef::Of { .. } | StreamRef::Tree { .. } => true,
         _ => false,
     };
     known.then_some(s)
@@ -105,7 +105,12 @@ fn kind(s: StreamRef) -> Result<i64, E> {
             streams::param_stream_type(def) as i64
         }
         StreamRef::CompMarkers { .. } => ae::AEGP_StreamType_MARKER as i64,
-        _ => return Err(bad()),
+        StreamRef::Tree { layer, .. } => {
+            // SAFETY: called while the plug-in runs a command or an idle hook.
+            let frame = unsafe { super::scene::frame_of(layer) }.ok_or_else(bad)?;
+            streams::stream_type_of(frame, s).ok_or_else(bad)? as i64
+        }
+        StreamRef::Mask { .. } => return Err(bad()),
     })
 }
 
@@ -139,10 +144,28 @@ unsafe fn literal(kind: i64, v: &ae::AEGP_StreamVal2) -> Option<String> {
             v.mask_id.to_string()
         } else if of(ae::AEGP_StreamType_MARKER as i64) {
             marker(super::markers::marker(v.markerP)?)
+        } else if of(ae::AEGP_StreamType_MASK as i64) {
+            super::scene::shape(super::masks::outline(v.mask)?)
+        } else if of(ae::AEGP_StreamType_TEXT_DOCUMENT as i64) {
+            // (All else of it stays: a plug-in is given the text only.)
+            let text = super::text::document(v.text_documentH)?;
+            format!(
+                "(function () {{ var d = p.value; d.text = {}; return d; }})()",
+                idle::quoted(text)
+            )
         } else {
             return None;
         }
     })
+}
+
+/// [`literal`] of a value of `s`.
+///
+/// # Safety
+/// `v` is one of that stream.
+pub(super) unsafe fn literal_of(s: Option<StreamRef>, v: &ae::AEGP_StreamVal2) -> Option<String> {
+    // SAFETY: as the caller accepts.
+    unsafe { literal(kind(s?).ok()?, v) }
 }
 
 /// A marker as a script makes one.
@@ -328,6 +351,31 @@ pub(super) fn time(s: StreamRef, at: Index, mode: ae::AEGP_LTimeMode, out: &mut 
 /// AEGP_GetNewKeyframeValue.
 pub(super) fn value(s: StreamRef, h: Stream, at: Index, out: &mut Value) -> E {
     match kind(s).and_then(|kind| Ok((kind, key(s, at)?))) {
+        // A path or a text is no numbers: it is what the property is then.
+        Ok((kind, k))
+            if [ae::AEGP_StreamType_MASK, ae::AEGP_StreamType_TEXT_DOCUMENT]
+                .map(|t| t as i64)
+                .contains(&kind) =>
+        {
+            const UNITS: u32 = 100_000;
+            let t = ae::A_Time {
+                value: (k.times[1] * f64::from(UNITS)).round() as ae::A_long,
+                scale: UNITS as ae::A_u_long,
+            };
+            let StreamRef::Tree { layer, .. } = s else {
+                return bad();
+            };
+            let mode = ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode;
+            // SAFETY: called while the plug-in runs a command or an idle hook.
+            let frame = unsafe { super::scene::frame_of(layer) };
+            match frame.and_then(|f| streams::value_at(f, s, mode, &t, true).ok()) {
+                Some(val) => {
+                    *out = Value { streamH: h, val };
+                    ok()
+                }
+                None => bad(),
+            }
+        }
         Ok((kind, k)) => {
             *out = Value {
                 streamH: h,

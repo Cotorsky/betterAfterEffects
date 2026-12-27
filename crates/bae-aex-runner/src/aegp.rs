@@ -1017,6 +1017,7 @@ mod profiles;
 mod project;
 mod register;
 pub(crate) mod render;
+mod scene;
 mod script;
 mod sounds;
 mod streams;
@@ -1027,6 +1028,7 @@ pub use application::wants_idle_time;
 pub(crate) use register::commands;
 pub use register::over;
 pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};
+pub(crate) use scene::scene_at;
 pub(crate) use script::{hooks, now, with_idle};
 
 /// Function `name` of `suite` at `version`, as a plug-in gets it.
@@ -1279,6 +1281,22 @@ unsafe extern "C" fn layer_masked_bounds(
     // SAFETY: the layer handle is a `When` from `effect_layer`; `bounds` is
     // the plug-in's out value.
     match unsafe { (layer.cast::<When>().as_ref(), fresh(bounds)) } {
+        (Some(when), Some(out)) if idle::layer(layer).is_some() => {
+            let all = idle::layer(layer).map_or(when.layer.bounds, |l| l.when.layer.bounds);
+            let id = when.layer.id;
+            // SAFETY: called while the plug-in runs a command or an idle hook.
+            let frame = unsafe { scene::frame_of(id) };
+            let masks = frame.map_or_else(Vec::new, |f| f.masks_of(id));
+            let bounds = masks_bounds(&masks).unwrap_or(all);
+            let [left, top, right, bottom] = bounds;
+            *out = ae::A_FloatRect {
+                left,
+                top,
+                right,
+                bottom,
+            };
+            ok()
+        }
         (Some(when), Some(out)) if when.layer.bounds[0].is_nan() => {
             // Another layer without masks: its source.
             let source = layers::sent(layer).and_then(|(_, facts)| facts.source);
@@ -1505,8 +1523,17 @@ unsafe extern "C" fn layer_to_world(
         )
     } {
         (Some(when), Some(t), Some(out)) => {
-            let mut then = None;
-            if !is_now(when, ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode, t) {
+            let (mut then, mut now) = (None, when.layer.to_world);
+            let id = when.layer.id;
+            // SAFETY: the plug-in is in a command or an idle hook, on its thread.
+            let still = idle::layer(layer).and_then(|_| unsafe { scene::frame_of(id) });
+            if let Some(frame) = still {
+                now = frame.slot(id).and_then(|s| s.when.layer.to_world).or(now);
+                let t = f64::from(t.value) / f64::from(t.scale.max(1));
+                if (t - frame.when.comp_seconds()).abs() > 1e-6 {
+                    then = places::matrix_at(frame, id, t);
+                }
+            } else if !is_now(when, ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode, t) {
                 // SAFETY: the plug-in is in a command, on its thread.
                 match unsafe { running() }.and_then(|c| c.frame.as_mut()) {
                     // (Nor is the frame's known.)
@@ -1518,20 +1545,12 @@ unsafe extern "C" fn layer_to_world(
                     None => crate::gaps::as_now("a moving layer's transform"),
                 }
             }
-            let Some(m) = then.or(when.layer.to_world) else {
+            let Some(m) = then.or(now) else {
                 // SAFETY: as above.
                 if let Some(frame) = unsafe { running() }.and_then(|c| c.frame.as_mut()) {
                     frame.tells_of_now();
                 }
-                if idle::layer(layer).is_some() {
-                    eprintln!(
-                        "bae-aex-runner: BAE does not give layer transforms in idle time yet"
-                    );
-                } else {
-                    eprintln!(
-                        "bae-aex-runner: the layer's transform is not provided ahead of time"
-                    );
-                }
+                eprintln!("bae-aex-runner: the layer's transform is not provided ahead of time");
                 return bad();
             };
             // (No zeros below zero, as in AE.)
