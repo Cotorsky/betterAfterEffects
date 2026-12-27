@@ -73,7 +73,7 @@ impl Place {
     }
 
     pub fn state(&self) -> Option<State> {
-        let bytes = std::fs::read(self.state_file()).ok()?;
+        let bytes = patiently(|| std::fs::read(self.state_file())).ok()?;
         serde_json::from_slice(&bytes).ok()
     }
 

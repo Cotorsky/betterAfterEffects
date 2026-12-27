@@ -509,12 +509,18 @@ fn a_start_in_the_middle_waits() {
     let ready = std::fs::read_to_string(&state).unwrap();
     let lock = std::fs::File::create(folder.join(".update/lock")).unwrap();
     lock.lock().unwrap();
-    std::fs::write(&state, ready.replace("ready", "swapping")).unwrap();
+    // (In one step, as BAE writes it.)
+    let write = |text: &str| {
+        let new = state.with_extension("new");
+        std::fs::write(&new, text).unwrap();
+        std::fs::rename(&new, &state).unwrap();
+    };
+    write(&ready.replace("ready", "swapping"));
     std::thread::scope(|scope| {
         scope.spawn(|| computer.run(&program(&folder), &["x.bae"]));
         std::thread::sleep(Duration::from_millis(700));
         assert_eq!(computer.log(), "", "it waits");
-        std::fs::write(&state, &ready).unwrap();
+        write(&ready);
     });
     let log = computer.log();
     assert!(
