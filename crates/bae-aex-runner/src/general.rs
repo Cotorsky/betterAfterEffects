@@ -577,7 +577,15 @@ static STARTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// Starts the general plug-ins of the file `plugin` as AE does: they are here to stay
 /// ([`crate::stay`]), their hooks run.
 pub(crate) fn stay(plugin: &Path) -> Result<(), String> {
+    STAYS.store(true, std::sync::atomic::Ordering::Relaxed);
     started_as(plugin, false)
+}
+
+static STAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this process is that of plug-ins that stay.
+pub(crate) fn stays() -> bool {
+    STAYS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Starts the general plug-ins of the file `plugin` for their suites, unless they are.

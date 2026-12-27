@@ -38,6 +38,8 @@ const RESTS_AFTER: Duration = Duration::from_secs(1);
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
 
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
+/// The commands the user chose that did not run yet.
+static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 /// BAE said something new.
 static NEW: AtomicBool = AtomicBool::new(false);
 /// BAE is gone.
@@ -67,6 +69,12 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
                 Ok(Request::Now(now)) => {
                     *NOW.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
                     NEW.store(true, Ordering::Relaxed);
+                    app::wake();
+                }
+                Ok(Request::Command(id)) => {
+                    let mut chosen = CHOSEN.lock().unwrap_or_else(PoisonError::into_inner);
+                    chosen.push(id);
+                    drop(chosen);
                     app::wake();
                 }
                 Ok(answer) => {
@@ -140,6 +148,12 @@ fn tick() -> Next {
         if let Some(now) = now {
             aegp::now(now.active_comp, now.stamp);
         }
+        aegp::asked();
+    }
+    let chosen = std::mem::take(&mut *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner));
+    chosen.into_iter().for_each(aegp::chosen);
+    if let Some(all) = aegp::changed() {
+        general::turn().say(&Reply::Commands(all));
     }
     let front = bae_in_front() || app::in_front();
     let mut quiet = QUIET.lock().unwrap_or_else(PoisonError::into_inner);

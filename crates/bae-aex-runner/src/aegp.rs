@@ -1011,6 +1011,7 @@ mod lights;
 mod markers;
 mod masks;
 mod math;
+mod menus;
 mod places;
 mod preferences;
 mod profiles;
@@ -1024,7 +1025,7 @@ mod text;
 mod times;
 
 pub use application::wants_idle_time;
-pub(crate) use register::commands;
+pub(crate) use menus::{asked, changed, chosen, commands};
 pub use register::over;
 pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};
 pub(crate) use script::{hooks, now, with_idle};
@@ -1096,7 +1097,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             (&raw const *register::REGISTER_SUITE7).cast()
         }
         n if n == ae::kAEGPCommandSuite && v(ae::kAEGPCommandSuiteVersion1) => {
-            (&raw const *register::COMMAND_SUITE1).cast()
+            (&raw const *menus::SUITE1).cast()
         }
         b"AEGP Workspace Panel Suite\0" if version == 1 => {
             (&raw const register::PANEL_SUITE1).cast()

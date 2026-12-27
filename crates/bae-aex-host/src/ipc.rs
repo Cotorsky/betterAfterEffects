@@ -34,7 +34,7 @@ use crate::general::{Answer, General, Question as Asked};
 use crate::keys::{KeySet, KeysHeld};
 use crate::memory::{self, Watch};
 use crate::params::{ParamDescriptor, ParamValue};
-use crate::stay::{Now, Stays};
+use crate::stay::{MenuCommand, Now, Stays};
 use crate::turns::{Turn, Turns};
 use crate::ui::{Rgba, UiAnswer, UiEvent, UiEventKind};
 
@@ -1470,6 +1470,8 @@ pub enum Request {
     },
     /// What the plug-ins that stay are told as it changes. No reply.
     Now(Now),
+    /// The user chose this command ([`MenuCommand::id`]) of a plug-in that stays. No reply.
+    Command(i32),
     /// What the script a plug-in asked to run (a [`Reply::Script`]) gave: its
     /// result as text, or its error.
     ScriptDone {
@@ -1544,6 +1546,8 @@ pub enum Reply {
     Asks(Asked),
     /// [`Request::Stay`].
     Stays(Stays),
+    /// The commands in the menus of a plug-in that stays, when they are others. No answer.
+    Commands(Vec<MenuCommand>),
     /// On Windows: this window of the plug-in's (an HWND) is to come before BAE's, which
     /// only the program in front may do. No answer.
     InFront(usize),

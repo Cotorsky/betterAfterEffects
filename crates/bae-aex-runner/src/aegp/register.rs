@@ -1,16 +1,16 @@
-//! What a plug-in sets up for later when it starts: hooks, menu commands, panels (the
-//! Register, Command and Workspace Panel suites), and what it asks about itself then.
-//! AE takes all of it from general plug-ins and effects alike. BAE does too, so that they
-//! start; of the hooks it runs the idle ones ([`super::script`]) and, when the runner ends,
-//! those for the end. Commands and panels are shown nowhere yet: the log says so once.
+//! What a plug-in sets up for later when it starts: hooks and panels (the Register and
+//! Workspace Panel suites), and what it asks about itself then. AE takes all of it from
+//! general plug-ins and effects alike. BAE does too, so that they start; of the hooks it runs
+//! the idle ones ([`super::script`]), those for menus ([`super::menus`]) and, when the runner
+//! ends, those for the end. Panels are shown nowhere yet: the log says so once.
 
 use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use after_effects_sys as ae;
 
+use super::menus::{command_hook, menu_hook};
 use super::script::{register_idle_hook, utf16_handle};
 use super::{STUB_SLOTS, Stub, bad, fresh, ok, stubs_of, table};
 use crate::gaps::not_yet;
@@ -32,37 +32,6 @@ pub fn over() {
             }
         }
     }
-}
-
-/// The names of the commands the plug-ins here put into the menus.
-static COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// The commands the plug-ins here have in AE's menus, by name.
-pub(crate) fn commands() -> Vec<String> {
-    let commands = COMMANDS.lock().unwrap_or_else(PoisonError::into_inner);
-    commands.clone()
-}
-
-unsafe extern "C" fn command_hook(
-    _: ae::AEGP_PluginID,
-    _: ae::AEGP_HookPriority,
-    _: ae::AEGP_Command,
-    hook: ae::AEGP_CommandHook,
-    _: ae::AEGP_CommandRefcon,
-) -> ae::A_Err {
-    if hook.is_none() {
-        return bad();
-    }
-    not_yet("menu commands");
-    ok()
-}
-
-unsafe extern "C" fn menu_hook(
-    _: ae::AEGP_PluginID,
-    hook: ae::AEGP_UpdateMenuHook,
-    _: ae::AEGP_UpdateMenuRefcon,
-) -> ae::A_Err {
-    if hook.is_none() { bad() } else { ok() }
 }
 
 unsafe extern "C" fn death_hook(
@@ -220,73 +189,6 @@ pub(super) static REGISTER_SUITE7: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(
     let mut all = *REGISTER_SUITE5;
     all[7] = super::STUB_TABLES[stubs_of(ae::kAEGPRegisterSuite)][7];
     all
-});
-
-/// AE 26.2.1's first is 5040.
-static NEXT_COMMAND: AtomicI32 = AtomicI32::new(5040);
-
-unsafe extern "C" fn unique_command(command: *mut ae::AEGP_Command) -> ae::A_Err {
-    // SAFETY: the plug-in's out value.
-    match unsafe { command.as_mut() } {
-        Some(command) => {
-            *command = NEXT_COMMAND.fetch_add(1, Ordering::Relaxed) as ae::AEGP_Command;
-            ok()
-        }
-        None => bad(),
-    }
-}
-
-unsafe extern "C" fn insert_command(
-    _: ae::AEGP_Command,
-    name: *const c_char,
-    _: ae::AEGP_MenuID,
-    _: ae::A_long,
-) -> ae::A_Err {
-    not_yet("menu commands");
-    // SAFETY: the plug-in's name in the system's text, ending in NUL.
-    if let Some(name) = unsafe { super::idle::name(name.cast(), false) } {
-        let mut commands = COMMANDS.lock().unwrap_or_else(PoisonError::into_inner);
-        commands.push(name);
-    }
-    ok()
-}
-
-unsafe extern "C" fn command(_: ae::AEGP_Command) -> ae::A_Err {
-    ok()
-}
-
-unsafe extern "C" fn name_command(_: ae::AEGP_Command, _: *const c_char) -> ae::A_Err {
-    ok()
-}
-
-unsafe extern "C" fn mark_command(_: ae::AEGP_Command, _: ae::A_Boolean) -> ae::A_Err {
-    ok()
-}
-
-/// AEGP_CommandSuite1, but AEGP_DoCommand.
-pub(super) static COMMAND_SUITE1: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
-    type Unique = unsafe extern "C" fn(*mut ae::AEGP_Command) -> ae::A_Err;
-    type Insert = unsafe extern "C" fn(
-        ae::AEGP_Command,
-        *const c_char,
-        ae::AEGP_MenuID,
-        ae::A_long,
-    ) -> ae::A_Err;
-    type One = unsafe extern "C" fn(ae::AEGP_Command) -> ae::A_Err;
-    type Name = unsafe extern "C" fn(ae::AEGP_Command, *const c_char) -> ae::A_Err;
-    type Mark = unsafe extern "C" fn(ae::AEGP_Command, ae::A_Boolean) -> ae::A_Err;
-    table(
-        stubs_of(ae::kAEGPCommandSuite),
-        &[
-            (0, slot!(unique_command, Unique)),
-            (1, slot!(insert_command, Insert)),
-            (2, slot!(command, One)),
-            (3, slot!(name_command, Name)),
-            (4, slot!(command, One)),
-            (5, slot!(command, One)),
-            (6, slot!(mark_command, Mark)),
-        ],
-    )
 });
 
 /// "AEGP Workspace Panel Suite" 1, as Adobe's guide for plug-ins documents it.
