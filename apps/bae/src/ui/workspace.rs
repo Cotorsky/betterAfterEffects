@@ -916,9 +916,13 @@ impl Workspace {
         self.workbench
             .set_notice_clickable(status.notice_action.is_some());
         let mut clicked = None;
-        let mut out = self
-            .workbench
-            .ui(ui, &cx, |ui| clicked = status_bar(ui, status));
+        // Home covers the panels and what floats over them, not what somebody waits for.
+        let over_page = self.home && status.notice_stays;
+        let mut out = self.workbench.ui(ui, &cx, |ui| {
+            if !over_page {
+                clicked = status_bar(ui, status);
+            }
+        });
         out.extend(over_home);
         out.extend(clicked);
         if let Some(dialog) = &self.crash_repair {
@@ -979,6 +983,15 @@ impl Workspace {
                     Choice::Close => {}
                 }
                 self.dismiss_home();
+            }
+            if over_page {
+                let corner = screen.left_bottom() + egui::vec2(8.0, -28.0);
+                let notice = egui::Area::new(egui::Id::new("bae-notice-over-home"))
+                    .order(egui::Order::Tooltip)
+                    .pivot(egui::Align2::LEFT_BOTTOM)
+                    .fixed_pos(corner)
+                    .show(ui.ctx(), |ui| status_bar(ui, status));
+                out.extend(notice.inner);
             }
         }
         // Over Preferences when a button there opened it: drawn first, it
