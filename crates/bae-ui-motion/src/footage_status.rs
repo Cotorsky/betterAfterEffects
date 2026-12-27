@@ -878,6 +878,7 @@ mod tests {
             Arc::new(bae_media::FrameCache::new(1 << 20)),
         ));
         let single = bae_media::OpenOptions::default();
+        let path = imported(&stage, "plate.png");
         assert!(library.source_info(&path, &single).is_err());
         let mut resources = Resources::new();
         resources.insert(library.clone());
