@@ -993,17 +993,7 @@ pub fn layer_curves(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::La
             })
         })
         .collect();
-    let folder = layer.child("markers").ok()?;
-    let marker = |path: PrimPath| {
-        let v = stage.prim(&path)?;
-        (v.prim_type() == Some(&bae_model::PrimType::MARKER))
-            .then(|| v.value("time").and_then(Value::as_time))
-            .map(|t| t.unwrap_or(Time::ZERO))
-    };
-    let mut markers: Vec<_> = (stage.children(&folder).into_iter())
-        .filter_map(marker)
-        .collect();
-    markers.sort_unstable();
+    let markers = markers(stage, layer);
     let mut h = std::hash::DefaultHasher::new();
     format!("{curves:?} {markers:?}").hash(&mut h);
     Some(crate::effect::LayerCurves {
@@ -1012,6 +1002,45 @@ pub fn layer_curves(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::La
         hash: h.finish(),
         made: Default::default(),
     })
+}
+
+/// The markers of `owner`, a comp or a layer, in the order of their times.
+fn markers(stage: &Stage, owner: &PrimPath) -> Vec<crate::effect::MarkerFacts> {
+    let Ok(folder) = owner.child("markers") else {
+        return Vec::new();
+    };
+    let marker = |path: PrimPath| {
+        let v = stage.prim(&path)?;
+        if v.prim_type() != Some(&bae_model::PrimType::MARKER) {
+            return None;
+        }
+        let time = |a| v.value(a).and_then(Value::as_time).unwrap_or(Time::ZERO);
+        let on = |a| v.value(a).and_then(Value::as_bool).unwrap_or(false);
+        let text = |a| v.value(a).and_then(Value::as_str).unwrap_or_default();
+        // (`bae_motion::markers::PARAMETER`, `EVENT_CUE_POINT`.)
+        let parameters = v.attr_names().into_iter().filter_map(|a| {
+            let name = a.strip_prefix("ae:param:")?;
+            Some((name.to_owned(), v.value(a)?.as_str()?.to_owned()))
+        });
+        Some(crate::effect::MarkerFacts {
+            time: time("time"),
+            duration: time("duration"),
+            comment: text("comment").to_owned(),
+            chapter: text("chapter").to_owned(),
+            url: text("url").to_owned(),
+            frame_target: text("frame_target").to_owned(),
+            cue_point_name: text("cue_point_name").to_owned(),
+            parameters: parameters.collect(),
+            label: int(&v, "label", Time::ZERO).unwrap_or(0),
+            event: on("ae:eventCuePoint"),
+            protected: on("protected_region"),
+        })
+    };
+    let mut all: Vec<_> = (stage.children(&folder).into_iter())
+        .filter_map(marker)
+        .collect();
+    all.sort_by_key(|m| m.time);
+    all
 }
 
 /// What AE's comp queries say of comp `path` (its settings, not animated).
@@ -1058,6 +1087,11 @@ pub fn comp_facts(stage: &Stage, path: &PrimPath) -> Option<crate::effect::CompF
         label: int(&view, "label", t).unwrap_or(15),
         comment: string(&view, "comment", t).unwrap_or_default(),
         project: None,
+        drop_frame: boolean(&view, "drop_frame", t).unwrap_or(false),
+        in_frames: (PrimPath::new("/project").ok())
+            .and_then(|p| string(&stage.prim(&p)?, "time_display", t))
+            .is_some_and(|shown| shown == "frames"),
+        markers: markers(stage, path),
     })
 }
 
@@ -1163,6 +1197,7 @@ pub fn layer_facts(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::Lay
     });
     Some(crate::effect::LayerFacts {
         name: string(&view, "name", t).unwrap_or_else(|| layer.name().to_owned()),
+        light: (kind == "light").then(|| (token("light:type", "spot"), prim_ref("light:source"))),
         kind: kind.clone(),
         parent: prim_ref("parent"),
         label: int(&view, "label", t).unwrap_or(0),

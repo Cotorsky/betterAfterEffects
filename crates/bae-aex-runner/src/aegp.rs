@@ -1032,6 +1032,7 @@ fn by_name(
 }
 
 mod adv_app;
+mod application;
 mod camera;
 mod collections;
 mod comp;
@@ -1043,16 +1044,21 @@ mod items;
 mod iterate;
 mod keyframes;
 mod layers;
+mod lights;
+mod markers;
 mod masks;
 mod math;
 mod places;
+mod preferences;
 mod project;
 mod register;
 pub(crate) mod render;
 mod script;
+mod sounds;
 mod streams;
 mod text;
 
+pub use application::wants_idle_time;
 pub use register::over;
 pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};
 
@@ -1179,6 +1185,11 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             (&raw const text::TEXT_DOCUMENT_SUITE1).cast()
         }
         n if n == ae::kAEGPCameraSuite => camera::suite(version)?,
+        n if n == ae::kAEGPLightSuite => lights::suite(version)?,
+        n if n == ae::kAEGPMarkerSuite => markers::suite(version)?,
+        n if n == ae::kAEGPSoundDataSuite && v(ae::kAEGPSoundDataSuiteVersion1) => {
+            (&raw const sounds::SUITE1).cast()
+        }
         n if n == ae::kAEGPDynamicStreamSuite => dynamic::suite(version)?,
         _ => return None,
     };
@@ -2288,16 +2299,6 @@ static COMPUTE_CACHE_SUITE: ae::AEGP_ComputeCacheSuite1 = ae::AEGP_ComputeCacheS
 
 // ---------------------------------------------------------------- persistent data
 
-/// What plug-ins keep in AE's preferences (AEGP Persistent Data), by
-/// section and key, for the runner's life. As in AE (26.2.1) everything is kept
-/// as text: a number asked for as text is its digits, a text asked for as a number
-/// is the number it begins with, 0 without one.
-static PREFERENCES: std::sync::Mutex<Preferences> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-/// Values by (section, key).
-type Preferences = std::collections::BTreeMap<(Vec<u8>, Vec<u8>), Vec<u8>>;
-
 /// The one blob plug-ins get (its value is never read).
 static BLOB: u8 = 0;
 
@@ -2325,11 +2326,10 @@ fn value_or(
     default: Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
     let k = key(section, value_key)?;
-    let mut prefs = PREFERENCES.lock().unwrap_or_else(|e| e.into_inner());
-    match (prefs.get(&k), default) {
-        (Some(v), _) => Some(v.clone()),
+    match (preferences::get(&k), default) {
+        (Some(v), _) => Some(v),
         (None, Some(d)) => {
-            prefs.insert(k, d.clone());
+            preferences::set(k, d.clone());
             Some(d)
         }
         (None, None) => None,
@@ -2343,10 +2343,7 @@ fn set(
 ) -> ae::A_Err {
     match key(section, value_key) {
         Some(k) => {
-            PREFERENCES
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(k, value);
+            preferences::set(k, value);
             ok()
         }
         None => bad(),
@@ -2378,12 +2375,7 @@ unsafe extern "C" fn key_exists(
     value_key: *const std::ffi::c_char,
     exists: *mut ae::A_Boolean,
 ) -> ae::A_Err {
-    let found = key(section, value_key).map(|k| {
-        PREFERENCES
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains_key(&k)
-    });
+    let found = key(section, value_key).map(|k| preferences::get(&k).is_some());
     // SAFETY: `exists` is the plug-in's out value.
     match (found, unsafe { fresh(exists) }) {
         (Some(f), Some(out)) => {
@@ -2681,24 +2673,109 @@ unsafe extern "C" fn key_by_index(
 ) -> ae::A_Err {
     let key = keys(section).and_then(|keys| keys.into_iter().nth(usize::try_from(index).ok()?));
     match key {
-        Some(key) if !name.is_null() && size > 0 => {
-            let n = key.len().min(size as usize - 1);
-            // SAFETY: `name` holds `size` bytes.
-            unsafe {
-                std::ptr::copy_nonoverlapping(key.as_ptr(), name.cast::<u8>(), n);
-                *name.add(n) = 0;
-            }
-            ok()
-        }
-        _ => bad(),
+        // SAFETY: `name` holds `size` bytes.
+        Some(key) => unsafe { give_key(&key, size, name) },
+        None => bad(),
     }
+}
+
+/// Writes `key` to the plug-in's `name`, cut to its `size` bytes.
+///
+/// # Safety
+/// `name` is null or has them.
+unsafe fn give_key(key: &[u8], size: ae::A_long, name: *mut std::ffi::c_char) -> ae::A_Err {
+    if name.is_null() || size <= 0 {
+        return bad();
+    }
+    let n = key.len().min(size as usize - 1);
+    // SAFETY: as the caller accepts.
+    unsafe {
+        std::ptr::copy_nonoverlapping(key.as_ptr(), name.cast::<u8>(), n);
+        *name.add(n) = 0;
+    }
+    ok()
 }
 
 fn keys(section: *const std::ffi::c_char) -> Option<Vec<Vec<u8>>> {
     let (section, _) = key(section, c"".as_ptr())?;
-    let prefs = PREFERENCES.lock().unwrap_or_else(|e| e.into_inner());
-    let own = prefs.keys().filter(|(s, _)| *s == section);
-    Some(own.map(|(_, k)| k.clone()).collect())
+    Some(preferences::keys(&section))
+}
+
+/// AEGP_GetNumSections.
+unsafe extern "C" fn num_sections(_: Blob, count: *mut ae::A_long) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    match unsafe { fresh(count) } {
+        Some(out) => {
+            *out = preferences::sections().len() as ae::A_long;
+            ok()
+        }
+        None => bad(),
+    }
+}
+
+/// AEGP_GetSectionKeyByIndex: the sections by name.
+unsafe extern "C" fn section_by_index(
+    _: Blob,
+    index: ae::A_long,
+    size: ae::A_long,
+    name: *mut std::ffi::c_char,
+) -> ae::A_Err {
+    let all = preferences::sections();
+    match usize::try_from(index).ok().and_then(|i| all.get(i)) {
+        // SAFETY: the plug-in's buffer of `size` bytes.
+        Some(section) => unsafe { give_key(section, size, name) },
+        None => bad(),
+    }
+}
+
+/// AEGP_GetDataHandle: the bytes at `section`/`key` in a handle of their own; `default`'s are
+/// kept there first when there are none.
+unsafe extern "C" fn get_data_handle(
+    _: ae::AEGP_PluginID,
+    _: Blob,
+    section: Text,
+    value_key: Text,
+    default: ae::AEGP_MemHandle,
+    out: *mut ae::AEGP_MemHandle,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's out value and handle.
+    let (Some(out), default) = (unsafe { (fresh(out), script::bytes_of(default)) }) else {
+        return bad();
+    };
+    match value_or(section, value_key, default) {
+        Some(v) => {
+            *out = script::new_block(v);
+            ok()
+        }
+        None => bad(),
+    }
+}
+
+/// AEGP_SetDataHandle: the handle stays the plug-in's.
+unsafe extern "C" fn set_data_handle(
+    _: Blob,
+    section: Text,
+    value_key: Text,
+    value: ae::AEGP_MemHandle,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's handle.
+    match unsafe { script::bytes_of(value) } {
+        Some(v) => set(section, value_key, v),
+        None => bad(),
+    }
+}
+
+/// AEGP_GetPrefsDirectory: a folder of BAE's, not AE's.
+unsafe extern "C" fn preferences_folder(out: *mut ae::AEGP_MemHandle) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    match (preferences::folder(), unsafe { fresh(out) }) {
+        (Some(folder), Some(out)) => {
+            let end = std::path::MAIN_SEPARATOR;
+            *out = script::utf16_handle(&format!("{}{end}", folder.display()));
+            ok()
+        }
+        _ => bad(),
+    }
 }
 
 unsafe extern "C" fn set_time(
@@ -2734,10 +2811,7 @@ unsafe extern "C" fn delete_entry(
 ) -> ae::A_Err {
     match key(section, value_key) {
         Some(k) => {
-            PREFERENCES
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&k);
+            preferences::remove(&k);
             ok()
         }
         None => bad(),
@@ -2769,6 +2843,19 @@ type GetArgb = unsafe extern "C" fn(
     *mut ae::PF_PixelFloat,
 ) -> ae::A_Err;
 type NumKeys = unsafe extern "C" fn(Blob, Text, *mut ae::A_long) -> ae::A_Err;
+type NumSections = unsafe extern "C" fn(Blob, *mut ae::A_long) -> ae::A_Err;
+type SectionByIndex =
+    unsafe extern "C" fn(Blob, ae::A_long, ae::A_long, *mut std::ffi::c_char) -> ae::A_Err;
+type GetHandle = unsafe extern "C" fn(
+    ae::AEGP_PluginID,
+    Blob,
+    Text,
+    Text,
+    ae::AEGP_MemHandle,
+    *mut ae::AEGP_MemHandle,
+) -> ae::A_Err;
+type SetHandle = unsafe extern "C" fn(Blob, Text, Text, ae::AEGP_MemHandle) -> ae::A_Err;
+type Folder = unsafe extern "C" fn(*mut ae::AEGP_MemHandle) -> ae::A_Err;
 type KeyByIndex =
     unsafe extern "C" fn(Blob, Text, ae::A_long, ae::A_long, *mut std::ffi::c_char) -> ae::A_Err;
 type Exists = unsafe extern "C" fn(Blob, Text, Text, *mut ae::A_Boolean) -> ae::A_Err;
@@ -2788,6 +2875,11 @@ static PERSISTENT_DATA_SUITE4: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
             stubs_of(ae::kAEGPPersistentDataSuite),
             &[
                 (0, slot!(application_blob4, App)),
+                (1, slot!(num_sections, NumSections)),
+                (2, slot!(section_by_index, SectionByIndex)),
+                (6, slot!(get_data_handle, GetHandle)),
+                (13, slot!(set_data_handle, SetHandle)),
+                (21, slot!(preferences_folder, Folder)),
                 (3, slot!(key_exists, Exists)),
                 (4, slot!(num_keys, NumKeys)),
                 (5, slot!(key_by_index, KeyByIndex)),
@@ -2816,6 +2908,10 @@ static PERSISTENT_DATA_SUITE3: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
             stubs_of(ae::kAEGPPersistentDataSuite),
             &[
                 (0, slot!(application_blob3, App)),
+                (1, slot!(num_sections, NumSections)),
+                (2, slot!(section_by_index, SectionByIndex)),
+                (6, slot!(get_data_handle, GetHandle)),
+                (11, slot!(set_data_handle, SetHandle)),
                 (3, slot!(key_exists, Exists)),
                 (4, slot!(num_keys, NumKeys)),
                 (5, slot!(key_by_index, KeyByIndex)),
@@ -2828,20 +2924,12 @@ static PERSISTENT_DATA_SUITE3: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
                 (14, slot!(set_long, SetLong)),
                 (15, slot!(set_fp_long, SetFp)),
                 (16, slot!(delete_entry, Delete)),
+                (17, slot!(preferences_folder, Folder)),
             ],
         )
     });
 
 // ---------------------------------------------------------------- utility
-
-/// AEGP_ReportInfo: what the plug-in would show the user.
-unsafe extern "C" fn report_info(_: ae::AEGP_PluginID, info: *const std::ffi::c_char) -> ae::A_Err {
-    if !info.is_null() {
-        let text = crate::host::c_str(info);
-        eprintln!("bae-aex-runner: the plug-in reports: {text}");
-    }
-    ok()
-}
 
 /// AEGP_StartQuietErrors: the runner shows no error dialogs anyway.
 unsafe extern "C" fn start_quiet_errors(_: *mut ae::AEGP_ErrReportState) -> ae::A_Err {
@@ -2888,7 +2976,6 @@ type ExecuteScript = unsafe extern "C" fn(
     *mut ae::AEGP_MemHandle,
 ) -> ae::A_Err;
 
-type Report = unsafe extern "C" fn(ae::AEGP_PluginID, *const std::ffi::c_char) -> ae::A_Err;
 type StartQuiet = unsafe extern "C" fn(*mut ae::AEGP_ErrReportState) -> ae::A_Err;
 type EndQuiet = unsafe extern "C" fn(ae::A_Boolean, *mut ae::AEGP_ErrReportState) -> ae::A_Err;
 type StartUndo = unsafe extern "C" fn(*const std::ffi::c_char) -> ae::A_Err;
@@ -2920,70 +3007,66 @@ unsafe extern "C" fn driver_version<const MAJOR: i16, const MINOR: i16>(
 
 fn utility_suite(version: i32) -> Option<*const c_void> {
     type Version = unsafe extern "C" fn(*mut ae::A_short, *mut ae::A_short) -> ae::A_Err;
-    by_name(
-        ae::kAEGPUtilitySuite,
-        version,
-        &[
-            ("AEGP_ReportInfo", slot!(report_info, Report)),
-            #[cfg(windows)]
-            (
-                "AEGP_GetMainHWND",
-                slot!(
-                    crate::host::dialog::main_hwnd,
-                    unsafe extern "C" fn(*mut c_void) -> ae::A_Err
-                ),
+    let mut given = application::given();
+    given.extend([
+        #[cfg(windows)]
+        (
+            "AEGP_GetMainHWND",
+            slot!(
+                crate::host::dialog::main_hwnd,
+                unsafe extern "C" fn(*mut c_void) -> ae::A_Err
             ),
-            (
-                "AEGP_StartQuietErrors",
-                slot!(start_quiet_errors, StartQuiet),
+        ),
+        (
+            "AEGP_StartQuietErrors",
+            slot!(start_quiet_errors, StartQuiet),
+        ),
+        ("AEGP_EndQuietErrors", slot!(end_quiet_errors, EndQuiet)),
+        ("AEGP_StartUndoGroup", slot!(start_undo_group, StartUndo)),
+        (
+            "AEGP_EndUndoGroup",
+            slot!(end_undo_group, unsafe extern "C" fn() -> ae::A_Err),
+        ),
+        ("AEGP_RegisterWithAEGP", slot!(register_with_aegp, Register)),
+        (
+            "AEGP_GetDriverPluginInitFuncVersion",
+            slot!(driver_version::<1, 9>, Version),
+        ),
+        (
+            "AEGP_GetDriverImplementationVersion",
+            slot!(driver_version::<126, 2>, Version),
+        ),
+        (
+            "AEGP_ExecuteScript",
+            slot!(script::execute_script, ExecuteScript),
+        ),
+        (
+            "AEGP_GetPluginPaths",
+            slot!(
+                register::plugin_paths,
+                unsafe extern "C" fn(
+                    ae::AEGP_PluginID,
+                    ae::AEGP_GetPathTypes,
+                    *mut ae::AEGP_MemHandle,
+                ) -> ae::A_Err
             ),
-            ("AEGP_EndQuietErrors", slot!(end_quiet_errors, EndQuiet)),
-            ("AEGP_StartUndoGroup", slot!(start_undo_group, StartUndo)),
-            (
-                "AEGP_EndUndoGroup",
-                slot!(end_undo_group, unsafe extern "C" fn() -> ae::A_Err),
+        ),
+        (
+            "AEGP_GetPluginPlatformRef",
+            slot!(
+                register::platform_ref,
+                unsafe extern "C" fn(ae::AEGP_PluginID, *mut *mut c_void) -> ae::A_Err
             ),
-            ("AEGP_RegisterWithAEGP", slot!(register_with_aegp, Register)),
-            (
-                "AEGP_GetDriverPluginInitFuncVersion",
-                slot!(driver_version::<1, 9>, Version),
+        ),
+        (
+            "AEGP_GetSuppressInteractiveUI",
+            slot!(
+                register::no_windows,
+                unsafe extern "C" fn(*mut ae::A_Boolean) -> ae::A_Err
             ),
-            (
-                "AEGP_GetDriverImplementationVersion",
-                slot!(driver_version::<126, 2>, Version),
-            ),
-            (
-                "AEGP_ExecuteScript",
-                slot!(script::execute_script, ExecuteScript),
-            ),
-            (
-                "AEGP_GetPluginPaths",
-                slot!(
-                    register::plugin_paths,
-                    unsafe extern "C" fn(
-                        ae::AEGP_PluginID,
-                        ae::AEGP_GetPathTypes,
-                        *mut ae::AEGP_MemHandle,
-                    ) -> ae::A_Err
-                ),
-            ),
-            (
-                "AEGP_GetPluginPlatformRef",
-                slot!(
-                    register::platform_ref,
-                    unsafe extern "C" fn(ae::AEGP_PluginID, *mut *mut c_void) -> ae::A_Err
-                ),
-            ),
-            (
-                "AEGP_GetSuppressInteractiveUI",
-                slot!(
-                    register::no_windows,
-                    unsafe extern "C" fn(*mut ae::A_Boolean) -> ae::A_Err
-                ),
-            ),
-        ],
-        &UTILITY_TABLES,
-    )
+        ),
+    ]);
+    by_name(ae::kAEGPUtilitySuite, version, &given, &UTILITY_TABLES)
 }
 
 // ---------------------------------------------------------------- application

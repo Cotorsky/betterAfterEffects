@@ -108,7 +108,7 @@ pub(super) fn flags_of(f: &LayerFacts, when: &When) -> ae::AEGP_LayerFlags {
 }
 
 /// The handle of the frame's layer `id`.
-fn frame_layer(id: u32) -> Option<ae::AEGP_LayerH> {
+pub(super) fn frame_layer(id: u32) -> Option<ae::AEGP_LayerH> {
     // SAFETY: called while the plug-in runs a command.
     unsafe { running() }?.frame.as_mut()?.layer_handle(id)
 }
@@ -129,7 +129,10 @@ unsafe fn put<T>(out: *mut T, v: T) -> ae::A_Err {
 }
 
 /// Idle layer `layer`, for what only idle time answers (`what`).
-fn idle_layer(layer: ae::AEGP_LayerH, what: &str) -> Result<&'static IdleLayer, ae::A_Err> {
+pub(super) fn idle_layer(
+    layer: ae::AEGP_LayerH,
+    what: &str,
+) -> Result<&'static IdleLayer, ae::A_Err> {
     idle::layer(layer).ok_or_else(|| not_while_rendering(what))
 }
 
@@ -164,7 +167,7 @@ unsafe fn answer<T>(
 
 /// Changes idle layer `layer` with the ExtendScript `body` (`l` the layer,
 /// `c` its comp).
-fn change(layer: ae::AEGP_LayerH, body: &str) -> ae::A_Err {
+pub(super) fn change(layer: ae::AEGP_LayerH, body: &str) -> ae::A_Err {
     match idle::change_layer(layer, body) {
         Ok(_) => ok(),
         Err(e) => e,
@@ -173,7 +176,11 @@ fn change(layer: ae::AEGP_LayerH, body: &str) -> ae::A_Err {
 
 /// A handle to the layer the ExtendScript expression `of` gives about idle
 /// layer `layer` (`l` in it), null for none.
-fn related(layer: ae::AEGP_LayerH, what: &str, of: &str) -> Result<ae::AEGP_LayerH, ae::A_Err> {
+pub(super) fn related(
+    layer: ae::AEGP_LayerH,
+    what: &str,
+    of: &str,
+) -> Result<ae::AEGP_LayerH, ae::A_Err> {
     let l = idle_layer(layer, what)?;
     let expr = format!("(function (l) {{ return {of}; }})({})", idle::layer_expr(l));
     layer_handle(Some(l.comp), &expr)
@@ -638,7 +645,15 @@ fn active(id: u32, f: &LayerFacts) -> bool {
 /// AEGP_IsLayerAudioReallyOn: its switch is on, and there is something to hear.
 unsafe extern "C" fn audio_really_on(layer: ae::AEGP_LayerH, on: *mut ae::A_Boolean) -> ae::A_Err {
     let Some((id, f)) = sent(layer) else {
-        return not_while_rendering("whether a layer is heard in idle time");
+        let body = "var solo = false; for (var i = 1; i <= c.numLayers; i++) \
+                    if (c.layer(i).solo && c.layer(i).hasAudio) solo = true; \
+                    return !!l.hasAudio && l.audioEnabled && (!solo || l.solo);";
+        // SAFETY: the plug-in's out value.
+        return unsafe {
+            answer(layer, "whether a layer is heard", body, on, |t| {
+                Some(ae::A_Boolean::from(t == "true"))
+            })
+        };
     };
     let heard = f.audio && active(id, &f) && f.source.is_some_and(|s| s.has_audio);
     // SAFETY: the plug-in's out value.
@@ -778,50 +793,54 @@ unsafe extern "C" fn remove_matte(layer: ae::AEGP_LayerH) -> ae::A_Err {
     change(layer, "l.removeTrackMatte();")
 }
 
-/// AE's transfer mode for blending mode token `blend`, and whether it is
-/// Dancing Dissolve (Dissolve with a random seed per frame).
+/// BAE's blending modes: AE's transfer mode, and whether it is Dancing Dissolve (Dissolve with
+/// a random seed per frame).
+#[rustfmt::skip]
+static MODES: [(&str, u32, bool); 38] = [
+    ("normal", ae::PF_Xfer_IN_FRONT as u32, false),
+    ("dissolve", ae::PF_Xfer_DISSOLVE as u32, false),
+    ("dancing_dissolve", ae::PF_Xfer_DISSOLVE as u32, true),
+    ("darken", ae::PF_Xfer_DARKEN as u32, false),
+    ("multiply", ae::PF_Xfer_MULTIPLY as u32, false),
+    ("color_burn", ae::PF_Xfer_COLOR_BURN2 as u32, false),
+    ("classic_color_burn", ae::PF_Xfer_COLOR_BURN as u32, false),
+    ("linear_burn", ae::PF_Xfer_LINEAR_BURN as u32, false),
+    ("darker_color", ae::PF_Xfer_DARKER_COLOR as u32, false),
+    ("add", ae::PF_Xfer_ADD as u32, false),
+    ("lighten", ae::PF_Xfer_LIGHTEN as u32, false),
+    ("screen", ae::PF_Xfer_SCREEN as u32, false),
+    ("color_dodge", ae::PF_Xfer_COLOR_DODGE2 as u32, false),
+    ("classic_color_dodge", ae::PF_Xfer_COLOR_DODGE as u32, false),
+    ("linear_dodge", ae::PF_Xfer_LINEAR_DODGE as u32, false),
+    ("lighter_color", ae::PF_Xfer_LIGHTER_COLOR as u32, false),
+    ("overlay", ae::PF_Xfer_OVERLAY as u32, false),
+    ("soft_light", ae::PF_Xfer_SOFT_LIGHT as u32, false),
+    ("hard_light", ae::PF_Xfer_HARD_LIGHT as u32, false),
+    ("linear_light", ae::PF_Xfer_LINEAR_LIGHT as u32, false),
+    ("vivid_light", ae::PF_Xfer_VIVID_LIGHT as u32, false),
+    ("pin_light", ae::PF_Xfer_PIN_LIGHT as u32, false),
+    ("hard_mix", ae::PF_Xfer_HARD_MIX as u32, false),
+    ("difference", ae::PF_Xfer_DIFFERENCE2 as u32, false),
+    ("classic_difference", ae::PF_Xfer_DIFFERENCE as u32, false),
+    ("exclusion", ae::PF_Xfer_EXCLUSION as u32, false),
+    ("subtract", ae::PF_Xfer_SUBTRACT as u32, false),
+    ("divide", ae::PF_Xfer_DIVIDE as u32, false),
+    ("hue", ae::PF_Xfer_HUE as u32, false),
+    ("saturation", ae::PF_Xfer_SATURATION as u32, false),
+    ("color", ae::PF_Xfer_COLOR as u32, false),
+    ("luminosity", ae::PF_Xfer_LUMINOSITY as u32, false),
+    ("stencil_alpha", ae::PF_Xfer_MULTIPLY_ALPHA as u32, false),
+    ("stencil_luma", ae::PF_Xfer_MULTIPLY_ALPHA_LUMA as u32, false),
+    ("silhouette_alpha", ae::PF_Xfer_MULTIPLY_NOT_ALPHA as u32, false),
+    ("silhouette_luma", ae::PF_Xfer_MULTIPLY_NOT_ALPHA_LUMA as u32, false),
+    ("alpha_add", ae::PF_Xfer_ALPHA_ADD as u32, false),
+    ("luminescent_premul", ae::PF_Xfer_ADDITIVE_PREMUL as u32, false),
+];
+
+/// AE's transfer mode for blending mode token `blend`, and whether it is Dancing Dissolve.
 fn xfer(blend: &str) -> Option<(u32, bool)> {
-    Some(match blend {
-        "normal" => (ae::PF_Xfer_IN_FRONT as u32, false),
-        "dissolve" => (ae::PF_Xfer_DISSOLVE as u32, false),
-        "dancing_dissolve" => (ae::PF_Xfer_DISSOLVE as u32, true),
-        "darken" => (ae::PF_Xfer_DARKEN as u32, false),
-        "multiply" => (ae::PF_Xfer_MULTIPLY as u32, false),
-        "color_burn" => (ae::PF_Xfer_COLOR_BURN2 as u32, false),
-        "classic_color_burn" => (ae::PF_Xfer_COLOR_BURN as u32, false),
-        "linear_burn" => (ae::PF_Xfer_LINEAR_BURN as u32, false),
-        "darker_color" => (ae::PF_Xfer_DARKER_COLOR as u32, false),
-        "add" => (ae::PF_Xfer_ADD as u32, false),
-        "lighten" => (ae::PF_Xfer_LIGHTEN as u32, false),
-        "screen" => (ae::PF_Xfer_SCREEN as u32, false),
-        "color_dodge" => (ae::PF_Xfer_COLOR_DODGE2 as u32, false),
-        "classic_color_dodge" => (ae::PF_Xfer_COLOR_DODGE as u32, false),
-        "linear_dodge" => (ae::PF_Xfer_LINEAR_DODGE as u32, false),
-        "lighter_color" => (ae::PF_Xfer_LIGHTER_COLOR as u32, false),
-        "overlay" => (ae::PF_Xfer_OVERLAY as u32, false),
-        "soft_light" => (ae::PF_Xfer_SOFT_LIGHT as u32, false),
-        "hard_light" => (ae::PF_Xfer_HARD_LIGHT as u32, false),
-        "linear_light" => (ae::PF_Xfer_LINEAR_LIGHT as u32, false),
-        "vivid_light" => (ae::PF_Xfer_VIVID_LIGHT as u32, false),
-        "pin_light" => (ae::PF_Xfer_PIN_LIGHT as u32, false),
-        "hard_mix" => (ae::PF_Xfer_HARD_MIX as u32, false),
-        "difference" => (ae::PF_Xfer_DIFFERENCE2 as u32, false),
-        "classic_difference" => (ae::PF_Xfer_DIFFERENCE as u32, false),
-        "exclusion" => (ae::PF_Xfer_EXCLUSION as u32, false),
-        "subtract" => (ae::PF_Xfer_SUBTRACT as u32, false),
-        "divide" => (ae::PF_Xfer_DIVIDE as u32, false),
-        "hue" => (ae::PF_Xfer_HUE as u32, false),
-        "saturation" => (ae::PF_Xfer_SATURATION as u32, false),
-        "color" => (ae::PF_Xfer_COLOR as u32, false),
-        "luminosity" => (ae::PF_Xfer_LUMINOSITY as u32, false),
-        "stencil_alpha" => (ae::PF_Xfer_MULTIPLY_ALPHA as u32, false),
-        "stencil_luma" => (ae::PF_Xfer_MULTIPLY_ALPHA_LUMA as u32, false),
-        "silhouette_alpha" => (ae::PF_Xfer_MULTIPLY_NOT_ALPHA as u32, false),
-        "silhouette_luma" => (ae::PF_Xfer_MULTIPLY_NOT_ALPHA_LUMA as u32, false),
-        "alpha_add" => (ae::PF_Xfer_ALPHA_ADD as u32, false),
-        "luminescent_premul" => (ae::PF_Xfer_ADDITIVE_PREMUL as u32, false),
-        _ => return None,
-    })
+    let (_, mode, random) = MODES.iter().find(|m| m.0 == blend)?;
+    Some((*mode, *random))
 }
 
 /// AE's track matte for matte mode token `mode` (`None`: no matte).
@@ -907,7 +926,9 @@ unsafe extern "C" fn transfer_mode(
 /// AEGP_GetLayerQuality (what BAE sent for a frame's layer).
 unsafe extern "C" fn quality(layer: ae::AEGP_LayerH, out: *mut ae::AEGP_LayerQuality) -> ae::A_Err {
     let Some((_, f)) = sent(layer) else {
-        return not_while_rendering("a layer's quality in idle time");
+        let body = "return l.quality === LayerQuality.WIREFRAME ? 0 : l.quality === LayerQuality.DRAFT ? 1 : 2;";
+        // SAFETY: the plug-in's out value.
+        return unsafe { answer(layer, "a layer's quality", body, out, |t| t.parse().ok()) };
     };
     let q = match f.quality.as_str() {
         _ if is_camera(layer) => ae::AEGP_LayerQual_WIREFRAME,
@@ -919,13 +940,90 @@ unsafe extern "C" fn quality(layer: ae::AEGP_LayerH, out: *mut ae::AEGP_LayerQua
     unsafe { put(out, q as ae::AEGP_LayerQuality) }
 }
 
+/// AEGP_SetLayerQuality.
+unsafe extern "C" fn set_quality(layer: ae::AEGP_LayerH, to: ae::AEGP_LayerQuality) -> ae::A_Err {
+    let name = match to as i32 {
+        q if q == ae::AEGP_LayerQual_WIREFRAME as i32 => "WIREFRAME",
+        q if q == ae::AEGP_LayerQual_DRAFT as i32 => "DRAFT",
+        q if q == ae::AEGP_LayerQual_BEST as i32 => "BEST",
+        _ => return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err),
+    };
+    change(layer, &format!("l.quality = LayerQuality.{name};"))
+}
+
+/// AEGP_SetLayerSamplingQuality.
+unsafe extern "C" fn set_sampling_quality(
+    layer: ae::AEGP_LayerH,
+    to: ae::AEGP_LayerSamplingQuality,
+) -> ae::A_Err {
+    let name = match to as i32 {
+        q if q == ae::AEGP_LayerSamplingQual_BILINEAR as i32 => "BILINEAR",
+        q if q == ae::AEGP_LayerSamplingQual_BICUBIC as i32 => "BICUBIC",
+        _ => return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err),
+    };
+    change(
+        layer,
+        &format!("l.samplingQuality = LayerSamplingQuality.{name};"),
+    )
+}
+
+/// AEGP_GetLayerDancingRandValue: a number for each time, the same whenever it is asked for.
+unsafe extern "C" fn dancing_number(
+    layer: ae::AEGP_LayerH,
+    time: *const ae::A_Time,
+    out: *mut ae::A_long,
+) -> ae::A_Err {
+    use std::hash::{Hash as _, Hasher as _};
+    // SAFETY: the plug-in's handle, time and out value.
+    let (Some(when), Some(t), Some(out)) =
+        (unsafe { (layer.cast::<When>().as_ref(), time.as_ref(), fresh(out)) })
+    else {
+        return bad();
+    };
+    let mut h = std::hash::DefaultHasher::new();
+    let seconds = f64::from(t.value) / f64::from(t.scale.max(1));
+    (when.layer.id, (seconds * 1e6).round() as i64).hash(&mut h);
+    *out = (h.finish() >> 33) as ae::A_long;
+    ok()
+}
+
+/// AEGP_SetLayerTransferMode: its blending mode, Preserve Underlying Transparency and what
+/// its track matte does.
+unsafe extern "C" fn set_transfer_mode(
+    layer: ae::AEGP_LayerH,
+    to: *const ae::AEGP_LayerTransferMode,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's value.
+    let Some(to) = (unsafe { to.as_ref() }) else {
+        return bad();
+    };
+    let random = to.flags as u32 & ae::AEGP_TransferFlag_RANDOMIZE_DISSOLVE as u32 != 0;
+    let mut modes = MODES.iter().filter(|m| m.1 == to.mode as u32);
+    // (Only Dissolve has a random kind.)
+    let exact = modes.clone().find(|m| m.2 == random);
+    let Some((name, ..)) = exact.or_else(|| modes.next()) else {
+        return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err);
+    };
+    let kept = to.flags as u32 & ae::AEGP_TransferFlag_PRESERVE_ALPHA as u32 != 0;
+    let matte = 5012 + i64::from(to.track_matte);
+    change(
+        layer,
+        &format!(
+            "l.blendingMode = '{name}'; l.preserveTransparency = {kept}; \
+             if (l.trackMatteType !== {matte}) l.trackMatteType = {matte};"
+        ),
+    )
+}
+
 /// AEGP_GetLayerSamplingQuality (what BAE sent for a frame's layer).
 unsafe extern "C" fn sampling_quality(
     layer: ae::AEGP_LayerH,
     out: *mut ae::AEGP_LayerSamplingQuality,
 ) -> ae::A_Err {
     let Some((_, f)) = sent(layer) else {
-        return not_while_rendering("a layer's sampling quality in idle time");
+        let body = "return l.samplingQuality === LayerSamplingQuality.BICUBIC ? 1 : 0;";
+        // SAFETY: the plug-in's out value.
+        return unsafe { answer(layer, "a layer's quality", body, out, |t| t.parse().ok()) };
     };
     if is_camera(layer) {
         return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
@@ -1012,6 +1110,26 @@ fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
             "AEGP_GetLayerQuality",
             quality,
             unsafe extern "C" fn(L, *mut ae::AEGP_LayerQuality) -> E
+        ),
+        f!(
+            "AEGP_SetLayerQuality",
+            set_quality,
+            unsafe extern "C" fn(L, ae::AEGP_LayerQuality) -> E
+        ),
+        f!(
+            "AEGP_SetLayerSamplingQuality",
+            set_sampling_quality,
+            unsafe extern "C" fn(L, ae::AEGP_LayerSamplingQuality) -> E
+        ),
+        f!(
+            "AEGP_SetLayerTransferMode",
+            set_transfer_mode,
+            unsafe extern "C" fn(L, *const ae::AEGP_LayerTransferMode) -> E
+        ),
+        f!(
+            "AEGP_GetLayerDancingRandValue",
+            dancing_number,
+            unsafe extern "C" fn(L, *const T, *mut ae::A_long) -> E
         ),
         f!(
             "AEGP_GetLayerSamplingQuality",
@@ -1530,7 +1648,6 @@ mod tests {
 
     fn comp() -> CompInfo {
         CompInfo {
-            project: None,
             id: 9,
             name: "Main".into(),
             width: 1920,
@@ -1553,6 +1670,7 @@ mod tests {
             downsample: 1,
             label: 15,
             comment: String::new(),
+            ..CompInfo::default()
         }
     }
 

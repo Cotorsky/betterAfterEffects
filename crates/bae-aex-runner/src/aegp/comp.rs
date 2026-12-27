@@ -46,7 +46,6 @@ pub(super) unsafe fn info(comp: ae::AEGP_CompH) -> Option<CompInfo> {
 pub(super) fn alone(when: &When) -> CompInfo {
     let [x0, y0, x1, y1] = when.layer.bounds;
     CompInfo {
-        project: None,
         id: 0,
         name: String::new(),
         width: (x1 - x0).round() as u32,
@@ -69,6 +68,7 @@ pub(super) fn alone(when: &When) -> CompInfo {
         downsample: (1.0 / when.scale).round() as u32,
         label: 15,
         comment: String::new(),
+        ..CompInfo::default()
     }
 }
 
@@ -358,10 +358,10 @@ unsafe extern "C" fn recent_comp(comp: *mut ae::AEGP_CompH) -> ae::A_Err {
     ok()
 }
 
-/// AEGP_GetCompDisplayDropFrame: BAE shows non-drop timecode.
+/// AEGP_GetCompDisplayDropFrame.
 unsafe extern "C" fn drop_frame(comp: ae::AEGP_CompH, on: *mut ae::A_Boolean) -> ae::A_Err {
     // SAFETY: the plug-in's handle and out value.
-    unsafe { answer(comp, on, |_| 0) }
+    unsafe { answer(comp, on, |c| c.display.drop_frame.into()) }
 }
 
 /// Changes comp `comp` with the ExtendScript statements `set` (on `c`, the
@@ -1191,6 +1191,11 @@ fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
             unsafe extern "C" fn(*mut H) -> E
         ),
         f!(
+            "AEGP_GetNewCompMarkerStream",
+            super::streams::comp_markers,
+            unsafe extern "C" fn(ae::AEGP_PluginID, H, *mut ae::AEGP_StreamRefH) -> E
+        ),
+        f!(
             "AEGP_GetCompDisplayDropFrame",
             drop_frame,
             unsafe extern "C" fn(H, *mut ae::A_Boolean) -> E
@@ -1227,7 +1232,6 @@ mod tests {
 
     fn comp() -> CompInfo {
         CompInfo {
-            project: None,
             id: 9,
             name: "Main".into(),
             width: 1920,
@@ -1250,6 +1254,7 @@ mod tests {
             downsample: 2,
             label: 15,
             comment: String::new(),
+            ..CompInfo::default()
         }
     }
 

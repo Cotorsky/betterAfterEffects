@@ -2,7 +2,7 @@
 //! Register, Command and Workspace Panel suites), and what it asks about itself then.
 //! AE takes all of it from general plug-ins and effects alike. BAE does too, so that they
 //! start; of the hooks it runs the idle ones ([`super::script`]) and, when the runner ends,
-//! those for the end. Commands and panels are shown nowhere yet: that is said once.
+//! those for the end. Commands and panels are shown nowhere yet: the log says so once.
 
 use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
@@ -13,6 +13,7 @@ use after_effects_sys as ae;
 
 use super::script::{register_idle_hook, utf16_handle};
 use super::{STUB_SLOTS, Stub, bad, fresh, ok, stubs_of, table};
+use crate::gaps::not_yet;
 use crate::general;
 
 /// The hooks for AE's end: whose, the hook, what it is handed.
@@ -33,12 +34,6 @@ pub fn over() {
     }
 }
 
-fn shown_nowhere(what: &'static str) {
-    crate::gaps::once(crate::gaps::Key::Text(what.to_owned()), || {
-        format!("the plug-in's {what} are not in BAE's windows")
-    });
-}
-
 unsafe extern "C" fn command_hook(
     _: ae::AEGP_PluginID,
     _: ae::AEGP_HookPriority,
@@ -46,7 +41,11 @@ unsafe extern "C" fn command_hook(
     hook: ae::AEGP_CommandHook,
     _: ae::AEGP_CommandRefcon,
 ) -> ae::A_Err {
-    if hook.is_none() { bad() } else { ok() }
+    if hook.is_none() {
+        return bad();
+    }
+    not_yet("menu commands");
+    ok()
 }
 
 unsafe extern "C" fn menu_hook(
@@ -95,7 +94,7 @@ unsafe extern "C" fn artisan(
     if entries.is_null() {
         return bad();
     }
-    shown_nowhere("3D renderers");
+    not_yet("3D renderers");
     ok()
 }
 
@@ -109,7 +108,7 @@ unsafe extern "C" fn file_kind(
     if info.is_null() || functions.is_null() {
         return bad();
     }
-    shown_nowhere("kinds of files");
+    not_yet("kinds of files");
     ok()
 }
 
@@ -125,7 +124,7 @@ unsafe extern "C" fn tracker(
     if entries.is_null() {
         return bad();
     }
-    shown_nowhere("trackers");
+    not_yet("trackers");
     ok()
 }
 
@@ -226,7 +225,7 @@ unsafe extern "C" fn insert_command(
     _: ae::AEGP_MenuID,
     _: ae::A_long,
 ) -> ae::A_Err {
-    shown_nowhere("menu commands");
+    not_yet("menu commands");
     ok()
 }
 
@@ -303,7 +302,7 @@ unsafe extern "C" fn register_panel(
     if create.is_null() {
         return bad();
     }
-    shown_nowhere("panels");
+    not_yet("panels");
     ok()
 }
 

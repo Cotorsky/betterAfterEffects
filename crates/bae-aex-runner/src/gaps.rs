@@ -6,7 +6,34 @@
 //! before.
 
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::path::Path;
+use std::sync::{Mutex, PoisonError};
+
+/// The file of the plug-in that runs here, without its ending.
+static PLUGIN: Mutex<String> = Mutex::new(String::new());
+
+/// The plug-in of `file` runs from now on.
+pub(crate) fn of(file: &Path) {
+    let name = file.file_stem().unwrap_or_default().to_string_lossy();
+    *PLUGIN.lock().unwrap_or_else(PoisonError::into_inner) = name.into_owned();
+}
+
+/// [`of`] until this is dropped, then the one before again.
+pub(crate) fn while_of(file: &Path) -> impl Drop {
+    struct Before(String);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            let mut now = PLUGIN.lock().unwrap_or_else(PoisonError::into_inner);
+            *now = std::mem::take(&mut self.0);
+        }
+    }
+    let before = PLUGIN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    of(file);
+    Before(before)
+}
 
 /// Writes `line` (and what the plug-in is doing) to the error output the
 /// first time `key` comes.
@@ -18,8 +45,25 @@ pub(crate) fn once(key: Key, line: impl FnOnce() -> String) {
         .get_or_insert_with(HashSet::new)
         .insert(key);
     if first {
-        eprintln!("bae-aex-runner: {}{}", line(), during());
+        eprintln!("bae-aex-runner: {}{}{}", line(), during(), whose());
     }
+}
+
+/// ` [Glow]`: the plug-in, so that a user's log says which one it was.
+fn whose() -> String {
+    let name = PLUGIN.lock().unwrap_or_else(PoisonError::into_inner);
+    match name.as_str() {
+        "" => String::new(),
+        name => format!(" [{name}]"),
+    }
+}
+
+/// The plug-in asked for `what`, was told that it is done, and BAE has none of it yet: it
+/// would not start otherwise.
+pub(crate) fn not_yet(what: &'static str) {
+    once(Key::Text(format!("not yet: {what}")), || {
+        format!("BAE has no {what} of plug-ins yet: asked for")
+    });
 }
 
 /// The suites the plug-in asked for and did not get, since the last
@@ -56,6 +100,14 @@ pub(crate) fn as_now(what: &str) {
     });
 }
 
+/// The error of the call that was refused last.
+static LAST: Mutex<Option<i32>> = Mutex::new(None);
+
+/// That error, when there was one since this was asked last.
+pub(crate) fn take_last() -> Option<i32> {
+    LAST.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
 /// What a line is said once for.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Key {
@@ -76,6 +128,7 @@ fn during() -> String {
 /// each place in the runner that refuses (`host.rs:1227`).
 #[track_caller]
 pub(crate) fn refused(code: i32) -> i32 {
+    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(code);
     let at = std::panic::Location::caller();
     once(Key::Place(at.file(), at.line(), at.column()), || {
         format!(

@@ -193,6 +193,15 @@ unsafe fn block<'a>(handle: ae::AEGP_MemHandle) -> Option<&'a mut Block> {
     there.then(|| unsafe { &mut *handle.cast::<Block>() })
 }
 
+/// A copy of what is in `handle`; `None`: it is no handle.
+///
+/// # Safety
+/// As [`block`].
+pub(super) unsafe fn bytes_of(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
+    // SAFETY: as the caller accepts.
+    unsafe { block(handle) }.map(|b| b.bytes.clone())
+}
+
 /// The bytes of `handle`, which is freed.
 ///
 /// # Safety

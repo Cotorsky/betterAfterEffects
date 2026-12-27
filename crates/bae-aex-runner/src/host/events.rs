@@ -541,6 +541,7 @@ unsafe extern "C" fn layer_to_comp_matrix(
 }
 
 unsafe extern "C" fn info_color(_: *mut c_void, _: ae::PF_Pixel) -> ae::PF_Err {
+    crate::gaps::not_yet("text in the Info panel");
     ae::PF_Err_NONE as ae::PF_Err
 }
 
@@ -549,6 +550,7 @@ unsafe extern "C" fn info_text(
     _: *const ae::A_char,
     _: *const ae::A_char,
 ) -> ae::PF_Err {
+    crate::gaps::not_yet("text in the Info panel");
     ae::PF_Err_NONE as ae::PF_Err
 }
 

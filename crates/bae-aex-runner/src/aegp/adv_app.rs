@@ -41,13 +41,17 @@ unsafe extern "C" fn refresh_all_windows() -> ae::PF_Err {
 
 // The Info panel functions: BAE's Info panel does not show what plug-ins
 // draw in it yet.
-
-unsafe extern "C" fn info_text(_: *const c_char, _: *const c_char) -> ae::PF_Err {
+fn info() -> ae::PF_Err {
+    crate::gaps::not_yet("text in the Info panel");
     none()
 }
 
+unsafe extern "C" fn info_text(_: *const c_char, _: *const c_char) -> ae::PF_Err {
+    info()
+}
+
 unsafe extern "C" fn info_color(_: ae::PF_Pixel) -> ae::PF_Err {
-    none()
+    info()
 }
 
 unsafe extern "C" fn info_text3(
@@ -55,7 +59,7 @@ unsafe extern "C" fn info_text3(
     _: *const c_char,
     _: *const c_char,
 ) -> ae::PF_Err {
-    none()
+    info()
 }
 
 unsafe extern "C" fn info_text3_plus(
@@ -65,11 +69,11 @@ unsafe extern "C" fn info_text3_plus(
     _: *const c_char,
     _: *const c_char,
 ) -> ae::PF_Err {
-    none()
+    info()
 }
 
 unsafe extern "C" fn append_info_text(_: *const c_char) -> ae::PF_Err {
-    none()
+    info()
 }
 
 pub(super) static ADV_APP_SUITE1: ae::PF_AdvAppSuite1 = ae::PF_AdvAppSuite1 {

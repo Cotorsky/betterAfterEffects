@@ -10,7 +10,7 @@
 use std::sync::Mutex;
 
 use after_effects_sys as ae;
-use bae_aex_host::ipc::{CompInfo, FrameTime, LayerInfo, LayerKind};
+use bae_aex_host::ipc::{CompInfo, FrameTime, LayerInfo, LayerKind, Marker, TimeDisplay};
 use serde_json::Value as Json;
 
 use super::script::{idle_comp, idle_stamp, item_handle, run_script};
@@ -113,7 +113,8 @@ pub(super) fn comp(id: u32) -> Option<CompInfo> {
          c.duration, c.bgColor, c.workAreaStart, c.workAreaDuration, c.displayStartTime, \
          c.shutterAngle, c.shutterPhase, c.motionBlur, c.motionBlurSamplesPerFrame, \
          c.motionBlurAdaptiveSampleLimit, c.frameBlending, c.draft3d, c.hideShyLayers, \
-         c.preserveNestedResolution, c.resolutionFactor[0], c.preserveNestedFrameRate, c.label, c.comment]); }})()",
+         c.preserveNestedResolution, c.resolutionFactor[0], c.preserveNestedFrameRate, c.label, c.comment, \
+         c.dropFrame, app.project.timeDisplayType === TimeDisplayType.FRAMES]); }})()",
         comp_expr(id)
     );
     let facts: Vec<Json> = serde_json::from_str(&run(&source).ok()?).ok()?;
@@ -122,7 +123,6 @@ pub(super) fn comp(id: u32) -> Option<CompInfo> {
     let bg = facts.get(6).and_then(Json::as_array);
     let channel = |i: usize| bg.and_then(|b| b.get(i)).and_then(Json::as_f64);
     let info = CompInfo {
-        project: None,
         id,
         name: facts.first().and_then(Json::as_str)?.to_owned(),
         width: f(1) as u32,
@@ -149,9 +149,61 @@ pub(super) fn comp(id: u32) -> Option<CompInfo> {
             .and_then(Json::as_str)
             .unwrap_or("")
             .to_owned(),
+        display: TimeDisplay {
+            drop_frame: on(23),
+            frames: on(24),
+        },
+        // (They are asked for on their own: [`markers`].)
+        markers: Vec::new(),
+        project: None,
     };
     cache.push((stamp.now, info.clone()));
     Some(info)
+}
+
+/// The markers of what the ExtendScript expression `of` gives, a comp's or a layer's marker
+/// property.
+pub(super) fn markers(of: &str) -> Result<Vec<Marker>, ae::A_Err> {
+    let source = format!(
+        "(function () {{ {TO_JSON} var p = {of}, all = [], i, k, m, n, q; if (!p) return '[]'; \
+         for (i = 1; i <= p.numKeys; i++) {{ m = p.keyValue(i); q = m.getParameters(); n = []; \
+         for (k in q) if (q.hasOwnProperty(k)) n.push([k, String(q[k])]); \
+         all.push([p.keyTime(i), m.duration, m.comment, m.chapter, m.url, m.frameTarget, m.cuePointName, \
+         m.label || 0, !!m.eventCuePoint, !!m.protectedRegion, n]); }} return j(all); }})()"
+    );
+    let odd = |_| crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
+    let all: Vec<Vec<Json>> = serde_json::from_str(&run(&source)?).map_err(odd)?;
+    let read = |f: Vec<Json>| {
+        let seconds = |i: usize| f.get(i).and_then(Json::as_f64).unwrap_or(0.0);
+        let text = |i: usize| {
+            f.get(i)
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let on = |i: usize| f.get(i).and_then(Json::as_bool).unwrap_or(false);
+        let named = f.get(10).and_then(Json::as_array).into_iter().flatten();
+        let named = named.filter_map(|p| {
+            Some((
+                p.get(0)?.as_str()?.to_owned(),
+                p.get(1)?.as_str()?.to_owned(),
+            ))
+        });
+        let time = bae_model::Time::from_seconds;
+        Marker {
+            time: time(seconds(0)),
+            duration: [
+                time(seconds(1)).flicks(),
+                bae_model::Time::FLICKS_PER_SECOND,
+            ],
+            texts: [2, 3, 4, 5, 6].map(text),
+            parameters: named.collect(),
+            label: seconds(7) as i32,
+            navigation: !on(8),
+            protected: on(9),
+        }
+    };
+    Ok(all.into_iter().map(read).collect())
 }
 
 /// The script function reading a layer's facts (`l`) as JSON (with
@@ -279,6 +331,15 @@ pub(super) fn layer(layer: ae::AEGP_LayerH) -> Option<&'static IdleLayer> {
     drop(layers);
     // SAFETY: boxes in LAYERS are never dropped or moved.
     Some(unsafe { &*at })
+}
+
+/// The timing of idle layer `id`, once a plug-in has a handle of it.
+pub(super) fn when_of(id: u32) -> Option<When> {
+    let layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
+    layers
+        .iter()
+        .find(|l| l.when.layer.id == id)
+        .map(|l| l.when)
 }
 
 /// The ExtendScript expression for idle layer `l`.
