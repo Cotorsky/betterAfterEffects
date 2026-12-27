@@ -1580,7 +1580,12 @@ pub fn lookers_found() -> u64 {
 /// What frames leave out that are made to be looked at: what nobody sees in them. `solo`: what
 /// only another layer's solo hides, too.
 pub fn only_seen(solo: bool) -> bae_anim::OnlySeen {
-    bae_anim::OnlySeen { solo, looks_around }
+    let known = || LOOK_AROUND.read().unwrap_or_else(|e| e.into_inner()).len();
+    bae_anim::OnlySeen {
+        solo,
+        looks_around,
+        known,
+    }
 }
 
 /// An effect that could not render a frame and handed its input on

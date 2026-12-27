@@ -3117,6 +3117,9 @@ pub struct OnlySeen {
     /// Whether an effect of this match name may look at layers that none of its parameters
     /// names: then nothing of its comp is left out.
     pub looks_around: fn(&str) -> bool,
+    /// How many effects that is said of. It is found out while they are used: a frame kept from
+    /// when there were fewer is not used again.
+    pub known: fn() -> usize,
 }
 
 /// Evaluations [`Evaluator::evaluate_comp_shared`] keeps, one per comp.
@@ -3138,6 +3141,8 @@ struct Last {
     edited: bool,
     /// `sampleImage` was still waiting for pixels after it.
     waiting: bool,
+    /// [`OnlySeen::known`] before it.
+    known: Option<usize>,
 }
 
 impl Evaluator {
@@ -3486,6 +3491,7 @@ impl Evaluator {
         comp: &PrimPath,
         time: Time,
     ) -> Result<Arc<EvaluatedComp>, EvalError> {
+        let known = self.only_seen.map(|only| (only.known)());
         let last = self
             .last
             .iter()
@@ -3495,6 +3501,7 @@ impl Evaluator {
         if let Some(l) = last.as_ref()
             && !l.edited
             && !l.waiting
+            && l.known == known
             && l.dirty.as_ref().is_some_and(Vec::is_empty)
         {
             let out = l.out.clone();
@@ -3552,6 +3559,7 @@ impl Evaluator {
             dirty: Some(Vec::new()),
             edited: false,
             waiting: self.samples.as_ref().is_some_and(|s| s.is_waiting()),
+            known,
         });
         Ok(out)
     }

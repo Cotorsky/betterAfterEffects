@@ -463,3 +463,35 @@ fn a_plug_in_that_looks_at_other_layers_finds_them() {
     assert!(!left_out(&next.0));
     same("known to look at others", &next, &whole);
 }
+
+/// The frame the viewer keeps while nothing is edited: what was left out of it is in it as soon
+/// as an effect of the comp is known to look at other layers, whether that is found out while it
+/// is used or said when the plug-in is found, long after the project was opened.
+#[test]
+fn a_kept_frame_is_made_again_for_a_plug_in_that_looks_at_other_layers() {
+    let says: [(&str, fn(&str)); 2] = [
+        (
+            "test.found_later",
+            bae_render::effect::looks_around_from_now,
+        ),
+        ("test.said_later", |name| {
+            assert!(bae_render::effect::known_to_look_around(name));
+        }),
+    ];
+    for (name, say) in says {
+        let mut scene = Scene::new();
+        scene.effect(&scene.top.clone(), name, &scene.top.clone());
+        let mut eval = bae_anim::Evaluator::new();
+        let mut left_out = || {
+            eval.set_only_seen(Some(bae_render::effect::only_seen(true)));
+            let at = Time::from_seconds(2.0);
+            let frame = eval.evaluate_comp_shared(scene.b.stage(), &scene.main, at);
+            let left_out = |l: &bae_anim::EvaluatedLayer| matches!(&l.source, bae_anim::LayerSource::Comp { nested: Some(n), .. } if n.unseen);
+            frame.unwrap().layers.iter().any(left_out)
+        };
+        assert!(left_out(), "{name}: nobody sees it");
+        assert!(left_out(), "{name}: the kept frame");
+        say(name);
+        assert!(!left_out(), "{name}: it may be looked at now");
+    }
+}
