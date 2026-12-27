@@ -478,6 +478,14 @@ mod tests {
                 assert_eq!(frame.layers_wanted.take(), Some(LayerDetail::Keys));
             }
             let at = |t, v: [f64; 3]| (Time::from_seconds(t), Keyframe::linear(Value::Vec3(v)));
+            let mark = |t| {
+                let marker = bae_aex_host::ipc::Marker {
+                    time: Time::from_seconds(t),
+                    ..Default::default()
+                };
+                let text = serde_json::to_string(&marker).unwrap();
+                (marker.time, Keyframe::linear(Value::String(text)))
+            };
             let layer_starts = 2.0;
             let slot = &mut frame.comp[0];
             slot.when.layer.start = layer_starts;
@@ -488,7 +496,7 @@ mod tests {
             };
             let markers = StreamKeys {
                 which: 6,
-                keys: vec![at(0.3, [0.0; 3]), at(0.8, [0.0; 3]), at(1.3, [0.0; 3])],
+                keys: [0.3, 0.8, 1.3].map(mark).to_vec(),
                 spatial: false,
             };
             let keys = Arc::from([place_keys, markers]);

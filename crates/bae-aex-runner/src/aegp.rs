@@ -3604,7 +3604,7 @@ mod tests {
     fn a_refused_call_gives_no_handle() {
         const WAS: usize = 0x5555_5555_5555_5555;
         // As large as a handle, and none.
-        let numbers = ["Time", "FpLong", "Shutter", "StreamProperties"];
+        let numbers = ["Time", "Duration", "FpLong", "Shutter", "StreamProperties"];
         let (stubs, mut left, mut asked) = (stubs(), Vec::new(), 0);
         for suite in crate::suite_table::SUITES {
             // (Its functions take the running command, never null.)

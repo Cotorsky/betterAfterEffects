@@ -70,7 +70,8 @@ def bundle(library):
     said = "".join(f"<key>{k}</key><string>{v}</string>" for k, v in keys.items())
     head = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
     (inside / "Info.plist").write_text(f'{head}<plist version="1.0"><dict>{said}</dict></plist>')
-    subprocess.run(["codesign", "-s", "-", "-f", str(inside.parent)], check=True, capture_output=True)
+    if sys.platform == "darwin":
+        subprocess.run(["codesign", "-s", "-", "-f", str(inside.parent)], check=True, capture_output=True)
     return folder
 
 
@@ -94,7 +95,7 @@ def scene(window, draw):
         source += """
 for (var i = 0; i < scenes.length; i += 1) for (var t = 0; t < scenes[i].times.length; t += 1) {
     var c = { first: first, drop: drop, moving: moving }[scenes[i].name], f = new File(OUT + scenes[i].name + t + ".png"), w = 0;
-    try { c.saveFrameToPng(scenes[i].times[t], f); while (!f.exists && w < 100) { $.sleep(50); w += 1; } say(f.exists ? "drawn" : "not drawn"); }
+    try { c.saveFrameToPng(c.displayStartTime + scenes[i].times[t], f); while (!f.exists && w < 100) { $.sleep(50); w += 1; } say(f.exists ? "drawn" : "not drawn"); }
     catch (e) { say(e.message); }
 }
 $.sleep(1000);
@@ -121,7 +122,7 @@ def counted(folder):
 
 
 def bae(library, program, runner):
-    if sys.platform == "darwin":
+    if sys.platform != "win32":
         plug_ins = bundle(library)
     else:
         plug_ins = work / "plug-ins"
