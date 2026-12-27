@@ -2078,11 +2078,11 @@ struct Job {
     reads: FrameReads,
 }
 
-/// Shows the frames that are in RAM: on a thread of its own, or they wait
-/// behind the ones being drawn ahead of them.
 /// So often a frame the card has no memory for is tried, before that is said.
 const NO_MEMORY_TRIES: u32 = 10;
 
+/// Shows the frames that are in RAM: on a thread of its own, or they wait
+/// behind the ones being drawn ahead of them.
 fn upload_worker(
     gpu: &Arc<GpuContext>,
     registry: &Arc<ViewportTextureRegistry>,

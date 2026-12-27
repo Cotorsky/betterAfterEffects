@@ -315,6 +315,18 @@ impl Faults {
         let [refused, errors] = HERE.get();
         refused != self.0[0] || errors != self.0[1] && out_of_memory_errors() > 0
     }
+
+    /// How many errors there were since, for the thread that waits for what this one did
+    /// ([`Self::add`]).
+    pub fn count(self) -> u64 {
+        HERE.get()[1] - self.0[1]
+    }
+
+    /// Errors of work that other threads did for this one count as its own.
+    pub fn add(errors: u64) {
+        let [refused, all] = HERE.get();
+        HERE.set([refused, all + errors]);
+    }
 }
 
 /// Counts one as refused on this thread, for tests (which leave out what is to be missing).
