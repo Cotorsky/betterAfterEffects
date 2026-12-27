@@ -203,6 +203,17 @@ pub fn file(
     stop: &AtomicBool,
     at: &dyn Fn(u64),
 ) -> Result<(), Problem> {
+    file_while(url, to, size, &|| !stop.load(Ordering::Relaxed), at)
+}
+
+/// [`file`], as long as `go_on` says so.
+pub(crate) fn file_while(
+    url: &str,
+    to: &Path,
+    size: u64,
+    go_on: &dyn Fn() -> bool,
+    at: &dyn Fn(u64),
+) -> Result<(), Problem> {
     let there = || std::fs::metadata(to).map_or(0, |m| m.len());
     if there() > size {
         let _ = std::fs::remove_file(to);
@@ -230,7 +241,7 @@ pub fn file(
     let other = |e: io::Error| Problem::Other(e.to_string());
     let mut running = Running(command.spawn().map_err(other)?);
     let status = loop {
-        if stop.load(Ordering::Relaxed) {
+        if !go_on() {
             return Err(Problem::Stopped);
         }
         if let Some(status) = running.0.try_wait().map_err(other)? {

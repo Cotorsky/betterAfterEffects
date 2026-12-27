@@ -47,12 +47,16 @@ pub(crate) fn begin(product: &Product, place: &Place, back: bool, then: &Then) -
     let program = match place.kind {
         // (Not one of those that are exchanged: a program that runs cannot be on Windows.)
         Kind::Folder => {
-            let from = if back { place.kept() } else { place.fresh() };
-            let folder = place.waiting.join(format!("step-{}", std::process::id()));
-            fs::create_dir_all(&folder)?;
-            let to = program_in(place.kind, &folder, &product.program);
-            patiently(|| fs::copy(program_in(place.kind, &from, &product.program), &to))?;
-            to
+            if back {
+                copy_for(
+                    place,
+                    product,
+                    &place.kept(),
+                    &format!("step-{}", std::process::id()),
+                )?
+            } else {
+                program_for(place, product)?
+            }
         }
         // (After the exchange the old one is where the new one waited.)
         Kind::Bundle => program_in(place.kind, &place.new_root(), &product.program),
@@ -69,6 +73,41 @@ pub(crate) fn begin(product: &Product, place: &Place, back: bool, then: &Then) -
     }
     on_its_own(&mut command);
     command.spawn().map(drop)
+}
+
+/// The program that puts the waiting version in place: a copy of the new one, which is there
+/// since it was unpacked. (A virus scanner looks at a new program when it is started first.)
+pub(crate) fn program_for(place: &Place, product: &Product) -> io::Result<PathBuf> {
+    let there = program_in(place.kind, &place.waiting.join("step"), &product.program);
+    let fresh = program_in(place.kind, &place.fresh(), &product.program);
+    match crate::stage::same(&there, &fresh) {
+        Ok(true) => Ok(there),
+        _ => copy_for(place, product, &place.fresh(), "step"),
+    }
+}
+
+fn copy_for(place: &Place, product: &Product, from: &Path, folder: &str) -> io::Result<PathBuf> {
+    let folder = place.waiting.join(folder);
+    fs::create_dir_all(&folder)?;
+    let to = program_in(place.kind, &folder, &product.program);
+    patiently(|| fs::copy(program_in(place.kind, from, &product.program), &to))?;
+    Ok(to)
+}
+
+/// Keeps the installed ones of `files`, for the way back.
+pub(crate) fn keep(place: &Place, files: &[String]) -> io::Result<()> {
+    let old = place.kept();
+    for file in files {
+        let (from, to) = (place.root.join(file), old.join(file));
+        if !from.exists() || crate::stage::same(&from, &to)? {
+            continue;
+        }
+        fs::create_dir_all(to.parent().unwrap_or(&old))?;
+        patiently(|| fs::copy(&from, &to))?;
+        // (Windows flushes only what is open for writing.)
+        patiently(|| fs::OpenOptions::new().write(true).open(&to))?.sync_all()?;
+    }
+    Ok(())
 }
 
 /// Goes on after the program that starts it ended, and is not ended with it.
@@ -291,20 +330,11 @@ fn exchange(place: &Place, state: &mut State) -> io::Result<()> {
         place.set_state(state)?;
         return swap(&place.new_root(), &place.root);
     }
-    // All the old ones are kept before the first is replaced.
-    let old = place.kept();
-    state.added.clear();
-    for file in &state.files {
-        let (from, to) = (place.root.join(file), old.join(file));
-        if !from.exists() {
-            state.added.push(file.clone());
-            continue;
-        }
-        fs::create_dir_all(to.parent().unwrap_or(&old))?;
-        patiently(|| fs::copy(&from, &to))?;
-        // (Windows flushes only what is open for writing.)
-        patiently(|| fs::OpenOptions::new().write(true).open(&to))?.sync_all()?;
-    }
+    // All the old ones are kept before the first is replaced: they are since it was unpacked,
+    // but for what was changed after that.
+    keep(place, &state.files)?;
+    let gone = |file: &&String| !place.root.join(file).exists();
+    state.added = state.files.iter().filter(gone).cloned().collect();
     state.phase = Phase::Swapping;
     place.set_state(state)?;
     for file in &state.files {

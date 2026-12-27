@@ -5,7 +5,6 @@ use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use bae_update::{Product, Start, Then, Version, signature, step};
@@ -86,7 +85,7 @@ fn main() -> ExitCode {
                 };
                 let said = |status| println!("{status:?}");
                 let downloads = PathBuf::from(&arguments[3]);
-                let go_on = AtomicBool::new(false);
+                let go_on = bae_update::Go::default();
                 bae_update::ready(&product, &exe, &downloads, version, &go_on, &said)?;
                 let then = match text(4).as_str() {
                     "start" => Then::Start(vec!["a project.bae".into()]),

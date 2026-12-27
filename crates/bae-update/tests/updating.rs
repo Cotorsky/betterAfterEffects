@@ -57,16 +57,38 @@ impl Releases {
 
     fn publish_as(&self, package: &Path, version: &str, says: &str, seed: [u8; 32]) {
         let ending = package.extension().unwrap().to_str().unwrap();
+        let file = format!("BAE-{version}.{ending}");
+        self.publish_named(
+            package,
+            (version, &file),
+            (says, &format!("BAE-{says}.{ending}")),
+            seed,
+        );
+    }
+
+    /// Publishes what differs from another version, under its own name.
+    fn publish_delta(&self, package: &Path, version: &str) {
+        let file = package.file_name().unwrap().to_str().unwrap();
+        self.publish_named(package, (version, file), (version, file), SEED);
+    }
+
+    fn publish_named(
+        &self,
+        package: &Path,
+        (version, file): (&str, &str),
+        (says, says_file): (&str, &str),
+        seed: [u8; 32],
+    ) {
         let (size, sha256) = measure(package).unwrap();
         let statement = Statement {
             product: "BAE".into(),
             version: says.into(),
-            file: format!("BAE-{says}.{ending}"),
+            file: says_file.into(),
             size,
             sha256,
         };
         let mut files = self.files.lock().unwrap();
-        let name = format!("v{version}/BAE-{version}.{ending}");
+        let name = format!("v{version}/{file}");
         files.insert(format!("{name}.sig"), statement.sign(seed).into_bytes());
         files.insert(name, std::fs::read(package).unwrap());
     }
@@ -607,6 +629,75 @@ fn only_what_bae_signed_is_installed() {
         assert_eq!(left, 0, "{what}");
     }
     assert_eq!(computer.log(), "");
+}
+
+/// What differs is enough where it was made for what is installed; the whole package comes
+/// where it was not, and either way it is the new version to the byte.
+#[test]
+fn a_small_package_is_enough_where_it_fits() {
+    let releases = Releases::new("v0.2.7");
+    let maker = Computer::new();
+    let whole = maker.package("0.2.7", "");
+    releases.publish(&whole, "0.2.7");
+    let small = maker.at("BAE-0.2.7-from-0.2.6.zip");
+    let (old, new) = (maker.install("0.2.6"), maker.at("package 0.2.7"));
+    bae_delta::make(("0.2.6", &old), ("0.2.7", &new), &small).unwrap();
+    let asked = |what: &str| {
+        let asked = releases.asked.lock().unwrap();
+        asked
+            .iter()
+            .filter(|a| a.contains(&format!("GET {what} ")))
+            .count()
+    };
+    let paths = ["BAE-0.2.7-from-0.2.6.zip", "BAE-0.2.7.zip"]
+        .map(|file| format!("/releases/download/v0.2.7/{file}"));
+    type Change = fn(&Path);
+    let cases: [(&str, bool, Change, [usize; 2]); 4] = [
+        ("none was made", false, |_| {}, [0, 1]),
+        ("as it was installed", true, |_| {}, [1, 0]),
+        (
+            "the user changed a file",
+            true,
+            |at| std::fs::write(at.join("data.bin"), "x").unwrap(),
+            [1, 1],
+        ),
+        (
+            "a file is gone",
+            true,
+            |at| std::fs::remove_file(at.join("LICENSE")).unwrap(),
+            [1, 1],
+        ),
+    ];
+    for (what, made, change, [small_ones, whole_ones]) in cases {
+        if made {
+            releases.publish_delta(&small, "0.2.7");
+        }
+        releases.asked.lock().unwrap().clear();
+        let computer = Computer::new();
+        let folder = computer.install("0.2.6");
+        change(&folder);
+        let said = computer.update(&program(&folder), &releases, "start");
+        assert!(!said.contains("problem"), "{what}: {said}");
+        computer.hears("step: it works");
+        assert_eq!(
+            paths.each_ref().map(|p| asked(p)),
+            [small_ones, whole_ones],
+            "{what}"
+        );
+        let mut files = Vec::new();
+        list(&new, &mut files);
+        for file in files {
+            let there = folder.join(file.strip_prefix(&new).unwrap());
+            assert!(
+                std::fs::read(&there).unwrap() == std::fs::read(&file).unwrap(),
+                "{what}: {there:?}"
+            );
+        }
+        assert_eq!(
+            std::fs::read(folder.join("Plug-ins/Mine/a.aex")).unwrap(),
+            b"mine"
+        );
+    }
 }
 
 /// A place that does not answer, and one that has other files: the next one is asked.

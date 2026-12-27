@@ -2,7 +2,6 @@
 //! how far it is. The interface shows it, the command prints it.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,7 +11,7 @@ use crate::patience::patiently;
 use crate::signature::Statement;
 use crate::state::Phase;
 use crate::step::{self, Then};
-use crate::{Place, Problem, Product, Version, fetch, stage};
+use crate::{Go, Place, Problem, Product, Version, fetch, stage};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Status {
@@ -56,7 +55,7 @@ pub struct Updater {
     downloads: PathBuf,
     memory: PathBuf,
     status: Mutex<Status>,
-    stop: AtomicBool,
+    go: Go,
     changed: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -71,13 +70,14 @@ fn url_of(releases: &str, version: Version, file: &str) -> String {
     format!("{releases}/download/v{version}/{file}")
 }
 
-/// Downloads `version`, checks it and has it wait beside `exe`. `at` hears how far it is.
+/// Downloads `version`, checks it and has it wait beside `exe`: what differs from the version
+/// that is installed, where there is such a package, or else the whole. `at` hears how far it is.
 pub fn ready(
     product: &Product,
     exe: &Path,
     downloads: &Path,
     version: Version,
-    stop: &AtomicBool,
+    go: &Go,
     at: &dyn Fn(Status),
 ) -> Result<(), Problem> {
     let place = Place::of(product, exe)?;
@@ -88,27 +88,68 @@ pub fn ready(
         done: 0,
         size: 0,
     });
-    let file = product.package_of(version);
+    let names = [product.delta_to(version), product.package_of(version)];
+    std::fs::create_dir_all(downloads).map_err(|e| Problem::of(&e, downloads))?;
+    // Of other versions nothing is needed any more.
+    let left = std::fs::read_dir(downloads).map_err(|e| Problem::of(&e, downloads))?;
+    for old in left.flatten() {
+        let name = old.file_name().to_string_lossy().into_owned();
+        if !names.iter().any(|ours| name.starts_with(ours)) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    let one = |file: &str, delta: bool| {
+        let package = fetch_signed(product, version, file, downloads, &place, go, at)?;
+        at(Status::Checking(version));
+        let unpacked = stage::unpack(product, &place, (&package, delta), version, go);
+        if unpacked.is_err() {
+            place.clear();
+        }
+        let _ = std::fs::remove_file(&package);
+        unpacked
+    };
+    let [delta, whole] = &names;
+    match one(delta, true) {
+        Ok(()) => Ok(()),
+        // (The whole one would not go better.)
+        Err(
+            problem @ (Problem::Stopped
+            | Problem::NoSpace
+            | Problem::NoPermission(_)
+            | Problem::DoesNotStart(_)
+            | Problem::NoConnection(_)),
+        ) => Err(problem),
+        // There is none from this version, or the installation is not as it was.
+        Err(problem) => {
+            tracing::info!("{delta}: {problem:?}, so the whole package");
+            one(whole, false)
+        }
+    }
+}
+
+/// The package `file` of `version` in `downloads`, as it was signed.
+fn fetch_signed(
+    product: &Product,
+    version: Version,
+    file: &str,
+    downloads: &Path,
+    place: &Place,
+    go: &Go,
+    at: &dyn Fn(Status),
+) -> Result<PathBuf, Problem> {
     let statement = fetch::first(&product.releases, |releases| {
         let signed = fetch::text(&url_of(releases, version, &format!("{file}.sig")), 65536)?;
         let statement = Statement::read(&signed, &product.keys).ok_or(Problem::NotSigned)?;
         // (One that is signed, but for something else.)
-        let of = (&statement.product, &statement.version, &statement.file);
-        match of == (&product.name, &version.to_string(), &file) {
+        let of = (&*statement.product, &*statement.version, &*statement.file);
+        match of == (&*product.name, &*version.to_string(), file) {
             true => Ok(statement),
             false => Err(Problem::NotSigned),
         }
     })?;
     let other = |error: std::io::Error| Problem::of(&error, downloads);
-    std::fs::create_dir_all(downloads).map_err(other)?;
-    // Of other versions nothing is needed any more.
-    for old in std::fs::read_dir(downloads).map_err(other)?.flatten() {
-        if !old.file_name().to_string_lossy().starts_with(&file) {
-            let _ = std::fs::remove_file(old.path());
-        }
-    }
-    // The package, it unpacked, and the old version kept.
-    let needed = statement.size.saturating_mul(6).saturating_add(64 << 20);
+    // The package, it unpacked, and the old version kept. (Of a small one it is not much less.)
+    let needed = statement.size.saturating_mul(6).max(256 << 20);
     for folder in [downloads, place.waiting.as_path()] {
         if bae_platform::disk::available_bytes(folder).is_some_and(|free| free < needed) {
             return Err(Problem::NoSpace);
@@ -124,10 +165,15 @@ pub fn ready(
         })
     };
     fetch::first(&product.releases, |releases| {
-        let url = url_of(releases, version, &file);
+        let url = url_of(releases, version, file);
         // (It goes on where another place stopped: the file is the same.)
-        fetch::file(&url, &part, size, stop, &progress)?;
-        at(Status::Checking(version));
+        loop {
+            go.wait().map_err(|_| Problem::Stopped)?;
+            match fetch::file_while(&url, &part, size, &|| !go.paused(), &progress) {
+                Err(Problem::Stopped) if !go.stopped() => {}
+                done => break done?,
+            }
+        }
         match statement.is_of(&part).map_err(other)? {
             true => Ok(()),
             false => {
@@ -136,14 +182,9 @@ pub fn ready(
             }
         }
     })?;
-    let package = downloads.join(&file);
+    let package = downloads.join(file);
     patiently(|| std::fs::rename(&part, &package)).map_err(other)?;
-    let unpacked = stage::unpack(product, &place, &package, version);
-    if unpacked.is_err() {
-        place.clear();
-    }
-    let _ = std::fs::remove_file(&package);
-    unpacked
+    Ok(package)
 }
 
 /// Has the waiting version put in place as soon as this program ends, and then `then`.
@@ -191,7 +232,7 @@ impl Updater {
             downloads: dirs.cache.join("updates"),
             memory: dirs.state_file("updates.json"),
             status: Mutex::default(),
-            stop: AtomicBool::new(false),
+            go: Go::default(),
             changed: Box::new(changed),
         })
     }
@@ -296,9 +337,14 @@ impl Updater {
         });
     }
 
+    /// While `hold`, nothing is downloaded, unpacked or made: BAE plays, renders or saves.
+    pub fn hold(&self, hold: bool) {
+        self.go.hold(hold);
+    }
+
     /// Downloads `version` and has it wait.
     pub fn download(self: &Arc<Self>, version: Version) {
-        self.stop.store(false, Ordering::Relaxed);
+        self.go.stop(false);
         self.set(Status::Downloading {
             version,
             done: 0,
@@ -312,7 +358,7 @@ impl Updater {
                 &this.exe,
                 &this.downloads,
                 version,
-                &this.stop,
+                &this.go,
                 &at,
             );
             this.set(match done {
@@ -330,6 +376,10 @@ impl Updater {
     }
 
     fn thread(&self, name: &str, work: impl FnOnce() + Send + 'static) {
+        let work = move || {
+            bae_platform::process::lower_this_thread();
+            work();
+        };
         let started = std::thread::Builder::new().name(name.into()).spawn(work);
         if let Err(error) = started {
             let problem = Problem::Other(error.to_string());
@@ -342,7 +392,7 @@ impl Updater {
 
     /// Stops a download. What is there already is used by the next try.
     pub fn stop(&self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.go.stop(true);
     }
 
     /// The user does not want this one.

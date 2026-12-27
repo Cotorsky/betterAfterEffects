@@ -51,6 +51,16 @@ impl Product {
         self.package.replace("{version}", &version.to_string())
     }
 
+    /// The small package that makes `version` of the one that runs.
+    pub(crate) fn delta_to(&self, version: Version) -> String {
+        let named = format!("{version}-from-{}", self.version);
+        let name = self.package.replace("{version}", &named);
+        match name.rsplit_once('.') {
+            Some((name, _)) => format!("{name}.zip"),
+            None => name,
+        }
+    }
+
     /// The page of a release, to read what is new and to download it by hand.
     pub fn page_of(&self, version: Option<Version>) -> String {
         let releases = self.releases.first().map_or("", String::as_str);
