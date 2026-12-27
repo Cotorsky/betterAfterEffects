@@ -955,8 +955,7 @@ pub(crate) fn execute(
                     &mut encoder,
                     format,
                     &target,
-                    [&images[0], &images[1], &images[2]],
-                    alpha.as_ref(),
+                    ([&images[0], &images[1], &images[2]], alpha.as_ref()),
                 );
                 ctx.passes += 1;
                 target

@@ -141,8 +141,7 @@ pub(crate) fn encode(
     encoder: &mut wgpu::CommandEncoder,
     format: wgpu::TextureFormat,
     target: &GpuImage,
-    [base, over, cover]: [&GpuImage; 3],
-    alpha: Option<&GpuImage>,
+    ([base, over, cover], alpha): ([&GpuImage; 3], Option<&GpuImage>),
 ) {
     let pipelines = pipelines.get_or_insert_with(|| MixPipelines::new(device));
     let mut params = vec![
