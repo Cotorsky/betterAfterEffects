@@ -2667,6 +2667,28 @@
       get: function () { return this.lightOption[d[3]]; },
     });
   });
+  // The rest of what AE 26.2.1 has on a layer itself: `layer.zRotation`, `layer.ambient`,
+  // `layer.audioLevels`; and what has a name of one word by that (`layer.Position`).
+  function shortcuts(cls, names) {
+    Object.keys(names).forEach(function (name) {
+      Object.defineProperty(cls.prototype, name, { configurable: true, get: names[name] });
+    });
+  }
+  function aimedAt() { return this.transform.property("ADBE Anchor Point"); }
+  function also(name) { return function () { return this[name]; }; }
+  shortcuts(Layer, {
+    anchorPoint: aimedAt, pointOfInterest: aimedAt, zRotation: also("rotation"), Transform: also("transform"),
+    Position: also("position"), Scale: also("scale"), Rotation: also("rotation"), Orientation: also("orientation"),
+    Opacity: also("opacity"), Marker: also("marker"),
+  });
+  shortcuts(AVLayer, { audioLevels: function () { return this.audio.audioLevels; }, Audio: also("audio") });
+  shortcuts(TextLayer, { Text: also("text") });
+  shortcuts(ShapeLayer, { Contents: also("content") });
+  MATERIAL_OPTIONS.forEach(function (d) {
+    var material = {};
+    material[d[3]] = function () { return materialGroup(this)[d[3]]; };
+    if (d[3] !== "appearsInReflections") shortcuts(AVLayer, material);
+  });
   // What AE 26.2.1 refuses on a locked layer; a script changes everything
   // else of it: properties, keyframes, effects, masks, text, shapes, markers,
   // the other switches.
