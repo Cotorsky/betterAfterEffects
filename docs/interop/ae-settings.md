@@ -1,6 +1,8 @@
 # AE 的设置存在哪，BAE 怎么读
 
-“从 After Effects 导入”用的对照表。对着 AE 26.2.1（macOS，中文界面）量的：在 AE 的首选项窗口里改一项、存一次、比一次文件；下拉框反过来，把键设成 0、1、2……再看窗口里显示哪个。Windows 版的键名来自 [`preferences.json`](../reference/ae/preferences.json)（26.0）。只读 AE 的文件，从不写。
+“从 After Effects 导入”用的对照表。对着 AE 26.2.1（macOS，中文界面）量的：在 AE 的首选项窗口里改一项、存一次、比一次文件；下拉框反过来，把键设成 0、1、2……再看窗口里显示哪个。Windows 版看过 26.0 中文版的真文件，写法一样。只读 AE 的文件，从不写。
+
+读文件的代码在 `crates/bae-prefs/src/ae.rs`（值怎么换算）、`crates/bae-host/src/ae_prefs.rs`（文件在哪）、`crates/bae-ui-motion/src/catalog/shortcuts.rs`（快捷键）。每一项的 AE 键名写在首选项的数据里（`docs/reference/ae/ui/preferences-dialog.json` 的 `preferencesKey`），改了要重新生成 `crates/bae-prefs/src/pages.rs`。
 
 ## 文件
 
@@ -11,14 +13,28 @@
 
 首选项分成八个文本文件，名字跟着 AE 的语言走：英文版是 `Adobe After Effects 26.2 Prefs.txt`，中文版是 `Adobe After Effects 26.2 设置.txt`；其余的在后面加 `-indep-general`、`-indep-composition`、`-indep-output`、`-indep-render`、`-text`、`-paint`、`-effects`。另有 `Adobe After Effects 26.2 MC Prefs`（XML，没有扩展名），是和 Premiere 共用的那部分。媒体缓存的位置不在文件里：macOS 在 `com.Adobe.Common 26.0`，Windows 在注册表 `HKCU\Software\Adobe\Common 26.0`。
 
-- 一行一个键：`"键" = 值`，`["区"]` 开头是一个区，行尾是 CR。
+- 一行一个键：`"键" = 值`，`["区"]` 开头是一个区，行尾 macOS 是 CR，Windows 是 CRLF。Windows 的路径里是单个反斜杠（`"D:\Temp\AECache"`）。
+- 一行太长时，在末尾加一个反斜杠，接着写在下一行，下一行前面有两个制表符。
 - 值由两种写法接起来：引号里是 ASCII，引号外是十六进制的字节。`"After Effects "E7BB8FE585B8` 是“After Effects 经典”，`01` 是一个字节 1，`FFB5"88"` 是四个字节 FF B5 38 38。引号自己写成 `22`。
 - 大多数在首选项窗口按“确定”后只在内存里，AE 退出（或脚本 `app.preferences.saveToDisk()`）才写进文件。所以 AE 开着时读到的是上次存下来的。`MC Prefs` 和媒体缓存的位置一按确定就写。
-- 每个版本的 AE 一个文件夹；新版本第一次启动时把旧版本的抄一份。
+- 每个版本的 AE 一个文件夹。
 
 ## 首选项
 
-BAE 有、AE 也存了的，一共 200 项（标签的 32 项颜色和名字、表达式编辑器的 14 项颜色各并成一行）。下面没写“不搬”的都搬；每一条在导入前都列出来，能单独取消。
+BAE 有、AE 也存了的，一共 200 项（标签的 32 项颜色和名字、表达式编辑器的 14 项颜色各并成一行）。下面没写“不搬”的都能搬，每一条在导入前都列出来，能单独勾。
+
+**默认只勾用户在 AE 里改过的。**AE 把每一项都写进文件，改没改过看不出来，所以和 AE 的出厂值比：一样就不勾，写明“AE 的默认值，你没改过”。出厂值是把这些键从文件里拿掉、让 AE 26.2.1 自己重新写一遍量到的。和 BAE 的默认值不一样的只有这几项，其余都相同：
+
+| 设置 | AE 出厂 | BAE 默认 |
+| --- | --- | --- |
+| 打开项目时保留当前工作区 | 关 | 开 |
+| 自动保存间隔 | 20 分钟 | 5 分钟 |
+| 最大项目版本 | 5 | 3 |
+| 显示引导标记 | 开 | 关 |
+| 最大磁盘缓存大小 | 缓存所在那块盘的十分之一 | 剩余空间的十分之一 |
+| 撤销次数 | 99 | 1000 |
+
+从别的电脑拷来的文件夹里，磁盘缓存大小不勾；路径要在这台电脑上存在才勾。
 
 ### 启动和修复
 
@@ -203,7 +219,7 @@ BAE 有、AE 也存了的，一共 200 项（标签的 32 项颜色和名字、�
 | BAE 的设置 | AE 存在哪（区 ▸ 键） | 怎么读 |
 | --- | --- | --- |
 | 启用磁盘缓存 | `Disk Cache Controls` ▸ `Enabled 2` | `01` / `1` 开，`00` / `0` 关 |
-| 最大磁盘缓存大小 | `Disk Cache Controls` ▸ `Max Size 3` | GB；默认不勾，AE 按盘的剩余空间自己定的，BAE 也会自己定 |
+| 最大磁盘缓存大小 | `Disk Cache Controls` ▸ `Max Size 3` | GB；是那块盘的十分之一就是 AE 自己定的，不勾 |
 | 磁盘缓存路径 | `Disk Cache Controls` ▸ `Folder 7` | 路径；AE 的默认位置不搬，换过才搬（BAE 在里面建自己的文件夹） |
 | 启用从磁盘缓存预览 | `Playback From Disk` ▸ `Enabled` | `01` / `1` 开，`00` / `0` 关 |
 | 启用压缩帧（无损） | `Disk Cache Controls` ▸ `Compressed` | `01` / `1` 开，`00` / `0` 关 |
@@ -269,7 +285,7 @@ BAE 有、AE 也存了的，一共 200 项（标签的 32 项颜色和名字、�
 
 | BAE 的设置 | AE 存在哪（区 ▸ 键） | 怎么读 |
 | --- | --- | --- |
-| 撤销次数 | `General Section` ▸ `Levels of Undo v2` | AE 窗口里已经没有这一项；99 是 AE 的默认值，没改过就默认不勾（BAE 是 1000） |
+| 撤销次数 | `General Section` ▸ `Levels of Undo v2` | AE 窗口里已经没有这一项 |
 ### AE 有、BAE 没有的
 
 | AE 的设置 | 说明 |
