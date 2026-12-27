@@ -418,7 +418,8 @@ pub(crate) fn is_checked(
     if [OPEN_PANEL, SWITCH_WORKSPACE].contains(&item.action) {
         return None;
     }
-    let spec = spec(&[], item, Vec::new());
+    // (Where it is says when it can be chosen, not whether it is marked.)
+    let spec = spec(&[""], item, Vec::new());
     let cx = MenuContext::new(stage, resources, WORKSPACE);
     spec.is_checkable().then(|| spec.is_checked(&cx))
 }
