@@ -203,8 +203,8 @@ impl Waveforms {
                 mesh.add_colored_rect(
                     // (Silence is a line.)
                     Rect::from_min_max(
-                        egui::pos2(x - 0.5, top.min(bottom - 1.0)),
-                        egui::pos2(x + 0.5, bottom),
+                        egui::pos2(x, top.min(bottom - 1.0)),
+                        egui::pos2(x + 1.0, bottom),
                     ),
                     tint,
                 );
