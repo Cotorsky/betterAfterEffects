@@ -39,7 +39,10 @@ pub fn name() -> String {
         return format!("macOS {version}");
     }
     let system = system();
-    format!("{} {}", system.version, system.release)
+    match cfg!(windows) {
+        true => format!("{} {}", system.version, system.release),
+        false => format!("Linux {}", system.release),
+    }
 }
 
 #[cfg(unix)]
