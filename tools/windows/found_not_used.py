@@ -85,12 +85,22 @@ def try_it(results, program, out):
     bae.shot("the line")
     results.add(bool(link), "a line says that a plug-in could not be loaded")
     if link:
-        left, top, right, bottom = link[0]
-        mouse.hand.click(((left + right) / 2, (top + bottom) / 2))
-        said = until(lambda: mouse.rects(f"needs\\.aex[\\s\\S]*missing: {MISSING}"), 20, None)
+        why = lambda: mouse.rects(f"needs\\.aex[\\s\\S]*missing: {MISSING}")  # noqa: E731
+        said = None
+        # (A click can be lost while it still prepares things.)
+        for _ in range(3):
+            there = mouse.rects("^Show Why$")
+            if said or not there:
+                break
+            left, top, right, bottom = there[0]
+            mouse.hand.click(((left + right) / 2, (top + bottom) / 2))
+            said = until(why, 20, None)
+        said = said or until(why, 20, None)
         mouse.settle()
         bae.shot("why")
         results.add(bool(said), f"its link says that {MISSING} is missing")
+        if not said:
+            print("the window has:", [n[0] for n in mouse.panels.read()][:60], flush=True)
         press(ESC)
     bae.prepared()
     print("scene:", bae.tool("script_run", source=SCENE)[:200], flush=True)
@@ -130,7 +140,7 @@ def in_chinese(results, program, out):
     click(*me.bae.at_points(HOME_NEW_PROJECT))
     me.bae.prepared()
     me.mouse.settle()
-    me.mouse.menu("编辑\\(E\\)", "首选项", "插件和脚本文件夹...")
+    me.mouse.menu("编辑\\(E\\)", "首选项(F)", "插件和脚本文件夹...")
     listed = until(lambda: names(me, "^找到了，但没用上：$", "^needs\\.aex$", f"文件不在：{MISSING}"), 60, None)
     me.mouse.settle()
     me.bae.shot("the page")
