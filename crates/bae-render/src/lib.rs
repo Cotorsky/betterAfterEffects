@@ -90,8 +90,8 @@ pub use error::{RenderError, TOO_MANY_SHAPES};
 pub use eval::{CompEvaluator, MockEvaluator};
 pub use export::{
     ExportAlpha, ExportFormat, ExportJob, ExportReadback, ExportReport, ExportSettings,
-    ExportStats, ExportedFrame, FailedEffect, FailedFootage, READBACK_DEPTH, ReadFrame,
-    ReadbackFormat, ShortEffect, existing_files, export_frames, frame_file, frame_spans,
+    ExportStats, ExportedFrame, FailedEffect, FailedFootage, NO_CONSTANT_BIT_RATE, READBACK_DEPTH,
+    ReadFrame, ReadbackFormat, ShortEffect, existing_files, export_frames, frame_file, frame_spans,
     has_frame_run,
 };
 pub use geom::{IRect, Rect};
@@ -105,7 +105,7 @@ pub use input::{
 };
 pub use layer_cache::{LayerCache, LayerCacheStats};
 pub use light::{Light, LightKind, Material};
-pub use module::{OpenProject, ProjectOpener, RenderModule, ZH};
+pub use module::{FindMissingFonts, FontCheck, OpenProject, ProjectOpener, RenderModule, ZH};
 pub use motion::{CompMotionBlur, LayerSample};
 pub use pool::PoolStats;
 pub use renderer::{
@@ -115,7 +115,7 @@ pub use renderer::{
 pub use request::{BitDepth, RenderPurpose, RenderRequest, Resolution, WorkFormat};
 pub use source::{
     BatchTarget, ContentPlane, EncodeContext, FrameBatch, FrameBatches, GpuImage, ImageAlpha,
-    LayerSource, SourceProvider, SourceProviders, SourceRequest,
+    LayerSource, MovingContent, SourceProvider, SourceProviders, SourceRequest,
 };
 
 thread_local! {
