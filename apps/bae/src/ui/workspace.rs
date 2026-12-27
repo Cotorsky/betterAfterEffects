@@ -773,7 +773,7 @@ impl Workspace {
     }
 
     /// Home does not offer the import from After Effects again.
-    fn no_ae_offer(&mut self) {
+    fn no_ae_offer(&self) {
         let mut prefs = (*self.prefs.current()).clone();
         if prefs.set(bae_prefs::keys::OFFER_AE_IMPORT, false)
             && let Err(error) = self.prefs.set(prefs)
