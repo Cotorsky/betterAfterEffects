@@ -63,12 +63,12 @@ unsafe extern "C" fn set_light_type(layer: ae::AEGP_LayerH, kind: ae::AEGP_Light
         return locked();
     }
     match KINDS.get(kind as usize) {
-        // (AE makes no other light an environment light, and says nothing of it.)
-        Some((_, "ENVIRONMENT")) => match kind_of(layer) {
-            Ok(Some(_)) => ok(),
-            Ok(None) => no_light(),
-            Err(e) => e,
-        },
+        // (Only the Advanced 3D renderer has one: elsewhere AE makes it an ambient light.)
+        Some((_, "ENVIRONMENT")) => change(
+            layer,
+            "if (!(l instanceof LightLayer)) throw new Error('no light'); \
+             l.lightType = c.renderer === 'ADBE Calder' ? LightType.ENVIRONMENT : LightType.AMBIENT;",
+        ),
         Some((_, name)) => change(
             layer,
             &format!(

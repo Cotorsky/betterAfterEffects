@@ -105,10 +105,11 @@ GROUP = {
 out = []
 suites = collections.OrderedDict()
 compared = set()
+by_examiner = set(re.findall(r"\b(?:AEGPD?|PF)_\w+|\bget_platform_data\b|\bgaussian_kernel\b", examined))
 for group, owner, version, name, has, where in rows:
     if group == "suite" and name != "*":
         suites.setdefault((owner, name), {})[int(version) if version.isdigit() else 0] = has
-    if where:
+    if where or name in by_examiner:
         compared.add((owner, name))
 for (owner, name), versions in suites.items():
     asked = [v for v in versions if v in ae.get(owner, [])]
@@ -137,7 +138,7 @@ for group, owner, version, name, has, where in rows:
     state = KIND[kind] if kind else "做了" if has == "yes" else "没做"
     at, function = place(owner, name) if group == "callback" and has == "yes" else ("", "")
     test = tested(owner, name, function) if has == "yes" else ""
-    out.append([GROUP[group], owner, "", name, state, how or ("不填、不读" if group == "field" and has != "yes" else ""), at, test, "量过" if where else ""])
+    out.append([GROUP[group], owner, "", name, state, how or ("不填、不读" if group == "field" and has != "yes" else ""), at, test, "量过" if (owner, name) in compared else ""])
 for line in (here / "beside.tsv").read_text(encoding="utf-8").splitlines():
     if line and not line.startswith("#"):
         out.append((line.split("\t") + [""] * 9)[:9])

@@ -547,7 +547,7 @@ pub fn run(
     let mut eval = AnimEvaluator::new(base);
     // (The time may be before or after the layer: AE asks the plug-in then too.)
     let scene = eval
-        .evaluate_beyond(stage, &comp, time, &layer)
+        .evaluate_around(stage, &comp, time, &layer)
         .map_err(|e| e.to_string())?;
     let index = scene
         .layers
@@ -590,11 +590,15 @@ pub fn run(
         stage,
         evaluator: &mut eval,
     };
-    let layers = bae_render::graph::scene_layers(
+    let mut layers = bae_render::graph::scene_layers(
         &scene,
         Some(&frames),
         bae_render::effect::LayerDetail::Trees,
     );
+    // (Those the effect does not read are not drawn, and so are none of them active there.)
+    for l in &mut layers {
+        l.active = (l.in_point..l.out_point).contains(&time);
+    }
     let facts = frames.comp_facts(&comp);
     let keys = frames.parameter_keys(&effect, &[]);
     // BeforeEffect already places text and shapes in the composition. Use
