@@ -333,6 +333,16 @@ pub fn draw_order(plates: &[Plate], bounds: &[IRect], eye: DVec3, along: DVec3) 
     // (Near each other, the stack decides.)
     let through =
         |i: usize, j: usize| far[j].0 >= far[i].1 - 2.0 * TIE_DEPTH && meet(&on[i], &on[j]);
+    // How near any of them up to a place begins: none before the first place where that is near
+    // enough can go through one after it.
+    let mut near = f64::INFINITY;
+    let begins: Vec<f64> = (far.iter())
+        .map(|f| {
+            near = near.min(f.1);
+            near
+        })
+        .collect();
+    let earliest = |j: usize| begins.partition_point(|begin| far[j].0 < begin - 2.0 * TIE_DEPTH);
     let mut last = vec![0; n];
     for i in 0..n {
         // (Those after it end nearer and nearer.)
@@ -355,7 +365,9 @@ pub fn draw_order(plates: &[Plate], bounds: &[IRect], eye: DVec3, along: DVec3) 
             from += 1;
             continue;
         }
-        for together in sorted_together(&on[from..=to], |i, j| through(from + i, from + j)) {
+        let earliest = |i: usize| earliest(from + i).saturating_sub(from);
+        let through = |i: usize, j: usize| through(from + i, from + j);
+        for together in sorted_together(&on[from..=to], earliest, through) {
             let mut items: Vec<usize> = together.iter().map(|i| far[from + i].2).collect();
             if let [one] = items[..] {
                 out.push(whole(one));
@@ -379,10 +391,14 @@ fn meet(a: &IRect, b: &IRect) -> bool {
 }
 
 /// Which of `on` have to be sorted together, in drawing order: each is behind every later
-/// one it meets, and an earlier one it is `through` (the earlier one first) is behind it and
-/// in front of it. These are the strongly connected components of that graph (Tarjan's,
-/// without recursion).
-fn sorted_together(on: &[IRect], through: impl Fn(usize, usize) -> bool) -> Vec<Vec<usize>> {
+/// one it meets, and an earlier one it is `through` (the earlier one first; none is before
+/// the `earliest`) is behind it and in front of it. These are the strongly connected
+/// components of that graph (Tarjan's, without recursion).
+fn sorted_together(
+    on: &[IRect],
+    earliest: impl Fn(usize) -> usize,
+    through: impl Fn(usize, usize) -> bool,
+) -> Vec<Vec<usize>> {
     const NEW: usize = usize::MAX;
     let n = on.len();
     // What is in front of `i`, from place `at` on: the later ones, then the earlier ones it is
@@ -392,7 +408,12 @@ fn sorted_together(on: &[IRect], through: impl Fn(usize, usize) -> bool) -> Vec<
         if let Some(j) = later {
             return Some((j, j + 1));
         }
-        let earlier = (at.max(n) - n..i).find(|&j| through(j, i));
+        // (From `n` on they are the earlier ones; at `n` it begins with them.)
+        let from = match at.saturating_sub(n) {
+            0 => earliest(i),
+            from => from,
+        };
+        let earlier = (from..i).find(|&j| through(j, i));
         earlier.map(|j| (j, n + j + 1))
     };
     let (mut index, mut low, mut open) = (vec![NEW; n], vec![0; n], vec![false; n]);
@@ -467,7 +488,8 @@ pub fn depth_order(plates: &[Plate], eye: DVec3) -> Vec<Fragment> {
         item: p.item,
         clips: p.clips,
     };
-    if in_one_plane(polys.iter().map(|p| &plates[p.item])) {
+    // (A few are sorted as fast as that is found out.)
+    if polys.len() > 32 && in_one_plane(polys.iter().map(|p| &plates[p.item])) {
         return polys.into_iter().map(whole).collect();
     }
     let tree = build(polys, plates, eye);
