@@ -1717,8 +1717,8 @@ pub struct Runner {
     plugin: Option<PathBuf>,
     /// Nobody sees its windows.
     unseen: bool,
-    /// The user clicked on something of the plug-in's: a window that opens is for them.
-    clicked: bool,
+    /// When the user is to see a window it opens.
+    shows: crate::windows::Shows,
     windows: crate::windows::Open,
 }
 
@@ -1834,7 +1834,7 @@ impl Runner {
             starting: None,
             plugin: None,
             unseen,
-            clicked: false,
+            shows: Default::default(),
             windows: Default::default(),
         })
     }
@@ -1884,7 +1884,10 @@ impl Runner {
     /// The user `clicked` on something of the plug-in's, which is what it is asked about
     /// from now on: with a window nobody sees it is stopped ([`RunnerError::Unseen`]).
     pub fn set_clicked(&mut self, clicked: bool) {
-        self.clicked = clicked;
+        self.shows = match clicked {
+            true => crate::windows::Shows::AtOnce,
+            false => crate::windows::Shows::Asked,
+        };
     }
 
     /// The first thing the plug-in does in this runner, a frame or an answer to a
@@ -1948,7 +1951,7 @@ impl Runner {
         })?;
         loop {
             let reply = match within {
-                Some(within) => self.receive(within)?,
+                Some(within) => self.receive_while(within, crate::windows::Open::any)?,
                 None => {
                     let mut watch = Watch::default();
                     loop {
@@ -2106,13 +2109,29 @@ impl Runner {
 
     /// The runner's next message.
     fn receive(&mut self, timeout: Duration) -> Result<Reply, RunnerError> {
-        let until = std::time::Instant::now() + timeout;
-        match self.message(until, &mut Watch::default())? {
-            Some(message) => self.reply(message),
-            None => Err(self.stop(format!(
-                "the plug-in did not answer within {} s and was stopped",
-                timeout.as_secs()
-            ))),
+        self.receive_while(timeout, |_| false)
+    }
+
+    /// [`Self::receive`], but a plug-in with a window open that `waits` for the user is not
+    /// stuck: it has all the time they need.
+    fn receive_while(
+        &mut self,
+        timeout: Duration,
+        waits: fn(&crate::windows::Open) -> bool,
+    ) -> Result<Reply, RunnerError> {
+        let mut watch = Watch::default();
+        loop {
+            let until = std::time::Instant::now() + timeout;
+            match self.message(until, &mut watch)? {
+                Some(message) => return self.reply(message),
+                None if waits(&self.windows) => {}
+                None => {
+                    return Err(self.stop(format!(
+                        "the plug-in did not answer within {} s and was stopped",
+                        timeout.as_secs()
+                    )));
+                }
+            }
         }
     }
 
@@ -2140,7 +2159,7 @@ impl Runner {
             }
             #[cfg(windows)]
             if let Some(plugin) = &self.plugin
-                && (self.windows).look(self.child.id(), plugin, self.unseen, self.clicked)
+                && (self.windows).look(self.child.id(), plugin, self.unseen, self.shows)
             {
                 (self.restores, self.starting) = (None, None);
                 self.stop("it opened a window".into());
@@ -2243,24 +2262,10 @@ impl Runner {
         self.receive_frame()
     }
 
-    /// [`Self::exchange`] for what loads the plug-in. One with a window open is not stuck:
-    /// it waits for the user, for as long as that takes.
+    /// [`Self::exchange`] for what loads the plug-in, which may wait for the user.
     fn loads(&mut self, request: &Request) -> Result<Reply, RunnerError> {
         self.send(request)?;
-        let mut watch = Watch::default();
-        loop {
-            let until = std::time::Instant::now() + self.load_timeout;
-            match self.message(until, &mut watch)? {
-                Some(message) => return self.reply(message),
-                None if self.windows.any() => {}
-                None => {
-                    return Err(self.stop(format!(
-                        "the plug-in did not answer within {} s and was stopped",
-                        self.load_timeout.as_secs()
-                    )));
-                }
-            }
-        }
+        self.receive_while(self.load_timeout, crate::windows::Open::any)
     }
 
     /// Every effect of a plug-in file.
@@ -2459,7 +2464,9 @@ impl Runner {
 
     /// Idle time for the plug-in's idle hooks; `script` runs the scripts
     /// they ask for, giving the result as text or the error, and the
-    /// project's timestamp after it. The timestamp after the hooks.
+    /// project's timestamp after it. The timestamp after the hooks. BAE stands still
+    /// meanwhile: with a window that waits for the user the runner is stopped, and the next
+    /// one is where they see it ([`RunnerError::Unseen`]). There BAE waits with them.
     pub fn idle(
         &mut self,
         active_comp: Option<&CompInfo>,
@@ -2471,15 +2478,21 @@ impl Runner {
             active_comp: active_comp.cloned(),
             stamp,
         };
-        let mut reply = self.exchange(&request, RENDER_TIMEOUT)?;
+        let asks = crate::windows::Open::asks;
+        self.send(&request)?;
+        self.shows = crate::windows::Shows::OnceItWaits;
+        let mut reply = self.receive_while(RENDER_TIMEOUT, asks)?;
         loop {
             match reply {
-                Reply::Done => return Ok(stamp),
+                Reply::Done => {
+                    self.shows = Default::default();
+                    return Ok(stamp);
+                }
                 Reply::Script { source } => {
                     let result;
                     (result, stamp) = script(&source);
-                    reply =
-                        self.exchange(&Request::ScriptDone { result, stamp }, RENDER_TIMEOUT)?;
+                    self.send(&Request::ScriptDone { result, stamp })?;
+                    reply = self.receive_while(RENDER_TIMEOUT, asks)?;
                 }
                 other => {
                     return Err(RunnerError::Failed(format!("unexpected reply {other:?}")));

@@ -1,8 +1,11 @@
 //! An effect for tests (`tests/unseen.rs`, `tools/windows/plugin_windows.py`) that opens a window
 //! and takes the keyboard whatever it is asked for: when it starts, when it draws (what comes
 //! out is the negative), in its idle time, and when its button is clicked, which opens a form to
-//! fill in. When it starts it may ask something and wait: what is in the file
-//! `BAE_OPENS_WINDOWS_ASKS` names, `box` for a message box, `form` for a form as for a licence.
+//! fill in. When its checkbox is changed it asks something in a message box that belongs to
+//! AE's main window, and so it does when it updates its controls or has idle time while there
+//! is `update` or `idle` in the file `BAE_OPENS_WINDOWS_ASKS` names, once each. When it starts
+//! it may ask something, too: with `box` in that file in a message box, with `form` in a form as
+//! for a licence.
 //! Without the variable it asks for a name until it has one, in `BAE Opens Windows.txt` in the
 //! folder for temporary files. What it does goes line by line into the file
 //! `BAE_OPENS_WINDOWS_LOG` names. (Windows only; elsewhere it opens none.) No code of Adobe's.
@@ -92,12 +95,46 @@ fn asks() -> bool {
     true
 }
 
+/// Whether it is to ask something in the message box for `what`, this once.
+fn asks_for(what: &str) -> bool {
+    let Some(file) = std::env::var_os("BAE_OPENS_WINDOWS_ASKS") else {
+        return false;
+    };
+    std::fs::read_to_string(file).is_ok_and(|asks| asks.trim() == what)
+}
+
+/// The host's suites, since it started.
+static BASIC: std::sync::atomic::AtomicPtr<ae::SPBasicSuite> =
+    std::sync::atomic::AtomicPtr::new(null_mut());
+
+/// Asks something for `what` in a message box of AE's main window, and says how that went.
+fn asks_with_owner(what: &str) {
+    let mut owner: *mut c_void = null_mut();
+    // SAFETY: as the suite is documented: it writes an HWND.
+    unsafe {
+        let basic = BASIC.load(std::sync::atomic::Ordering::Relaxed);
+        let utility: &ae::AEGP_UtilitySuite6 = suite(basic, c"AEGP Utility Suite", 13);
+        let get = utility.AEGP_GetMainHWND.expect("there");
+        get((&raw mut owner).cast());
+    }
+    let owned = if owner.is_null() { "nobody's" } else { "AE's" };
+    say(&format!("asks for {what} in {owned} window"));
+    let answer = windows::ask_in(owner);
+    if let Some(file) = std::env::var_os("BAE_OPENS_WINDOWS_ASKS") {
+        let _ = std::fs::write(file, "");
+    }
+    say(&format!("{what} answered {answer}"));
+}
+
 unsafe extern "C" fn idle(
     _: ae::AEGP_GlobalRefcon,
     _: ae::AEGP_IdleRefcon,
     _: *mut ae::A_long,
 ) -> ae::A_Err {
-    windows::open("BAE idles", 300);
+    match asks_for("idle") {
+        true => asks_with_owner("idle"),
+        false => windows::open("BAE idles", 300),
+    }
     say("idles");
     0
 }
@@ -111,13 +148,16 @@ pub unsafe extern "C" fn EffectMain(
     out_data: *mut ae::PF_OutData,
     params: ae::PF_ParamList,
     output: *mut ae::PF_LayerDef,
-    _extra: *mut c_void,
+    extra: *mut c_void,
 ) -> ae::PF_Err {
     // SAFETY: as the caller says.
     unsafe {
         let (i, o) = (&*in_data, &mut *out_data);
         if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
             o.my_version = 1 << 19;
+            o.out_flags = ae::PF_OutFlag_SEND_UPDATE_PARAMS_UI as _;
+            BASIC.store(i.pica_basicP, std::sync::atomic::Ordering::Relaxed);
+            say(&format!("starts {}", std::process::id()));
             windows::open("BAE starts", 700);
             if !asks() {
                 return ae::PF_Err_INTERNAL_STRUCT_DAMAGED as ae::PF_Err;
@@ -139,9 +179,24 @@ pub unsafe extern "C" fn EffectMain(
             name.zip(*b"Window").for_each(|(to, from)| *to = from as _);
             let add = i.inter.add_param.expect("a host has it");
             add(i.effect_ref, -1, &mut button);
-            o.num_params = 2;
+            let mut check: ae::PF_ParamDef = std::mem::zeroed();
+            check.uu.id = 2;
+            check.param_type = ae::PF_Param_CHECKBOX as _;
+            check.flags = ae::PF_ParamFlag_SUPERVISE as _;
+            check.u.bd.u.nameptr = c"On".as_ptr();
+            let name = check.name_do_not_use_directly.iter_mut();
+            name.zip(*b"Asks").for_each(|(to, from)| *to = from as _);
+            add(i.effect_ref, -1, &mut check);
+            o.num_params = 3;
+        } else if cmd as u32 == ae::PF_Cmd_UPDATE_PARAMS_UI as u32 {
+            if asks_for("update") {
+                asks_with_owner("update");
+            }
         } else if cmd as u32 == ae::PF_Cmd_USER_CHANGED_PARAM as u32 {
-            if let Some(text) = windows::form("BAE answers") {
+            let changed = &*extra.cast::<ae::PF_UserChangedParamExtra>();
+            if changed.param_index == 2 {
+                asks_with_owner("change");
+            } else if let Some(text) = windows::form("BAE answers") {
                 say(&format!("told {text}"));
             }
         } else if cmd as u32 == ae::PF_Cmd_RENDER as u32 {
@@ -170,6 +225,9 @@ pub unsafe extern "C" fn EffectMain(
 mod windows {
     pub fn open(_: &str, _: u64) {}
     pub fn ask() -> i32 {
+        0
+    }
+    pub fn ask_in(_: *mut std::ffi::c_void) -> i32 {
         0
     }
     pub fn form(_: &str) -> Option<String> {
@@ -257,9 +315,14 @@ mod windows {
 
     /// Asks in a message box: which button was chosen.
     pub fn ask() -> i32 {
+        ask_in(null_mut())
+    }
+
+    /// [`ask`] in front of the window `owner`.
+    pub fn ask_in(owner: *mut std::ffi::c_void) -> i32 {
         let (text, title) = (w!("Is it all right?"), w!("BAE asks"));
-        // SAFETY: strings that end with 0.
-        unsafe { MessageBoxW(null_mut(), text, title, MB_YESNO) }
+        // SAFETY: strings that end with 0; a window or none.
+        unsafe { MessageBoxW(owner, text, title, MB_YESNO) }
     }
 
     /// The field of the open form, and what was in it when "OK" was clicked.

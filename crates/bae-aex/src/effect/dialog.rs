@@ -328,14 +328,18 @@ fn ask_quietly(
     if clicked && !runner.is_unseen() {
         foreground.take().into_iter().for_each(|f| f(runner.pid()));
     }
-    let again = (clicked && runner.is_unseen()).then(|| dialog.clone());
+    let again = runner.is_unseen().then(|| dialog.clone());
     runner.set_clicked(clicked);
     let mut answer = ask(runner, dialog);
     if matches!(answer, Err(RunnerError::Unseen))
         && let Some(dialog) = again
     {
-        // It opened a window (a number to type, its presets): once more where the user sees it.
-        *runner = plugin.start_runner_for_user()?;
+        // It opened a window (a number to type, its presets), or asks something and the user
+        // wants to see that: once more where they do.
+        *runner = match clicked {
+            true => plugin.start_runner_for_user()?,
+            false => plugin.start_runner()?,
+        };
         foreground.take().into_iter().for_each(|f| f(runner.pid()));
         answer = ask(runner, dialog);
     }

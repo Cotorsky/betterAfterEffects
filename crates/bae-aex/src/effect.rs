@@ -188,13 +188,13 @@ pub fn idle(
     scripts::serve(script);
     let info = active_comp.map(|c| comp_info(c, 1.0));
     let comp = info.as_ref().map(|c| c.id);
-    let plugins: Vec<Arc<Plugin>> = PLUGINS
+    let effects: Vec<Arc<AexEffect>> = PLUGINS
         .lock()
         .iter()
         .filter_map(std::sync::Weak::upgrade)
-        .map(|effect| effect.plugin.clone())
         .collect();
-    for plugin in plugins {
+    for effect in effects {
+        let plugin = &effect.plugin;
         let Some(mut state) = plugin.state.try_lock() else {
             continue;
         };
@@ -208,6 +208,16 @@ pub fn idle(
             script(&plugin.name, source)
         }) {
             Ok(after) => state.idled = Some((comp, after)),
+            // It asks the user something: it starts again where they see it, and asks then.
+            Err(RunnerError::Unseen) => {
+                (state.runner, state.memory) = (None, None);
+                let effect = effect.clone();
+                std::thread::spawn(move || {
+                    let warm = default_warm_up(effect.params.len());
+                    effect.plugin.warm_own(&warm, || true);
+                    bae_gpu::warm_up::request_redraw();
+                });
+            }
             Err(e) => {
                 tracing::warn!("{}: idle time: {e}", plugin.name);
                 state.idled = Some((comp, stamp));
