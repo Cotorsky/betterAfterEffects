@@ -17,7 +17,7 @@ mod tables;
 pub mod yaml;
 
 pub use named::{base64, named_in};
-pub use shipped::{Management, config, forget, id_of_file, names, space, times_read};
+pub use shipped::{Management, config, file_of, forget, id_of_file, names, space, times_read};
 
 use std::borrow::Cow;
 use std::collections::HashMap;

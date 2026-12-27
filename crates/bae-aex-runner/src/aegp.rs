@@ -637,7 +637,8 @@ unsafe extern "C" fn working_space_profile(
     // `profile` is the plug-in's out handle.
     match unsafe { (comp.cast::<When>().as_ref(), profile.as_mut()) } {
         (Some(when), Some(out)) => {
-            let gamma = if when.linear {
+            // (AE's profile of an OCIO project is that of Rec. 709, whatever it works in.)
+            let gamma = if when.linear && ocio().is_none() {
                 &LINEAR_GAMMA
             } else {
                 &ENCODED_GAMMA
@@ -669,16 +670,103 @@ unsafe extern "C" fn profile_gamma(
     }
 }
 
-/// AEGP_IsOCIOColorManagementUsed: BAE does not use OCIO.
-unsafe extern "C" fn ocio_used(_: ae::AEGP_PluginID, used: *mut ae::A_Boolean) -> ae::A_Err {
-    // SAFETY: `used` is the plug-in's out value.
-    match unsafe { used.as_mut() } {
+/// What OCIO does in the project the plug-in draws for. (As AE 26.2.1 answers, asked with a
+/// plug-in of our own: `docs/spec/aex-compat.md`.)
+fn ocio() -> Option<bae_aex_host::ipc::OcioNames> {
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    unsafe { running() }?.frame.as_ref()?.ocio.clone()
+}
+
+/// Puts `value` where the plug-in wants it.
+///
+/// # Safety
+/// `to` is null or the plug-in's out value.
+unsafe fn tell<T>(to: *mut T, value: T) -> ae::A_Err {
+    // SAFETY: as the caller says.
+    match unsafe { to.as_mut() } {
         Some(out) => {
-            *out = 0;
-            ae::A_Err_NONE as ae::A_Err
+            *out = value;
+            ok()
         }
         None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::A_Err),
     }
+}
+
+/// AEGP_IsOCIOColorManagementUsed.
+unsafe extern "C" fn ocio_used(_: ae::AEGP_PluginID, used: *mut ae::A_Boolean) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    unsafe { tell(used, ae::A_Boolean::from(ocio().is_some())) }
+}
+
+/// The configuration of a project that does not use OCIO, too: the one it would start with.
+fn configuration() -> bae_aex_host::ipc::OcioNames {
+    ocio().unwrap_or_else(|| bae_aex_host::ipc::OcioNames {
+        configuration: "ACES 1.2".into(),
+        ..Default::default()
+    })
+}
+
+/// AEGP_GetOCIOConfigurationFile: its name, or the path of one the user chose.
+unsafe extern "C" fn ocio_configuration(
+    _: ae::AEGP_PluginID,
+    name: *mut ae::AEGP_MemHandle,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    unsafe { tell(name, script::utf16_handle(&configuration().configuration)) }
+}
+
+/// AEGP_GetOCIOConfigurationFilePath: its file. After Effects' own, where it is installed: it
+/// has the tables beside it.
+unsafe extern "C" fn ocio_file(_: ae::AEGP_PluginID, path: *mut ae::AEGP_MemHandle) -> ae::A_Err {
+    let configuration = configuration();
+    let file = ocio_file_of_ae(&configuration.configuration).or(configuration.file);
+    match file {
+        // SAFETY: the plug-in's out value.
+        Some(file) => unsafe { tell(path, script::utf16_handle(&file.to_string_lossy())) },
+        None => bad(),
+    }
+}
+
+fn ocio_file_of_ae(name: &str) -> Option<std::path::PathBuf> {
+    let app = bae_aex_host::scan::newest_ae()?;
+    let app = match cfg!(windows) {
+        true => app.join("Support Files"),
+        false => app.join("Contents/Resources"),
+    };
+    let folder = app.join("OpenColorIO-Configs").join(name);
+    let mut files = std::fs::read_dir(folder).ok()?.flatten().map(|f| f.path());
+    files.find(|f| f.extension().is_some_and(|e| e == "ocio"))
+}
+
+/// AEGPD_GetOCIOWorkingColorSpace: its name; null without one.
+unsafe extern "C" fn ocio_working(
+    _: ae::AEGP_PluginID,
+    space: *mut ae::AEGP_MemHandle,
+) -> ae::A_Err {
+    let working = ocio().map(|o| o.working).filter(|w| !w.is_empty());
+    let name = working.map_or(std::ptr::null_mut(), |w| script::utf16_handle(&w));
+    // SAFETY: the plug-in's out value.
+    unsafe { tell(space, name) }
+}
+
+/// AEGPD_GetOCIODisplayColorSpace: AE fails without one, and what the viewer shows is no
+/// matter of a frame BAE draws.
+unsafe extern "C" fn ocio_display(
+    _: ae::AEGP_PluginID,
+    display: *mut ae::AEGP_MemHandle,
+    view: *mut ae::AEGP_MemHandle,
+) -> ae::A_Err {
+    for out in [display, view] {
+        // SAFETY: the plug-in's out values.
+        unsafe { tell(out, std::ptr::null_mut()) };
+    }
+    ae::A_Err_GENERIC as ae::A_Err
+}
+
+/// AEGPD_IsColorSpaceAwareEffectsEnabled: AE 26.2.1 says no, whatever the project has.
+unsafe extern "C" fn ocio_aware(_: ae::AEGP_PluginID, aware: *mut ae::A_Boolean) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    unsafe { tell(aware, 0) }
 }
 
 /// The PF Color Settings suite: stubs, but for the functions given (their
@@ -696,12 +784,23 @@ static COLOR_SETTINGS_SUITE: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
         type Gamma =
             unsafe extern "C" fn(ae::AEGP_ConstColorProfileP, *mut ae::A_FpShort) -> ae::A_Err;
         type Ocio = unsafe extern "C" fn(ae::AEGP_PluginID, *mut ae::A_Boolean) -> ae::A_Err;
+        type Name = unsafe extern "C" fn(ae::AEGP_PluginID, *mut ae::AEGP_MemHandle) -> ae::A_Err;
+        type Names = unsafe extern "C" fn(
+            ae::AEGP_PluginID,
+            *mut ae::AEGP_MemHandle,
+            *mut ae::AEGP_MemHandle,
+        ) -> ae::A_Err;
         // SAFETY: each slot gets a function of that slot's signature.
         unsafe {
             table[3] = std::mem::transmute::<Profile, Stub>(working_space_profile);
             table[7] = std::mem::transmute::<Dispose, Stub>(dispose_profile);
             table[8] = std::mem::transmute::<Gamma, Stub>(profile_gamma);
             table[11] = std::mem::transmute::<Ocio, Stub>(ocio_used);
+            table[12] = std::mem::transmute::<Name, Stub>(ocio_configuration);
+            table[13] = std::mem::transmute::<Name, Stub>(ocio_file);
+            table[14] = std::mem::transmute::<Name, Stub>(ocio_working);
+            table[15] = std::mem::transmute::<Names, Stub>(ocio_display);
+            table[16] = std::mem::transmute::<Ocio, Stub>(ocio_aware);
         }
         table
     });
