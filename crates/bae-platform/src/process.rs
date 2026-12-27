@@ -1,7 +1,19 @@
 //! Other processes this one started.
 
-use std::process::Child;
+use std::process::{Child, Command};
 use std::time::Duration;
+
+/// On Windows a program for the command line opens a black window of its own when BAE,
+/// which has none, starts it: over every other window, for as long as it runs. With this
+/// it has none. Programs with windows of their own show them as ever.
+pub fn without_console(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        command,
+        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+    );
+    command
+}
 
 /// The CPU time `child` has used so far (user and system, all its
 /// threads), where the platform tells: whether a helper process is still
@@ -27,6 +39,38 @@ pub fn memory(child: &Child) -> Option<u64> {
 pub fn graphics_memory(pid: u32) -> Option<[u64; 2]> {
     #[cfg(windows)]
     return crate::memory::graphics_memory_of(pid);
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// The name of the program the process `pid` runs, as its file is called, without the
+/// ending. Windows only; none for a process of the system or one that ended.
+pub fn program_name(pid: u32) -> Option<String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        };
+        let mut name = [0_u16; 1024];
+        let mut length = name.len() as u32;
+        // SAFETY: a handle that is closed here; the call writes at most `length` characters.
+        let done = unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let done = QueryFullProcessImageNameW(handle, 0, name.as_mut_ptr(), &mut length);
+            CloseHandle(handle);
+            done
+        };
+        let path = String::from_utf16_lossy(name.get(..length as usize).filter(|_| done != 0)?);
+        let stem = std::path::Path::new(&path).file_stem()?;
+        Some(stem.to_string_lossy().into_owned())
+    }
     #[cfg(not(windows))]
     {
         let _ = pid;
