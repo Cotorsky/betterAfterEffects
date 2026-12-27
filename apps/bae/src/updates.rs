@@ -450,7 +450,7 @@ impl Updates {
                     }
                 });
             }
-            Status::Failed { version, problem } => {
+            Status::Failed { version, .. } => {
                 if dialog::pill(ui, tr("Try Again"), true, true).clicked() {
                     match version {
                         Some(version) => self.updater.download(*version),
