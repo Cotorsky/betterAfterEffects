@@ -54,10 +54,12 @@ def put(to, text):
 
 
 def unpack(package, to):
-    """As the Explorer does it, over what is there."""
+    """As a person does it, over what is there. Ends the test where it fails."""
+    # (Started from PowerShell 7 this one would load that one's modules, which it cannot run.)
+    own = {name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"}
     subprocess.run(["powershell", "-NoProfile", "-Command",
-                    f"$ProgressPreference = 'SilentlyContinue'; Expand-Archive -Force -LiteralPath '{package}' "
-                    f"-DestinationPath '{to}'"], check=True)
+                    "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; "
+                    f"Expand-Archive -Force -LiteralPath '{package}' -DestinationPath '{to}'"], check=True, env=own)
 
 
 def contents(files):
@@ -142,7 +144,7 @@ def without_after_effects(results, program, package, out):
     bae, mouse = me.bae, me.mouse
     # The line comes when the welcome page goes.
     there = set(windows())
-    click(*bae.at(HOME_NEW_PROJECT))
+    click(*bae.at_points(HOME_NEW_PROJECT))
     link = until(lambda: mouse.rects("^Show the Folder$"), 40, None)
     said = [n[0] for n in mouse.panels.read() if "beside the BAE program" in n[0]]
     bae.shot("astray")
@@ -220,7 +222,7 @@ def with_two_after_effects(results, program, out):
                         os.remove(os.path.join(folder, file))
             what = "two After Effects" if both else "2026 is only empty folders"
             me = Person(os.path.join(program, "bae.exe"), os.path.join(out, "both" if both else "one"))
-            click(*me.bae.at(HOME_NEW_PROJECT))
+            click(*me.bae.at_points(HOME_NEW_PROJECT))
             time.sleep(4)
             me.bae.prepared()
             print("scene:", me.bae.tool("script_run", source=SCENE)[:200], flush=True)
@@ -249,6 +251,8 @@ def main():
         unpack(package, program)
     else:
         shutil.copytree(os.path.dirname(exe), program)
+    if not os.path.isfile(os.path.join(program, "bae.exe")):
+        sys.exit(f"RESULT BAD no bae.exe in {program}: {os.listdir(program)}; nothing was tried")
     for folder in ("Plug-ins", os.path.join("Scripts", "ScriptUI Panels")):
         results.add(os.path.isdir(os.path.join(program, folder)), f"the package has the folder {folder}")
     without_after_effects(results, program, package, out)
