@@ -1,8 +1,9 @@
 //! AE 26 RIFX encoding. All offsets are relative to the chunk payload.
 //! Layouts measured from our own AE 26 projects, not a project template.
+use super::versions::{self, FORMAT, VERSION};
 use super::{
-    BLEND_MODES, LETTERS_ORIENT, LIGHT_TYPES, QUALITIES, TRACK_MATTES, TRANSFORM, footage_colors,
-    format_error, settings, trackers,
+    BLEND_MODES, LETTERS_ORIENT, LIGHT_TYPES, QUALITIES, TRACK_MATTES, TRANSFORM, default_camera,
+    footage_colors, format_error, settings, trackers,
 };
 use crate::mapping::mesh;
 use crate::{Error, Interchange, names};
@@ -98,7 +99,11 @@ impl Chunks {
         self.0.extend(b"LIST");
         self.0.extend(((body.0.len() + 4) as u32).to_be_bytes());
         self.0.extend(tag);
-        self.0.extend(body.0);
+        self.0.extend(&body.0);
+        // (A text's data can be of an odd length.)
+        if !body.0.len().is_multiple_of(2) {
+            self.0.push(0);
+        }
     }
     fn number(&mut self, tag: &[u8; 4], n: u32) {
         self.leaf(tag, &n.to_be_bytes());
@@ -249,7 +254,7 @@ fn size(t: &PrimTree) -> (u16, u16) {
 /// A time as AE keeps a layer's start, in and out points: seconds as a
 /// fraction, `base` ticks when it falls on one, else the simplest fraction
 /// within one BAE time unit.
-fn time_pair(b: &mut [u8], at: usize, seconds: f64, base: u32) {
+pub(super) fn time_pair(b: &mut [u8], at: usize, seconds: f64, base: u32) {
     let ticks = seconds * f64::from(base);
     let exact = simplest_fraction(seconds.abs(), 1. / 705_600_000., u64::from(i32::MAX as u32))
         .filter(|(n, _)| (ticks - ticks.round()).abs() >= 1e-6 && *n <= i32::MAX as u32);
@@ -350,6 +355,8 @@ struct Index<'a> {
     defs: &'a Definitions<'a>,
     /// What the ids of published properties are made with ([`essential`]).
     salt: u64,
+    /// The configuration of a project OCIO manages the colors of.
+    ocio: Option<std::sync::Arc<bae_color::ocio::Config>>,
 }
 /// The items and layers of `doc` by path: what has an id of AE's.
 fn numbered_prims(doc: &Interchange) -> Vec<(String, &PrimTree)> {
@@ -410,9 +417,9 @@ fn assign(
 /// The id a thing has in the project (0: none) where the one of the file
 /// (`ae:id`) is another, in an [`Interchange`] from [`with_ids`]. A project
 /// nothing was changed in is the same with its ids as without.
-const OWN_ID: &str = "ae:own_id";
+pub(super) const OWN_ID: &str = "ae:own_id";
 
-fn id_in(t: &PrimTree, attr: &str) -> Option<u32> {
+pub(super) fn id_in(t: &PrimTree, attr: &str) -> Option<u32> {
     let id = number(t, attr, 0.) as u32;
     (1..i32::MAX as u32).contains(&id).then_some(id)
 }
@@ -578,6 +585,7 @@ impl<'a> Index<'a> {
             next: free,
             defs,
             salt: 0,
+            ocio: super::color::configuration(doc.root("project")).flatten(),
         };
         let mut paths = numbered_prims(doc);
         for (path, t) in paths.iter().filter(|(p, _)| !p.contains("/layers/")) {
@@ -686,7 +694,7 @@ impl<'a> Index<'a> {
         Some((id, Some(n as u32)))
     }
     fn folder(&mut self, path: &str, out: &mut Chunks, depth: u32) -> Result<()> {
-        if depth > 48 {
+        if depth > crate::aep::DEEPEST_FOLDER {
             return Err(format_error("folders nested too deeply"));
         }
         let Some(paths) = self.folders.remove(path) else {
@@ -735,7 +743,7 @@ impl<'a> Index<'a> {
                     item.list(b"Sfdr", sub);
                 }
                 4 => self.comp(&p, t, &mut item)?,
-                _ => asset(t, id, &mut item)?,
+                _ => asset(t, id, self.ocio.as_deref(), &mut item)?,
             }
             // AE does not save a project whose footage items and comps
             // have no guide list.
@@ -847,6 +855,7 @@ impl<'a> Index<'a> {
             let comp = (path, (w, h));
             out.layer(b"Layr", self.layer(l, id, clock, duration, zoom, comp)?);
         }
+        let seen_through = default_camera::as_layer(t);
         // Even a 2D comp must have exactly 1 default, 6 side and 3 custom
         // cameras, and a separate marker layer. None are user layers.
         for (i, label) in [
@@ -882,7 +891,11 @@ impl<'a> Index<'a> {
                 ld[99] = 2;
                 ld[131] = 4;
             } else {
-                ld[38] = 68;
+                ld[38] = match i == 0 && !default_camera::aims(t) {
+                    true => 4,
+                    // Towards its point of interest.
+                    false => 68,
+                };
                 ld[39] = 1;
                 ld[61] = 4;
                 ld[131] = 2;
@@ -898,12 +911,19 @@ impl<'a> Index<'a> {
                 group.markers(t, clock)?;
             }
             let zoom = super::default_zoom(w.into(), number(t, "pixel_aspect", 1.));
+            let kept = (i == 0).then_some(&seen_through);
+            let middle = [f64::from(w) / 2., f64::from(h) / 2.];
             group.subgroup(
                 "ADBE Transform Group",
-                hidden_transform(i, [f64::from(w) / 2., f64::from(h) / 2.], zoom, clock)?,
+                hidden_transform(i, middle, zoom, clock, kept)?,
             );
             if i < 10 {
-                group.subgroup("ADBE Camera Options Group", Chunks::group("-_0_/-"));
+                let mn = "ADBE Camera Options Group";
+                let mut options = Chunks::group("-_0_/-");
+                if let Some(kept) = kept {
+                    options.attributes(kept, clock, &[mn])?;
+                }
+                group.subgroup(mn, options);
             }
             l.list(b"tdgp", group.end());
             l.list(b"Gide", guides(None));
@@ -1401,8 +1421,14 @@ fn guides(guides: Option<&Value>) -> Chunks {
 /// (0), the six side views (1–6: 5000 pixels out, front, left, top, back,
 /// right, bottom), the three custom views (7–9: a default zoom out, up and
 /// to the left, centre and right), the marker layer (10). Without it AE
-/// does not save the project.
-fn hidden_transform(i: usize, center: [f64; 2], zoom: f64, timing: Timing) -> Result<Chunks> {
+/// does not save the project. `kept`: what the layer has of its own.
+fn hidden_transform(
+    i: usize,
+    center: [f64; 2],
+    zoom: f64,
+    timing: Timing,
+    kept: Option<&PrimTree>,
+) -> Result<Chunks> {
     let [x, y] = center;
     let number = |v: f64| AttrSpec::with_value(Value::Float(v));
     let point = |v: [f64; 3]| AttrSpec::with_value(Value::Vec3(v));
@@ -1440,6 +1466,20 @@ fn hidden_transform(i: usize, center: [f64; 2], zoom: f64, timing: Timing) -> Re
         props.push(("ADBE Rotate Y", number(0.)));
     }
     props.push(("ADBE Envir Appear in Reflect", number(1.)));
+    for (at, mn) in TRANSFORM.iter().enumerate() {
+        let key = names::encode_names(&["ADBE Transform Group", mn]);
+        let Some(a) = kept.and_then(|t| t.spec.attrs.get(&key)) else {
+            continue;
+        };
+        let before = |known: &str| TRANSFORM.iter().take(at).any(|mn| *mn == known);
+        match props.iter().position(|(known, _)| known == mn) {
+            Some(i) => props[i].1 = a.clone(),
+            None => {
+                let place = props.iter().rposition(|(known, _)| before(known));
+                props.insert(place.map_or(0, |i| i + 1), (*mn, a.clone()));
+            }
+        }
+    }
     let mut transform = Chunks::group("-_0_/-");
     for (mn, a) in &props {
         if *mn == "ADBE Orientation" {
@@ -1507,6 +1547,10 @@ fn renderer(token: Option<&str>) -> Chunks {
     out.leaf(b"prin", &prin);
     out.leaf(b"prda", settings);
     out
+}
+
+pub(super) fn classic_3d() -> Chunks {
+    renderer(None)
 }
 
 // WAV import needs the source sample rate. The interchange stores duration
@@ -1916,7 +1960,13 @@ fn psd_layers(path: &str) -> Option<PsdLayers> {
     })
 }
 
-fn asset(t: &PrimTree, id: u32, out: &mut Chunks) -> Result<()> {
+/// `ocio`: the project's configuration, where OCIO manages its colors.
+fn asset(
+    t: &PrimTree,
+    id: u32,
+    ocio: Option<&bae_color::ocio::Config>,
+    out: &mut Chunks,
+) -> Result<()> {
     // Sound and data files have none.
     let (w, h) = if !flag(t, "has_video", true) {
         (0, 0)
@@ -2198,9 +2248,14 @@ fn asset(t: &PrimTree, id: u32, out: &mut Chunks) -> Result<()> {
     let code: [u8; 4] = s[22..26].try_into().expect("4 bytes");
     // (A sequence's file is its first frame.)
     let icc = file.and_then(|f| footage_colors::embedded(f, &code));
+    let ocio = ocio.and_then(|config| {
+        let chosen = string(t, "color_space").filter(|c| !c.is_empty());
+        let chosen = chosen.and_then(|c| config.space_json(c));
+        chosen.or_else(|| config.json_of_file(file?))
+    });
     pin.list(
         b"CLRS",
-        footage_colors::written(&code, linear, icc.as_deref()),
+        footage_colors::written(&code, linear, icc.as_deref(), ocio),
     );
     pin.text("");
     out.list(b"Pin ", pin);
@@ -2232,13 +2287,19 @@ pub fn encode(doc: &Interchange, defs: &dyn EffectDefs) -> Result<Vec<u8>> {
 
 /// `original`, which was opened as `before`, with the changes since: `after`.
 /// What the file has that BAE cannot write (an effect's own data) stays where
-/// it is not changed ([`MARK`]).
+/// it is not changed ([`MARK`]). The result is a file of AE 26, also of one an
+/// older AE saved ([`versions::current`]).
 pub fn encode_edits(
     original: &[u8],
     before: &Interchange,
     after: &Interchange,
     defs: &dyn EffectDefs,
 ) -> Result<Vec<u8>> {
+    let current = versions::current(original);
+    if let Some(version) = versions::older(original).filter(|_| current.is_none()) {
+        return Err(format_error(format!("a file of AE {version}, too old")));
+    }
+    let original = current.as_deref().unwrap_or(original);
     // Both, so that an expression nobody changed stays as the file has it.
     let (before, after) = (
         &*param_names::numbered(before, defs),
@@ -2296,10 +2357,9 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
     }
     let mut out = Chunks::default();
     out.0.extend(b"RIFX\0\0\0\0Egg!");
-    const VERSION: u32 = 0x0f100643;
     out.number(b"svap", VERSION);
     let mut head = [0; 20];
-    word(&mut head, 0, 0x00610002);
+    word(&mut head, 0, FORMAT);
     word(&mut head, 4, VERSION);
     head[8] = 128;
     word(&mut head, 12, index.next);

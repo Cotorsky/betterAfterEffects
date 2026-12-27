@@ -750,6 +750,10 @@ impl Effect for Told {
         self.beyond
     }
 
+    fn takes_hidden_colors(&self) -> bool {
+        self.effect.takes_hidden_colors()
+    }
+
     fn sees_colors_under(&self) -> Option<Arc<dyn Effect>> {
         let name = self.effect.def().match_name.as_str();
         let own = self.effect.sees_colors_under();
@@ -807,6 +811,10 @@ impl Effect for Told {
 
     fn repeats_edges(&self, instance: &RenderEffect) -> bool {
         self.effect.repeats_edges(instance)
+    }
+
+    fn sees_only_what_it_draws(&self, instance: &RenderEffect) -> bool {
+        self.effect.sees_only_what_it_draws(instance)
     }
 
     fn scene_lights(&self, p: &EffectParams<'_>) -> bool {

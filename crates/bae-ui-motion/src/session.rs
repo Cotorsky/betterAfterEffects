@@ -590,7 +590,7 @@ pub struct Session {
     /// The comp active before it (AE's Switch Between Current and Last
     /// Accessed Composition, Shift+Esc).
     pub(crate) last_comp: Option<PrimPath>,
-    /// Comps opened in the timeline (tabs), in opening order.
+    /// Comps opened in the timeline (tabs), in opening order or as they were dragged.
     pub open_comps: Vec<PrimPath>,
     /// The Composition Navigator's path: the active comp and the comps it was
     /// opened through (double-clicking pre-comp layers), the containing comp
@@ -1284,6 +1284,16 @@ impl Session {
         self.item_clipboard = items;
     }
 
+    /// Edit ▸ Deselect All, and a click on an empty place: the layers and all
+    /// that is selected in them. Selected Project items stay.
+    pub(crate) fn deselect_all(&mut self) {
+        self.selected_layers.clear();
+        self.selected_keys.clear();
+        self.selected_props.clear();
+        self.selected_groups.clear();
+        self.selected_effects.clear();
+    }
+
     /// Select effects the way AE does from Effect Controls, the Flowchart or
     /// Reveal in Effect Controls: the effects (not their layers) become what
     /// Clear, Copy and Duplicate act on. Their Timeline rows are selected with
@@ -1595,6 +1605,19 @@ impl Session {
         }
         self.comp_flow.push(comp.clone());
         self.open_comp(comp);
+    }
+
+    /// The timeline tab of `comp` goes before the one that is at `to` now (behind the last
+    /// one: their number). It is in front, as after a click on it (AE).
+    pub fn move_comp_tab(&mut self, comp: &PrimPath, to: usize) {
+        let Some(from) = self.open_comps.iter().position(|c| c == comp) else {
+            return;
+        };
+        let to = if to > from { to - 1 } else { to };
+        let comp = self.open_comps.remove(from);
+        self.open_comps
+            .insert(to.min(self.open_comps.len()), comp.clone());
+        self.open_comp(&comp);
     }
 
     /// Close a timeline tab.

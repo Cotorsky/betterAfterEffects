@@ -1233,6 +1233,38 @@ fn comp_settings_resize_keeps_layers_in_place_and_undo_restores() {
     );
 }
 
+/// A comp's default camera keeps its zoom when the comp is resized (AE 26.2.1: 1080 across made
+/// 2160 is still seen with 1500), and one with a place of its own its place around the middle.
+#[test]
+fn a_resized_comp_keeps_its_default_camera() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let kept = |fx: &Fx, attr: &str| fx.value(&comp, &format!("default_camera:{attr}"));
+    let resize = |fx: &mut Fx, what: Json| {
+        let mut p = what;
+        p["comp"] = json!(comp);
+        fx.run("comp.set_settings", p);
+    };
+    resize(&mut fx, json!({"fps": 25}));
+    assert_eq!(kept(&fx, "zoom"), None);
+    let of_1920 = Some(Value::Float(1920.0 * 50.0 / 36.0));
+    resize(&mut fx, json!({"width": 3840, "height": 2160}));
+    assert_eq!(kept(&fx, "zoom"), of_1920);
+    assert_eq!(kept(&fx, "position"), None);
+    resize(&mut fx, json!({"width": 1000, "pixel_aspect": 2.0}));
+    assert_eq!(kept(&fx, "zoom"), of_1920);
+    let at = |v: [f64; 3]| Some(Value::Vec3(v));
+    fx.run(
+        "attr.set",
+        json!({"path": comp, "attr": "default_camera:position", "value": {"type": "vec3", "value": [500, 1080, -900]}}),
+    );
+    resize(
+        &mut fx,
+        json!({"width": 1200, "height": 2000, "anchor": "top_left"}),
+    );
+    assert_eq!(kept(&fx, "position"), at([600.0, 1000.0, -900.0]));
+}
+
 #[test]
 fn comp_settings_anchor_and_validation() {
     let mut fx = Fx::new();
@@ -2803,6 +2835,42 @@ fn auto_key_starts_a_track_and_preserves_existing_keys() {
     let spec = query::attr_spec(&f.stage, &layer, "transform:opacity").unwrap();
     assert_eq!(spec.keyframes[&Time(SEC)].value, Value::Float(40.0));
     assert_eq!(spec.keyframes[&Time(2 * SEC)].value, Value::Float(65.0));
+}
+
+/// With OCIO a file is taken for a colour space of the project's configuration; the one the
+/// configuration gives it stays unsaid, and another engine forgets the choice.
+#[test]
+fn interpret_footage_chooses_a_color_space_with_ocio() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("wood.png");
+    std::fs::write(&file, b"png").unwrap();
+    let mut fx = Fx::new();
+    let out = fx.run("item.import", json!({"files": [{"path": file}]}));
+    let item = p(out["items"][0].as_str().unwrap());
+    let texture = "Utility/Utility - sRGB - Texture";
+    let choose = |space: &str| json!({"items": [item], "color_space": space});
+    let author = fx.author.clone();
+    let refused = |fx: &mut Fx, params| {
+        let out = fx
+            .reg
+            .execute(&mut fx.stage, &author, "footage.interpret", params);
+        assert!(out.is_err());
+    };
+    refused(&mut fx, choose(texture));
+    fx.run("project.set_settings", json!({"color_engine": "ocio"}));
+    fx.run("footage.interpret", choose(texture));
+    let chosen = Some(Value::String(texture.into()));
+    assert_eq!(fx.value(&item, "color_space"), chosen);
+    refused(&mut fx, choose("Nowhere"));
+    // (Its own, after its family as After Effects lists it.)
+    for own in ["ACES - ACES2065-1", ""] {
+        fx.run("footage.interpret", choose(texture));
+        fx.run("footage.interpret", choose(own));
+        assert_eq!(fx.value(&item, "color_space"), None, "{own}");
+    }
+    fx.run("footage.interpret", choose(texture));
+    fx.run("project.set_settings", json!({"color_engine": "adobe"}));
+    assert_eq!(fx.value(&item, "color_space"), None);
 }
 
 #[test]
@@ -4901,7 +4969,7 @@ fn what_a_plug_in_keeps_goes_with_its_effect() {
     let comp = fx.comp();
     let layer = fx.layer(&comp, "solid", json!({}));
     let other = fx.layer(&comp, "solid", json!({}));
-    let state = Value::Bytes((0..=255).collect());
+    let state = Value::Bytes((0..=255).collect::<Vec<u8>>().into());
     // As an AE preset brings it.
     let preset = json!([{"match_name": "Plugin/Scene", "values": {"state": state}}]);
     let out = fx.run(
@@ -5150,9 +5218,88 @@ fn a_working_space_is_one_of_those_there_are() {
         f.try_run("project.set_settings", space("Rec.709 gamma 2.4"))
             .is_err()
     );
-    let brought = Value::String("Rec.2100 PQ".into());
+    let brought = Value::String("Rec.2100 PQ W203".into());
     let brought = json!({"path": settings, "attr": "working_space", "value": brought});
     f.run("attr.set", brought);
-    let all = json!({"working_space": "Rec.2100 PQ", "linearize": true});
+    let all = json!({"working_space": "Rec.2100 PQ W203", "linearize": true});
     f.run("project.set_settings", all);
+}
+
+/// A keyframe is set by writing those that change, not all of them. What the attribute
+/// becomes is what it does when it is worked out as a whole, whatever its keyframes are:
+/// automatic in time or in space, roving, first, last, or there already.
+#[test]
+fn one_keyframe_set_leaves_what_the_whole_attribute_becomes() {
+    use bae_model::{Keyframe, KeyframeFlags, Op};
+    let mut random = 7_u64;
+    let mut next = |below: u64| {
+        random = random
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (random >> 33) % below
+    };
+    for name in ["rotation", "position", "scale", "orientation"] {
+        let attr = format!("transform:{name}");
+        let mut f = Fx::new();
+        let comp = f.comp();
+        let layer = f.layer(&comp, "solid", json!({}));
+        f.run(
+            "attr.set_animated",
+            json!({"path": layer, "attr": attr, "animated": true, "time": Time(SEC)}),
+        );
+        for step in 0..400 {
+            let time = Time(SEC / 10 * next(60) as i64);
+            let value = match name {
+                "rotation" => Value::Float(next(100) as f64),
+                _ => Value::Vec3([next(100) as f64, next(100) as f64, next(100) as f64]),
+            };
+            // Now and then one gets options of its own, the others being brought up to
+            // date with it.
+            if step % 7 == 3 {
+                let mut spec = query::attr_spec(&f.stage, &layer, &attr).unwrap().clone();
+                let flags = KeyframeFlags {
+                    temporal_auto_bezier: next(2) == 0,
+                    spatial_auto_bezier: name == "position" && next(2) == 0,
+                    roving: name == "position" && step > 200 && next(4) == 0,
+                    ..Default::default()
+                };
+                let key = Keyframe {
+                    flags,
+                    ..Keyframe::linear(value)
+                };
+                spec.keyframes.insert(time, key);
+                let kind = bae_anim::schema::curve_kind(&attr, &spec);
+                spec.keyframes = bae_anim::edit::update_auto_values(&spec.keyframes, kind);
+                let (path, attr) = (layer.clone(), attr.clone());
+                f.stage
+                    .transact(&f.author, "options", |tx| {
+                        let spec = Some(spec);
+                        tx.apply(Op::SetAttr { path, attr, spec })
+                    })
+                    .unwrap();
+                continue;
+            }
+            let whole = bae_motion::keys::spec_with_value_at(
+                &f.stage,
+                &layer,
+                &attr,
+                time,
+                value.clone(),
+                false,
+            );
+            f.run(
+                "attr.set_at",
+                json!({"path": layer, "attr": attr, "time": time, "value": value}),
+            );
+            let now = query::attr_spec(&f.stage, &layer, &attr).unwrap();
+            assert_eq!(*now, whole, "{attr}, step {step}");
+        }
+        assert!(
+            query::attr_spec(&f.stage, &layer, &attr)
+                .unwrap()
+                .keyframes
+                .len()
+                > 40
+        );
+    }
 }

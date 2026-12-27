@@ -50,7 +50,11 @@ fn main() {
     let gdiplus = std::mem::ManuallyDrop::new(bae_aex_runner::gdiplus::GdiPlus::start());
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match &args[..] {
-        [] => serve(),
+        [] => {
+            #[cfg(windows)]
+            ends_with_bae();
+            serve()
+        }
         [command, plugin] if command == "describe" => describe_cli(Path::new(plugin)),
         [command, plugin] if command == "try" => try_cli(Path::new(plugin), &Trial::default()),
         [command, flag, frames, plugin] if command == "try" && flag == "--frames" => {
@@ -136,6 +140,35 @@ fn end(code: u8) -> ! {
         unsafe { TerminateProcess(GetCurrentProcess(), code.into()) };
         unreachable!("the process has ended")
     }
+}
+
+/// Ends the runner some seconds after BAE, if it is still there: the plug-in may be waiting
+/// for an answer in a window nobody sees ([`bae_aex_host::ipc::ENDS_WITH_ENV`]).
+#[cfg(windows)]
+fn ends_with_bae() {
+    use windows_sys::Win32::System::Threading::{
+        INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    /// What it has to set itself down in.
+    const TIME: std::time::Duration = std::time::Duration::from_secs(10);
+    let bae = std::env::var(bae_aex_host::ipc::ENDS_WITH_ENV);
+    let Some(bae) = bae.ok().and_then(|bae| bae.parse().ok()) else {
+        return;
+    };
+    // SAFETY: a process or none; its handle stays open until this one ends.
+    let bae = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, bae) } as usize;
+    if bae == 0 {
+        return;
+    }
+    let wait = move || {
+        // SAFETY: the handle above.
+        unsafe { WaitForSingleObject(bae as _, INFINITE) };
+        std::thread::sleep(TIME);
+        end(1)
+    };
+    let _ = std::thread::Builder::new()
+        .name("bae-aex-ends".into())
+        .spawn(wait);
 }
 
 /// AE's plug-ins may link to libraries next to AfterFX.exe (Intel's
@@ -634,6 +667,7 @@ fn one_layer(
         downsample: 1,
         label: 15,
         comment: String::new(),
+        default_camera: None,
     };
     let context = FrameContext {
         comp: Some(comp),
@@ -717,6 +751,8 @@ struct State {
     instances: HashMap<u64, Instance>,
     kept: AllKept,
     shm: Option<Mapping>,
+    /// Those of the comp the request is about.
+    layers: Option<std::sync::Arc<Vec<CompLayer>>>,
 }
 
 /// What the plug-in keeps of each instance, which BAE sends once.
@@ -785,7 +821,7 @@ impl State {
                 mut frame,
                 others,
                 shm,
-                comp,
+                comp: _,
                 mut context,
             } => {
                 // AE's layer pixels: from the layer's corner.
@@ -798,6 +834,9 @@ impl State {
                         Err(e) => return Reply::Failed(format!("cannot map frame memory: {e}")),
                     }
                 }
+                let Some(comp) = self.layers.take() else {
+                    return Reply::NeedsList;
+                };
                 let mut shm = match self.shm.take() {
                     Some(m) => m,
                     None => return Reply::Failed("no frame memory".into()),
@@ -891,9 +930,12 @@ impl State {
                 at,
                 mut values,
                 mut frame,
-                comp,
+                comp: _,
                 mut context,
             } => {
+                let Some(comp) = self.layers.take() else {
+                    return Reply::NeedsList;
+                };
                 // AE's layer pixels: from the layer's corner, and back.
                 let c = layer_corner(&frame.layer, frame.scale);
                 to_layer_corner(&mut frame, &mut values, &mut context, c);
@@ -1047,8 +1089,7 @@ fn serve() -> u8 {
         };
         match &mut request {
             Request::Render { comp, .. } | Request::Bounds { comp, .. } => {
-                bae_aex_runner::host::receive_keys(comp);
-                bae_aex_runner::host::receive_effects(comp);
+                state.layers = bae_aex_runner::host::receive_list(comp);
             }
             Request::Dialog { dialog, .. } => {
                 bae_aex_runner::host::receive_keys(&mut dialog.comp);

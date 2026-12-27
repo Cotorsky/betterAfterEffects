@@ -133,17 +133,33 @@ fn realigned(bytes: &[u8], order: Order) -> Vec<Property> {
     starts.iter().zip(ends).filter_map(property).collect()
 }
 
+/// A text of a PiPL: UTF-8, or else (on Windows) in the system's ANSI code page, as AE
+/// reads it. Plug-ins translated for Chinese Windows have their names in GBK.
+fn letters(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        #[cfg(windows)]
+        Err(_) => {
+            use bae_platform::code_page;
+            code_page::decode(code_page::ansi(), bytes)
+                .unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned())
+        }
+        #[cfg(not(windows))]
+        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
 fn pascal(data: &[u8]) -> Option<String> {
     let n = usize::from(*data.first()?);
-    Some(String::from_utf8_lossy(data.get(1..1 + n)?).into_owned())
+    Some(letters(data.get(1..1 + n)?))
 }
 
 /// [`pascal`] where the length can be more than there is: up to the end, or to a zero.
 fn cut_text(data: &[u8]) -> Option<String> {
-    let (n, text) = data.split_first()?;
-    let text = &text[..text.len().min(usize::from(*n))];
-    let end = text.iter().position(|b| *b == 0).unwrap_or(text.len());
-    Some(String::from_utf8_lossy(&text[..end]).into_owned())
+    let (n, bytes) = data.split_first()?;
+    let bytes = &bytes[..bytes.len().min(usize::from(*n))];
+    let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+    Some(letters(&bytes[..end]))
 }
 
 fn c_string(data: &[u8]) -> String {
@@ -185,7 +201,7 @@ pub fn read_pipl(bytes: &[u8], order: Order) -> Result<PluginDescriptor> {
     }
     // (A text that makes no sense is none.)
     let sensible = |text: &str, most: usize| {
-        !text.is_empty() && text.len() <= most && !text.chars().any(char::is_control)
+        !text.is_empty() && text.chars().count() <= most && !text.chars().any(char::is_control)
     };
     let again = described(&realigned(bytes, order), order, cut_text)
         .ok()
@@ -326,8 +342,8 @@ pub fn mac_resources<'a>(file: &'a [u8], ty: &[u8; 4]) -> Result<Vec<(i16, &'a [
     Ok(out)
 }
 
-/// The resources whose type is the name `ty` (any case) in a Windows DLL:
-/// id and data.
+/// The resources whose type is the name `ty` (any case) in a Windows DLL, or whose type is
+/// a number, written `#16`: id and data.
 pub fn pe_resources<'a>(dll: &'a [u8], ty: &str) -> Result<Vec<(u32, &'a [u8])>> {
     let le32 = |at: usize| -> Result<usize> {
         let b: [u8; 4] = dll
@@ -399,10 +415,11 @@ pub fn pe_resources<'a>(dll: &'a [u8], ty: &str) -> Result<Vec<(u32, &'a [u8])>>
     for (type_name, sub) in entries(root)? {
         // Resource type names are matched ignoring case: rc.exe stores
         // "PiPL" as "PIPL".
-        if type_name & DIR == 0
-            || sub & DIR == 0
-            || !name(type_name & !DIR)?.eq_ignore_ascii_case(ty)
-        {
+        let it_is = match type_name & DIR {
+            0 => ty.strip_prefix('#').and_then(|n| n.parse().ok()) == Some(type_name),
+            _ => name(type_name & !DIR)?.eq_ignore_ascii_case(ty),
+        };
+        if sub & DIR == 0 || !it_is {
             continue;
         }
         for (id, langs) in entries(root + (sub & !DIR))? {
@@ -430,6 +447,8 @@ pub struct PluginFile {
     pub library: PathBuf,
     /// One per PiPL.
     pub effects: Vec<PluginDescriptor>,
+    /// The file says that Adobe made it ([`made_by_adobe`]).
+    pub by_adobe: bool,
 }
 
 /// `CFBundleExecutable` of an XML Info.plist.
@@ -445,7 +464,9 @@ pub fn read_plugin(path: &Path) -> std::result::Result<PluginFile, String> {
     let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let mut effects = Vec::new();
     let library = library(path).ok_or_else(|| fail(&"no bundle name"))?;
+    let by_adobe;
     if path.is_dir() {
+        by_adobe = made_by_adobe(path);
         // A bundle without resource files has no PiPL.
         let resources = std::fs::read_dir(path.join("Contents/Resources"))
             .into_iter()
@@ -464,8 +485,43 @@ pub fn read_plugin(path: &Path) -> std::result::Result<PluginFile, String> {
         for (_, pipl) in pe_resources(&bytes, "PiPL").map_err(|e| fail(&e))? {
             effects.push(read_pipl(pipl, Order::Little).map_err(|e| fail(&e))?);
         }
+        by_adobe = dll_by_adobe(&bytes);
     }
-    Ok(PluginFile { library, effects })
+    Ok(PluginFile {
+        library,
+        effects,
+        by_adobe,
+    })
+}
+
+/// Whether plug-in `path` is one of Adobe's, as its file says. A name that begins with `ADBE`
+/// does not: others' plug-ins have such names from the SDK's samples they began as.
+pub fn made_by_adobe(path: &Path) -> bool {
+    match path.is_dir() {
+        true => {
+            let plist = std::fs::read(path.join("Contents/Info.plist")).unwrap_or_default();
+            plist.windows(10).any(|w| w == b"com.adobe.")
+        }
+        false => std::fs::read(path).is_ok_and(|dll| dll_by_adobe(&dll)),
+    }
+}
+
+/// Whether the version resource of a Windows DLL names Adobe as the company.
+fn dll_by_adobe(dll: &[u8]) -> bool {
+    /// The type of version resources (RT_VERSION).
+    const VERSION: &str = "#16";
+    // It has names and values in UTF-16, one after another.
+    let wide = |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let (name, adobe) = (wide("CompanyName"), wide("Adobe"));
+    let says = |version: &[u8]| {
+        let at = version.windows(name.len()).position(|w| w == name)?;
+        // (After the end of the name and what fills it up to four bytes.)
+        let value = &version[at + name.len()..];
+        let value = &value[value.iter().position(|b| *b != 0)?..];
+        value.starts_with(&adobe).then_some(())
+    };
+    let versions = pe_resources(dll, VERSION).unwrap_or_default();
+    versions.iter().any(|(_, version)| says(version).is_some())
 }
 
 /// The code of plug-in `path`: the executable a macOS bundle's Info.plist names
@@ -576,6 +632,35 @@ pub(crate) mod tests {
         data
     }
 
+    /// The names of a translated plug-in, in the letters of the system it was made for ("é"
+    /// is one byte or two in Windows' code pages, and no UTF-8 in either).
+    #[test]
+    #[cfg(windows)]
+    fn names_are_in_the_systems_letters() {
+        use bae_platform::code_page;
+        let own = |text: &str| {
+            let text = code_page::encode(code_page::ansi(), text).unwrap();
+            let mut data = vec![text.len() as u8];
+            data.extend(text);
+            data.resize(data.len().next_multiple_of(4), 0);
+            data
+        };
+        let [name, category, match_name] = ["Vidéo", "éclat", "Vendor Glow"].map(own);
+        let pipl = windows(
+            5,
+            &[
+                (b"kind", b"TKFe", 4),
+                (b"name", &name, name.len()),
+                (b"catg", &category, category.len()),
+                (b"8664", b"Main\0\0\0\0", 8),
+                (b"eMNA", &match_name, match_name.len()),
+            ],
+        );
+        let read = read_pipl(&pipl, Order::Little).unwrap();
+        let texts = [read.name.as_str(), &read.category, read.match_name.as_str()];
+        assert_eq!(texts, ["Vidéo", "éclat", "Vendor Glow"]);
+    }
+
     /// PiPLs that are wrong in one place, or everywhere, in every way that would do it:
     /// all of them say what the right one says.
     #[test]
@@ -682,6 +767,35 @@ pub(crate) mod tests {
             (d.declared_flags.flags, d.declared_flags.flags2),
             (0x0200_0000, 0x1400)
         );
+    }
+
+    /// Not the name says whose an effect is (others' have Adobe's from the samples they began
+    /// as), nor another company's word that it is for Adobe's programs.
+    #[test]
+    fn a_plug_in_says_who_made_it() {
+        let pipl = crate::testing::pipl_props_windows(&[
+            (b"kind", b"TKFe".to_vec()),
+            (b"8664", b"EffectMain\0".to_vec()),
+            (b"eMNA", pascal_bytes("ADBE Checkout")),
+        ]);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("Checkout.aex");
+        for (company, adobe) in [
+            (Some("Adobe"), true),
+            (Some("Adobe Systems Incorporated"), true),
+            (Some("Plug-ins for Adobe"), false),
+            (Some(""), false),
+            (None, false),
+        ] {
+            let version = company.map(|c| ("#16", crate::testing::version_resource(c)));
+            let resources = [("PIPL", pipl.clone())].into_iter().chain(version);
+            let dll = crate::testing::dll(&resources.collect::<Vec<_>>());
+            std::fs::write(&path, dll).unwrap();
+            let file = read_plugin(&path).unwrap();
+            assert_eq!(file.effects[0].match_name.as_str(), "ADBE Checkout");
+            assert_eq!(file.by_adobe, adobe, "{company:?}");
+            assert_eq!(made_by_adobe(&path), adobe, "{company:?}");
+        }
     }
 
     #[test]

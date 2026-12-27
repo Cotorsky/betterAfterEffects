@@ -52,6 +52,7 @@ mod obsolete;
 mod packed;
 pub(crate) use packed::wgsl;
 mod params;
+mod plugin_controls;
 #[cfg(windows)]
 mod project_warmup;
 #[cfg(windows)]
@@ -72,7 +73,7 @@ use bae_render::{Effect, EffectLibrary, EffectParams, GpuImage, IRect, RenderErr
 
 pub use blur::Shape as BlurShape;
 pub use catalog::{EffectInfo, Form, box_label, category_zh, layer_stage_id};
-pub use categories::color::ocio::embed_color_file;
+pub use categories::color::ocio::{embed_color_file, ocio_menu};
 pub use categories::controls::is_preset_control;
 pub use categories::simulation::{particle_world_projection, particle_world_scene_projection};
 pub use effects::blur::BLURRINESS_TO_SIGMA;

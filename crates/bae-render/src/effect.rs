@@ -387,6 +387,8 @@ pub struct EffectScene {
     pub light: Option<([f64; 3], [f32; 3])>,
     /// Active composition camera for volumetric effects.
     pub camera: Option<crate::camera::Camera>,
+    /// The default camera the composition keeps ([`crate::RenderComp::default_camera`]).
+    pub default_camera: Option<crate::camera::Camera>,
     /// Composition size in pixels.
     pub size: [u32; 2],
     /// Layer placement used to map projected particles back to effect pixels.
@@ -620,6 +622,8 @@ pub struct CompFacts {
     /// Label colour, 0 none.
     pub label: i64,
     pub comment: String,
+    /// The default camera it keeps, when it is not AE's own for its size.
+    pub default_camera: Option<bae_anim::CameraState>,
     /// The file the project is in, once it was saved.
     pub project: Option<std::path::PathBuf>,
 }
@@ -732,6 +736,12 @@ pub struct EffectParams<'a> {
     /// gets may be a part of that ([`Effect::input_roi`], [`Effect::ink_in_room`]). `None`:
     /// not known.
     pub input_all: Option<IRect>,
+    /// Where its input is transparent it has the colours the layer's masks hide, not
+    /// multiplied with an alpha of 0 ([`Effect::takes_hidden_colors`]).
+    pub hidden_colors: bool,
+    /// Where its input was planned, in the same pixels: the image it gets may be less, and
+    /// there is nothing around that. `None`: not known.
+    pub input_rect: Option<IRect>,
     /// What the effect's layer holds.
     pub layer_kind: LayerKind,
     /// The background colour of the comp the layer is in (straight RGBA).
@@ -741,6 +751,9 @@ pub struct EffectParams<'a> {
     /// The layers of the comp the effect's layer is in, top first; empty
     /// unless [`Effect::uses_comp_layers`].
     pub comp_layers: &'a [SceneLayer],
+    /// The table [`Self::comp_layers`] are, for who works something out of it for all the
+    /// effects that get the same one. `None`: they are of nobody else's.
+    pub comp_table: Option<&'a Arc<[SceneLayer]>>,
     /// Evaluated parameters requested through [`Effect::parameter_sample_times`].
     pub history: &'a [(Time, RenderEffect)],
     /// What is otherwise than now at each [`Self::history`] time, for an effect with a scene
@@ -773,6 +786,8 @@ pub struct EffectParams<'a> {
     /// older projects) in place of 2.4 (a new one's): the power effects take
     /// their colours to light with ([`Self::light_gamma`]).
     pub gamma_22: bool,
+    /// The configuration of a project OCIO manages the colours of.
+    pub ocio: Option<&'a bae_color::OcioProject>,
     /// Preview or final render.
     pub purpose: RenderPurpose,
     /// 32-bpc float project: values outside `[0, 1]` survive between effects.
@@ -870,10 +885,13 @@ impl<'a> EffectParams<'a> {
             layer_solid: false,
             input_opaque: false,
             input_all: None,
+            hidden_colors: false,
+            input_rect: None,
             layer_kind: LayerKind::Av,
             comp_background: [0.0, 0.0, 0.0, 1.0],
             mask_paths: &[],
             comp_layers: &[],
+            comp_table: None,
             history: &[],
             history_at: &[],
             aside: false,
@@ -885,6 +903,7 @@ impl<'a> EffectParams<'a> {
             time_step: FrameRate::FPS_30.frame_duration(),
             linear: false,
             gamma_22: false,
+            ocio: None,
             purpose: RenderPurpose::Preview,
             float: false,
             input: Store::Cut,
@@ -1046,19 +1065,6 @@ impl LayerDependency {
             layer,
             time,
             stage: LayerStage::Source,
-        }
-    }
-
-    /// The comp `path` at the dependency's time, as an effect that reads this layer has
-    /// it: its own layer goes on outside its in and out points.
-    pub(crate) fn comp_from(
-        &self,
-        frames: &mut (dyn crate::graph::CompFrames + '_),
-        path: &PrimPath,
-    ) -> Result<Option<crate::input::RenderComp>, crate::error::RenderError> {
-        match self.stage {
-            LayerStage::BeforeEffect { .. } => frames.comp_beyond(path, self.time, &self.layer),
-            _ => frames.comp_at(path, self.time),
         }
     }
 
@@ -1284,6 +1290,14 @@ pub trait Effect: Send + Sync {
         false
     }
 
+    /// On an adjustment layer: whether it sees no more of what is below than it is asked for,
+    /// which is where the layer and its masks are (or what the effect after it needs of that),
+    /// and repeats the pixels at the edges of that. So AE's Gaussian Blur does with Repeat Edge
+    /// Pixels; Fast Box Blur sees all of the comp all the same (measured in AE 26.2.1).
+    fn sees_only_what_it_draws(&self, _instance: &RenderEffect) -> bool {
+        false
+    }
+
     /// Where the effect draws on a shape or text that covers only `ink` of
     /// the composition-sized surface its effects run on (`layer_bounds`), or
     /// `None` when it has to see all of that surface. `Some` promises the
@@ -1307,6 +1321,13 @@ pub trait Effect: Send + Sync {
     /// that asks for the colours under transparent pixels: AE 26.2.1 tells it of the layer
     /// as if there were no masks.)
     fn draws_beyond_masks(&self) -> bool {
+        false
+    }
+
+    /// It takes the colours under transparent pixels, as an AE plug-in that asks for them:
+    /// those a layer's masks hide are in its input where [`EffectParams::hidden_colors`]
+    /// says so.
+    fn takes_hidden_colors(&self) -> bool {
         false
     }
 
@@ -1526,6 +1547,51 @@ pub fn readiness_lost() {
 /// How many times effects let go of what [`Effect::prepare`] got ready.
 pub fn readiness_generation() -> u64 {
     READINESS_LOST.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// The effects that look at layers of their comp that none of their parameters names (AE
+/// plug-ins, through AEGP), by registered name.
+static LOOK_AROUND: std::sync::RwLock<std::collections::BTreeSet<String>> =
+    std::sync::RwLock::new(std::collections::BTreeSet::new());
+/// How many were found while frames were made ([`looks_around_from_now`]).
+static FOUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The effect `match_name` looks at other layers: frames of comps it is in leave nothing of
+/// them out ([`bae_anim::OnlySeen`]). To be said before the effect is there for frames.
+pub fn known_to_look_around(match_name: &str) -> bool {
+    let name = bae_model::effect::registered_name(match_name).to_owned();
+    let mut all = LOOK_AROUND.write().unwrap_or_else(|e| e.into_inner());
+    all.insert(name)
+}
+
+/// As [`known_to_look_around`], for one that is there already and does it for the first time.
+pub fn looks_around_from_now(match_name: &str) {
+    if !looks_around(match_name) && known_to_look_around(match_name) {
+        FOUND.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Whether it is known that the effect `match_name` looks at other layers.
+pub fn looks_around(match_name: &str) -> bool {
+    let all = LOOK_AROUND.read().unwrap_or_else(|e| e.into_inner());
+    !all.is_empty() && all.contains(bae_model::effect::registered_name(match_name))
+}
+
+/// How many effects were found to look at other layers. Frames made while there were fewer do
+/// not know all that they depend on.
+pub fn lookers_found() -> u64 {
+    FOUND.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// What frames leave out that are made to be looked at: what nobody sees in them. `solo`: what
+/// only another layer's solo hides, too.
+pub fn only_seen(solo: bool) -> bae_anim::OnlySeen {
+    let known = || LOOK_AROUND.read().unwrap_or_else(|e| e.into_inner()).len();
+    bae_anim::OnlySeen {
+        solo,
+        looks_around,
+        known,
+    }
 }
 
 /// An effect that could not render a frame and handed its input on

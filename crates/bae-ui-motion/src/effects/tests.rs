@@ -7,7 +7,7 @@ use bae_effects::registries::ParamNames;
 use bae_model::{AuthorId, CommandRegistry, PrimPath, Stage, Value};
 use bae_ui::menu::MenuContext;
 use bae_ui::{ActionHandler, Invocation, Panel, PanelContext, PanelId, PanelRequests};
-use egui::{Pos2, RawInput, Rect, vec2};
+use egui::{Pos2, RawInput, Rect, pos2, vec2};
 use serde_json::json;
 
 use super::*;
@@ -595,7 +595,7 @@ fn pick_whip_references_read_their_parameter() {
                 let value = match p.kind.value_type() {
                     _ if !unset => None,
                     Some(bae_model::ValueType::PrimRef) => Some(Value::PrimRef(layer.clone())),
-                    Some(bae_model::ValueType::Bytes) => Some(Value::Bytes(vec![0])),
+                    Some(bae_model::ValueType::Bytes) => Some(Value::Bytes(vec![0].into())),
                     _ => {
                         wrong.push(format!("{what}: no value"));
                         continue;
@@ -750,6 +750,52 @@ fn apply_last_effect_and_remove_all() {
     let r = fx.handle(Invocation::new(REMOVE_ALL));
     fx.exec_all(r);
     assert!(bae_motion::effect::effects_of(&fx.stage, &layer).is_empty());
+}
+
+/// AE: the values of all effects are in one column. A row that does not fit in a narrow panel
+/// moves none of those below it.
+#[test]
+fn a_row_too_wide_leaves_the_columns_where_they_are() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    for name in ["ADBE Fill", "ADBE Brightness & Contrast 2", "ADBE Fill"] {
+        fx.apply(&layer, name);
+    }
+    let mut panel = crate::EffectControlsPanel::default();
+    let id = PanelId::new("effect_controls");
+    for width in [320.0, 200.0] {
+        let mut resets = Vec::new();
+        for _ in 0..3 {
+            let mut requests = PanelRequests::default();
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 700.0))),
+                ..Default::default()
+            };
+            let mut out = fx.ctx.run_ui(raw, |ui| {
+                let mut cx = PanelContext::new(
+                    &id,
+                    "effect_controls",
+                    &fx.stage,
+                    &fx.author,
+                    &fx.resources,
+                    &mut requests,
+                );
+                panel.ui(ui, &mut cx);
+            });
+            out.textures_delta.clear();
+            resets = (out.shapes.iter())
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == bae_ui::tr("Reset") => Some(t.pos.x),
+                    _ => None,
+                })
+                .collect();
+        }
+        assert_eq!(resets.len(), 3, "{width}");
+        assert!(
+            resets.iter().all(|x| *x == resets[0]),
+            "{width}: {resets:?}"
+        );
+    }
 }
 
 #[test]
@@ -1460,9 +1506,9 @@ fn animation_presets_save_and_apply_effects_with_their_values() {
     );
     // Save: the layer's effects and their values.
     let preset = crate::presets::preset_of(&fx.stage, &[blur], bae_model::Time::ZERO);
-    assert_eq!(preset.effects[0].match_name, "ADBE Gaussian Blur 2");
+    assert_eq!(preset.content.effects[0].match_name, "ADBE Gaussian Blur 2");
     assert_eq!(
-        preset.effects[0].values.get("param:1"),
+        preset.content.effects[0].values.get("param:1"),
         Some(&Value::Float(25.0))
     );
     // Apply to another layer: the effect with the stored value, one step.
@@ -1471,7 +1517,7 @@ fn animation_presets_save_and_apply_effects_with_their_values() {
     let other = PrimPath::new(other["path"].as_str().unwrap()).unwrap();
     let out = fx.run(
         "effect.apply_preset",
-        json!({"layers": [other], "effects": preset.effects}),
+        json!({"layers": [other], "effects": preset.content.effects}),
     );
     let applied = PrimPath::new(out["effects"][0].as_str().unwrap()).unwrap();
     let v = fx.stage.prim(&applied).unwrap();
@@ -1503,7 +1549,7 @@ fn animation_presets_save_and_apply_effects_with_their_values() {
         &mut cx,
         std::slice::from_ref(&other),
         &source,
-        &preset.effects.clone().into(),
+        &preset.content.effects.clone().into(),
     );
     fx.exec_all(requests);
     assert_eq!(recent.names(), ["Blur 25"]);
@@ -1854,9 +1900,36 @@ fn after_effects_presets_are_listed_in_their_folders() {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, bytes).unwrap();
     }
+    // The user's own in After Effects' documents, one of them in both places;
+    // an older version that has one preset the newer does not.
+    let (own, older) = (dir.path().join("documents"), dir.path().join("older"));
+    for file in [
+        own.join("自己的.ffx"),
+        own.join("Top.baepreset"),
+        older.join("Text/Text Loose.ffx"),
+        older.join("Gone.ffx"),
+    ] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, b"not read yet").unwrap();
+    }
     let index = |ae: Option<std::path::PathBuf>| {
-        let find = move || Some(("After Effects 2026".to_owned(), ae.clone()?));
-        let index = std::sync::Arc::new(PresetIndex::new(user.clone(), Box::new(find)));
+        let folder = |app: &str, path: &std::path::Path, own| bae_aex::PresetFolder {
+            app: app.to_owned(),
+            path: path.to_owned(),
+            own,
+        };
+        let folders: Vec<_> = ae
+            .into_iter()
+            .flat_map(|ae| {
+                [
+                    folder("After Effects 2026", &own, true),
+                    folder("After Effects 2026", &ae, false),
+                    folder("After Effects 2025", &older, false),
+                ]
+            })
+            .collect();
+        let find = Box::new(move || folders.clone());
+        let index = std::sync::Arc::new(PresetIndex::new(user.clone(), find));
         index.scan();
         index
     };
@@ -1905,9 +1978,17 @@ fn after_effects_presets_are_listed_in_their_folders() {
     assert_eq!(bae_motion::effect::effects_of(&fx.stage, &layer).len(), 2);
 
     click(&mut fx, &mut panel, "User Presets");
-    assert!(find(&fx, &mut panel, "Top").is_some());
+    let tops = drawn_texts(&fx, &mut panel);
+    assert_eq!(tops.iter().filter(|t| *t == "Top").count(), 1);
+    assert!(find(&fx, &mut panel, "自己的").is_some());
     click(&mut fx, &mut panel, "Mine");
     assert!(find(&fx, &mut panel, "Deep").is_some());
+
+    click(&mut fx, &mut panel, "After Effects 2025");
+    assert!(find(&fx, &mut panel, "Gone").is_some());
+    // (The newer one's folder and the effects' category.)
+    let texts = drawn_texts(&fx, &mut panel);
+    assert_eq!(texts.iter().filter(|t| *t == "Text").count(), 2);
 }
 
 /// There can be thousands of presets: the panel lays out the ones in sight, and those further
@@ -1924,7 +2005,7 @@ fn presets_out_of_sight_are_not_laid_out() {
     for n in 0..600 {
         std::fs::write(dir.path().join(format!("Preset {n:03}.baepreset")), &preset).unwrap();
     }
-    let index = PresetIndex::new(dir.path().to_owned(), Box::new(|| None));
+    let index = PresetIndex::new(dir.path().to_owned(), Box::new(Vec::new));
     index.scan();
     fx.resources.insert(std::sync::Arc::new(index));
     let session = fx.resources.get::<SharedSession>().unwrap().clone();
@@ -2137,6 +2218,77 @@ fn effects_select_with_click_cmd_and_shift_like_ae() {
     fx.edit(crate::actions::ids::DELETE);
     assert!(fx.stage.has_prim(&layer));
     assert_eq!(fx.stack(&layer), ["Tint", "Fill"]);
+}
+
+/// AE 26 (docs/reference/ae/interaction/empty-places.md): a click below the
+/// effects or left of what is in their rows deselects them, and the layer stays;
+/// with Shift or Cmd/Ctrl nothing changes, and beside a value nothing either.
+#[test]
+fn an_empty_place_of_effect_controls_deselects_the_effects_alone() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let fill = fx.apply(&layer, "ADBE Fill");
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    let mut panel = crate::EffectControlsPanel::default();
+    let id = PanelId::new("effect_controls");
+    let mut time = 0.0;
+    let mut frame = |fx: &Fx, events: Vec<egui::Event>, modifiers: egui::Modifiers| {
+        let mut requests = PanelRequests::default();
+        let mut all = vec![egui::Event::ModifiersChanged(modifiers)];
+        all.extend(events);
+        time += 1.0 / 60.0;
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 700.0))),
+            events: all,
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut out = fx.ctx.run_ui(raw, |ui| {
+            let mut cx = PanelContext::new(
+                &id,
+                "effect_controls",
+                &fx.stage,
+                &fx.author,
+                &fx.resources,
+                &mut requests,
+            );
+            panel.ui(ui, &mut cx);
+        });
+        out.textures_delta.clear();
+        assert!(
+            requests.invocations.is_empty(),
+            "{:?}",
+            requests.invocations
+        );
+    };
+    let none = egui::Modifiers::NONE;
+    let row = pos2(5.0, 60.0);
+    let below = pos2(150.0, 600.0);
+    for (at, mods, left) in [
+        (row, none, 0),
+        (below, none, 0),
+        (below, egui::Modifiers::SHIFT, 1),
+        (below, egui::Modifiers::COMMAND, 1),
+        (pos2(295.0, 60.0), none, 1),
+    ] {
+        session.lock().select_effects(vec![fill.clone()]);
+        frame(&fx, Vec::new(), none);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: mods,
+        };
+        frame(&fx, vec![egui::Event::PointerMoved(at)], mods);
+        frame(&fx, vec![button(true)], mods);
+        frame(&fx, vec![button(false)], mods);
+        let (effects, layers) = {
+            let s = session.lock();
+            (s.selected_effects.len(), s.selected_layers.clone())
+        };
+        assert_eq!(effects, left, "{at:?} {mods:?}");
+        assert_eq!(layers, vec![layer.clone()], "{at:?}");
+    }
 }
 
 #[test]
@@ -2585,7 +2737,7 @@ fn animation_presets_keep_their_keyframes_from_the_current_time() {
     let other = fx.solid();
     let out = fx.run(
         "effect.apply_preset",
-        json!({"layers": [other], "effects": preset.effects, "time": secs(3.0)}),
+        json!({"layers": [other], "effects": preset.content.effects, "time": secs(3.0)}),
     );
     let applied = PrimPath::new(out["effects"][0].as_str().unwrap()).unwrap();
     let times = |attr: &str| -> Vec<f64> {

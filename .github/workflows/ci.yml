@@ -127,7 +127,7 @@ jobs:
         # These are the crates whose tests run egui.
         run: |
           failed=0
-          for crate in bae-ui bae-ui-motion bae; do
+          for crate in bae-ui bae-ui-motion bae-shell bae; do
             cargo test --locked --no-fail-fast -p "$crate" || failed=1
           done
           exit $failed
@@ -387,7 +387,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [paste_keys, press_keys, use_mouse, quiet_scripts, change_scale]
+        test: [paste_keys, press_keys, use_mouse, quiet_scripts, change_scale, own_folders, auto_save, panel_checks, covered_panel]
     steps:
       - uses: actions/checkout@v4
 
@@ -403,6 +403,7 @@ jobs:
           Expand-Archive -LiteralPath $zip -DestinationPath program
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
           pip install pillow comtypes --quiet
+          $env:BAE_PACKAGE = $zip
           python tools/windows/run_all.py program/bae.exe out ${{ matrix.test }}
           exit $LASTEXITCODE
 

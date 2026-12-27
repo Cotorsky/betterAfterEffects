@@ -50,6 +50,7 @@ use std::time::{Instant, SystemTime};
 pub use stored::StorageNotice;
 
 use anyhow::Context as _;
+use bae_host::copies::Recovered;
 pub use bae_host::files::project_path;
 pub(crate) use bae_host::files::{is_baez, same_path};
 use bae_model::asset::Place;
@@ -157,6 +158,8 @@ pub struct Document {
     viewing: Option<Viewing>,
     /// The source and baseline used for the next AE project save.
     aep: Option<AepSource>,
+    /// See [`Document::recovered`].
+    recovered: Option<Recovered>,
     /// AE projects are saved without what they cannot have
     /// ([`Document::leaving_out`]).
     ae_without: bool,
@@ -707,6 +710,7 @@ impl Document {
             unread: stored::Unread::default(),
             viewing: None,
             aep: None,
+            recovered: None,
             ae_without: false,
             save_notes: Vec::new(),
             sharing: None,
@@ -776,9 +780,50 @@ impl Document {
         self.agent_touch.take()
     }
 
-    /// Active file or project folder. Untitled projects have no location.
+    /// Active file or project folder. Untitled projects have no location, nor
+    /// has one of an older After Effects ([`Document::converted`]) or one opened
+    /// from a copy ([`Document::recovered`]) until it is saved.
     pub fn location(&self) -> Option<&Path> {
+        if self.converted().is_some() || self.recovered.is_some() {
+            return None;
+        }
         self.origin().or_else(|| self.project.location())
+    }
+
+    /// The project was opened from an auto-saved copy or from what a crash left, and
+    /// was not saved since. As in After Effects 27 it has no file of its own yet:
+    /// Save asks for one. Saved into the copy, it would go when newer copies come.
+    pub fn recovered(&self) -> Option<&Recovered> {
+        self.recovered.as_ref()
+    }
+
+    /// The copy the project was opened from ([`Document::recovered`]) is one of `project`:
+    /// Save starts in its folder.
+    pub fn recovered_of(&mut self, project: &Path) {
+        if let Some(recovered) = &mut self.recovered {
+            recovered.dir = project.parent().map(Path::to_owned);
+        }
+    }
+
+    /// The project's file, or the one it was opened from while it has none of its own
+    /// ([`Document::converted`]): its auto-saved copies are there, by that name.
+    pub fn kept_at(&self) -> Option<&Path> {
+        self.origin().or(self.location())
+    }
+
+    /// Tells the panels and scripts where the project is and what it is called.
+    pub fn tell(&self, file: &bae_ui::files::ProjectFile) {
+        file.set(self.location().map(Path::to_owned));
+        let unsaved = self.converted().is_some() || self.recovered.is_some();
+        let name = unsaved.then(|| self.save_name().0);
+        file.set_name(name.map(PathBuf::from));
+    }
+
+    /// The older After Effects the open project's file is of ("18.4"). As in
+    /// After Effects 26, the project is one of 26 from then on: it counts as
+    /// changed, and is saved to another file (Save asks for one).
+    pub fn converted(&self) -> Option<&str> {
+        self.aep.as_ref()?.converted()
     }
 
     /// A top-level field of `project.json` that is not project data (e.g. the
@@ -812,7 +857,13 @@ impl Document {
     /// Nobody else is there ([`Document::is_private`]): what is not in the
     /// project's file, as in any other program.
     pub fn is_dirty(&self) -> bool {
-        let unsaved = || self.lost_on_close || self.project_changed() || self.versions_changed();
+        let unsaved = || {
+            self.lost_on_close
+                || self.converted().is_some()
+                || self.recovered.is_some()
+                || self.project_changed()
+                || self.versions_changed()
+        };
         if self.is_private() {
             return unsaved();
         }
@@ -1001,12 +1052,33 @@ impl Document {
     }
 
     /// Project name: the file name (the `.aep` it was opened from until it is
-    /// saved), or "Untitled Project".
+    /// saved), or "Untitled Project". One of an older After Effects says that it
+    /// is converted, as there.
     pub fn display_name(&self) -> String {
+        if let Some(source) = self.aep.as_ref().filter(|s| s.converted().is_some()) {
+            return source.converted_name();
+        }
+        if let Some(from) = &self.recovered {
+            return tr("{name} (recovered)").replace("{name}", &from.name);
+        }
         self.location()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| tr("Untitled Project").to_owned())
+    }
+
+    /// The name and the folder Save As starts with.
+    pub fn save_name(&self) -> (String, Option<&Path>) {
+        let mut name = self.display_name();
+        if self.location().is_none() {
+            let own = self.converted().map_or("bae", |_| "aep");
+            name = format!("{name}.{own}");
+        }
+        let recovered = self.recovered.as_ref().and_then(|r| r.dir.as_deref());
+        (
+            name,
+            recovered.or_else(|| self.kept_at().and_then(Path::parent)),
+        )
     }
 
     /// The active AE project, if any.
@@ -1938,6 +2010,10 @@ impl Document {
         self.generation += 1;
         self.renamed_to = None;
         self.project = opened.project;
+        self.recovered = self
+            .project
+            .location()
+            .and_then(bae_host::copies::recovered);
         let skipped = self.project.skipped_sublayers();
         if !skipped.is_empty() {
             tracing::warn!(
@@ -2131,6 +2207,24 @@ impl Document {
         self.begin_save(path, Kind::Copy)
     }
 
+    /// Save a Copy As 25.x, 24.x, 23.x: an AE project the older After Effects `to`
+    /// opens; the open project stays what it is.
+    pub fn save_older_copy(
+        &mut self,
+        path: &Path,
+        to: bae_interop_ae::aep::Older,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !path.exists(),
+            "{}",
+            tr("“{file}” already exists. Choose another name.")
+                .replace("{file}", &path.display().to_string())
+        );
+        let notes = self.write_older_copy(path, to)?;
+        self.save_notes.extend(notes);
+        Ok(())
+    }
+
     /// Save As over another existing `.bae` project folder (issue #126): the
     /// project is written next to it first, as one file, then swapped in; if
     /// anything fails, the existing project is left as it was. Never over a
@@ -2195,6 +2289,7 @@ impl Document {
         let unsent_offline = self.unsent_offline();
         let (saved, notes) = self.write_aep(target)?;
         self.aep = Some(saved);
+        self.recovered = None;
         self.save_notes.extend(notes);
         self.mark_saved();
         self.mark_versions_saved();

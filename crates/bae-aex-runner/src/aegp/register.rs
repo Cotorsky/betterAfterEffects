@@ -12,7 +12,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use after_effects_sys as ae;
 
 use super::script::{register_idle_hook, utf16_handle};
-use super::{STUB_SLOTS, Stub, bad, ok, stubs_of, table};
+use super::{STUB_SLOTS, Stub, bad, fresh, ok, stubs_of, table};
 use crate::general;
 
 /// The hooks for AE's end: whose, the hook, what it is handed.
@@ -337,7 +337,7 @@ pub(super) unsafe extern "C" fn plugin_paths(
     which: ae::AEGP_GetPathTypes,
     out: *mut ae::AEGP_MemHandle,
 ) -> ae::A_Err {
-    let folders = bae_aex_host::scan::ae_folders();
+    let folders = bae_aex_host::scan::common_folders();
     let path = match which as u32 {
         x if x == ae::AEGP_GetPathTypes_USER_PLUGIN as u32 => {
             let of_the_user = folders.get(1).filter(|_| cfg!(target_os = "macos"));
@@ -348,7 +348,7 @@ pub(super) unsafe extern "C" fn plugin_paths(
         _ => None,
     };
     // SAFETY: the plug-in's out value.
-    match (path, unsafe { out.as_mut() }) {
+    match (path, unsafe { fresh(out) }) {
         (Some(path), Some(out)) => {
             *out = utf16_handle(&path.to_string_lossy());
             ok()
@@ -377,7 +377,7 @@ pub(super) unsafe extern "C" fn platform_ref(
     #[cfg(not(windows))]
     let module = library.map(|_| std::ptr::null_mut::<c_void>());
     // SAFETY: the plug-in's out value.
-    match unsafe { out.as_mut() } {
+    match unsafe { fresh(out) } {
         Some(out) => {
             *out = module.unwrap_or(std::ptr::null_mut());
             ok()
@@ -389,7 +389,7 @@ pub(super) unsafe extern "C" fn platform_ref(
 /// AEGP_GetSuppressInteractiveUI: AE does not while somebody uses it.
 pub(super) unsafe extern "C" fn no_windows(out: *mut ae::A_Boolean) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
-    match unsafe { out.as_mut() } {
+    match unsafe { fresh(out) } {
         Some(out) => {
             *out = 0;
             ok()

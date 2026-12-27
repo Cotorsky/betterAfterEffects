@@ -38,6 +38,12 @@ const ZH: &[(&str, &str)] = &[
         "“{layer}” has too many shapes to be drawn: it is missing in the picture.",
         "“{layer}”的图形太多，画不出来，画面里没有这一层。",
     ),
+    ("Plug-ins", "插件"),
+    ("Added by You", "自己添加"),
+    (
+        "Effects: {found} new, {gone} gone. Scripts in the menus: {scripts}.",
+        "效果：新增 {found} 个，去掉 {gone} 个。菜单里的脚本：{scripts} 个。",
+    ),
     // A user's edit of what an agent proposed (`EditNote`, status bar).
     (
         "Took over {agent}’s proposal for “{property}”",
@@ -117,12 +123,22 @@ const ZH: &[(&str, &str)] = &[
     (crate::autosave::SILENT, "项目所在的文件夹没有响应。"),
     (
         crate::autosave::ON_THIS_COMPUTER,
-        "无法访问项目所在的文件夹。自动保存已把副本存到这台电脑：{path}",
+        "{error}自动保存已把副本存到这台电脑：{path}",
     ),
     (
         crate::autosave::LEFT_COPY,
-        "上次无法访问这个项目所在的文件夹时，那段时间的改动存在这台电脑的一份副本里：\n\n{path}\n\n要打开这份副本吗？项目本身不会改变。",
+        "上次写不进这个项目所在的文件夹，那段时间的改动存在这台电脑的一份副本里：\n\n{path}\n\n要打开这份副本吗？项目本身不会改变。",
     ),
+    (
+        crate::autosave::UNSAVED_COPY,
+        "BAE 上次没有正常退出。没保存的修改在 {time} 存的一份副本里：\n\n{path}\n\n要打开这份副本吗？打开后是一个还没保存过的项目，不会覆盖任何文件。",
+    ),
+    (
+        crate::autosave::UNSAVED_PROJECT,
+        "BAE 上次没有正常退出，“{name}”还有没保存的修改：\n\n{path}\n\n打开这个项目就能恢复，现在打开吗？",
+    ),
+    (crate::autosave::NOT_NEEDED, "不用了"),
+    ("{name} (recovered)", "{name}（恢复）"),
     ("Open Copy", "打开副本"),
     ("Not Now", "以后再说"),
     (
@@ -330,6 +346,24 @@ const ZH: &[(&str, &str)] = &[
         "The last action failed: {reason}",
         "上一个操作失败：{reason}",
     ),
+    // Plug-ins and scripts where BAE does not look for them
+    (
+        crate::misplaced::BESIDE_PLUG_INS,
+        "找到 {n} 个插件放在 BAE 程序旁边，请移到旁边的 Plug-ins 文件夹。",
+    ),
+    (
+        crate::misplaced::BESIDE_SCRIPTS,
+        "找到 {n} 个脚本放在 BAE 程序旁边，请移到旁边的 Scripts 文件夹。",
+    ),
+    (
+        crate::misplaced::PLUG_INS_WITH_SCRIPTS,
+        "找到 {n} 个插件放在 Scripts 文件夹里，请移到 Plug-ins 文件夹。",
+    ),
+    (
+        crate::misplaced::SCRIPTS_WITH_PLUG_INS,
+        "找到 {n} 个脚本放在 Plug-ins 文件夹里，请移到 Scripts 文件夹。",
+    ),
+    (crate::misplaced::OPEN, "打开文件夹"),
     // Plug-ins that could not be loaded: the line and the box behind it
     (crate::plugin_failures::ONE, "1 个插件没能载入"),
     (crate::plugin_failures::MANY, "{n} 个插件没能载入"),
@@ -355,6 +389,16 @@ const ZH: &[(&str, &str)] = &[
         "它没能启动。它要用 After Effects 的这些接口，BAE 还没有：{suites}。更新这个插件或更新 BAE 后会再试。",
     ),
     (crate::plugin_failures::MORE, "另外还有 {n} 个。"),
+    (
+        crate::plugin_waits::ASKS,
+        "插件 {plugin} 在等你回答：{says}",
+    ),
+    (
+        crate::plugin_waits::IS_OPEN,
+        "插件 {plugin} 开着一个窗口：{says}",
+    ),
+    (crate::plugin_waits::SILENT, "插件 {plugin} 开着一个窗口"),
+    (crate::plugin_waits::OPEN, "打开窗口"),
     // Artwork from Illustrator that is not as it is there: the line and the box behind it
     (
         crate::unlike_illustrator::LINE,
@@ -487,8 +531,11 @@ pub fn register_tables() {
     i18n::register(ZH);
     // `bae render`'s messages (bae-render cannot reach the UI's table).
     i18n::register(bae_render::ZH);
-    i18n::register(bae_host::ZH);
+    bae_host::register_words();
     i18n::register(crate::collab::ZH);
+    i18n::register(crate::updates::ZH);
+    i18n::register(crate::ui::downloads::ZH);
+    bae_update::register_words();
     i18n::register(bae_ui_collab::ZH);
 }
 
@@ -586,6 +633,10 @@ mod tests {
                 crate::autosave::SILENT,
                 crate::autosave::ON_THIS_COMPUTER,
                 crate::autosave::LEFT_COPY,
+                crate::autosave::UNSAVED_COPY,
+                crate::autosave::UNSAVED_PROJECT,
+                crate::autosave::NOT_NEEDED,
+                "{name} (recovered)",
                 "Open Copy",
                 "Not Now",
                 crate::autosave::IN_USE,
@@ -639,6 +690,8 @@ mod tests {
                 p::MORE,
             ];
             strings.extend(texts.map(String::from));
+            use crate::plugin_waits as w;
+            strings.extend([w::ASKS, w::IS_OPEN, w::SILENT, w::OPEN].map(String::from));
         }
         {
             use crate::unlike_illustrator as u;

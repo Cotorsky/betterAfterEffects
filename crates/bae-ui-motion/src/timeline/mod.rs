@@ -13,10 +13,12 @@
 mod columns;
 mod dialogs;
 mod drags;
+mod empty;
 mod header;
 mod keys;
 mod layer_bar;
 mod markers;
+mod mask_row;
 pub(crate) mod menus;
 mod modes;
 pub(crate) mod navigation;
@@ -90,11 +92,17 @@ const MAX_EXPR_LINES: usize = 30;
 const PARENT_PAD: f32 = 6.0;
 /// Left padding of the time graph so frame 0 is not on the edge.
 const PAD: f32 = 8.0;
+/// AE draws a waveform four rows high.
+const WAVEFORM_ROWS: usize = 4;
 
 #[derive(Clone, Debug)]
 enum RowKind {
     Layer,
-    Waveform,
+    /// One of the [`WAVEFORM_ROWS`] rows a waveform is drawn over (by the last
+    /// one that is visible).
+    Waveform {
+        line: usize,
+    },
     Group {
         id: String,
         label: String,
@@ -409,7 +417,9 @@ impl MarqueeBase {
     /// misses (all unlocked).
     ///
     /// AE 26.2.1: the layers whose rows it covers; a property row selects the
-    /// property with all its keyframes (as clicking its name) and its layer.
+    /// property with all its keyframes (as clicking its name) and its layer, a
+    /// group's row the group (AE 26.0, Windows).
+    #[allow(clippy::too_many_arguments)]
     fn apply_outline(
         &self,
         s: &mut Session,
@@ -418,6 +428,7 @@ impl MarqueeBase {
         layers: Vec<PrimPath>,
         owners: Vec<PrimPath>,
         props: Vec<(PrimPath, String)>,
+        groups: Vec<String>,
     ) {
         s.selected_layers = MarqueeMode::Add.apply(&mode.apply(&self.layers, layers), owners);
         let props = mode.apply(&self.props, props);
@@ -457,7 +468,8 @@ impl MarqueeBase {
         }
         s.selected_keys = keys;
         s.selected_props = props;
-        self.contents(s, mode);
+        s.selected_groups = mode.apply(&self.groups, groups);
+        s.sync_effects_from_groups();
     }
 }
 
@@ -526,6 +538,8 @@ pub struct TimelinePanel {
     /// Modifiers held when the primary button last went down (AE decides drag
     /// modes such as Alt time-scaling at mouse-down).
     press_mods: egui::Modifiers,
+    /// The empty place (`empty.rs`) the button last went down on.
+    empty_press: Option<&'static str>,
     /// The keyframe last Alt/Option-clicked (comp time): the next one's
     /// distance goes to the Info panel (AE).
     alt_clicked_key: Option<Time>,
@@ -538,6 +552,9 @@ pub struct TimelinePanel {
     /// Last frame's time axis, for tests.
     #[cfg(test)]
     pub(crate) last_axis: Option<TimeAxis>,
+    /// Last frame's columns and where its rows begin, for tests.
+    #[cfg(test)]
+    pub(crate) last_cols: Option<(Cols, Pos2)>,
     /// Where the last frame drew the layer-bar keyframes, for tests.
     #[cfg(test)]
     pub(crate) last_keys: Vec<(KeyRef, Pos2)>,
@@ -591,6 +608,9 @@ pub struct TimelinePanel {
     /// Group rows: id, twirl arrow, name.
     #[cfg(test)]
     pub(crate) last_groups: Vec<(String, Pos2, Pos2)>,
+    /// The masks' rows drawn: their mode menus and Inverted boxes.
+    #[cfg(test)]
+    pub(crate) last_mask_controls: Vec<(PrimPath, Pos2, Pos2)>,
 }
 
 /// Comp time ↔ x in the graph.
@@ -687,6 +707,34 @@ fn key_times(stage: &Stage, nodes: &[Node], out: &mut std::collections::BTreeSet
     }
 }
 
+/// The group Audio > Waveform and, if it is open, the rows it is drawn over.
+fn push_waveform(
+    layer: &PrimPath,
+    open: bool,
+    layer_index: usize,
+    depth: usize,
+    out: &mut Vec<Row>,
+) {
+    if let Node::Group { id, label, .. } = props::waveform(layer) {
+        out.push(Row {
+            kind: RowKind::Group { id, label, open },
+            layer_index,
+            depth,
+        });
+    }
+    if open {
+        push_waveform_lines(layer_index, depth + 1, out);
+    }
+}
+
+fn push_waveform_lines(layer_index: usize, depth: usize, out: &mut Vec<Row>) {
+    out.extend((0..WAVEFORM_ROWS).map(|line| Row {
+        kind: RowKind::Waveform { line },
+        layer_index,
+        depth,
+    }));
+}
+
 fn flatten_tree(
     nodes: &[Node],
     layer_index: usize,
@@ -712,7 +760,9 @@ fn flatten_tree(
                     layer_index,
                     depth,
                 });
-                if open {
+                if open && props::is_waveform(id) {
+                    push_waveform_lines(layer_index, depth + 1, out);
+                } else if open {
                     flatten_tree(children, layer_index, depth + 1, expanded, stage, out);
                 }
             }
@@ -1159,18 +1209,22 @@ impl TimelinePanel {
                         flatten_tree(&children, layer_index, 2, &self.expanded, stage, &mut out);
                     }
                 }
-                if matches!(r, Reveal::Attrs(attrs) if attrs.iter().any(|a| a == "audio:waveform"))
-                    && bae_media::audio::layer_footage(stage, layer).is_some()
-                {
-                    out.push(Row {
-                        kind: RowKind::Waveform,
-                        layer_index,
-                        depth: 1,
-                    });
+                // L: Audio Levels and, closed, Waveform; LL: Waveform, open.
+                let asked = |attr: &str| {
+                    matches!(r, Reveal::Attrs(attrs) if attrs.iter().any(|a| a == attr))
+                        && bae_media::audio::layer_footage(stage, layer).is_some()
+                };
+                let (levels, waveform) = (asked("audio:levels"), asked("audio:waveform"));
+                let open = waveform || self.expanded.contains(&format!("{layer}#waveform"));
+                if waveform && !levels {
+                    push_waveform(layer, open, layer_index, 1, &mut out);
                 }
                 for n in props::revealed(stage, layer, r) {
                     if let Node::Prop { path, attr, label } = n {
                         push_prop(&path, &attr, &label, layer_index, 1, stage, &mut out);
+                        if levels && attr == "audio:levels" {
+                            push_waveform(layer, open, layer_index, 1, &mut out);
+                        }
                     }
                 }
             } else if self.expanded.contains(layer.as_str()) {
@@ -1512,6 +1566,7 @@ impl Panel for TimelinePanel {
             match action {
                 DocumentTabAction::Select => session.open_comp(&comp),
                 DocumentTabAction::Close => session.close_comp(&comp),
+                DocumentTabAction::Move(to) => session.move_comp_tab(&comp, to),
             }
         }
     }
@@ -1724,6 +1779,7 @@ impl TimelinePanel {
         #[cfg(test)]
         {
             self.last_axis = Some(axis);
+            self.last_cols = Some((cols.clone(), full.min + vec2(0.0, HEAD_H + COLS_H)));
             self.last_keys.clear();
             self.last_modes.clear();
             self.last_in_out.clear();
@@ -1735,6 +1791,7 @@ impl TimelinePanel {
             self.last_lang.clear();
             self.last_bars.clear();
             self.last_groups.clear();
+            self.last_mask_controls.clear();
             self.last_marquee = None;
         }
 
@@ -1826,47 +1883,9 @@ impl TimelinePanel {
                 s.key_preview = None;
             }
         }
-        // Background of the graph body: marquee selection and deselect (the Graph
-        // Editor has its own).
-        if !self.graph_mode {
-            let bg = ui
-                .interact(
-                    graph_body,
-                    ui.id().with("graph_bg"),
-                    Sense::click_and_drag(),
-                )
-                .labeled(egui::WidgetType::Other, tr("Time Graph"));
-            // From where the button went down, not where the drag was recognised
-            // (a few points later), or a tight marquee misses keys there (#551).
-            if bg.drag_started_by(egui::PointerButton::Primary)
-                && let Some(p) = ui
-                    .input(|i| i.pointer.press_origin())
-                    .or_else(|| bg.interact_pointer_pos())
-            {
-                self.drag = Some(Drag::Marquee {
-                    origin: p,
-                    mode: MarqueeMode::of(ui.input(|i| i.modifiers)),
-                    base: MarqueeBase::of(&session.lock()),
-                });
-            }
-            if bg.clicked() {
-                let mut s = session.lock();
-                s.selected_keys.clear();
-                s.selected_layers.clear();
-                s.selected_props.clear();
-                s.selected_groups.clear();
-                s.selected_effects.clear();
-            }
-            // Right-click on empty space: AE 26's comp menu (New ▸, Composition
-            // Settings, Preview ▸ …).
-            let mut chosen = None;
-            crate::common::context_menu(&bg, &mut |ui| {
-                chosen = crate::context_menu::show(ui, cx, crate::context_menu::TIMELINE_BLANK);
-            });
-            if chosen == Some("Rename") {
-                rename_comp(cx, &session, &info.path);
-            }
-        }
+        // (Up to the divider, which is caught from a little beside it.)
+        let outline = body.with_max_x(full.left() + cols.viewport - 3.0);
+        self.empty_places(ui, cx, &session, &info, outline, graph_body);
 
         // Row widgets accept other drag types. Capture the project item before a
         // row consumes the released payload; the stack position comes from row layout.
@@ -1884,6 +1903,7 @@ impl TimelinePanel {
         let mut layer_rows: Vec<(Rect, PrimPath)> = Vec::new();
         // The other rows (properties, groups …) and their layers.
         let mut content_rows: Vec<(Rect, PrimPath)> = Vec::new();
+        let mut group_rows: Vec<(Rect, PrimPath, String)> = Vec::new();
         let mut prop_rows: Vec<(Rect, PrimPath, String)> = Vec::new();
         self.around.update(cx.stage, &info.path);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
@@ -1927,6 +1947,12 @@ impl TimelinePanel {
                 if outline.rect_contains_pointer(rect.with_max_x(graph_left)) {
                     hovered_layer = Some(layers.paths[row.layer_index].clone());
                 }
+                // A menu's field is a little higher than its row: what of it is in
+                // the next one is not to be clicked there.
+                outline.set_clip_rect(match row.kind {
+                    RowKind::Waveform { .. } => clip,
+                    _ => clip.intersect(rect),
+                });
                 if let Some((_, pointer)) = &project_drop {
                     last_row_bottom = rect.bottom();
                     if drop_slot.is_none() && pointer.y <= rect.bottom() {
@@ -1957,7 +1983,8 @@ impl TimelinePanel {
                     &parent_items,
                     &mut key_rects,
                 );
-                if !matches!(row.kind, RowKind::Layer) {
+                // (An expression's row is an empty place: nothing in it is selected.)
+                if !matches!(row.kind, RowKind::Layer | RowKind::Expression { .. }) {
                     content_rows.push((rect, layers.paths[row.layer_index].clone()));
                 }
                 match &row.kind {
@@ -1970,6 +1997,8 @@ impl TimelinePanel {
                     // An effect or a mask: the expression pick whip refers to
                     // it as a whole (empty attribute).
                     RowKind::Group { id, .. } => {
+                        let layer = layers.paths[row.layer_index].clone();
+                        group_rows.push((rect, layer, id.clone()));
                         if let Some(prim) = id
                             .split_once('#')
                             .and_then(|(_, p)| PrimPath::new(p).ok())
@@ -1988,53 +2017,7 @@ impl TimelinePanel {
             }
         });
         session.lock().timeline_hover = hovered_layer;
-        // Empty outline space below the layers (both modes): a click deselects
-        // everything, a right-click is AE's New menu, as on the empty graph.
-        let rows_bottom =
-            scrolled.inner_rect.top() + rows.len() as f32 * ROW_H - scrolled.state.offset.y;
-        let outline_bg = Rect::from_min_max(
-            pos2(body.left(), rows_bottom.max(body.top())),
-            // The outline only, kept clear of egui's pointer slop (about 5 points)
-            // around the time graph, whose background owns presses near its edge.
-            pos2(body.left() + cols.end - 8.0, body.bottom()),
-        );
         self.rows_offset = scrolled.state.offset.y;
-        if outline_bg.height() > 0.0 {
-            let bg = ui
-                .interact(
-                    outline_bg,
-                    ui.id().with("outline_bg"),
-                    Sense::click_and_drag(),
-                )
-                .labeled(egui::WidgetType::Other, tr("Timeline Layer List"));
-            // A drag here selects the layers it covers (AE).
-            if bg.drag_started_by(egui::PointerButton::Primary)
-                && let Some(p) = ui
-                    .input(|i| i.pointer.press_origin())
-                    .or_else(|| bg.interact_pointer_pos())
-            {
-                self.drag = Some(Drag::LayerMarquee {
-                    origin: p,
-                    mode: MarqueeMode::of(ui.input(|i| i.modifiers)),
-                    base: MarqueeBase::of(&session.lock()),
-                });
-            }
-            if bg.clicked() {
-                let mut s = session.lock();
-                s.selected_keys.clear();
-                s.selected_layers.clear();
-                s.selected_props.clear();
-                s.selected_groups.clear();
-                s.selected_effects.clear();
-            }
-            let mut chosen = None;
-            crate::common::context_menu(&bg, &mut |ui| {
-                chosen = crate::context_menu::show(ui, cx, crate::context_menu::TIMELINE_BLANK);
-            });
-            if chosen == Some("Rename") {
-                rename_comp(cx, &session, &info.path);
-            }
-        }
 
         // A shared project: the layers others selected and the properties
         // they edit, outlined in their colors with their names.
@@ -2136,6 +2119,7 @@ impl TimelinePanel {
                 bars: &bars,
                 layer_rows: &layer_rows,
                 content_rows: &content_rows,
+                group_rows: &group_rows,
                 prop_rows: &prop_rows,
             },
             comp_layers,
@@ -2319,7 +2303,7 @@ impl TimelinePanel {
 fn row_key(row: &Row) -> String {
     match &row.kind {
         RowKind::Layer => "layer".into(),
-        RowKind::Waveform => "waveform".into(),
+        RowKind::Waveform { line } => format!("waveform{line}"),
         RowKind::Group { id, .. } => id.clone(),
         RowKind::Prop { path, attr, .. } => format!("{path}.{attr}"),
         RowKind::Expression {

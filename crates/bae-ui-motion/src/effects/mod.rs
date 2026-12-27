@@ -280,7 +280,31 @@ pub(crate) fn popup_items(
     {
         return items;
     }
+    if let Some((items, _)) = ocio_menu(stage, effect, def, param, 0) {
+        return items;
+    }
     option_labels(&def.match_name, param)
+}
+
+/// A menu of an OCIO effect in a project OCIO manages the colors of, and the item it is at with
+/// the value `n`: they are the project's configuration's.
+pub(crate) fn ocio_menu(
+    stage: &Stage,
+    effect: &PrimPath,
+    def: &EffectDef,
+    param: &EffectParamDef,
+    n: i64,
+) -> Option<(Vec<String>, i64)> {
+    if !def.match_name.starts_with("ADBE OCIO ") {
+        return None;
+    }
+    let project = bae_render::project_working_space(stage).ocio_project()?;
+    let prim = stage.prim(effect);
+    let display = prim
+        .as_ref()
+        .and_then(|p| p.value(&bae_model::effect::param_attr(2))?.as_f64());
+    let at = (n, display.map_or(1, |v| v as i64));
+    bae_effects::ocio_menu(&def.match_name, param.id, project, at)
 }
 
 /// Large plug-ins can rename over a thousand controls in one operation.
@@ -403,7 +427,7 @@ impl EffectDrag {
         match self {
             EffectDrag::Effect(m) => apply(cx, layers, m),
             EffectDrag::Preset(source, parts) => {
-                crate::presets::apply_to_layers(cx, layers, source, parts)
+                crate::presets::apply_to_selection(cx, layers, source, parts)
             }
             EffectDrag::Existing(effects) => {
                 let own: Vec<PrimPath> = effects
@@ -499,7 +523,11 @@ pub(crate) fn reorder_index(
 /// The layers of `layers` that can take an effect (AE: not lights or
 /// cameras; audio layers only audio effects), and whether a light or camera
 /// was left out.
-fn applicable(cx: &PanelContext<'_>, layers: &[PrimPath], audio: bool) -> (Vec<PrimPath>, bool) {
+pub(crate) fn applicable(
+    cx: &PanelContext<'_>,
+    layers: &[PrimPath],
+    audio: bool,
+) -> (Vec<PrimPath>, bool) {
     let mut refused = false;
     let layers = layers
         .iter()
@@ -519,7 +547,7 @@ fn applicable(cx: &PanelContext<'_>, layers: &[PrimPath], audio: bool) -> (Vec<P
 }
 
 /// Whether `match_name` is an audio effect (the only kind audio layers take).
-fn is_audio(cx: &PanelContext<'_>, match_name: &str) -> bool {
+pub(crate) fn is_audio(cx: &PanelContext<'_>, match_name: &str) -> bool {
     registries(cx.resources)
         .and_then(|r| r.def(match_name))
         .is_some_and(|d| d.category == "Audio")
