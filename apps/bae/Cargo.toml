@@ -18,6 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap.workspace = true
 bae-agent.workspace = true
 bae-app.workspace = true
@@ -28,6 +29,7 @@ bae-market.workspace = true
 bae-media.workspace = true
 bae-model.workspace = true
 bae-motion.workspace = true
+bae-track.workspace = true
 bae-package.workspace = true
 bae-platform.workspace = true
 bae-prefs = { workspace = true, features = ["file"] }
