@@ -179,8 +179,13 @@ def used(library, program, runner):
     (work / "scene.js").write_text("\n".join(line for line in text.splitlines() if not line.startswith("function CHANGE") and not line.startswith("function DRAW")), encoding="utf-8")
     env = dict(os.environ, BAE_AEX_ONLY_PLUGIN_PATH="1", BAE_AEX_PLUGIN_PATH=str(plug_ins), BAE_AEX_RUNNER=str(runner), BAE_EXAMINER=str(folder), EXAMINER_SCENE=str(work / "scene.js"))
     p = subprocess.run([program, "the_examiner_is_answered_while_the_user_works", "--ignored", "--nocapture"], capture_output=True, text=True, env=env, encoding="utf-8", errors="replace")
+    (work / "used.log").write_text(p.stderr, encoding="utf-8")
     print(p.stdout[-3000:], p.stderr[-3000:] if p.returncode else "")
     counted(folder)
+
+
+# What After Effects calls some things in the language it ran in.
+NAMES = {'"根"': '"Root"', '"纯色"': '"solids"', "文件夹": "Folder", "合成": "Composition", "素材": "Footage"}
 
 
 def read(path, last=False):
@@ -189,6 +194,9 @@ def read(path, last=False):
     for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
             name, about, when, err, value = (line.split("\t") + [""] * 5)[:5]
+            if name in ("AEGP Item Suite", "AEGP Footage Suite"):
+                for theirs, ours in NAMES.items():
+                    about, value = about.replace(theirs, ours), value.replace(theirs, ours)
             for one in when.split(", "):
                 if last:
                     said[name, about, one].clear()

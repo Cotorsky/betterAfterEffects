@@ -198,6 +198,16 @@ fn value_of(kind: i64, v: &[f64]) -> ae::AEGP_StreamVal2 {
     }
 }
 
+/// `value` as the property takes it: AE's functions for plug-ins cut what is too much, its
+/// scripts refuse it.
+pub(super) fn within(value: &str) -> String {
+    format!(
+        "(function (v) {{ if (typeof v !== 'number') return v; \
+         if (p.hasMax && v > p.maxValue) v = p.maxValue; if (p.hasMin && v < p.minValue) v = p.minValue; \
+         return v; }})({value})"
+    )
+}
+
 /// A keyframe as a script says it.
 struct Key {
     /// Seconds of the layer, of the comp.
@@ -215,15 +225,27 @@ struct Key {
 /// Keyframe `at` (0 the first) of `s`.
 fn key(s: StreamRef, at: Index) -> Result<Key, E> {
     let layers = kind(s)? == ae::AEGP_StreamType_LAYER_ID as i64;
+    // As AE (26.2.1) says them: the way between two linear keys is as long as the path; after
+    // a hold and at the first key nothing comes in; the path goes on straight where it does.
     let body = format!(
         "var i = {}; if (i < 1 || i > p.numKeys) return ''; \
+         function way(a) {{ var s = 0, n, k, t, u, d, m, q = p.keyValue(a), v = p.keyValue(a + 1), o = p.keyOutSpatialTangent(a), e = p.keyInSpatialTangent(a + 1), was = q; \
+         for (n = 1; n <= 125; n++) {{ t = n / 125; u = 1 - t; d = 0; m = []; for (k = 0; k < q.length; k++) {{ \
+         m[k] = u * u * u * q[k] + 3 * u * u * t * (q[k] + o[k]) + 3 * u * t * t * (v[k] + e[k]) + t * t * t * v[k]; d += (m[k] - was[k]) * (m[k] - was[k]); }} \
+         s += Math.sqrt(d); was = m; }} return s / (p.keyTime(a + 1) - p.keyTime(a)); }} \
+         function straight(a) {{ var x = p.keyInSpatialTangent(a), y = p.keyOutSpatialTangent(a), xx = 0, yy = 0, xy = 0, k; \
+         for (k = 0; k < x.length; k++) {{ xx += x[k] * x[k]; yy += y[k] * y[k]; xy += x[k] * y[k]; }} return xy <= 0 && xy * xy >= xx * yy * 0.9999; }} \
+         function linear(k) {{ return k === KeyframeInterpolationType.LINEAR; }} \
          function kind(k) {{ return k === KeyframeInterpolationType.HOLD ? 3 : k === KeyframeInterpolationType.BEZIER ? 2 : 1; }} \
          function ease(e) {{ var o = []; for (var n = 0; n < e.length; n++) o.push([e[n].speed, e[n].influence]); return o; }} \
          var t = p.keyTime(i), v = [].concat(p.keyValue(i)), place = p.isSpatial === true, moves = p.isInterpolationTypeValid(KeyframeInterpolationType.BEZIER); \
-         {} return j([(t - l.startTime) * 100 / l.stretch, t, v, kind(p.keyInInterpolationType(i)), kind(p.keyOutInterpolationType(i)), \
-         moves ? ease(p.keyInTemporalEase(i)) : [], moves ? ease(p.keyOutTemporalEase(i)) : [], \
+         var before = moves ? ease(p.keyInTemporalEase(i)) : [], after = moves ? ease(p.keyOutTemporalEase(i)) : []; \
+         if (i === 1 || p.keyOutInterpolationType(i - 1) === KeyframeInterpolationType.HOLD) for (var n = 0; n < before.length; n++) before[n][0] = 0; \
+         else if (place && before.length && linear(p.keyInInterpolationType(i))) before[0][0] = way(i - 1); \
+         if (place && after.length && i < p.numKeys && linear(p.keyOutInterpolationType(i))) after[0][0] = way(i); \
+         {} return j([(t - l.startTime) * 100 / l.stretch, t, v, kind(p.keyInInterpolationType(i)), kind(p.keyOutInterpolationType(i)), before, after, \
          place ? p.keyInSpatialTangent(i) : [], place ? p.keyOutSpatialTangent(i) : [], \
-         (moves && p.keyTemporalContinuous(i) ? 1 : 0) + (moves && p.keyTemporalAutoBezier(i) ? 2 : 0) + (place && p.keySpatialContinuous(i) ? 4 : 0) + \
+         (moves && p.keyTemporalContinuous(i) ? 1 : 0) + (moves && p.keyTemporalAutoBezier(i) ? 2 : 0) + (place && (p.keySpatialContinuous(i) || straight(i)) ? 4 : 0) + \
          (place && p.keySpatialAutoBezier(i) ? 8 : 0) + (place && p.keyRoving(i) ? 16 : 0), p.keyLabel ? p.keyLabel(i) : 0]);",
         i64::from(at) + 1,
         if layers {
@@ -400,7 +422,9 @@ unsafe extern "C" fn set_value(h: Stream, at: Index, v: *const Value) -> E {
     // SAFETY: a value of that stream.
     match kind(s).map(|kind| unsafe { literal(kind, &v.val) }) {
         // SAFETY: the plug-in's handle.
-        Ok(Some(value)) => unsafe { change_key(h, at, &format!("p.setValueAtKey(i, {value});")) },
+        Ok(Some(value)) => unsafe {
+            change_key(h, at, &format!("p.setValueAtKey(i, {});", within(&value)))
+        },
         Ok(None) => bad(),
         Err(e) => e,
     }
@@ -720,7 +744,7 @@ unsafe extern "C" fn end(really: ae::A_Boolean, h: Many) -> E {
         .map(|(t, v)| {
             let v = v.clone();
             let v = v.unwrap_or_else(|| format!("p.valueAtTime({t}, true)"));
-            format!("p.setValueAtTime({t}, {v});")
+            format!("p.setValueAtTime({t}, {});", within(&v))
         })
         .collect();
     done(change(Some(a.stream), &all.concat()))

@@ -1769,7 +1769,12 @@ unsafe extern "C" fn set_stream_value(
         }
     };
     // SAFETY: called in a command or idle hook.
-    unsafe { change(s, &format!("p.setValue({js});")) }
+    unsafe {
+        change(
+            s,
+            &format!("p.setValue({});", super::keys_idle::within(&js)),
+        )
+    }
 }
 
 /// AEGP_SetExpressionState.
