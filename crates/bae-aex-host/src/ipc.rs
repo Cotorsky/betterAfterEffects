@@ -1662,6 +1662,10 @@ const CRASH_WAIT: Duration = Duration::from_secs(1);
 /// How long a runner waits for others to start ([`Runner::starts_alone`]).
 const LONGEST_TURN: Duration = Duration::from_secs(10);
 
+/// Environment variable with which every window a plug-in opens is seen, to find out whether
+/// one does something else where nobody sees it ([`crate::windows`]).
+pub const SEEN_ENV: &str = "BAE_AEX_SEEN";
+
 /// A running `bae-aex-runner`.
 pub struct Runner {
     child: Helper,
@@ -1733,7 +1737,7 @@ impl Runner {
     /// crashed under it before. On Windows nobody sees what windows it opens, unless the
     /// user wants to ([`crate::windows`]).
     pub fn start_for(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
-        let unseen = !crate::windows::take_shown(plugin);
+        let unseen = !crate::windows::take_shown(plugin) && std::env::var_os(SEEN_ENV).is_none();
         let mut runner = Self::started(program, Some(plugin), unseen)?;
         runner.plugin = Some(plugin.to_owned());
         Ok(runner)
@@ -2221,7 +2225,7 @@ impl Runner {
             Err(_) => return Err(self.crashed()),
         };
         (self.restores, self.starting) = (None, None);
-        self.windows = Default::default();
+        self.windows.answered();
         match reply {
             Reply::Failed(m) => Err(RunnerError::Failed(m)),
             Reply::Cancelled => Err(RunnerError::Cancelled),

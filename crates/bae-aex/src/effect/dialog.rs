@@ -314,7 +314,7 @@ fn ask_quietly(
         Some(runner) if runner.alive() => runner,
         gone => {
             let runner = gone.insert(plugin.start_runner()?);
-            if clicked {
+            if clicked && runner.is_unseen() {
                 // What it opens when it starts is not for the click.
                 let first = Dialog {
                     action: DialogAction::Update,

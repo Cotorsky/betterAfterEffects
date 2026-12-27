@@ -17,6 +17,9 @@ pub struct Waiting {
     pub plugin: PathBuf,
     /// What is written in the window.
     pub says: String,
+    /// It is a message box: it goes once it is answered. Another window that is open for long
+    /// probably waits, too.
+    pub asks: bool,
 }
 
 static WAITING: Mutex<Vec<(u64, Waiting)>> = Mutex::new(Vec::new());
@@ -61,8 +64,12 @@ pub(crate) fn take_shown(plugin: &Path) -> bool {
 pub(crate) struct Open {
     #[cfg(windows)]
     looked: Option<Instant>,
+    /// Since when it has which window open.
     #[cfg(windows)]
-    since: Option<Instant>,
+    since: Option<(Instant, usize)>,
+    /// The windows it had open when it answered before: it does not wait in those.
+    #[cfg(windows)]
+    known: Vec<usize>,
     #[cfg(windows)]
     waits: Option<Waits>,
 }
@@ -74,6 +81,16 @@ impl Open {
         return self.since.is_some();
         #[cfg(not(windows))]
         false
+    }
+
+    /// The plug-in answered.
+    pub(crate) fn answered(&mut self) {
+        #[cfg(windows)]
+        {
+            self.known
+                .extend(self.since.take().map(|(_, window)| window));
+            (self.looked, self.waits) = (None, None);
+        }
     }
 }
 
@@ -96,12 +113,12 @@ impl Open {
             return false;
         }
         self.looked = Some(now);
-        let Some(window) = window_of(pid, unseen) else {
+        let Some(window) = window_of(pid, unseen, &self.known) else {
             (self.since, self.waits) = (None, None);
             return false;
         };
         let new = self.since.is_none();
-        let since = *self.since.get_or_insert(now);
+        let (since, _) = *self.since.get_or_insert((now, window.id));
         if !unseen {
             if new {
                 bring_forward(pid, window.id);
@@ -114,7 +131,7 @@ impl Open {
         let picture = !window.asks && now.duration_since(since) < Self::PICTURE;
         if self.waits.is_none() && !picture && now.duration_since(since) >= Self::BOX {
             tracing::info!("{} waits for the user: {}", plugin.display(), window.says);
-            self.waits = Some(Waits::begin(plugin, window.says));
+            self.waits = Some(Waits::begin(plugin, window.says, window.asks));
         }
         false
     }
@@ -126,11 +143,15 @@ struct Waits(u64);
 
 #[cfg(windows)]
 impl Waits {
-    fn begin(plugin: &Path, says: String) -> Self {
+    fn begin(plugin: &Path, says: String, asks: bool) -> Self {
         static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let plugin = plugin.to_owned();
-        lock(&WAITING).push((number, Waiting { plugin, says }));
+        let waiting = Waiting {
+            plugin: plugin.to_owned(),
+            says,
+            asks,
+        };
+        lock(&WAITING).push((number, waiting));
         changed();
         Waits(number)
     }

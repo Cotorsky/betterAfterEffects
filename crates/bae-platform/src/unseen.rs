@@ -165,19 +165,21 @@ fn environment(set: &[(&str, &str)]) -> Vec<u16> {
 }
 
 /// The largest window the process `pid` has open, on the desktop nobody sees (`unseen`) or
-/// on the user's.
-pub fn window_of(pid: u32, unseen: bool) -> Option<Window> {
-    struct Search {
+/// on the user's, besides those of `but` ([`Window::id`]).
+pub fn window_of(pid: u32, unseen: bool, but: &[usize]) -> Option<Window> {
+    struct Search<'a> {
         pid: u32,
+        but: &'a [usize],
         found: Option<(i64, HWND)>,
     }
     unsafe extern "system" fn look(window: HWND, search: LPARAM) -> BOOL {
         // SAFETY: the search below; a window the system just named.
         unsafe {
-            let search = &mut *(search as *mut Search);
+            let search = &mut *(search as *mut Search<'_>);
             let (mut pid, mut place): (u32, RECT) = (0, std::mem::zeroed());
             GetWindowThreadProcessId(window, &mut pid);
             if pid == search.pid
+                && !search.but.contains(&(window as usize))
                 && IsWindowVisible(window) != 0
                 && GetWindowRect(window, &mut place) != 0
             {
@@ -194,7 +196,11 @@ pub fn window_of(pid: u32, unseen: bool) -> Option<Window> {
         true => desktop()?.0,
         false => null_mut(),
     };
-    let mut search = Search { pid, found: None };
+    let mut search = Search {
+        pid,
+        but,
+        found: None,
+    };
     // SAFETY: the callback gets the search, which outlives the call.
     unsafe { EnumDesktopWindows(desktop, Some(look), (&raw mut search) as LPARAM) };
     let (_, window) = search.found?;
@@ -292,7 +298,7 @@ mod tests {
         it.stdin.write_all(ask.as_bytes()).unwrap();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let found = loop {
-            if let Some(found) = window_of(it.process.id(), true) {
+            if let Some(found) = window_of(it.process.id(), true, &[]) {
                 break found;
             }
             assert!(std::time::Instant::now() < end, "no window");
@@ -300,9 +306,10 @@ mod tests {
         };
         assert!(found.asks, "{found:?}");
         assert_eq!(found.says, "A question: Is it all right?");
-        assert_eq!(window_of(it.process.id(), false), None);
+        assert_eq!(window_of(it.process.id(), false, &[]), None);
+        assert_eq!(window_of(it.process.id(), true, &[found.id]), None);
         it.process.kill().unwrap();
         it.process.wait().unwrap();
-        assert_eq!(window_of(it.process.id(), true), None);
+        assert_eq!(window_of(it.process.id(), true, &[]), None);
     }
 }
