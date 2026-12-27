@@ -2738,10 +2738,12 @@ impl Shell {
                     (status.notice_action, status.notice_stays) = (Some(action), true);
                 }
             }
+            // (When the other notice goes nothing else may have BAE draw again.)
+            Some(_) => (view.egui_ctx).request_repaint_after(Duration::from_millis(250)),
             None if status.notice_stays => {
                 status.say(String::new());
             }
-            _ => {}
+            None => {}
         }
     }
 
