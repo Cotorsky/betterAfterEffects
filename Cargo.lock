@@ -843,6 +843,7 @@ dependencies = [
  "bae-effects",
  "bae-i18n",
  "bae-interop-ae",
+ "bae-media",
  "bae-model",
  "bae-motion",
  "bae-package",
