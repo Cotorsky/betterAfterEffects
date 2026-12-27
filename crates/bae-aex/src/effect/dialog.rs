@@ -309,8 +309,10 @@ fn ask_quietly(
         runner.dialog(path, plugin.effect, dialog, |_, _| None, pick, script)
     };
     let clicked = dialog.action.may_take_long();
+    // One that was started for a click is no place for what the plug-in is asked without one.
+    let elsewhere = |r: &Runner| dialog.action == DialogAction::Update && r.is_for_user();
     let runner = match &mut *runner {
-        Some(runner) if runner.alive() => runner,
+        Some(runner) if runner.alive() && !elsewhere(runner) => runner,
         gone => {
             let runner = gone.insert(plugin.start_runner()?);
             if clicked && runner.is_unseen() {
