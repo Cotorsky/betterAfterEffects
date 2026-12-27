@@ -34,15 +34,14 @@ class Page(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def do_HEAD(self):
-        self.asked.append((self.path, dict(self.headers)))
-        self.send_response(302)
-        self.send_header("Location", f"{RELEASES}/tag/v{self.latest}")
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
     def do_GET(self):
         self.asked.append((self.path, dict(self.headers)))
+        if self.path.endswith("/latest"):
+            self.send_response(302)
+            self.send_header("Location", f"{RELEASES}/tag/v{self.latest}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         file = self.packages.get(self.path.rsplit("/", 1)[-1])
         if not file:
             self.send_error(404)

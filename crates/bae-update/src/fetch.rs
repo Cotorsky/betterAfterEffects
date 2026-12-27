@@ -2,18 +2,31 @@
 //! https, and nothing of the user or the computer is in what is asked. The proxy of the system
 //! counts. For updates, and for whoever else fetches something signed ([`crate::signature`]).
 
+use std::cell::Cell;
 use std::io;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bae_platform::process::without_console;
 
 use crate::{Problem, Version};
 
-/// Without any data for this long there is no connection.
-const SILENCE: &str = "30";
+/// Seconds until there is a connection, and without any data: where another place can be asked
+/// ([`first`]), and where not.
+const QUICK: [&str; 2] = ["4", "10"];
+const PATIENT: [&str; 2] = ["20", "30"];
+
+thread_local! {
+    /// Whether another place can be asked.
+    static ANOTHER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Places that did not answer, and when: for a while the others are asked before them.
+static SILENT: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+const SILENT_FOR: Duration = Duration::from_secs(10 * 60);
 
 fn curl(url: &str) -> Command {
     let mut command = if cfg!(windows) {
@@ -27,11 +40,12 @@ fn curl(url: &str) -> Command {
         true => "=http,https",
         false => "=https",
     };
+    let [connects, silent] = if ANOTHER.get() { QUICK } else { PATIENT };
     without_console(&mut command)
         .args(["-q", "--silent", "--show-error", "--fail"])
         .args(["--proto", only, "--proto-redir", only])
-        .args(["--user-agent", "BAE-update", "--connect-timeout", "20"])
-        .args(["--speed-limit", "1", "--speed-time", SILENCE])
+        .args(["--user-agent", "BAE-update", "--connect-timeout", connects])
+        .args(["--speed-limit", "1", "--speed-time", silent])
         .stdin(Stdio::null());
     if let Some(proxy) = system_proxy() {
         command.args(["--proxy", &proxy]);
@@ -117,42 +131,64 @@ fn failed(code: Option<i32>, said: &[u8]) -> Problem {
 }
 
 /// What `ask` gets from the first of `places` that has it. For what is signed: the places need
-/// not be trusted, one that has something else or nothing is passed over. Where none has it, the
-/// problem is the first one's.
+/// not be trusted, one that has something else or nothing is passed over. One that does not
+/// answer within seconds is, too, and for a while the others come before it. Where nobody
+/// answers at all everyone is asked once more, with patience. Where none has it, the problem is
+/// the first one's.
 pub fn first<T>(
     places: &[String],
     mut ask: impl FnMut(&str) -> Result<T, Problem>,
 ) -> Result<T, Problem> {
+    let silent = |place: &String| {
+        let mut silent = SILENT.lock().unwrap();
+        silent.retain(|(_, since)| since.elapsed() < SILENT_FOR);
+        silent.iter().any(|(other, _)| other == place)
+    };
+    let mut turns: Vec<&String> = places.iter().collect();
+    turns.sort_by_key(|place| silent(place));
     let mut why = None;
-    for place in places {
-        match ask(place) {
-            Ok(there) => return Ok(there),
-            // (Those are the same whoever is asked.)
-            Err(problem @ (Problem::Stopped | Problem::NoSpace | Problem::NoPermission(_))) => {
-                return Err(problem);
+    let mut answered = false;
+    for patient in [false, true] {
+        if !patient && places.len() < 2 || answered {
+            continue;
+        }
+        for place in &turns {
+            if answered && silent(place) {
+                continue;
             }
-            Err(problem) => {
-                tracing::debug!("{place}: {problem:?}");
-                why.get_or_insert(problem);
+            ANOTHER.set(!patient);
+            let done = ask(place);
+            ANOTHER.set(false);
+            match done {
+                Ok(there) => return Ok(there),
+                // (Those are the same whoever is asked.)
+                Err(problem @ (Problem::Stopped | Problem::NoSpace | Problem::NoPermission(_))) => {
+                    return Err(problem);
+                }
+                Err(problem) => {
+                    tracing::info!("{place}: {problem:?}");
+                    match problem {
+                        Problem::NoConnection(_) => {
+                            let since = (place.to_string(), Instant::now());
+                            SILENT.lock().unwrap().push(since);
+                        }
+                        _ => answered = true,
+                    }
+                    why.get_or_insert(problem);
+                }
             }
         }
     }
     Err(why.unwrap_or(Problem::NoRelease))
 }
 
-/// The newest release. GitHub sends `…/releases/latest` on to its page: drafts and versions for
-/// trying are never that one, and unlike its API it may be asked at any time.
+/// The newest release: what `…/releases/latest` says. GitHub sends on to its page (drafts and
+/// versions for trying are never that one, and unlike its API it may be asked at any time);
+/// another place has a file there with the version in it.
 pub(crate) fn latest(releases: &str) -> Result<Version, Problem> {
-    let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let answer = curl(releases)
-        .args([
-            "--head",
-            "--output",
-            nowhere,
-            "--write-out",
-            "%{redirect_url}",
-        ])
-        .args(["--max-time", "60"])
+        .args(["--write-out", "\n%{redirect_url}", "--max-time", "60"])
+        .args(["--max-filesize", "65536"])
         .arg(format!("{releases}/latest"))
         .output()
         .map_err(|e| Problem::NoConnection(e.to_string()))?;
@@ -162,10 +198,15 @@ pub(crate) fn latest(releases: &str) -> Result<Version, Problem> {
             problem => problem,
         });
     }
-    let page = String::from_utf8_lossy(&answer.stdout);
-    let tag = page.trim().rsplit_once("/releases/tag/");
-    tag.and_then(|(_, tag)| Version::of_tag(tag))
-        .ok_or(Problem::NoRelease)
+    let said = String::from_utf8_lossy(&answer.stdout);
+    let (file, page) = said.rsplit_once('\n').unwrap_or_default();
+    let version = match page.trim() {
+        "" => Version::parse(file.trim().trim_start_matches('v')),
+        page => page
+            .rsplit_once("/releases/tag/")
+            .and_then(|(_, tag)| Version::of_tag(tag)),
+    };
+    version.ok_or(Problem::NoRelease)
 }
 
 /// The file at `url` as text, of at most `limit` bytes. For something small: it has a minute.
@@ -193,7 +234,7 @@ impl Drop for Running {
 }
 
 /// `url` as the file `to`, which has to become `size` bytes, going on where an earlier try
-/// stopped. Without data for half a minute it gives up; `stop` ends it at once, and what is there
+/// stopped. Without data for half a minute (or less, see [`first`]) it gives up; `stop` ends it at once, and what is there
 /// stays for the next time. `at` hears ten times a second how much is there. What came is not
 /// looked at: that is [`crate::signature::measure`]'s.
 pub fn file(
@@ -224,15 +265,9 @@ pub(crate) fn file_while(
     }
     let mut command = curl(url);
     command
-        .args([
-            "--location",
-            "--continue-at",
-            "-",
-            "--retry",
-            "3",
-            "--retry-delay",
-            "2",
-        ])
+        .args(["--location", "--continue-at", "-", "--retry-delay", "2"])
+        // (Another place goes on just as well.)
+        .args(["--retry", if ANOTHER.get() { "0" } else { "3" }])
         .args(["--max-filesize", &size.to_string(), "--output"])
         .arg(to)
         .arg(url)
@@ -256,6 +291,11 @@ pub(crate) fn file_while(
     let mut said = Vec::new();
     if let Some(mut errors) = running.0.stderr.take() {
         let _ = io::Read::read_to_end(&mut errors, &mut said);
+    }
+    // It cannot begin in the middle: from the beginning, then.
+    if status.code() == Some(33) && there() > 0 {
+        let _ = std::fs::remove_file(to);
+        return file_while(url, to, size, go_on, at);
     }
     // More than there should be is not what was signed.
     if status.code() == Some(63) {

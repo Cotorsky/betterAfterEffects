@@ -179,10 +179,17 @@ impl Updates {
 
     /// Preferences ▸ Updates: what stands for `<Version>` and the others.
     pub fn infos(&self) -> [(&'static str, String); 3] {
-        let looked = self.updater.remembered().looked.map(|at| {
+        let last = self.updater.remembered();
+        let looked = last.looked.map(|at| {
             let at = SystemTime::UNIX_EPOCH + Duration::from_secs(at);
             let at = chrono::DateTime::<chrono::Local>::from(at);
-            at.format("%Y-%m-%d %H:%M").to_string()
+            let at = at.format("%Y-%m-%d %H:%M").to_string();
+            match last.from {
+                Some(from) => tr("{time}, from {place}")
+                    .replace("{time}", &at)
+                    .replace("{place}", &from),
+                None => at,
+            }
         });
         let status = match self.updater.status() {
             Status::Idle => String::new(),
@@ -501,6 +508,7 @@ fn progress(ui: &mut egui::Ui, part: f32, name: &str) {
 }
 
 pub const ZH: &[(&str, &str)] = &[
+    ("{time}, from {place}", "{time}，来自 {place}"),
     ("Check for Updates...", "检查更新..."),
     ("Checking for updates…", "正在检查更新…"),
     ("BAE is up to date", "BAE 已经是最新版"),

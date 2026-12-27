@@ -120,10 +120,18 @@ fn answer(
     asked.lock().unwrap().push(head.join("\n"));
     let path = request.split(' ').nth(1).unwrap().to_owned();
     if path == "/releases/latest" {
-        let _ = write!(
-            stream,
-            "HTTP/1.1 302 Found\r\nLocation: {url}/tag/{latest}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        );
+        // GitHub sends on to the page of `v0.2.7`; another place has a file with `0.2.7`.
+        let _ = match latest.starts_with('v') {
+            true => write!(
+                stream,
+                "HTTP/1.1 302 Found\r\nLocation: {url}/tag/{latest}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ),
+            false => write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{latest}\n",
+                latest.len() + 1
+            ),
+        };
         return;
     }
     let files = files.lock().unwrap();
@@ -782,6 +790,43 @@ fn another_place_is_asked_when_one_does_not_have_it() {
     let said = computer.update(&program(&folder), &all, "start");
     assert!(!said.contains("problem"), "{said}");
     computer.hears("step: it works");
+}
+
+/// In the middle of a download the first place is gone: the second goes on with the same file.
+/// It says what is newest in a file.
+#[test]
+fn another_place_goes_on_where_one_stopped() {
+    let computer = Computer::new();
+    let package = computer.package("0.2.7", "");
+    let (first, second) = (Releases::new("v0.2.7"), Releases::new("0.2.7"));
+    for place in [&first, &second] {
+        place.publish(&package, "0.2.7");
+    }
+    *first.cut.lock().unwrap() = Some(100_000);
+    let folder = computer.install("0.2.6");
+    let mut both = Releases::new("");
+    both.url = format!("{} {}", first.url, second.url);
+    let said = computer.update(&program(&folder), &both, "wait");
+    assert!(!said.contains("problem"), "{said}");
+    let asked = second.asked.lock().unwrap().join("\n").to_lowercase();
+    assert!(asked.contains("range: bytes=100000-"), "{asked}");
+}
+
+/// The first place takes the call and says nothing: that costs ten seconds, once.
+#[test]
+fn a_place_that_says_nothing_is_left_soon() {
+    let (computer, second) = (Computer::new(), Releases::new("0.2.7"));
+    second.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let folder = computer.install("0.2.6");
+    let mut both = Releases::new("");
+    both.url = format!("http://127.0.0.1:{port}/releases {}", second.url);
+    let began = Instant::now();
+    let said = computer.update(&program(&folder), &both, "wait");
+    assert!(!said.contains("problem"), "{said}");
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(19), "{took:?}");
 }
 
 /// What was there already is not asked for again.

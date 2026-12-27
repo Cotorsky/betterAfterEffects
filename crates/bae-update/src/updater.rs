@@ -43,6 +43,9 @@ pub struct Remembered {
     /// When it was looked the last time (seconds since 1970).
     #[serde(default)]
     pub looked: Option<u64>,
+    /// Who answered then, or where the last package came from: `GitHub`, or a host.
+    #[serde(default)]
+    pub from: Option<String>,
     /// The version the user does not want.
     #[serde(default)]
     pub skipped: Option<String>,
@@ -61,8 +64,26 @@ pub struct Updater {
 
 /// The newest release of `product`, if it is newer than this one.
 pub fn newest(product: &Product) -> Result<Option<Version>, Problem> {
-    let version = fetch::first(&product.releases, fetch::latest)?;
-    Ok((version > product.version).then_some(version))
+    newest_from(product).map(|(version, _)| version)
+}
+
+/// [`newest`], and which of its places said so.
+fn newest_from(product: &Product) -> Result<(Option<Version>, String), Problem> {
+    let (version, from) = fetch::first(&product.releases, |releases| {
+        Ok((fetch::latest(releases)?, releases.to_owned()))
+    })?;
+    Ok(((version > product.version).then_some(version), from))
+}
+
+/// What the user knows a place by: `GitHub`, or its host.
+fn known_as(releases: &str) -> String {
+    let after = releases
+        .split_once("://")
+        .map_or(releases, |(_, rest)| rest);
+    match after.split('/').next().unwrap_or(after) {
+        "github.com" => "GitHub".into(),
+        host => host.into(),
+    }
 }
 
 /// Beside the downloads: whoever gets one holds it.
@@ -75,6 +96,7 @@ fn url_of(releases: &str, version: Version, file: &str) -> String {
 
 /// Downloads `version`, checks it and has it wait beside `exe`: what differs from the version
 /// that is installed, where there is such a package, or else the whole. `at` hears how far it is.
+/// Which place it came from ([`Remembered::from`]); none where it was here already.
 pub fn ready(
     product: &Product,
     exe: &Path,
@@ -82,7 +104,7 @@ pub fn ready(
     version: Version,
     go: &Go,
     at: &dyn Fn(Status),
-) -> Result<(), Problem> {
+) -> Result<Option<String>, Problem> {
     let place = Place::of(product, exe)?;
     // It is there already: another BAE of this folder got it (`bae update`, or the one with the
     // window in the background).
@@ -91,7 +113,7 @@ pub fn ready(
         state.phase == Phase::Ready && (state.from, state.to) == (from, to)
     };
     if place.read_state().is_ok_and(|s| s.is_some_and(there)) {
-        return Ok(());
+        return Ok(None);
     }
     // (Before anything is downloaded that could not be installed.)
     place.prepare()?;
@@ -117,9 +139,10 @@ pub fn ready(
     }
     let one = |file: &str, delta: bool| {
         let began = Instant::now();
-        let package = fetch_signed(product, version, file, downloads, &place, go, at)?;
+        let (package, from) = fetch_signed(product, version, file, downloads, &place, go, at)?;
         let size = package.metadata().map_or(0, |m| m.len());
-        tracing::info!("{file}: {size} bytes in {:.1?}", began.elapsed());
+        let took = began.elapsed();
+        tracing::info!("{file}: {size} bytes in {took:.1?} from {from}");
         at(Status::Checking(version));
         let began = Instant::now();
         let unpacked = stage::unpack(product, &place, (&package, delta), version, go);
@@ -128,11 +151,11 @@ pub fn ready(
             Err(_) => place.clear(),
         }
         let _ = std::fs::remove_file(&package);
-        unpacked
+        unpacked.map(|()| Some(from))
     };
     let [delta, whole] = &names;
     match one(delta, true) {
-        Ok(()) => Ok(()),
+        Ok(from) => Ok(from),
         // (The whole one would not go better.)
         Err(
             problem @ (Problem::Stopped
@@ -149,7 +172,7 @@ pub fn ready(
     }
 }
 
-/// The package `file` of `version` in `downloads`, as it was signed.
+/// The package `file` of `version` in `downloads`, as it was signed, and who had it.
 fn fetch_signed(
     product: &Product,
     version: Version,
@@ -158,7 +181,7 @@ fn fetch_signed(
     place: &Place,
     go: &Go,
     at: &dyn Fn(Status),
-) -> Result<PathBuf, Problem> {
+) -> Result<(PathBuf, String), Problem> {
     let statement = fetch::first(&product.releases, |releases| {
         let signed = fetch::text(&url_of(releases, version, &format!("{file}.sig")), 65536)?;
         let statement = Statement::read(&signed, &product.keys).ok_or(Problem::NotSigned)?;
@@ -186,7 +209,7 @@ fn fetch_signed(
             size,
         })
     };
-    fetch::first(&product.releases, |releases| {
+    let from = fetch::first(&product.releases, |releases| {
         let url = url_of(releases, version, file);
         // (It goes on where another place stopped: the file is the same.)
         loop {
@@ -197,7 +220,7 @@ fn fetch_signed(
             }
         }
         match statement.is_of(&part).map_err(other)? {
-            true => Ok(()),
+            true => Ok(known_as(releases)),
             false => {
                 let _ = std::fs::remove_file(&part);
                 Err(Problem::Damaged)
@@ -206,7 +229,7 @@ fn fetch_signed(
     })?;
     let package = downloads.join(file);
     patiently(|| std::fs::rename(&part, &package)).map_err(other)?;
-    Ok(package)
+    Ok((package, from))
 }
 
 /// Has the waiting version put in place as soon as this program ends, and then `then`.
@@ -326,12 +349,15 @@ impl Updater {
         self.set(Status::Looking);
         let this = self.clone();
         self.thread("bae-update-look", move || {
-            let found = newest(&this.product);
-            if found.is_ok() {
+            let found = newest_from(&this.product);
+            if let Ok((_, from)) = &found {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH);
-                this.remember(|m| m.looked = now.ok().map(|t| t.as_secs()));
+                this.remember(|m| {
+                    m.looked = now.ok().map(|t| t.as_secs());
+                    m.from = Some(known_as(from));
+                });
             }
-            match found {
+            match found.map(|(version, _)| version) {
                 Ok(Some(version)) => {
                     let skipped = this.remembered().skipped == Some(version.to_string());
                     if skipped && !asked {
@@ -383,8 +409,11 @@ impl Updater {
                 &this.go,
                 &at,
             );
+            if let Ok(Some(from)) = &done {
+                this.remember(|m| m.from = Some(from.clone()));
+            }
             this.set(match done {
-                Ok(()) => Status::Ready(version),
+                Ok(_) => Status::Ready(version),
                 Err(Problem::Stopped) => Status::Idle,
                 Err(problem) => {
                     tracing::warn!("{version} is not installed: {problem:?}");
