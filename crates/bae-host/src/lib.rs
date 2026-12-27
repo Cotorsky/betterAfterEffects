@@ -9,4 +9,10 @@ pub mod files;
 pub mod prefs;
 mod zh;
 
-pub use zh::ZH;
+pub use bae_import as import;
+
+/// Puts the Chinese of what this crate says into the table.
+pub fn register_words() {
+    bae_i18n::register(zh::ZH);
+    bae_i18n::register(import::ZH);
+}
