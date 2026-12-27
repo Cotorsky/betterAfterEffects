@@ -29,7 +29,7 @@
 //!   curve's 0.7354).
 
 use std::hash::{Hash, Hasher};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -91,6 +91,18 @@ pub fn ae_working_space(name: &str) -> Option<ColorSpace> {
         n if n.starts_with("ocio:") => return crate::ocio::space(n),
         other => return builtin::by_id(other),
     })
+}
+
+/// The configuration and the working space of a project OCIO manages the colours of, for effects
+/// that choose from the configuration's spaces.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OcioProject {
+    /// [`crate::ocio::config`]'s name.
+    pub configuration: String,
+    /// The working space's name; empty: none.
+    pub working: String,
+    /// [`crate::ocio::times_read`]: made of what was read then.
+    pub read: u64,
 }
 
 /// How layer blending treats buffer values. See the module docs.
@@ -234,6 +246,18 @@ impl WorkingSpace {
             ae_working_space,
         )
         .unwrap_or_else(|_| Self::unmanaged().blend_gamma_1(blend_colors_using_gamma_1))
+    }
+
+    /// What effects are told of a project OCIO manages the colours of.
+    pub fn ocio_project(&self) -> Option<Arc<OcioProject>> {
+        Some(Arc::new(OcioProject {
+            configuration: self.ocio.clone()?,
+            working: self
+                .space
+                .as_ref()
+                .map_or_else(String::new, |s| s.name.to_string()),
+            read: crate::ocio::times_read(),
+        }))
     }
 
     /// `true` when colour management is on.

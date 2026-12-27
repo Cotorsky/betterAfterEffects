@@ -4,6 +4,9 @@
 //! Rendering Transform and Output Device Transforms), which OpenColorIO's built-in transforms
 //! `ACES-OUTPUT - …_1.0` and `_1.1` follow.
 
+use std::borrow::Cow;
+use std::sync::OnceLock;
+
 use crate::math::{Affine, Mat3, diag};
 use crate::ops::LuminanceGammaOp;
 use crate::primaries::Chromaticities;
@@ -18,7 +21,42 @@ pub enum AcesOp {
     /// Its tone scale and that of the devices of 48 nits (cinemas, and monitors of 100), to
     /// light from 0 to 1, in ACEScg.
     Tone48,
+    /// The tone scale of a brighter device, to light from 0 to 1, in ACEScg.
+    Tone(Bright),
+    /// White a little lower, for a display whose own white is not the scene's: from
+    /// `1 - 0.5` on numbers bend towards this many thousandths, and end there.
+    RollWhite(u16),
 }
+
+/// The devices of the output transforms of ACES 1.1 that are brighter than 100 nits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Bright {
+    /// A cinema of 108 nits.
+    Nits108,
+    Nits1000,
+    Nits2000,
+    Nits4000,
+}
+
+impl Bright {
+    /// The light of middle grey and of white.
+    fn nits(self) -> (f64, f64) {
+        match self {
+            Bright::Nits108 => (7.2, 108.0),
+            Bright::Nits1000 => (15.0, 1000.0),
+            Bright::Nits2000 => (15.0, 2000.0),
+            Bright::Nits4000 => (15.0, 4000.0),
+        }
+    }
+
+    /// Light of white, in what `output` counts in: 100 nits.
+    pub fn white(self) -> f64 {
+        self.nits().1 / 100.0
+    }
+}
+
+/// Black of [`Bright`] devices, in nits.
+const DEEP: f64 = 0.0001;
 
 const GLOW_GAIN: f64 = 0.05;
 const GLOW_MID: f64 = 0.08;
@@ -46,8 +84,8 @@ struct Spline {
     middle: [f64; 2],
     high: [f64; 2],
     slope_high: f64,
-    coefs_low: &'static [f64],
-    coefs_high: &'static [f64],
+    coefs_low: Cow<'static, [f64]>,
+    coefs_high: Cow<'static, [f64]>,
 }
 
 /// The Reference Rendering Transform's.
@@ -57,27 +95,27 @@ const RRT: Spline = Spline {
     middle: [-0.744_727_494_896_694, 0.681_241_237_375_587],
     high: [4.673_812_427_050_971, 4.0],
     slope_high: 0.0,
-    coefs_low: &[
+    coefs_low: Cow::Borrowed(&[
         -4.0,
         -4.0,
         -3.157_376_577_3,
         -0.485_249_995_8,
         1.847_732_470_6,
         1.847_732_470_6,
-    ],
-    coefs_high: &[
+    ]),
+    coefs_high: Cow::Borrowed(&[
         -0.718_548_242_5,
         2.081_030_717_2,
         3.668_124_123_7,
         4.0,
         4.0,
         4.0,
-    ],
+    ]),
 };
 
 /// The devices' of 48 nits. What goes in are the first one's results: at 0.18 × 2^±6.5, 0.18.
 fn odt() -> &'static Spline {
-    static ODT: std::sync::OnceLock<Spline> = std::sync::OnceLock::new();
+    static ODT: OnceLock<Spline> = OnceLock::new();
     ODT.get_or_init(|| {
         let at = |stops: f64| RRT.at((0.18 * stops.exp2()).log10());
         Spline {
@@ -85,7 +123,7 @@ fn odt() -> &'static Spline {
             middle: [at(0.0), 4.8f64.log10()],
             high: [at(6.5), 48f64.log10()],
             slope_high: 0.04,
-            coefs_low: &[
+            coefs_low: Cow::Borrowed(&[
                 -1.698_970_004_3,
                 -1.698_970_004_3,
                 -1.477_9,
@@ -96,8 +134,8 @@ fn odt() -> &'static Spline {
                 0.451_108_033_4,
                 0.911_374_441_4,
                 0.911_374_441_4,
-            ],
-            coefs_high: &[
+            ]),
+            coefs_high: Cow::Borrowed(&[
                 0.515_438_696_5,
                 0.847_043_778_3,
                 1.135_8,
@@ -108,12 +146,69 @@ fn odt() -> &'static Spline {
                 1.674_609_135_7,
                 1.687_873_339_0,
                 1.687_873_339_0,
-            ],
+            ]),
         }
     })
 }
 
+/// The one of a brighter device, made as the Academy's Single Stage Tone Scale is.
+fn single(device: Bright) -> &'static Spline {
+    static ALL: [OnceLock<Spline>; 4] = [const { OnceLock::new() }; 4];
+    ALL[device as usize].get_or_init(|| {
+        let (middle, white) = device.nits();
+        let plain = Spline::single(white, 0.0);
+        // As many stops brighter or darker as put 0.18 at the device's middle grey.
+        let (mut low, mut high) = (plain.low[0], plain.high[0]);
+        for _ in 0..80 {
+            let half = 0.5 * (low + high);
+            match plain.at(half) < middle.log10() {
+                true => low = half,
+                false => high = half,
+            }
+        }
+        Spline::single(white, 0.5 * (low + high) - 0.18f64.log10())
+    })
+}
+
+/// From `(x, y)` to `(x, y)`, straight, and no further.
+fn between([(from, low), (to, high)]: [(f64, f64); 2], x: f64) -> f64 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    low + t * (high - low)
+}
+
 impl Spline {
+    /// From [`DEEP`] to `white` nits with 0.18 at 4.8, everything `shift` further down in log10.
+    fn single(white: f64, shift: f64) -> Self {
+        let (deep, white) = (DEEP.log10(), white.log10());
+        let grey = 0.18f64.log10();
+        let stops = [-15.0, between([(48f64.log10(), 6.5), (4.0, 18.0)], white)];
+        let [low, high] = stops.map(|s: f64| grey + s * 2f64.log10());
+        let (middle, slope) = (4.8f64.log10(), 1.55);
+        // Two coefficients around each end make it pass there with the slope it has.
+        let around =
+            |y: f64, slope: f64, step: f64| [y - 0.5 * slope * step, y + 0.5 * slope * step];
+        let below = {
+            let step = (grey - low) / 3.0;
+            let bend = between([(-15.0, 0.18), (-6.5, 0.35)], stops[0]);
+            let ([a, b], [d, e]) = (around(deep, 0.0, step), around(middle, slope, step));
+            vec![a, b, deep + bend * (middle - deep), d, e, e]
+        };
+        let above = {
+            let step = (high - grey) / 3.0;
+            let bend = between([(6.5, 0.89), (18.0, 0.90)], stops[1]);
+            let ([a, b], [d, e]) = (around(middle, slope, step), around(white, 0.0, step));
+            vec![a, b, middle + bend * (white - middle), d, e, e]
+        };
+        Spline {
+            low: [low - shift, deep],
+            middle: [grey - shift, middle],
+            high: [high - shift, white],
+            slope_high: 0.0,
+            coefs_low: below.into(),
+            coefs_high: above.into(),
+        }
+    }
+
     /// log10 of what comes out for log10 of what goes in.
     fn at(&self, x: f64) -> f64 {
         let piece = |from: f64, to: f64, coefs: &[f64]| {
@@ -127,9 +222,9 @@ impl Spline {
         if x <= self.low[0] {
             self.low[1]
         } else if x < self.middle[0] {
-            piece(self.low[0], self.middle[0], self.coefs_low)
+            piece(self.low[0], self.middle[0], &self.coefs_low)
         } else if x < self.high[0] {
-            piece(self.middle[0], self.high[0], self.coefs_high)
+            piece(self.middle[0], self.high[0], &self.coefs_high)
         } else {
             self.high[1] + (x - self.high[0]) * self.slope_high
         }
@@ -157,8 +252,8 @@ impl Spline {
                  let b = select({name}_low[j + 1], {name}_high[j + 1], above);\n    \
                  let c = select({name}_low[j + 2], {name}_high[j + 2], above);\n    \
                  return ((0.5 * a - b + 0.5 * c) * k + b - a) * k + 0.5 * (a + b);\n}}\n",
-            list(self.coefs_low),
-            list(self.coefs_high),
+            list(&self.coefs_low),
+            list(&self.coefs_high),
             low[0],
             low[1],
             high[0],
@@ -187,6 +282,35 @@ impl AcesOp {
                 let nits = 10f64.powf(odt().at(RRT.at(v.max(LEAST).log10())));
                 (nits - BLACK) / (WHITE - BLACK)
             }),
+            AcesOp::Tone(device) => {
+                let (scale, white) = (single(device), device.nits().1);
+                rgb.map(|v| {
+                    let nits = 10f64.powf(scale.at(v.max(LEAST).log10()));
+                    (nits - DEEP) / (white - DEEP)
+                })
+            }
+            AcesOp::RollWhite(white) => {
+                let [a, b, c] = roll(white);
+                rgb.map(|v| {
+                    let t = (1.0 - v) / ROLL;
+                    let out = match t {
+                        t if t < 0.0 => t * b + c,
+                        t if t > 1.0 => -v,
+                        t => (t * a + b) * t + c,
+                    };
+                    (-out).min(f64::from(white) / 1000.0)
+                })
+            }
+        }
+    }
+
+    /// The name of its function.
+    pub(crate) fn name(self) -> String {
+        match self {
+            AcesOp::Look => "aces_look".into(),
+            AcesOp::Tone48 => "aces_tone48".into(),
+            AcesOp::Tone(device) => format!("aces_tone{}", device.nits().1),
+            AcesOp::RollWhite(white) => format!("aces_roll{white}"),
         }
     }
 
@@ -240,8 +364,43 @@ impl AcesOp {
                     WHITE - BLACK,
                 )
             }
+            AcesOp::Tone(device) => {
+                let scale = format!("{name}_scale");
+                format!(
+                    "{}fn {name}(v: vec3<f32>) -> vec3<f32> {{
+    let x = log(max(v, vec3<f32>({LEAST:?}))) / 2.302585093;
+    let y = vec3<f32>({scale}(x.r), {scale}(x.g), {scale}(x.b));
+    return (exp(y * 2.302585093) - {DEEP:?}) / {:?};
+}}
+",
+                    single(device).wgsl(&scale),
+                    device.nits().1 - DEEP,
+                )
+            }
+            AcesOp::RollWhite(white) => {
+                let [a, b, c] = roll(white);
+                format!(
+                    "fn {name}(v: vec3<f32>) -> vec3<f32> {{
+    let t = (1.0 - v) / {ROLL:?};
+    let bent = -((t * {a:?} + {b:?}) * t + {c:?});
+    let all = select(select(bent, v, t > vec3<f32>(1.0)), -(t * {b:?} + {c:?}), t < vec3<f32>(0.0));
+    return min(all, vec3<f32>({:?}));
+}}
+",
+                    f64::from(white) / 1000.0,
+                )
+            }
         }
     }
+}
+
+/// How far below 1 [`AcesOp::RollWhite`] begins.
+const ROLL: f64 = 0.5;
+
+/// The parabola of [`AcesOp::RollWhite`].
+fn roll(white: u16) -> [f64; 3] {
+    let (y0, y1) = (-f64::from(white) / 1000.0, ROLL - 1.0);
+    [y0 - y1 + ROLL, 2.0 * (y1 - y0) - ROLL, y0]
 }
 
 fn look(v: [f64; 3]) -> [f64; 3] {
@@ -295,9 +454,11 @@ fn saturation(by: f64) -> ColorOp {
     })
 }
 
-/// What an output transform is for: a device of 48 nits (a cinema) or 100 (a monitor).
+/// What an output transform is for: a device of 48 nits (a cinema), 100 (a monitor) or more.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Device {
+    /// It is brighter than 100 nits.
+    pub bright: Option<Bright>,
     /// It stands in a room, not in a dark cinema.
     pub dim: bool,
     /// Only colours of these primaries.
@@ -305,9 +466,33 @@ pub struct Device {
     /// The scene's white, warmer than the display's, stays what it is ("D60 simulation"):
     /// everything is as much darker as makes room for it.
     pub own_white: Option<f64>,
+    /// White is lowered first ([`AcesOp::RollWhite`]).
+    pub roll: Option<u16>,
+    /// The scene's white is not made the display's: XYZ under it.
+    pub scene_white: bool,
 }
 
-/// ACES2065-1 → light of the display as CIE XYZ (D65), white 1: the Reference Rendering
+impl Device {
+    /// A projector whose white is DCI's, with the scene's white as it is.
+    pub const DCI_D60: Device = Device {
+        dim: false,
+        bright: None,
+        limit: None,
+        roll: Some(918),
+        own_white: Some(0.96),
+        scene_white: true,
+    };
+    /// The same with a white of D65.
+    pub const DCI_D65: Device = Device {
+        roll: Some(908),
+        own_white: Some(0.9575),
+        scene_white: false,
+        ..Self::DCI_D60
+    };
+}
+
+/// ACES2065-1 → light of the display as CIE XYZ (D65), 1 the white of a cinema or a monitor and
+/// 100 nits of what is brighter: the Reference Rendering
 /// Transform and the Output Device Transform of `device`.
 pub fn output(device: Device) -> ColorTransform {
     use crate::ocio::builtin::{ap_to_xyz, ap0_to_ap1, xyz_to};
@@ -318,8 +503,9 @@ pub fn output(device: Device) -> ColorTransform {
         ap0_to_ap1(),
         clamp(f64::INFINITY),
         saturation(RRT_SATURATION),
-        ColorOp::Aces(AcesOp::Tone48),
+        ColorOp::Aces(device.bright.map_or(AcesOp::Tone48, AcesOp::Tone)),
     ];
+    ops.extend(device.roll.map(|to| ColorOp::Aces(AcesOp::RollWhite(to))));
     if let Some(by) = device.own_white {
         ops.push(ColorOp::Clamp {
             min: f64::NEG_INFINITY,
@@ -338,14 +524,20 @@ pub fn output(device: Device) -> ColorTransform {
         ops.push(saturation(DIM_SATURATION));
     }
     let primaries = &Chromaticities::ACES_AP1;
-    ops.push(match device.own_white {
-        Some(_) => ColorOp::Matrix(Affine::from_mat3(primaries.rgb_to_xyz())),
-        None => ap_to_xyz(primaries),
+    ops.push(match device.scene_white {
+        true => ColorOp::Matrix(Affine::from_mat3(primaries.rgb_to_xyz())),
+        false => ap_to_xyz(primaries),
     });
     if let Some(primaries) = device.limit {
         let to = xyz_to(&primaries);
         let back = to.inverse().expect("primaries that are a triangle");
         ops.extend([to, clamp(1.0), back]);
+    }
+    if let Some(device) = device.bright {
+        ops.push(ColorOp::Matrix(Affine {
+            m: diag([device.white(); 3]),
+            offset: [0.0; 3],
+        }));
     }
     ColorTransform::from_ops(ops)
 }

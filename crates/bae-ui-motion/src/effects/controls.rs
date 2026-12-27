@@ -1461,12 +1461,19 @@ fn param_row(
                 return;
             }
             if param.name == "Information" {
-                ui.label(if super::chinese() {
-                    "OCIO 配置"
-                } else {
-                    "OCIO config"
-                })
-                .on_hover_text(std::env::var("OCIO").unwrap_or_else(|_| "BAE".to_owned()));
+                // The configuration it goes by.
+                let own = bae_render::project_working_space(cx.stage).ocio;
+                let name = own.or_else(|| std::env::var("OCIO").ok());
+                let name = name.filter(|n| !n.is_empty());
+                let file = |n: &str| n.rsplit(['/', '\\']).next().unwrap_or(n).to_owned();
+                let text = match &name {
+                    Some(name) => format!("{} {}", tr("OCIO Configuration:"), file(name)),
+                    None => tr("No OCIO configuration").to_owned(),
+                };
+                let line = ui.add(egui::Label::new(text).truncate());
+                if let Some(name) = name {
+                    line.on_hover_text(name);
+                }
                 return;
             }
         }
@@ -2107,16 +2114,15 @@ fn value_control(
                 raw = slot.choice(prim.value(&first), prim.value(&second), asset);
                 filename = bae_effects::LumetriLut::filename(asset).map(str::to_owned);
             }
-            let current = if def.match_name.starts_with("ADBE OCIO ") && raw > options.len() as i64
-            {
-                1
-            } else {
-                raw.clamp(1, options.len().max(1) as i64)
+            let ocio = super::ocio_menu(cx.stage, effect, def, param, raw);
+            let current = match ocio {
+                Some((_, at)) => at,
+                None if def.match_name.starts_with("ADBE OCIO ") && raw > options.len() as i64 => 1,
+                None => raw.clamp(1, options.len().max(1) as i64),
             };
-            let shown = options
-                .get(current as usize - 1)
-                .cloned()
-                .unwrap_or_default();
+            let shown = usize::try_from(current - 1).ok();
+            let shown = shown.and_then(|i| options.get(i)).cloned();
+            let shown = shown.unwrap_or_default();
             let text = if current == 2 {
                 filename.as_deref().unwrap_or(&shown)
             } else {

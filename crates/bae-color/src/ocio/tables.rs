@@ -2,8 +2,8 @@
 //! files (430 MB) that were made from published curves and the Academy's transforms.
 //! [`super::Config`] goes by these where a file is not there.
 
-use super::builtin::xyz_to;
-use crate::aces::{Device, output};
+use super::builtin::{hlg_1000, xyz_to};
+use crate::aces::{Bright, Device, output};
 use crate::lut::{Interpolation, Lut1d, Lut3d};
 use crate::math::{Affine, diag};
 use crate::ops::{LogOp, NegativeStyle, PowerOp};
@@ -35,6 +35,7 @@ pub(super) fn transform(file: &str) -> Option<ColorTransform> {
             let (min, max) = match name {
                 "ACEScc_to_linear" => (-0.3584, 1.468),
                 "ACEScct_to_linear" => (-0.249_136_11, 1.468),
+                "ADX_CID_to_RLE" => (-0.19, 3.0),
                 _ => (0.0, 1.0),
             };
             let mut ops = vec![ColorOp::Clamp { min, max }];
@@ -122,8 +123,20 @@ fn curve(name: &str) -> Option<Vec<ColorOp>> {
             };
             return Some(vec![ColorOp::Log(op.inverse())]);
         }
+        "LMT_Shaper_to_linear" => return Some(vec![log2_shaper("LMT")?]),
+        "ADX_CID_to_RLE" => return Some(vec![film()]),
         "Log2_48_nits_Shaper_to_linear" => return Some(vec![ColorOp::Log(SHAPER.inverse())]),
         _ => {}
+    }
+    let shaper = |kind: &str| {
+        name.strip_prefix(kind)?
+            .strip_suffix("_nits_Shaper_to_linear")
+    };
+    if let Some(ops) = shaper("Dolby_PQ_").and_then(pq_shaper) {
+        return Some(ops.to_vec());
+    }
+    if let Some(op) = shaper("Log2_").and_then(log2_shaper) {
+        return Some(vec![op]);
     }
     if let Some(index) = name
         .strip_prefix("V3_LogC_")
@@ -281,16 +294,110 @@ const SHAPER: LogOp = {
     }
 };
 
-/// `Log2_48_nits_Shaper.RRT.<device>`: from those numbers to a device's.
+/// `Dolby_PQ_<nits>_nits_Shaper_to_linear`: the light of numbers of PQ, all of them between
+/// two ends around 0.18.
+fn pq_shaper(nits: &str) -> Option<[ColorOp; 2]> {
+    let (low, high) = match nits {
+        "48" => (-6.5, 6.5),
+        "108" => (-12.0, 8.0),
+        "1000" => (-12.0, 10.0),
+        "2000" => (-12.0, 11.0),
+        "4000" => (-12.0, 12.0),
+        _ => return None,
+    };
+    let [low, high] = [low, high].map(|stops: f64| 0.18 * stops.exp2());
+    Some([ColorOp::Decode(T::Pq), scaled((high - low) / 100.0, low)])
+}
+
+/// `Log2_<nits>_nits_Shaper_to_linear`, and that of the looks.
+fn log2_shaper(nits: &str) -> Option<ColorOp> {
+    let (low, high) = match nits {
+        "LMT" => (-10.0, 6.5),
+        "108" => (-12.0, 8.0),
+        "1000" => (-12.0, 10.0),
+        "2000" => (-12.0, 11.0),
+        "4000" => (-12.0, 12.0),
+        _ => return None,
+    };
+    let op = LogOp {
+        log_slope: [1.0 / (high - low); 3],
+        log_offset: [-low / (high - low); 3],
+        lin_slope: [1.0 / 0.18; 3],
+        ..LogOp::log(2.0)
+    };
+    Some(ColorOp::Log(op.inverse()))
+}
+
+/// Density of a film scan (ADX) → log10 of exposure, as the Academy's `ADX10_to_ACES` has it.
+fn film() -> ColorOp {
+    const POINTS: [(f64, f64); 11] = [
+        (-0.19, -6.0),
+        (0.01, -2.721_718_645),
+        (0.028, -2.521_718_645),
+        (0.054, -2.321_718_645),
+        (0.095, -2.121_718_645),
+        (0.145, -1.921_718_645),
+        (0.22, -1.721_718_645),
+        (0.3, -1.521_718_645),
+        (0.4, -1.321_718_645),
+        (0.5, -1.121_718_645),
+        (0.6, -0.926_545_676_714_876),
+    ];
+    let line = 100.0 / 55.0;
+    let reference = (7120.0 - 1520.0) / 8000.0 * line - 0.18f64.log10();
+    let (from, to, size) = (-0.19, 3.0, 4096);
+    let entries = (0..size).map(|i| {
+        let x = from + (to - from) * i as f64 / (size - 1) as f64;
+        let above = POINTS.iter().position(|(at, _)| *at >= x);
+        let y = match above {
+            None => line * x - reference,
+            Some(0) => POINTS[0].1,
+            Some(i) => {
+                let ((a, low), (b, high)) = (POINTS[i - 1], POINTS[i]);
+                low + (x - a) / (b - a) * (high - low)
+            }
+        };
+        [y as f32; 3]
+    });
+    ColorOp::Lut1d(Arc::new(Lut1d {
+        entries: entries.collect(),
+        domain_min: [from as f32; 3],
+        domain_max: [to as f32; 3],
+    }))
+}
+
+/// `<shaper>.RRT.<device>` and `<shaper>.RRTODT.<device>`: from the shaper's numbers to a
+/// device's.
 fn shown(name: &str) -> Option<Vec<ColorOp>> {
+    let (shaper, device) = name.split_once(".RRT")?;
+    let device = device
+        .strip_prefix("ODT")
+        .unwrap_or(device)
+        .strip_prefix('.')?;
+    let mut ops = curve(&format!("{shaper}_to_linear"))?;
+    ops.extend(displayed(device)?);
+    Some(ops)
+}
+
+/// ACES2065-1 → the numbers of `device`.
+fn displayed(device: &str) -> Option<Vec<ColorOp>> {
+    use Bright as B;
     use Chromaticities as C;
-    let device = name.strip_prefix("Log2_48_nits_Shaper.RRT.")?;
-    let light = |dim, limit, own_white| {
-        output(Device {
-            dim,
-            limit,
-            own_white,
-        })
+    let plain = Device::default();
+    let dim = Device { dim: true, ..plain };
+    let own = |own_white: f64, device| Device {
+        own_white: Some(own_white),
+        scene_white: true,
+        ..device
+    };
+    let limited = |to, device| Device {
+        limit: Some(to),
+        ..device
+    };
+    let bright = |bright, to| Device {
+        bright: Some(bright),
+        limit: Some(to),
+        ..plain
     };
     let power = |gamma: f64| {
         ColorOp::Power(PowerOp {
@@ -298,27 +405,47 @@ fn shown(name: &str) -> Option<Vec<ColorOp>> {
             negative: NegativeStyle::Clamp,
         })
     };
+    let p3 = |white| C { white, ..C::P3_D65 };
+    let direct = |to: &C| ColorOp::Matrix(Affine::from_mat3(to.xyz_to_rgb()));
+    let screen = |to: &C, curve| vec![xyz_to(to), ColorOp::Clamp { min: 0.0, max: 1.0 }, curve];
+    let cinema = |to: ColorOp| vec![to, ColorOp::Clamp { min: 0.0, max: 1.0 }, power(2.6)];
+    // X, Y and Z themselves, 52.37 nits at the top.
+    let xyz = || vec![scaled(48.0 / 52.37, 0.0), power(2.6)];
+    let scene = Device {
+        scene_white: true,
+        ..plain
+    };
     let srgb = ColorOp::Encode(T::Srgb);
-    // The light of the display, the primaries of its numbers and their curve.
-    let (shown, primaries, curve) = match device {
-        "sRGB" => (light(true, None, None), C::REC709, srgb),
-        "Rec.709" => (light(true, None, None), C::REC709, power(2.4)),
-        "Rec.2020" => (light(true, None, None), C::REC2020, power(2.4)),
-        "Rec.2020__Rec.709_Limited_" => {
-            (light(true, Some(C::REC709), None), C::REC2020, power(2.4))
-        }
-        "Rec.2020__P3D65_Limited_" => (light(true, Some(C::P3_D65), None), C::REC2020, power(2.4)),
-        "P3D65" => (light(false, None, None), C::P3_D65, power(2.6)),
-        "P3D65__Rec.709_Limited_" => (light(false, Some(C::REC709), None), C::P3_D65, power(2.6)),
-        "sRGB__D60_sim._" => (light(true, None, Some(0.955)), C::REC709, srgb),
-        "Rec.709__D60_sim._" => (light(true, None, Some(0.955)), C::REC709, power(2.4)),
-        "P3D65__D60_simulation_" => (light(false, None, Some(0.964)), C::P3_D65, power(2.6)),
+    let pq = |to: &C| vec![xyz_to(to), ColorOp::Encode(T::Pq)];
+    // The light of the display, and its numbers.
+    let (device, numbers) = match device {
+        "sRGB" => (dim, screen(&C::REC709, srgb)),
+        "sRGB__D60_sim._" => (own(0.955, dim), screen(&C::REC709, srgb)),
+        "Rec.709" => (dim, screen(&C::REC709, power(2.4))),
+        "Rec.709__D60_sim._" => (own(0.955, dim), screen(&C::REC709, power(2.4))),
+        "Rec.2020" => (dim, screen(&C::REC2020, power(2.4))),
+        "Rec.2020__Rec.709_Limited_" => (limited(C::REC709, dim), screen(&C::REC2020, power(2.4))),
+        "Rec.2020__P3D65_Limited_" => (limited(C::P3_D65, dim), screen(&C::REC2020, power(2.4))),
+        "P3D65" => (plain, screen(&C::P3_D65, power(2.6))),
+        "P3D65__Rec.709_Limited_" => (limited(C::REC709, plain), screen(&C::P3_D65, power(2.6))),
+        "P3D65__D60_simulation_" => (own(0.964, plain), screen(&C::P3_D65, power(2.6))),
+        "P3-D60" => (scene, cinema(direct(&p3(C::ACES_AP1.white)))),
+        "P3-DCI__D60_simulation_" => (Device::DCI_D60, cinema(direct(&C::DCI_P3))),
+        "P3-DCI__D65_simulation_" => (Device::DCI_D65, cinema(direct(&C::DCI_P3))),
+        "DCDM" => (scene, xyz()),
+        "DCDM__P3D60_Limited_" => (limited(p3(C::ACES_AP1.white), scene), xyz()),
+        "DCDM__P3D65_Limited_" => (limited(C::P3_D65, plain), xyz()),
+        "P3D65_ST2084__108_nits_" => (bright(B::Nits108, C::P3_D65), pq(&C::P3_D65)),
+        "P3-D65_ST2084__1000_nits_" => (bright(B::Nits1000, C::P3_D65), pq(&C::P3_D65)),
+        "P3-D65_ST2084__2000_nits_" => (bright(B::Nits2000, C::P3_D65), pq(&C::P3_D65)),
+        "P3-D65_ST2084__4000_nits_" => (bright(B::Nits4000, C::P3_D65), pq(&C::P3_D65)),
+        "Rec.2020_ST2084__1000_nits_" => (bright(B::Nits1000, C::REC2020), pq(&C::REC2020)),
+        "Rec.2020_ST2084__2000_nits_" => (bright(B::Nits2000, C::REC2020), pq(&C::REC2020)),
+        "Rec.2020_ST2084__4000_nits_" => (bright(B::Nits4000, C::REC2020), pq(&C::REC2020)),
+        "Rec.2020_HLG__1000_nits_" => (bright(B::Nits1000, C::REC2020), hlg_1000().to_vec()),
         _ => return None,
     };
-    let mut ops = vec![ColorOp::Log(SHAPER.inverse())];
-    ops.extend(shown.ops().iter().cloned());
-    ops.push(xyz_to(&primaries));
-    ops.push(ColorOp::Clamp { min: 0.0, max: 1.0 });
-    ops.push(curve);
+    let mut ops = output(device).ops().to_vec();
+    ops.extend(numbers);
     Some(ops)
 }
