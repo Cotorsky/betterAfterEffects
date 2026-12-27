@@ -5,9 +5,9 @@ python3 tools/aex-sweep/sweep.py --list                      # 装了哪些第�
 python3 tools/aex-sweep/sweep.py --effect "VIDEOCOPILOT LightSaber" --bae <bae> --out /private/tmp/bae-sweep/saber
 ```
 
-它给每个菜单的每一项、每个开关的两种状态、每个滑块的两三个值各建一个合成，别的参数都不动。真 AE 画一帧，存下工程；BAE 打开这个工程画同一帧。最后按差别从大到小列表，全部在 `table.txt`，图在 `ae/` 和 `bae/`。Saber 有 195 种取值，AE 画 15 秒，BAE 画 20 秒。
+它给每个菜单的每一项、每个开关的两种状态、每个滑块的两三个值各建一个合成，别的参数都不动。真 AE 画一帧，存下工程；BAE 打开这个工程画同一帧。最后按差别从大到小列表，全部在 `table.txt`，图在 `ae/` 和 `bae/`。Saber 有 195 种取值，一分钟左右。同时只开一个 AE、两个 BAE。
 
-- AE 不开窗口（`tools/ae/ae_script`），不碰用户的 AE、设置和插件文件夹，几个可以同时跑。插件没有装进系统时，`--plug-ins <文件夹>` 让 AE 和 BAE 都从那里读，不用管理员密码。
+- AE 不开窗口（`tools/ae/ae_script`），不碰用户的 AE、设置和插件文件夹。插件没有装进系统时，`--plug-ins <文件夹>` 让 AE 和 BAE 都从那里读，不用管理员密码。
 - AE 的图只画一次：同一个 `--out` 再跑，只重画 BAE 的。换了插件版本才加 `--again`。
 - 要 `numpy` 和 `Pillow`。BAE 要用自己的设置和缓存时加 `--home <文件夹>`。
 - 效果要别的东西才有画面时，用 `--setup` 给一段脚本：`function setup(comp, layer, effect) {}`。`camera()`、`light()`、`words()`、`outline()` 已经有了，`setups/` 里有现成的：摄像机、摄像机加灯光、文字加蒙版、三维图层、声音（先跑 `setups/sound.py`）。

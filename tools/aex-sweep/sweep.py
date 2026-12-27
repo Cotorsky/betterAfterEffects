@@ -225,10 +225,11 @@ def main():
         source = head + DRAW % {"all": json.dumps(parts[k]), "project": json.dumps(project), "folder": json.dumps(folder), "time": asked.time}
         return ae(source, out, f"part{k}.jsx", asked.plug_ins, 170)
 
-    with ThreadPoolExecutor(3) as pool:
-        for k, lines in zip(parts, pool.map(draw, parts)):
-            where.update({v["id"]: k for v in parts[k]})
-            print("\n".join(line for line in lines if line.startswith("refused")), end="")
+    # (One After Effects at a time, and two of BAE: each has a plug-in's process besides.)
+    for k in parts:
+        lines = draw(k)
+        where.update({v["id"]: k for v in parts[k]})
+        print("\n".join(line for line in lines if line.startswith("refused")), end="")
     with open(index, "w") as f:
         json.dump(where, f)
     if not asked.bae:
@@ -258,7 +259,7 @@ def main():
         d = np.abs(a - b)
         return d.mean(), d.max(), (d.max(2) > 2).mean() * 100, v, said
 
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(2) as pool:
         rows = [r for r in pool.map(compare, todo) if r]
     rows.sort(key=lambda r: -r[2])
     lines = [f"{mean:7.3f} {most:4.0f} {share:6.2f}%  {v.get('name', 'default')} = {v.get('shown', '')} {said}" for mean, most, share, v, said in rows]
