@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::patience::patiently;
 use crate::signature::{Statement, measure};
 use crate::state::Phase;
 use crate::step::{self, Then};
@@ -124,7 +125,7 @@ pub fn ready(
         return Err(Problem::Damaged);
     }
     let package = downloads.join(&file);
-    std::fs::rename(&part, &package).map_err(other)?;
+    patiently(|| std::fs::rename(&part, &package)).map_err(other)?;
     let unpacked = stage::unpack(product, &place, &package, version);
     if unpacked.is_err() {
         place.clear();

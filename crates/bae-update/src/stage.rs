@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use bae_platform::process::without_console;
 
+use crate::patience::patiently;
 use crate::place::{Kind, Place};
 use crate::state::{Phase, State};
 use crate::{Problem, Product, Version};
@@ -28,11 +29,11 @@ pub(crate) fn unpack(
     let of = |error: io::Error| Problem::of(&error, &place.root);
     for old in [place.fresh(), place.kept()] {
         if old.exists() {
-            fs::remove_dir_all(old).map_err(of)?;
+            patiently(|| fs::remove_dir_all(&old)).map_err(of)?;
         }
     }
     let _ = fs::remove_file(place.state_file());
-    fs::create_dir(place.fresh()).map_err(of)?;
+    patiently(|| fs::create_dir(place.fresh())).map_err(of)?;
     match package.extension().and_then(|e| e.to_str()) {
         Some("zip") => unzip(package, &place.fresh(), product.inside.as_deref()).map_err(of)?,
         Some("dmg") => from_image(package, place).map_err(of)?,
@@ -75,6 +76,7 @@ pub(crate) fn unpack(
         added: Vec::new(),
         files,
         starts: 0,
+        returns: 0,
         why: None,
     };
     place.set_state(&state).map_err(of)

@@ -452,9 +452,35 @@ fn a_power_cut_leaves_the_old_version() {
         std::thread::sleep(Duration::from_millis(300));
         computer.run(&program(&folder), &["x.bae"]);
         let log = computer.hears("0.2.6 WentBack");
-        assert!(log.contains("End"), "{at}: {log}");
+        assert!(
+            log.contains("End") && log.contains("Interrupted"),
+            "{at}: {log}"
+        );
         assert_eq!(contents(&folder), before, "{at}");
     }
+}
+
+/// A file that nobody can put back. BAE is there all the same, and says it once it gave up.
+#[test]
+fn a_file_that_cannot_be_put_back_does_not_keep_bae_from_starting() {
+    let computer = Computer::new();
+    let folder = computer.install("0.2.6");
+    // (`LICENSE` is a file: there is no folder of that name to put anything into.)
+    std::fs::create_dir_all(folder.join(".update/old/LICENSE")).unwrap();
+    std::fs::write(folder.join(".update/old/LICENSE/x"), "x").unwrap();
+    std::fs::write(
+        folder.join(".update/state.json"),
+        r#"{"from":"0.2.6","to":"0.2.7","phase":"swapping","files":["LICENSE/x"]}"#,
+    )
+    .unwrap();
+    std::fs::copy(
+        program(&folder),
+        folder.join(".update/old").join(format!("bae{EXE}")),
+    )
+    .unwrap();
+    computer.run(&program(&folder), &["x.bae"]);
+    let log = computer.hears(r#"0.2.6 Incomplete ["x.bae"]"#);
+    assert_eq!(log.matches(r#"0.2.6 End ["x.bae"]"#).count(), 2, "{log}");
 }
 
 /// The step cannot begin (here: its lock cannot be opened). The BAE that ended for it is there

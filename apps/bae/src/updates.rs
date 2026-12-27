@@ -36,6 +36,8 @@ enum News {
         version: String,
         why: Option<Problem>,
     },
+    /// Neither version is there as a whole.
+    Incomplete,
 }
 
 pub struct Updates {
@@ -81,8 +83,12 @@ impl Updates {
             Start::First => news = Some(News::Updated),
             // (It is put in place when BAE is closed, or now.)
             Start::Waiting(version) => updater.set(Status::Ready(version)),
+            Start::Incomplete => news = Some(News::Incomplete),
             Start::WentBack { version, why } => {
-                if let Some(version) = Version::parse(&version) {
+                // (What only could not be put in place is offered again.)
+                if why.as_ref().is_none_or(Problem::of_the_version)
+                    && let Some(version) = Version::parse(&version)
+                {
                     updater.skip(version);
                 }
                 news = Some(News::WentBack { version, why });
@@ -300,10 +306,18 @@ impl Updates {
                 String::new(),
                 Some(mine),
             ),
+            News::Incomplete => (
+                tr("BAE was not updated completely").to_owned(),
+                tr("Some of its files could not be replaced. Please download BAE and put it in place by hand.").to_owned(),
+                None,
+            ),
             News::WentBack { version, why } => (
-                tr("BAE {version} did not start. This is {old} again.")
-                    .replace("{version}", version)
-                    .replace("{old}", &mine.to_string()),
+                tr(match why.as_ref().is_none_or(Problem::of_the_version) {
+                    true => "BAE {version} did not start. This is {old} again.",
+                    false => "BAE {version} was not installed",
+                })
+                .replace("{version}", version)
+                .replace("{old}", &mine.to_string()),
                 why.as_ref().map(Problem::sentence).unwrap_or_default(),
                 Version::parse(version),
             ),
@@ -317,7 +331,7 @@ impl Updates {
             ui.add_space(8.0);
             let label = match news {
                 News::Updated => "What’s New",
-                News::WentBack { .. } => "Open Download Page",
+                News::WentBack { .. } | News::Incomplete => "Open Download Page",
             };
             self.link(ui, label, page);
         });
@@ -470,6 +484,11 @@ pub const ZH: &[(&str, &str)] = &[
     (
         "BAE {version} did not start. This is {old} again.",
         "BAE {version} 没能启动，已经退回 {old}。",
+    ),
+    ("BAE was not updated completely", "BAE 没有更新完整"),
+    (
+        "Some of its files could not be replaced. Please download BAE and put it in place by hand.",
+        "有些文件没能换成功。请下载 BAE，手动覆盖一次。",
     ),
     ("What’s New", "看看更新了什么"),
     ("Open Download Page", "打开下载页"),
@@ -716,5 +735,19 @@ mod tests {
             "{:?}",
             texts(&h)
         );
+        // Not the version's fault: it is not said to have failed.
+        h.state_mut().updates.news = Some(News::WentBack {
+            version: "0.2.7".into(),
+            why: Some(Problem::Interrupted),
+        });
+        h.run_steps(3);
+        assert!(says(
+            &h,
+            &tr("BAE {version} was not installed").replace("{version}", "0.2.7")
+        ));
+        h.state_mut().updates.news = Some(News::Incomplete);
+        h.run_steps(3);
+        assert!(says(&h, tr("BAE was not updated completely")));
+        h.get_by_label(tr("Open Download Page"));
     }
 }

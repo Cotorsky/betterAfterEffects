@@ -15,6 +15,7 @@
 mod command;
 mod keys;
 mod net;
+mod patience;
 mod place;
 mod problem;
 mod product;
@@ -86,10 +87,14 @@ pub enum Start {
     },
     /// This one ends at once: the old version is being put back, and starts then.
     End,
+    /// Some files could not be put back, however often it was tried: whatever is there now runs.
+    Incomplete,
 }
 
 /// (Longer than a step waits for a file that is in use.)
 const EXCHANGED_WITHIN: Duration = Duration::from_secs(60);
+/// How often the old version is tried to be put back before BAE opens all the same.
+const RETURNS: u32 = 2;
 
 /// To be asked first when BAE with its window starts, `arguments` being its own. Without an
 /// update under way it only looks whether there is a file.
@@ -134,10 +139,17 @@ pub fn at_start(product: &Product, exe: &std::path::Path, arguments: &[OsString]
             }
         },
         // Interrupted.
-        Phase::Swapping | Phase::Returning => back(&state),
+        Phase::Swapping | Phase::Returning => {
+            state.returns += 1;
+            state.why.get_or_insert(Problem::Interrupted);
+            if state.returns > RETURNS || place.set_state(&state).is_err() {
+                return Start::Incomplete;
+            }
+            back(&state)
+        }
         Phase::Trying if state.to == now => {
             if state.starts > 0 {
-                return back(&state);
+                return back(&state); // (It ended, nobody knows how: without a reason.)
             }
             state.starts = 1;
             match place.set_state(&state) {
@@ -155,6 +167,11 @@ pub fn at_start(product: &Product, exe: &std::path::Path, arguments: &[OsString]
         }
         Phase::Back => {
             place.clear();
+            // (The step may still run from there. It is told once all the same.)
+            if let Some(mut left) = place.state() {
+                left.phase = Phase::Good;
+                let _ = place.set_state(&left);
+            }
             let State { to, why, .. } = state;
             Start::WentBack { version: to, why }
         }
