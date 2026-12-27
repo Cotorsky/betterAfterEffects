@@ -109,9 +109,9 @@ def settings(out):
     put("Adobe After Effects 26.2 Prefs.txt", "# Text File Version 1.1\r# After Effects Preferences\r\r" + main)
 
 
-def files(folder):
+def files(folder, kind=""):
     found = [f for f in glob.glob(os.path.join(folder, "**", "*"), recursive=True) if os.path.isfile(f)]
-    return {os.path.relpath(f, folder): open(f, "rb").read() for f in sorted(found)}
+    return {os.path.relpath(f, folder): open(f, "rb").read() for f in sorted(found) if f.endswith(kind)}
 
 
 class Person:
@@ -120,7 +120,11 @@ class Person:
 
     def sees(self, text, seconds=20):
         """Whether something on the window says `text`."""
-        return until(lambda: [n[0] for n in self.mouse.panels.read() if text in n[0]], seconds, None)
+        found = until(lambda: [n[0] for n in self.mouse.panels.read() if text in n[0]], seconds, None)
+        if not found:
+            print(f"nothing says “{text}”:", [n[0][:80] for n in self.mouse.panels.read()], flush=True)
+            self.bae.shot("nothing_says")
+        return found
 
     def click(self, text):
         self.mouse.hand.click(self.mouse.middle(f"^{re.escape(said(text))}$"))
@@ -132,7 +136,7 @@ class Person:
 
     def open(self):
         self.mouse.menu(said("File"), said("Import from After Effects"))
-        return self.sees(NAME)
+        return self.sees(said("Choose Folder..."))
 
     def tabs(self):
         """Where the panels in front are: the places of their menus, just after their names."""
@@ -153,8 +157,9 @@ class Person:
         """BAE's settings as it has written them, once it has: not where its windows are, nor what it did."""
         time.sleep(3)
         kept = {}
-        for name, text in files(self.bae.home).items():
-            if name.endswith(".json") and name.startswith(("config", "state", "data")) and "endpoint" not in name:
+        # (Only these: BAE holds some of its other files.)
+        for name, text in files(self.bae.home, ".json").items():
+            if name.startswith(("config", "state", "data")) and "endpoint" not in name:
                 try:
                     kept[name] = json.loads(text)
                 except ValueError:
@@ -186,16 +191,27 @@ def main():
 
 
 def run(exe, out, results):
-    of_ae = files(AE)
-    me = Person(start(exe, out))
-    bae = me.bae
-    offered = me.sees(NAME)
+    bae = start(exe, out)
+    try:
+        imports(Person(bae), results)
+    except Exception:
+        bae.shot("stopped_here")
+        raise
+    finally:
+        bae.process.kill()
+        bae.process.wait(30)
+
+
+def imports(me, results):
+    of_ae, bae = files(AE), me.bae
+    offered = me.sees(said("Import from After Effects..."))
     me.shot("welcome")
     results.add(bool(offered), f"the welcome page offers the import: {offered}")
     if offered:
         me.click("Import from After Effects...")
-        there = me.sees(WORKSPACE)
+        there = me.sees(said("Choose Folder..."))
         results.add(bool(there), "its link opens the window")
+        me.shot("window")
         press(ESC)
         time.sleep(1)
     click(*bae.at_points(HOME_NEW_PROJECT))
@@ -206,13 +222,17 @@ def run(exe, out, results):
     print("before:", places, flush=True)
 
     results.add(bool(me.open()), "File > Import from After Effects opens the window")
-    found = me.sees(WORKSPACE)
-    results.add(bool(found) and bool(me.sees(SCRIPT, 2)), f"it lists what this After Effects has: {found}")
-    me.shot("window")
-    for kind in ("Keyboard Shortcuts", "Workspaces"):
+    for kind in ("Keyboard Shortcuts",):
         me.click(kind)
         me.shot(kind.lower().replace(" ", "_"))
+    me.click("Where Script Panels Are")
+    results.add(bool(me.sees(SCRIPT)), "it lists the panel of the script that was open in After Effects")
+    me.click("Workspaces")
+    found = me.sees(OTHER)
+    results.add(bool(found) and bool(me.sees(WORKSPACE)), f"it lists the workspaces: {found}")
+    me.shot("workspaces")
     me.click("Import")
+    results.add(bool(me.sees(said("Done"))), "the import is done")
     left = me.sees("com.example.library")
     results.add(bool(left), f"it says what was left out: {left}")
     me.shot("imported")
@@ -248,8 +268,6 @@ def run(exe, out, results):
         print(name, json.dumps(before.get(name))[:3000], "\n  now", json.dumps(after.get(name))[:3000], flush=True)
     results.add(not left_over, f"BAE's settings are what they were before the import: {left_over}")
     results.add(files(AE) == of_ae, "After Effects' files are untouched")
-    bae.process.kill()
-    bae.process.wait(30)
 
 
 def looks_the_same(results, places):
