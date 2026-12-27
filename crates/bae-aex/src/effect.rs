@@ -16,8 +16,8 @@ use bae_aex_host::caps::EffectCaps;
 use bae_aex_host::ipc::{
     Animation, CompInfo, CompLayer, Depth, Frame, FrameContext, FrameLayout, FrameMemory,
     FrameTime, IDENTITY, Kept, LayerDetail, LayerInfo, LayerKind, LayerRender, LayerTime, MaskPath,
-    NestedComp, OtherFrame, ParamCurve, ParamKey, ParamKeys, PreRendered, Rect, Runner,
-    RunnerError, Sound, SoundAsk,
+    NestedComp, OtherFrame, ParamCurve, ParamKey, ParamKeys, PluginScript, PreRendered, Rect,
+    Runner, RunnerError, Sound, SoundAsk,
 };
 use bae_aex_host::params::{ParamDescriptor, ParamKind, ParamValue};
 use bae_aex_host::turns::Turns;
@@ -183,7 +183,7 @@ static PLUGINS: Mutex<Vec<std::sync::Weak<AexEffect>>> = Mutex::new(Vec::new());
 pub fn idle(
     active_comp: Option<&bae_render::effect::CompFacts>,
     stamp: u64,
-    script: &mut dyn FnMut(&str, &str) -> bae_aex_host::ipc::ScriptOutcome,
+    script: &mut dyn FnMut(&str, &PluginScript) -> bae_aex_host::ipc::ScriptOutcome,
 ) {
     scripts::serve(script);
     let info = active_comp.map(|c| comp_info(c, 1.0));
@@ -204,8 +204,8 @@ pub fn idle(
         let Some(runner) = state.runner.as_mut().filter(|r| r.alive()) else {
             continue;
         };
-        match runner.idle(info.as_ref(), stamp, &mut |source| {
-            script(&plugin.name, source)
+        match runner.idle(info.as_ref(), stamp, &mut |asked| {
+            script(&plugin.name, asked)
         }) {
             Ok(after) => state.idled = Some((comp, after)),
             Err(e) => {

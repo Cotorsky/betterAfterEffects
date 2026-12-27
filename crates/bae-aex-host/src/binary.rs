@@ -483,6 +483,26 @@ pub(crate) fn library(path: &Path) -> Option<PathBuf> {
     Some(path.join("Contents/MacOS").join(name))
 }
 
+/// Whether plug-in `path` is one of Adobe's own, as its file says: BAE does itself what those
+/// do.
+pub fn made_by_adobe(path: &Path) -> bool {
+    if path.is_dir() {
+        let plist = std::fs::read(path.join("Contents/Info.plist")).unwrap_or_default();
+        return plist.windows(10).any(|w| w == b"com.adobe.");
+    }
+    // The version resource has names and values in UTF-16, one after another.
+    let wide = |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let (name, adobe) = (wide("CompanyName"), wide("Adobe"));
+    let bytes = std::fs::read(path).unwrap_or_default();
+    let Some(at) = bytes.windows(name.len()).position(|w| w == name) else {
+        return false;
+    };
+    // (After the end of the name and what fills it up to four bytes.)
+    let value = &bytes[at + name.len()..];
+    let value = &value[value.iter().position(|b| *b != 0).unwrap_or(value.len())..];
+    value.starts_with(&adobe)
+}
+
 /// The functions a plug-in file can have to say itself which effects it has (AE
 /// calls one, and goes by what it says: also of a file whose PiPL is broken).
 ///

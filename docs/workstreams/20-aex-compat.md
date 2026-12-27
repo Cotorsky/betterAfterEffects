@@ -425,6 +425,14 @@
   - 结束以后 `RunnerError::TooMuchMemory`：不算崩溃，不自动重画。同样的参数（带关键帧的看关键帧，不看时间；有表达式的再看工程有没有改）不再问它，除非画面小到一半以下（`effect/excess.rs`）。画自定义控件时吃光内存的，这次运行里不再画控件。
   - 每帧都很快、但一直不还内存的插件，在两帧之间换一个新的 runner。
   - `BAE_AEX_MEMORY=<MB>`：把上限设成这么多（测量用）。
+- [x] 常驻的通用插件（2026-12-27，#2336 FX Console）：
+  - 量法：真的 FX Console 1.0.7（没装进 AE）放在 `bae-aex-runner` 里跑，`BAE_AEX_TRACE=calls` 记下它的每次调用。它启动时只登记空闲回调和结束回调；第一次空闲时问一遍装了哪些效果；之后每次空闲只看键盘，不调 AE 的函数。
+  - 结构见 `docs/spec/aex-compat.md` 3.14：`bae_aex_host::stay`（协议和 BAE 那边的线程）、`bae_aex::stay`（谁留下、告诉它什么、崩了怎么办）、`bae-aex-runner` 的 `stay.rs` 和 `stay/`（事件循环、最前面和键盘，Mac、Windows 各一份）。
+  - 占用（Mac mini M6，FX Console，900 个效果，每秒叫 30 次）：处理器 0.25% 个核，内存 18 MB；BAE 不在最前面时处理器 0。
+  - 空闲时的效果（`aegp/idle_effects.rs`）：句柄按“图层 + 第几个 + match name”认，删掉、移动别的效果时跟着改。参数按 AE 的序号（0 是图层本身）。
+  - 撤销组：`AEGP_StartUndoGroup` 到 `EndUndoGroup` 之间的脚本带同一个 `UndoGroup`，用户撤销一次就都没了。
+  - 测试插件 `examples/stays.rs` 做的事和 FX Console 一样（自己看键盘、开窗口、按名字加效果）。`tests/stays.rs`：叫不叫、脚本、崩溃、结束；Windows 上另有真窗口真按键的一条。
+  - 还没做：菜单命令、面板、写关键帧、渲染一帧（FX Console 的截图）、`AEGP_CauseIdleRoutinesToBeCalled`。
 - [ ] 之后：自定义界面（PF_Cmd_EVENT）；.aep 导入时还原为插件效果；按 5090 统计的用量逐个测真实插件（Mocha、BSKLQRLHT、Deep Glow、Unmult、rg shadow）。
 
 ## 请求（其他工作流在这里留言）
