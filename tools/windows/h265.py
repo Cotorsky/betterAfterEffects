@@ -205,7 +205,7 @@ def main():
     # The project opened again.
     os.rename(home, os.path.join(out, "kept"))
     me = Person.__new__(Person)
-    me.results, me.bae = results, Bae(exe, os.path.join(out, "import"), keep=os.path.join(out, "kept"))
+    me.results, me.bae = results, Bae(exe, os.path.join(out, "import"), home=os.path.join(out, "kept"))
     until(me.bae.endpoint, 60, "endpoint")
     me.bae.prepared()
     me.bae.front()
