@@ -239,3 +239,58 @@ fn a_click_on_an_empty_place_deselects_everything() {
         wrong.join("\n")
     );
 }
+
+/// Beside and between the controls there is nothing empty: a click a little off
+/// one of them is not a click that deselects.
+#[test]
+fn a_click_just_beside_a_control_deselects_nothing() {
+    let mut s = Scene::new();
+    let name = Column::Name;
+    // A property's switches begin two steps in.
+    let property = s.x(name, 28.0);
+    let spans = [
+        (BASE, s.end(Column::Av, 0.0), s.x(name, 0.0)),
+        (BASE, s.x(name, 20.0), s.end(name, 3.0)),
+        (
+            BASE,
+            s.x(Column::Switches, 2.5),
+            s.x(Column::Switches, 17.0),
+        ),
+        (BASE, s.x(Column::Parent, 5.0), s.end(Column::Parent, 5.0)),
+        ("Position", property - 17.0, s.end(name, 3.0)),
+        ("Scale", property - 1.0, s.end(name, 3.0)),
+        ("Transform", s.x(name, 12.0), s.end(name, 3.0)),
+        (
+            "Expression",
+            s.x(Column::Switches, 0.5),
+            s.x(Column::Switches, 49.0),
+        ),
+    ];
+    let open = s.tl.expanded.clone();
+    let mut wrong = Vec::new();
+    for (row, from, to) in spans {
+        for dy in [0.0, 1.5 - ROW_H / 2.0, ROW_H / 2.0 - 1.5] {
+            let mut x = from;
+            while x < to {
+                s.select();
+                let at = pos2(x, s.y(row) + dy);
+                s.h.click(&mut s.tl, at, Modifiers::NONE);
+                // (A menu it opened would take the next click, an arrow moves the rows.)
+                egui::Popup::close_all(&s.h.ctx);
+                s.tl.expanded.clone_from(&open);
+                s.h.frame(&mut s.tl, Vec::new(), Modifiers::NONE);
+                if s.selected()[0] == 0 {
+                    let from_name = x - s.x(name, 0.0);
+                    wrong.push(format!("{row} at {from_name} from the names ({dy})"));
+                }
+                x += 2.0;
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "deselected {} times:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
