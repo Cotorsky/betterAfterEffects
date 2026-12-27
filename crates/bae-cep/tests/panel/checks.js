@@ -325,7 +325,7 @@ cU+HVbjocCNZJwXhVQIDAQAB
 
   window.BAE_PANEL_CHECKS = async function () {
     const results = {}, times = window.BAE_PANEL_TIMES = {};
-    for (const name in CHECKS) {
+    for (const name of Object.keys(CHECKS).filter(name => !window.BAE_PANEL_ONLY || BAE_PANEL_ONLY.includes(name))) {
       const began = performance.now(), late = new Promise(resolve => setTimeout(() => resolve("NO ANSWER"), 60000));
       try { results[name] = await Promise.race([Promise.resolve(CHECKS[name]()), late]); }
       catch (error) { results[name] = "THREW " + error.name + ": " + error.message; }

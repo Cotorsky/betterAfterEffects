@@ -46,7 +46,12 @@ def main():
     for folder in (home, temp):
         shutil.rmtree(folder, ignore_errors=True)
         os.makedirs(folder)
-    shutil.copytree(PANEL, os.path.join(home, "data", "CEP", "extensions", "org.bae.checks"))
+    panel = os.path.join(home, "data", "CEP", "extensions", "org.bae.checks")
+    shutil.copytree(PANEL, panel)
+    only = sys.argv[3:]
+    if only:
+        with open(os.path.join(panel, "only.js"), "w", encoding="utf-8") as file:
+            file.write(f"window.BAE_PANEL_ONLY = {json.dumps(only)};")
     said = os.path.join(temp, "bae-panel-checks.json")
     env = {**os.environ, "BAE_HOME": home, "TEMP": temp, "TMP": temp, "TMPDIR": temp}
     before = unsigned("1")
@@ -69,7 +74,7 @@ def main():
     with open(said, encoding="utf-8") as file:
         found = json.load(file)
     with open(os.path.join(PANEL, "expected.json"), encoding="utf-8") as file:
-        wanted = json.load(file)
+        wanted = {name: value for name, value in json.load(file).items() if not only or name in only}
     bad = [name for name in wanted if found.get(name) != wanted[name]]
     for name in bad:
         print(f"{name}\n  After Effects: {json.dumps(wanted[name], ensure_ascii=False)[:900]}\n  BAE:           {json.dumps(found.get(name), ensure_ascii=False)[:900]}")
