@@ -297,7 +297,8 @@ mod windows {
         // messages.
         unsafe {
             let mut known: WNDCLASSW = std::mem::zeroed();
-            (known.lpfnWndProc, known.lpszClassName) = (Some(proc), class);
+            known.lpfnWndProc = Some(proc);
+            known.lpszClassName = class;
             known.hbrBackground = 6 as _;
             RegisterClassW(&known);
             let style = WS_CAPTION | WS_SYSMENU;
