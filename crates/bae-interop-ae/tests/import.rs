@@ -7142,6 +7142,10 @@ fn ocio_projects_go_out_and_come_back() {
     let after = export::export(&stage, &Default::default());
     let new = aep::encode(&after, &defs).unwrap();
     let edited = aep::encode_edits(&bytes, &before, &after, &defs).unwrap();
+    if let Some(out) = std::env::var_os("BAE_NEW_AEP_OUT") {
+        std::fs::write(Path::new(&out).join("ocio_new.aep"), &new).unwrap();
+        std::fs::write(Path::new(&out).join("ocio_edited.aep"), &edited).unwrap();
+    }
     let role = config.space_json("ACES - ACES2065-1").unwrap();
     let count = |bytes: &[u8], text: &str| {
         let text = text.as_bytes();

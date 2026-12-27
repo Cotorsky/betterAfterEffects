@@ -376,14 +376,14 @@ mod tests {
 
         // A file with a profile has it as its own, one without is sRGB.
         let has = |c: Chunks, what: &str| c.0.windows(what.len()).any(|w| w == what.as_bytes());
-        assert!(has(written(b"TIF ", 2, Some(&icc)), P3));
-        assert!(!has(written(b"TIF ", 2, Some(&icc)), SRGB));
-        assert!(has(written(b"oEXR", 2, None), SRGB));
-        assert!(!has(written(b"ZPEG", 2, None), "colorProfile"));
-        assert!(!has(written(b"sDPX", 2, None), "colorProfile"));
+        assert!(has(written(b"TIF ", 2, Some(&icc), None), P3));
+        assert!(!has(written(b"TIF ", 2, Some(&icc), None), SRGB));
+        assert!(has(written(b"oEXR", 2, None, None), SRGB));
+        assert!(!has(written(b"ZPEG", 2, None, None), "colorProfile"));
+        assert!(!has(written(b"sDPX", 2, None, None), "colorProfile"));
         for code in [b"oEXR", b"ZPEG", b"sDPX", &NONE] {
-            assert!(!has(written(code, 2, None), "prgb"));
+            assert!(!has(written(code, 2, None, None), "prgb"));
         }
-        assert!(has(written(b"Soli", 2, None), "prgb"));
+        assert!(has(written(b"Soli", 2, None, None), "prgb"));
     }
 }
