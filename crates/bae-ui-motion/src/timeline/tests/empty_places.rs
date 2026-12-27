@@ -187,6 +187,7 @@ fn places(s: &Scene) -> Vec<(&'static str, &'static str, f32)> {
     for row in [BASE, OTHER] {
         for (what, x) in [
             ("no speaker", cell(1.0)),
+            ("the number", number),
             ("behind the switches", switches),
             ("the end of the outline", last),
             ("before the bar", before),
@@ -249,8 +250,8 @@ fn a_click_just_beside_a_control_deselects_nothing() {
     // A property's switches begin two steps in.
     let property = s.x(name, 28.0);
     let spans = [
-        (BASE, s.end(Column::Av, 0.0), s.x(name, 0.0)),
-        (BASE, s.x(name, 20.0), s.end(name, 3.0)),
+        (BASE, s.end(Column::Av, 0.0), s.end(Column::Label, 0.5)),
+        (BASE, s.x(name, 2.5), s.end(name, 3.0)),
         (
             BASE,
             s.x(Column::Switches, 2.5),
@@ -293,4 +294,147 @@ fn a_click_just_beside_a_control_deselects_nothing() {
         wrong.len(),
         wrong.join("\n")
     );
+}
+
+fn with(shift: bool) -> Modifiers {
+    match shift {
+        true => Modifiers::SHIFT,
+        false => cmd(),
+    }
+}
+
+/// The press deselects, not the release (AE).
+#[test]
+fn an_empty_place_deselects_on_the_press() {
+    let mut s = Scene::new();
+    for at in [
+        pos2(s.x(Column::Parent, 60.0), s.y("Scale")),
+        pos2(x_of(&s.tl, 4.0), s.y("Scale")),
+    ] {
+        s.select();
+        let none = Modifiers::NONE;
+        s.h.frame(&mut s.tl, vec![Event::PointerMoved(at)], none);
+        assert_eq!(s.selected(), [1, 1, 1, 1, 1], "moved there");
+        s.h.frame(&mut s.tl, vec![button(at, true, none)], none);
+        assert_eq!(s.selected(), [0, 0, 0, 0, 1], "pressed");
+        s.h.frame(&mut s.tl, vec![button(at, false, none)], none);
+        assert_eq!(s.selected(), [0, 0, 0, 0, 1], "let go");
+    }
+}
+
+/// AE 26.0 on Windows, clicked with a layer, another one's properties, keyframes
+/// and a group selected. The outline: Shift leaves the layers they are in,
+/// Cmd/Ctrl all but the group. The time graph: Shift changes nothing, Cmd/Ctrl
+/// deselects the keyframes.
+#[test]
+fn shift_and_ctrl_on_an_empty_place() {
+    let mut s = Scene::new();
+    let other = query::comp_layers(&s.h.stage, &s.h.comp);
+    let other = other.into_iter().find(|l| *l != s.h.layer).unwrap();
+    let outline = s.x(Column::Parent, 60.0);
+    let graph = x_of(&s.tl, 8.5);
+    for row in ["Scale", "Transform", BASE, OTHER, BELOW] {
+        // (Over the parent menu of a layer's row: the end of the outline.)
+        let layer = [BASE, OTHER].contains(&row);
+        let outline = [outline, s.end(Column::Parent, -8.0)][usize::from(layer)];
+        for (x, shift, want) in [
+            (outline, true, [1, 0, 0, 0, 1]),
+            (outline, false, [2, 1, 1, 0, 1]),
+            (graph, true, [2, 1, 1, 1, 1]),
+            (graph, false, [2, 1, 0, 1, 1]),
+        ] {
+            s.select();
+            s.h.session().lock().selected_layers.push(other.clone());
+            let at = pos2(x, s.y(row));
+            s.h.click(&mut s.tl, at, with(shift));
+            s.h.frame(&mut s.tl, Vec::new(), Modifiers::NONE);
+            assert_eq!(s.selected(), want, "{row} at {x}, shift {shift}");
+            if want[0] == 1 {
+                let kept = s.h.session().lock().selected_layers.clone();
+                assert_eq!(kept, vec![s.h.layer.clone()]);
+            }
+        }
+    }
+}
+
+/// A box drawn from an empty place of a row selects the rows it covers, that one
+/// too: properties with their keyframes, and groups. An expression's row has
+/// nothing to select (AE 26.0, Windows).
+#[test]
+fn a_drag_from_an_empty_place_of_a_row_draws_a_box() {
+    let mut s = Scene::new();
+    let layer = s.h.layer.clone();
+    let from = |s: &Scene, row: &str| pos2(s.x(Column::Parent, 60.0), s.y(row));
+    let drag = |s: &mut Scene, a: Pos2, b: Pos2| {
+        s.select();
+        let r = s.h.drag(&mut s.tl, a, b, Modifiers::NONE);
+        assert!(r.invocations.is_empty(), "{:?}", r.invocations);
+        s.h.frame(&mut s.tl, Vec::new(), Modifiers::NONE);
+    };
+    let (a, b) = (
+        from(&s, "Transform"),
+        pos2(s.x(Column::Switches, 60.0), s.y("Position")),
+    );
+    drag(&mut s, a, b);
+    {
+        let session = s.h.session();
+        let now = session.lock();
+        assert_eq!(now.selected_layers, vec![layer.clone()]);
+        assert_eq!(now.selected_groups, vec![format!("{layer}#transform")]);
+        let props: Vec<&str> = now.selected_props.iter().map(|(_, a)| a.as_str()).collect();
+        assert_eq!(props, ["transform:anchor_point", POS]);
+        assert_eq!(
+            now.selected_keys,
+            vec![s.h.key(POS, 3.0), s.h.key(POS, 5.0)]
+        );
+    }
+    let a = from(&s, "Expression");
+    drag(&mut s, a, a + vec2(30.0, 3.0));
+    assert_eq!(s.selected(), [0, 0, 0, 0, 1], "an expression's row");
+}
+
+/// Pressed on a control that only takes clicks and moved on, there is no box and
+/// nothing is deselected; held on an empty place without moving, the row under
+/// the pointer is not selected.
+#[test]
+fn a_box_begins_where_nothing_is_and_with_a_move() {
+    let mut s = Scene::new();
+    let property = s.x(Column::Name, 28.0);
+    let none = Modifiers::NONE;
+    for x in [
+        property + 6.0,
+        property - 8.0,
+        s.x(Column::Switches, 8.0),
+        s.end(Column::Parent, 30.0),
+    ] {
+        let row = match x {
+            x if x > s.x(Column::Parent, 0.0) => BASE,
+            x if x > s.x(Column::Switches, 0.0) => "Expression",
+            _ => "Position",
+        };
+        s.select();
+        let at = pos2(x, s.y(row));
+        s.h.frame(&mut s.tl, vec![Event::PointerMoved(at)], none);
+        s.h.frame(&mut s.tl, vec![button(at, true, none)], none);
+        for i in 1..=4 {
+            let to = at + vec2(0.0, 8.0 * i as f32);
+            s.h.frame(&mut s.tl, vec![Event::PointerMoved(to)], none);
+            assert_eq!(s.tl.last_marquee, None, "{row} at {x}");
+        }
+        let to = at + vec2(0.0, 32.0);
+        s.h.frame(&mut s.tl, vec![button(to, false, none)], none);
+        egui::Popup::close_all(&s.h.ctx);
+        s.h.frame(&mut s.tl, Vec::new(), none);
+        assert_eq!(s.selected(), [1, 1, 1, 1, 1], "{row} at {x}");
+    }
+    s.select();
+    let at = pos2(s.x(Column::Parent, 60.0), s.y("Scale"));
+    s.h.frame(&mut s.tl, vec![Event::PointerMoved(at)], none);
+    s.h.frame(&mut s.tl, vec![button(at, true, none)], none);
+    s.h.time += 2.0;
+    for _ in 0..3 {
+        s.h.frame(&mut s.tl, Vec::new(), none);
+    }
+    s.h.frame(&mut s.tl, vec![button(at, false, none)], none);
+    assert_eq!(s.selected(), [0, 0, 0, 0, 1], "held");
 }

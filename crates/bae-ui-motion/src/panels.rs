@@ -622,18 +622,6 @@ impl EffectControlsPanel {
         if effects.is_empty() {
             return;
         }
-        // Under the rows, what no control takes: a click there deselects the
-        // effects, and the layer stays selected (AE).
-        let empty = ui
-            .interact(
-                ui.available_rect_before_wrap(),
-                ui.id().with("empty"),
-                Sense::click(),
-            )
-            .labeled(egui::WidgetType::Other, tr("Effect Controls"));
-        if empty.clicked() {
-            session.lock().select_effects(Vec::new());
-        }
         // Controls from the effect definitions (07's built-ins, plugins).
         if crate::effects::registries(cx.resources).is_some() {
             egui::ScrollArea::vertical()

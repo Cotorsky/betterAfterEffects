@@ -417,7 +417,9 @@ impl MarqueeBase {
     /// misses (all unlocked).
     ///
     /// AE 26.2.1: the layers whose rows it covers; a property row selects the
-    /// property with all its keyframes (as clicking its name) and its layer.
+    /// property with all its keyframes (as clicking its name) and its layer, a
+    /// group's row the group (AE 26.0, Windows).
+    #[allow(clippy::too_many_arguments)]
     fn apply_outline(
         &self,
         s: &mut Session,
@@ -426,6 +428,7 @@ impl MarqueeBase {
         layers: Vec<PrimPath>,
         owners: Vec<PrimPath>,
         props: Vec<(PrimPath, String)>,
+        groups: Vec<String>,
     ) {
         s.selected_layers = MarqueeMode::Add.apply(&mode.apply(&self.layers, layers), owners);
         let props = mode.apply(&self.props, props);
@@ -465,7 +468,8 @@ impl MarqueeBase {
         }
         s.selected_keys = keys;
         s.selected_props = props;
-        self.contents(s, mode);
+        s.selected_groups = mode.apply(&self.groups, groups);
+        s.sync_effects_from_groups();
     }
 }
 
@@ -534,6 +538,8 @@ pub struct TimelinePanel {
     /// Modifiers held when the primary button last went down (AE decides drag
     /// modes such as Alt time-scaling at mouse-down).
     press_mods: egui::Modifiers,
+    /// The empty place (`empty.rs`) the button last went down on.
+    empty_press: Option<&'static str>,
     /// The keyframe last Alt/Option-clicked (comp time): the next one's
     /// distance goes to the Info panel (AE).
     alt_clicked_key: Option<Time>,
@@ -1897,6 +1903,7 @@ impl TimelinePanel {
         let mut layer_rows: Vec<(Rect, PrimPath)> = Vec::new();
         // The other rows (properties, groups …) and their layers.
         let mut content_rows: Vec<(Rect, PrimPath)> = Vec::new();
+        let mut group_rows: Vec<(Rect, PrimPath, String)> = Vec::new();
         let mut prop_rows: Vec<(Rect, PrimPath, String)> = Vec::new();
         self.around.update(cx.stage, &info.path);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
@@ -1976,7 +1983,8 @@ impl TimelinePanel {
                     &parent_items,
                     &mut key_rects,
                 );
-                if !matches!(row.kind, RowKind::Layer) {
+                // (An expression's row is an empty place: nothing in it is selected.)
+                if !matches!(row.kind, RowKind::Layer | RowKind::Expression { .. }) {
                     content_rows.push((rect, layers.paths[row.layer_index].clone()));
                 }
                 match &row.kind {
@@ -1989,6 +1997,8 @@ impl TimelinePanel {
                     // An effect or a mask: the expression pick whip refers to
                     // it as a whole (empty attribute).
                     RowKind::Group { id, .. } => {
+                        let layer = layers.paths[row.layer_index].clone();
+                        group_rows.push((rect, layer, id.clone()));
                         if let Some(prim) = id
                             .split_once('#')
                             .and_then(|(_, p)| PrimPath::new(p).ok())
@@ -2109,6 +2119,7 @@ impl TimelinePanel {
                 bars: &bars,
                 layer_rows: &layer_rows,
                 content_rows: &content_rows,
+                group_rows: &group_rows,
                 prop_rows: &prop_rows,
             },
             comp_layers,

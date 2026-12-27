@@ -666,6 +666,18 @@ def _(d):
         ("the end of the outline", (parent[2] + 8 * unit, y)), ("the time graph", (graph[2] - 30 * unit, y))])
 
 
+@case("empty", "a frame drawn from the empty part of a property's row", "the property and its keyframes are selected", "selection:keyframes", select=picked("Blue"))
+def _(d):
+    left, top, right, bottom = d.show("Red", "P", "Position$")[0]
+    d.script(FIND + picked("Blue") + "; 'set';")
+    d.settle(2)
+    x, y = middle(d.rect("“Red” · Parent & Link$"))[0], (top + bottom) / 2
+    d.hand.drag((x, y), (x - 60 * d.bae.scale(), y + 3))
+    now = json.loads(d.selection())
+    assert len(now["layers"]) == 1 and len(now["properties"]) == 1 and len(now["keyframes"]) == 2, now
+    print("selected by the frame:", now, flush=True)
+
+
 @case("empty", "the empty parts of a layer's row clicked", "nothing is selected", "selection", select=picked("Red"))
 def _(d):
     unit, box = d.bae.scale(), d.bar("Blue")
