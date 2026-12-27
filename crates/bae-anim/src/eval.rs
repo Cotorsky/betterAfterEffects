@@ -1629,6 +1629,7 @@ fn compile_layer(
         if !ev.is_a(&PrimType::EFFECT) {
             return None;
         }
+        crate::effect_params::meet_effect(&ev);
         let et = &PrimType::EFFECT;
         let mut names: Vec<String> = ev.attr_names().into_iter().map(str::to_owned).collect();
         for n in override_names(&ep) {
@@ -3323,6 +3324,21 @@ impl Evaluator {
         time: Time,
     ) -> Result<EvaluatedComp, EvalError> {
         self.evaluate_nested(stage, comp, time, &mut Vec::new(), &[], &[])
+    }
+
+    /// Like [`Self::evaluate_comp`], with `layer` as if it were seen: somebody asks for what is
+    /// in it, once ([`Self::set_only_seen`]).
+    pub fn evaluate_comp_seeing(
+        &mut self,
+        stage: &Stage,
+        comp: &PrimPath,
+        time: Time,
+        layer: &PrimPath,
+    ) -> Result<EvaluatedComp, EvalError> {
+        self.seen_too.push(layer.clone());
+        let out = self.evaluate_comp(stage, comp, time);
+        self.seen_too.pop();
+        out
     }
 
     /// Like [Self::evaluate_comp], with the inputs actually read this frame.

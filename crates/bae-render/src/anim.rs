@@ -172,6 +172,28 @@ pub struct AnimEvaluator {
     beyond: Option<PrimPath>,
     /// [`AnimEvaluator::only_seen`].
     only_seen: bool,
+    /// Then only the layers of the comp that are marked are converted, the others keep their
+    /// places without anything in them.
+    needed: Option<Vec<bool>>,
+}
+
+/// Which layers of `comp` an effect needs that reads its layer `path`: that one, its matte, those
+/// its own effects read, and so on.
+fn needed_for(comp: &EvaluatedComp, path: &PrimPath) -> Vec<bool> {
+    let place = |path: &PrimPath| comp.layers.iter().position(|l| l.path == *path);
+    let mut needed = vec![false; comp.layers.len()];
+    let mut next: Vec<usize> = place(path).into_iter().collect();
+    while let Some(i) = next.pop() {
+        if std::mem::replace(&mut needed[i], true) {
+            continue;
+        }
+        let layer = &comp.layers[i];
+        next.extend(layer.track_matte_layer);
+        let values = layer.effects.iter().flat_map(|e| e.params.values());
+        let read = values.filter_map(bae_model::Value::as_prim_ref);
+        next.extend(read.filter_map(place));
+    }
+    needed
 }
 
 /// Bumped when the fonts text can use change ([`fonts_changed`]).
@@ -224,6 +246,7 @@ impl AnimEvaluator {
             fonts: font_revision(),
             beyond: None,
             only_seen: false,
+            needed: None,
         }
     }
 
@@ -442,10 +465,12 @@ impl AnimEvaluator {
                 max: MAX_DEPTH,
             });
         }
-        let ec = self
-            .inner
-            .evaluate_comp(stage, comp, time)
-            .map_err(|e| RenderError::Other(format!("{comp}: {e}")))?;
+        // (Kept for [`CompEvaluator::evaluate_beyond`], which asks for the same frame again.)
+        let ec = match depth {
+            0 => self.inner.evaluate_comp_shared(stage, comp, time),
+            _ => self.inner.evaluate_comp(stage, comp, time).map(Arc::new),
+        };
+        let ec = ec.map_err(|e| RenderError::Other(format!("{comp}: {e}")))?;
         self.convert(stage, &ec, depth)
     }
 
@@ -486,8 +511,10 @@ impl AnimEvaluator {
         instance: &[(&PrimPath, Time)],
         joined: Option<CompSwitches>,
     ) -> Result<RenderComp, RenderError> {
+        let needed = self.needed.take().filter(|_| depth == 0);
         #[cfg(feature = "media")]
         if depth == 0
+            && needed.is_none()
             && let Some(preview) = &mut self.preview_audio
         {
             preview.begin(stage, ec);
@@ -519,7 +546,17 @@ impl AnimEvaluator {
         };
         let is_joined = joined.is_some();
         let switches = joined.unwrap_or_else(|| self.switches_of(ec));
-        let moving = self.motion_samples(stage, ec, instance, switches.shutter.as_deref())?;
+        // One layer that keeps still needs no shutter.
+        let still = needed.as_ref().is_some_and(|needed| {
+            let moves = |l: &EvaluatedLayer| {
+                blurred(l) || carries_blur(l) || collapsed(l).is_some_and(blurs_masks)
+            };
+            let masks = |l: &EvaluatedLayer| l.masks.iter().any(|m| blurs_mask(l, m));
+            let mut read = ec.layers.iter().zip(needed);
+            !read.any(|(l, needed)| *needed && (moves(l) || masks(l)))
+        });
+        let shutter = switches.shutter.as_deref().filter(|_| !still);
+        let moving = self.motion_samples(stage, ec, instance, shutter)?;
         let (blur, mut mask_motion, mut inside) = (moving.blur, moving.masks, moving.inside);
         let mut contents = moving.contents;
         let mut samples = match blur {
@@ -542,6 +579,12 @@ impl AnimEvaluator {
                     .filter(|times| !times.is_empty())
                     .map(Into::into),
             };
+            if needed.as_ref().is_some_and(|needed| !needed[i]) {
+                let mut out = RenderLayer::new(layer.path.clone(), LayerContent::None);
+                out.active = false;
+                rc.layers.push(out);
+                continue;
+            }
             let mut out = self.layer(stage, ec, layer, depth, passed)?;
             if let Some(s) = samples.get_mut(i) {
                 out.motion_samples = std::mem::take(s).into();
@@ -599,7 +642,8 @@ impl AnimEvaluator {
                 },
             );
         }
-        if depth == 0 {
+        // (One layer's conversion is part of its frame's.)
+        if depth == 0 && needed.is_none() {
             self.customs.retain(|_, (_, used)| std::mem::take(used));
         }
         Ok(rc)
@@ -1336,11 +1380,19 @@ impl CompEvaluator for AnimEvaluator {
         time: Time,
         layer: &PrimPath,
     ) -> Result<RenderComp, RenderError> {
+        let error = |e| RenderError::Other(format!("{comp}: {e}"));
+        let mut ec = (self.inner.evaluate_comp_shared(stage, comp, time)).map_err(error)?;
+        let needed = needed_for(&ec, layer);
+        // Left out, as nobody sees it, and here is somebody who does.
+        let unseen = |l: &EvaluatedLayer| matches!(&l.source, LayerSource::Comp { nested: Some(nested), .. } if nested.unseen);
+        if ec.layers.iter().zip(&needed).any(|(l, n)| *n && unseen(l)) {
+            let whole = (self.inner).evaluate_comp_seeing(stage, comp, time, layer);
+            ec = Arc::new(whole.map_err(error)?);
+        }
         self.beyond = Some(layer.clone());
-        self.inner.set_seen_too(vec![layer.clone()]);
-        let out = self.eval(stage, comp, time, 0);
-        self.inner.set_seen_too(Vec::new());
-        self.beyond = None;
+        self.needed = Some(needed);
+        let out = self.convert(stage, &ec, 0);
+        (self.beyond, self.needed) = (None, None);
         out
     }
 
