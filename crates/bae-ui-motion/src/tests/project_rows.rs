@@ -83,7 +83,8 @@ fn scroll(h: &Harness, panel: &mut ProjectPanel, by: f32) {
     h.frame("project", panel, vec![over, wheel]);
 }
 
-/// What the pictures cost the window while a list of a thousand is scrolled up and down:
+/// What the pictures cost the window while a list of a thousand is scrolled up and down, without
+/// a stop and with stops long enough for them to be made:
 /// `cargo test --release -p bae-ui-motion --lib -- --ignored --nocapture a_thousand_rows`
 #[test]
 #[ignore = "a measurement"]
@@ -91,7 +92,8 @@ fn a_thousand_rows_go_by() {
     const FRAMES: usize = 1200;
     let dir = tempfile::tempdir().unwrap();
     let mut h = pictures(dir.path(), 1000, [1280, 720]);
-    let mut middle = |pictures: bool, stops: bool| {
+    let mean = |times: &[f64]| times.iter().sum::<f64>() / times.len().max(1) as f64;
+    let mut run = |pictures: bool, stops: bool| {
         let mut prefs = bae_prefs::Preferences::default();
         prefs.set("appearance.disable_thumbnails_in_project_panel", !pictures);
         (h.resources).insert(Arc::new(bae_prefs::PrefsStore::new(prefs)));
@@ -100,37 +102,50 @@ fn a_thousand_rows_go_by() {
         if pictures {
             settle(&h, &mut panel);
         }
-        let mut times = Vec::new();
+        // The frames in which pictures arrived, and all others.
+        let (mut arrived, mut others) = (Vec::new(), Vec::new());
+        let mut frame = |panel: &mut ProjectPanel, wheel: Option<f32>| {
+            let before = panel.row_pictures.count();
+            let began = Instant::now();
+            match wheel {
+                Some(by) => scroll(&h, panel, by),
+                None => drop(h.frame("project", panel, Vec::new())),
+            }
+            let time = began.elapsed().as_secs_f64() * 1000.0;
+            match panel.row_pictures.count() == before {
+                true => others.push(time),
+                false => arrived.push(time),
+            }
+        };
         for i in 0..FRAMES {
             let by = if i / 200 % 2 == 0 { -90.0 } else { 90.0 };
-            let began = Instant::now();
-            scroll(&h, &mut panel, by);
-            times.push(began.elapsed().as_secs_f64() * 1000.0);
-            if stops && i % 20 == 19 {
-                let until = Instant::now() + Duration::from_millis(250);
-                while Instant::now() < until {
-                    let began = Instant::now();
-                    h.frame("project", &mut panel, Vec::new());
-                    times.push(began.elapsed().as_secs_f64() * 1000.0);
+            frame(&mut panel, Some(by));
+            if stops && i % 40 == 39 {
+                for _ in 0..80 {
+                    frame(&mut panel, None);
                     std::thread::sleep(Duration::from_millis(7));
                 }
             }
         }
-        let mean = times.iter().sum::<f64>() / times.len() as f64;
-        times.sort_by(f64::total_cmp);
-        let (half, most) = (times[times.len() / 2], times[times.len() * 99 / 100]);
-        let (count, size) = (panel.row_pictures.count(), panel.row_pictures.bytes());
+        let count = panel.row_pictures.count();
+        others.sort_by(f64::total_cmp);
+        let half = others[others.len() / 2];
         println!(
-            "pictures {pictures}, stops {stops}: {mean:.3} ms a frame, half of them under {half:.3}, 99 of 100 under {most:.3}; {count} pictures, {:.1} MB",
-            size as f64 / 1e6
+            "pictures {pictures}, stops {stops}: {:.3} ms a frame, half of them under {half:.3}, 99 of 100 under {:.3}; {} frames with new pictures, {:.3} ms each; {count} pictures, {:.1} MB",
+            mean(&others),
+            others[others.len() * 99 / 100],
+            arrived.len(),
+            mean(&arrived),
+            panel.row_pictures.bytes() as f64 / 1e6
         );
+        assert!(!(pictures && stops) || count > 100, "{count}");
         half
     };
     for stops in [false, true] {
         let mut more = Vec::new();
         for _ in 0..3 {
-            let without = middle(false, stops);
-            more.push(middle(true, stops) - without);
+            let without = run(false, stops);
+            more.push(run(true, stops) - without);
         }
         println!("stops {stops}: {more:.3?} ms more a frame");
     }
