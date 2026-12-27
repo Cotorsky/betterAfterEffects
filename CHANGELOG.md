@@ -42,6 +42,7 @@
 
 ### 修复
 
+- 脚本和 agent 不开窗口也能把 `.ai`、PDF 素材变成形状图层：`bae.commands.invoke("layer.create_shapes_from_vector", …)` 以前报 “requires a host-granted file handle”。
 - 存成 `.aep` 时，Illustrator / PDF 素材、三维模型和数据文件（csv、json）写的是真正的位置；以前写成 `local:…`，不和 `.aep` 在同一个文件夹时，AE 打开就是缺失素材。
 - agent 把工具的参数名写错时会报错，并说出最像的那个名字，什么都不改。以前当它没写，还回“成功”：`comp_create {"nam": "片头"}` 建出来的合成叫“合成 1”。脚本和界面不受影响。
 - 导出时，这台电脑没有的字体会说一声：`bae render` 打一行警告，`--json` 里有 `missing_fonts`，渲染队列里这一项写着是哪种字体、哪个图层。以前悄悄换成别的字体，也不提。退出码不变。
