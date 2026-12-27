@@ -29,6 +29,31 @@ fn title_of(window: windows_sys::Win32::Foundation::HWND) -> String {
     String::from_utf16_lossy(&title[..length.max(0) as usize])
 }
 
+/// Puts `window` of this program in front. Windows lets a program do that which has had the
+/// last key, whatever was used before.
+fn bring_to_front(window: usize) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn keybd_event(key: u8, scan: u8, flags: u32, extra: usize);
+    }
+    const ALT: u8 = 0x12;
+    const UP: u32 = 2;
+    let window = window as windows_sys::Win32::Foundation::HWND;
+    wait("the front", || {
+        // SAFETY: a window of this program's; a key that goes down and up again.
+        unsafe {
+            win::SetForegroundWindow(window);
+            let there = win::GetForegroundWindow() == window;
+            if !there {
+                keybd_event(ALT, 0, 0, 0);
+                keybd_event(ALT, 0, UP, 0);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            there
+        }
+    });
+}
+
 /// Watches what is in front.
 struct Front {
     /// The titles it had, one after the other.
@@ -75,15 +100,8 @@ impl Front {
             }
         });
         wait("a window", || ready.load(Ordering::Relaxed) != 0);
-        let window = ready.load(Ordering::Relaxed) as windows_sys::Win32::Foundation::HWND;
-        wait("the front", || {
-            // SAFETY: the window above; it is there until `over`.
-            unsafe {
-                win::SetForegroundWindow(window);
-                win::GetForegroundWindow() == window
-            }
-        });
-        let ours = window as usize;
+        let ours = ready.load(Ordering::Relaxed);
+        bring_to_front(ours);
         let front = Front { seen, over, ours };
         let (seen, over) = (front.seen.clone(), front.over.clone());
         std::thread::spawn(move || {
@@ -107,14 +125,7 @@ impl Front {
 
     /// Ours is in front again, and what was before that is forgotten.
     fn again(&self) {
-        let window = self.ours as windows_sys::Win32::Foundation::HWND;
-        wait("the front again", || {
-            // SAFETY: a window of this program's, there until `over`.
-            unsafe {
-                win::SetForegroundWindow(window);
-                win::GetForegroundWindow() == window
-            }
-        });
+        bring_to_front(self.ours);
         std::thread::sleep(Duration::from_millis(100));
         *self.seen.lock().unwrap() = vec![OURS.to_owned()];
     }

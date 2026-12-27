@@ -40,7 +40,11 @@ pub struct StatusInfo {
 impl StatusInfo {
     /// Whether no notice shows, or only one that is about to go.
     pub fn is_free(&self) -> bool {
-        let read = |at: std::time::Instant| at.elapsed().as_secs_f32() > NOTICE_WITH_ACTION_SECONDS;
+        let limit = match self.notice_action {
+            Some(_) => NOTICE_WITH_ACTION_SECONDS,
+            None => NOTICE_SECONDS,
+        };
+        let read = |at: std::time::Instant| at.elapsed().as_secs_f32() > limit;
         self.notice.is_empty() || self.notice_stays || self.notice_at.is_none_or(read)
     }
 
@@ -1379,6 +1383,21 @@ mod notice_tests {
             }),
             ..Default::default()
         }
+    }
+
+    /// Something else can be said once a notice is gone.
+    #[test]
+    fn the_corner_is_free_once_the_notice_is_gone() {
+        for (age, linked, free) in [
+            (5, false, false),
+            (7, false, true),
+            (7, true, false),
+            (13, true, true),
+        ] {
+            let status = status(Duration::from_secs(age), linked);
+            assert_eq!(status.is_free(), free, "{age} s, link {linked}");
+        }
+        assert!(StatusInfo::default().is_free());
     }
 
     /// A notice with a link stays 12 s (others 6 s), and while the pointer

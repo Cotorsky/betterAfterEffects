@@ -10,6 +10,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use bae_interop_ae::AEP_EXTENSION;
+use bae_interop_ae::aep::Older;
 use bae_ui::Invocation;
 use bae_ui::action::ids;
 
@@ -636,7 +638,13 @@ pub fn run(
         }
         ids::SAVE => save(doc, dialogs),
         ids::SAVE_AS => save_as(doc, dialogs),
-        ids::SAVE_A_COPY => save_a_copy(doc, dialogs),
+        ids::SAVE_A_COPY => match inv.params.get("for").map(|v| v.as_str()) {
+            None => save_a_copy(doc, dialogs, None),
+            Some(version) => {
+                let older = version.and_then(Older::named);
+                save_a_copy(doc, dialogs, Some(older?))
+            }
+        },
         ids::INCREMENT_AND_SAVE => increment_and_save(doc, dialogs),
         ids::REVERT => revert(doc, dialogs),
         _ => return None,
@@ -873,6 +881,18 @@ fn unasked(
     (outcome, lacks, dialogs.errors)
 }
 
+/// Why a script's save without a file does not save a project that has none.
+/// `converted`: it is of that older After Effects.
+pub fn no_file(converted: Option<&str>) -> String {
+    let name_one = "name one, as in app.project.save(new File(path))";
+    match converted {
+        Some(version) => format!(
+            "the project was opened from a file of After Effects {version} and is converted now; as in After Effects, it has no file of its own yet: {name_one}"
+        ),
+        None => format!("the project has no file yet: {name_one}"),
+    }
+}
+
 /// The save of a script or an agent, to `target` or where the project is.
 /// `picks`: the user is there to say where an untitled project goes. The text
 /// is for who wanted it: what the file lacks, empty if nothing, or why it was
@@ -884,8 +904,7 @@ pub fn save_for_script(
     picks: bool,
 ) -> (FileOutcome, String) {
     if target.is_none() && doc.location().is_none() && !picks {
-        let text = "the project has no file yet: name one, as in project.save(new File(path))";
-        return (FileOutcome::Failed, text.to_owned());
+        return (FileOutcome::Failed, no_file(doc.converted()));
     }
     let (mut outcome, mut lacks, mut errors) = unasked(doc, dialogs, |doc, dialogs| match target {
         None => save(doc, dialogs),
@@ -944,13 +963,7 @@ fn written(doc: &Document) -> FileOutcome {
 
 /// Ask where to save: a project file, or an AE project.
 pub fn save_as(doc: &mut Document, dialogs: &mut dyn FileDialogs) -> FileOutcome {
-    let location = doc.location().map(Path::to_owned);
-    let name = location
-        .as_deref()
-        .and_then(Path::file_name)
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| format!("{}.bae", tr("Untitled Project")));
-    let dir = location.as_deref().and_then(Path::parent);
+    let (name, dir) = doc.save_name();
     let Some(picked) = dialogs.pick_save_path(&name, dir) else {
         return FileOutcome::Cancelled;
     };
@@ -1026,20 +1039,30 @@ pub(crate) fn save_picked(
 }
 
 /// Save a Copy: ask for a location and write the project there; the open
-/// project keeps its location and its unsaved state (AE).
-pub fn save_a_copy(doc: &mut Document, dialogs: &mut dyn FileDialogs) -> FileOutcome {
+/// project keeps its location and its unsaved state (AE). `older`: a copy for
+/// that After Effects (Save a Copy As 25.x).
+pub fn save_a_copy(
+    doc: &mut Document,
+    dialogs: &mut dyn FileDialogs,
+    older: Option<Older>,
+) -> FileOutcome {
     let location = doc.location().map(Path::to_owned);
-    let stem = location
-        .as_deref()
-        .and_then(Path::file_stem)
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| tr("Untitled Project").to_owned());
-    let name = format!("{stem} {}.bae", tr("copy"));
-    let dir = location.as_deref().and_then(Path::parent);
+    let (name, dir) = doc.save_name();
+    let stem = Path::new(&name).file_stem().unwrap_or_default();
+    let stem = format!("{} {}", stem.to_string_lossy(), tr("copy"));
+    let name = match older {
+        Some(older) => format!("{stem} {}.{AEP_EXTENSION}", older.name()),
+        None => format!("{stem}.bae"),
+    };
     let Some(picked) = dialogs.pick_save_path(&name, dir) else {
         return FileOutcome::Cancelled;
     };
-    let path = save_target(&with_project_extension(picked));
+    let path = match older {
+        Some(_) if is_ae_project(&picked) => picked,
+        // (`with_extension` would take ".x" for the name's own.)
+        Some(_) => PathBuf::from(format!("{}.{AEP_EXTENSION}", picked.display())),
+        None => save_target(&with_project_extension(picked)),
+    };
     if location
         .as_deref()
         .is_some_and(|l| crate::document::same_path(l, &path))
@@ -1058,7 +1081,10 @@ pub fn save_a_copy(doc: &mut Document, dialogs: &mut dyn FileDialogs) -> FileOut
         ));
         return FileOutcome::Failed;
     }
-    saved_to(doc, dialogs, &path, |doc| doc.save_a_copy(&path))
+    saved_to(doc, dialogs, &path, |doc| match older {
+        Some(older) => doc.save_older_copy(&path, older),
+        None => doc.save_a_copy(&path),
+    })
 }
 
 /// Increment and Save (AE): save next to the project under its name with the
@@ -1298,6 +1324,105 @@ mod tests {
         assert_eq!(cmd(&mut doc, &mut d, ids::SAVE), FileOutcome::Saved);
         assert_eq!(fs::read(&template).unwrap(), bytes);
         assert!(!is_ae_project(&template) && opens_as_ae(&template));
+    }
+
+    /// A project of an older After Effects (18.1) is converted when it is opened, as
+    /// After Effects 26.2.1 does: it has no file, counts as changed, and Save asks
+    /// for one, "Film (converted).aep" next to it. The old file stays as it is; the
+    /// new one is all of After Effects 26 (#2499).
+    #[test]
+    fn a_project_of_an_older_after_effects_is_saved_to_another_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("Film.aep");
+        aep_fixture("ae18", &old);
+        let bytes = fs::read(&old).unwrap();
+        let mut doc = Document::new(None);
+        let mut d = Script::default();
+        d.open.push_back(Some(old.clone()));
+        assert_eq!(
+            cmd(&mut doc, &mut d, ids::OPEN_PROJECT),
+            FileOutcome::Replaced
+        );
+        assert_eq!(doc.converted(), Some("18.1"));
+        assert_eq!(doc.location(), None);
+        assert_eq!(doc.display_name(), "Film (converted)");
+        assert!(doc.is_dirty() && doc.title().ends_with("Film (converted) *"));
+        // A script has to say where.
+        let (outcome, why) = save_for_script(&mut doc, &mut d, None, false);
+        assert_eq!(outcome, FileOutcome::Failed);
+        assert!(why.contains("After Effects 18.1"), "{why}");
+
+        let rename = |doc: &mut Document, name: &str| {
+            let value = serde_json::json!({"type": "string", "value": name});
+            let args = serde_json::json!({"path": "/Top_Folder/Main_Comp", "attr": "name", "value": value});
+            let done = doc.run(&Invocation::with_params("attr.set", args));
+            assert!(matches!(done, Outcome::Changed));
+        };
+        rename(&mut doc, "Renamed");
+        d.save.push_back(None);
+        assert_eq!(cmd(&mut doc, &mut d, ids::SAVE), FileOutcome::Cancelled);
+        let new = dir.path().join("Film (converted).aep");
+        d.save.push_back(Some(new.clone()));
+        assert_eq!(cmd(&mut doc, &mut d, ids::SAVE), FileOutcome::Saved);
+        assert_eq!(d.suggested, ["Film (converted).aep"; 2]);
+        assert_eq!(
+            d.save_dirs,
+            [Some(dir.path().to_owned()), Some(dir.path().to_owned())]
+        );
+        assert!(d.errors.is_empty(), "{:?}", d.errors);
+        assert_eq!(fs::read(&old).unwrap(), bytes);
+        assert_eq!(bae_interop_ae::aep::older(&fs::read(&new).unwrap()), None);
+        assert_eq!(doc.converted(), None);
+        assert_eq!(doc.location(), Some(new.as_path()));
+        assert_eq!(doc.display_name(), "Film (converted).aep");
+        assert!(!doc.is_dirty());
+
+        // From now on in place.
+        rename(&mut doc, "Again");
+        assert_eq!(cmd(&mut doc, &mut d, ids::SAVE), FileOutcome::Saved);
+        assert_eq!(d.suggested.len(), 2);
+    }
+
+    /// File ▸ Save As ▸ Save a Copy As 24.x: named after the project and the version, in
+    /// the format of that After Effects; the open project stays where and as it is.
+    #[test]
+    fn a_copy_for_an_older_after_effects_leaves_the_open_project_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let aep = dir.path().join("Film.aep");
+        aep_fixture("t1", &aep);
+        let mut doc = Document::new(None);
+        let mut d = Script::default();
+        d.open.push_back(Some(aep.clone()));
+        cmd(&mut doc, &mut d, ids::OPEN_PROJECT);
+        let bytes = fs::read(&aep).unwrap();
+        let mut save = |doc: &mut Document, version: &str, to: &str| {
+            d.save.push_back(Some(dir.path().join(to)));
+            let params = serde_json::json!({"for": version});
+            let command = Invocation::with_params(ids::SAVE_A_COPY, params);
+            let outcome = run(doc, &mut d, &command, None);
+            (outcome, d.suggested.pop())
+        };
+        for (version, saved_by) in [("25.x", "25.6"), ("24.x", "24.6"), ("23.x", "23.6")] {
+            // (The extension is left off, as somebody may.)
+            let to = format!("For {version}");
+            let (outcome, suggested) = save(&mut doc, version, &to);
+            assert_eq!(outcome, Some(FileOutcome::Saved));
+            assert_eq!(suggested.unwrap(), format!("Film copy {version}.aep"));
+            let copy = fs::read(dir.path().join(format!("{to}.aep"))).unwrap();
+            assert_eq!(bae_interop_ae::aep::older(&copy).as_deref(), Some(saved_by));
+            assert_eq!(doc.location(), Some(aep.as_path()));
+            assert!(!doc.is_dirty());
+        }
+        assert_eq!(fs::read(&aep).unwrap(), bytes);
+        // Never over another file.
+        let (outcome, _) = save(&mut doc, "24.x", "For 24.x.aep");
+        assert_eq!(outcome, Some(FileOutcome::Failed));
+        assert_eq!(d.errors.len(), 1);
+        // The copy opens as one of an older version.
+        let copy = dir.path().join("For 24.x.aep");
+        d.open.push_back(Some(copy));
+        cmd(&mut doc, &mut d, ids::OPEN_PROJECT);
+        assert_eq!(doc.converted(), Some("24.6"));
     }
 
     /// Open, Save in place, Save As a native folder and reopen the recent file.

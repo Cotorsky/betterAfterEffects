@@ -11,6 +11,7 @@ nobody uses. Prints a RESULT line for each thing; ends with 1 where one is not a
 
 import argparse
 import ctypes as C
+import json
 import os
 import shutil
 import sys
@@ -18,15 +19,13 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bae_window import CTRL, ESC, HOME_NEW_PROJECT, Results, U, W, click, press, start, until, write  # noqa: E402
+from bae_window import CTRL, ESC, Results, U, W, click, press, start, until, write  # noqa: E402
 
 COMP = """var c = app.project.items.addComp("Film", 320, 180, 1, 5, 25), l = c.layers.addSolid([1, 0, 0], "Red", 320, 180, 1);
 l.property("ADBE Effect Parade").addProperty("BAE Opens Windows"); c.openInViewer(); l.selected = true; "made";"""
-CHANGE = """var p = app.project.activeItem.layer(1).property("ADBE Effect Parade").property(1).property(2); p.setValue(p.value ? 0 : 1); "set";"""
-AGAIN = """var l = app.project.activeItem.layer(1); l.selected = false; l.selected = true; app.project.activeItem.time = 1; "selected";"""
 NAME = """app.project.activeItem.comment = "another"; "changed";"""
-EFFECTS = """var n = 0; for (var i = 1; i <= app.project.numItems; i++) { var c = app.project.item(i);
-if (c instanceof CompItem) for (var k = 1; k <= c.numLayers; k++) n += c.layer(k).property("ADBE Effect Parade").numProperties; } "effects " + n;"""
+STATE = """var n = 0, said = ""; for (var i = 1; i <= app.project.numItems; i++) { var c = app.project.item(i); said += c.comment;
+if (c instanceof CompItem) for (var k = 1; k <= c.numLayers; k++) n += c.layer(k).property("ADBE Effect Parade").numProperties; } "effects " + n + " " + said;"""
 
 
 def about(window):
@@ -69,14 +68,14 @@ class Names:
         self.a = comtypes.client.CreateObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", interface=A.IUIAutomation)
         self.window = window
 
-    def find(self, part):
-        """The name that has `part` in it, and its middle."""
+    def find(self, part, whole=False):
+        """The name that has `part` in it, or that is it, and its middle."""
         root = self.a.ElementFromHandle(self.window)
         found = root.FindAll(4, self.a.CreateTrueCondition())
         for i in range(found.Length):
             e = found.GetElement(i)
             name = e.CurrentName or ""
-            if part in name:
+            if name == part if whole else part in name:
                 r = e.CurrentBoundingRectangle
                 return name, ((r.left + r.right) / 2, (r.top + r.bottom) / 2)
         return None
@@ -179,8 +178,17 @@ def one(results, front, bae, what, log, asks, since):
         gone = until(lambda: not names.find("opens_windows"), 30, None)
         results.add(bool(gone), f"{what}: the line is gone")
     # BAE goes on, and so does the plug-in. (Its first page takes the keys while it is there.)
-    click(*bae.at(HOME_NEW_PROJECT))
-    time.sleep(2)
+    def new_project():
+        return names.find("New project") or names.find("新建项目")
+
+    new = new_project()
+    if new:
+        click(*new[1])
+    left = until(lambda: not new_project(), 30, None)
+    results.add(bool(new and left), f"{what}: the first page is gone after a click on {new}")
+    if not (new and left):
+        bae.shot("first_page")
+        return
     since = max(0, len(front.seen) - 1)
     if what != "closed":
         print(bae.tool("script_run", source=COMP)[:300])
@@ -194,11 +202,16 @@ def one(results, front, bae, what, log, asks, since):
             asked_later(results, front, bae, names, said, ours, asks)
     else:
         print(bae.tool("script_run", source=COMP.replace("BAE Opens Windows", "ADBE Fill"))[:300])
-    before = bae.tool("script_run", source=EFFECTS)
+    def state():
+        """The project, as far as the scripts here change it."""
+        return json.loads(bae.tool("script_run", source=STATE))["output"]["result"]
+
+    before = state()
     click(*bae.at((0.2, 0.93)))
     press(CTRL, ord("Z"))
-    after = until(lambda: bae.tool("script_run", source=EFFECTS) != before and bae.tool("script_run", source=EFFECTS), 30, None)
-    results.add(bool(after), f"{what}: BAE takes keys: {before[:80]!r}, after Ctrl+Z {str(after)[:80]!r}")
+    after = until(lambda: state() != before and state(), 30, None)
+    bae.shot("undone")
+    results.add(bool(after), f"{what}: BAE takes keys: {before!r}, after Ctrl+Z {after!r}")
     results.add(bae.process.poll() is None, f"{what}: BAE is there")
     press(ESC)
 
@@ -224,21 +237,23 @@ def asked_later(results, front, bae, names, said, ours, asks):
     # The user changes something of the effect's: what that opens is for them, and there at once.
     press(0x72)  # F3: the effect's controls.
     time.sleep(2)
-    box = until(lambda: names.find("Asks"), 20, None)
+    # (F3 closes them, too, where they were open.)
+    box = until(lambda: names.find("Asks", True), 20, None)
+    if not box:
+        press(0x72)
+        box = until(lambda: names.find("Asks", True), 20, None)
     print("checkbox", box)
     bae.shot("controls")
     if box:
         click(*box[1])
-    if not until(seen, 15, None):
-        print("the checkbox is not where its name is: by a script")
-        print(bae.tool("script_run", source=CHANGE)[:300])
     found = until(seen, 60, None)
+    bae.shot("clicked")
     results.add(bool(found), f"change: the question is in front: {about(U.GetForegroundWindow())}")
     if found:
         answered("change")
 
-    # What it asks when it only updates its controls, or in its idle time, is said in the corner first.
-    for what, script in (("update", AGAIN), ("idle", NAME)):
+    # What it asks when it only updates its controls, which show one more effect of its, or in its idle time, is said in the corner first.
+    for what, script in (("update", COMP), ("idle", NAME)):
         starts = len([line for line in said() if line.startswith("starts")])
         with open(asks, "w") as file:
             file.write(what)
@@ -255,6 +270,8 @@ def asked_later(results, front, bae, names, said, ours, asks):
         found = until(seen, 60, None)
         results.add(bool(found), f"{what}: the question is in front: {about(U.GetForegroundWindow())}")
         if not found:
+            print("still said:", names.find("Is it all right?"), said()[-3:])
+            bae.shot(f"{what}_not_seen")
             continue
         if what == "update":
             answered(what)

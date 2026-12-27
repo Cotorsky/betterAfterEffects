@@ -165,6 +165,31 @@ fn asked_after(stage: &Stage, effect: &PrimPath, attr: &str) -> Option<DialogAct
     }
 }
 
+/// What the plug-in of `effect` changes besides after a script gave its parameter
+/// `attr` a value at `time`, as edits of `attr.set_many`: nothing when it does not
+/// watch that parameter. Waits for the plug-in. (Which controls it shows it is asked
+/// once the script is over.)
+pub fn answer_script(
+    stage: &Stage,
+    effect: &PrimPath,
+    attr: &str,
+    time: Time,
+    base: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let Some(action @ DialogAction::Changed(_)) = asked_after(stage, effect, attr) else {
+        return Ok(Vec::new());
+    };
+    let request = Request {
+        effect: effect.clone(),
+        time,
+        action,
+        step: None,
+    };
+    let no_window = || unreachable!("a quiet question draws nothing");
+    let changes = run(stage, request, 0, |_| {}, no_window, base())?;
+    Ok(changes.prepare(stage).map_or_else(Vec::new, |w| w.edits))
+}
+
 /// Whether the plug-in of `effect` says which of its controls to show.
 fn shows_controls(stage: &Stage, effect: &PrimPath) -> bool {
     plugin_of(stage, effect).is_some_and(|fx| fx.caps.send_update_params_ui)
@@ -309,8 +334,10 @@ fn ask_quietly(
         runner.dialog(path, plugin.effect, dialog, |_, _| None, pick, script)
     };
     let clicked = dialog.action.may_take_long();
+    // One that was started for a click is no place for what the plug-in is asked without one.
+    let elsewhere = |r: &Runner| dialog.action == DialogAction::Update && r.is_for_user();
     let runner = match &mut *runner {
-        Some(runner) if runner.alive() => runner,
+        Some(runner) if runner.alive() && !elsewhere(runner) => runner,
         gone => {
             let runner = gone.insert(plugin.start_runner()?);
             if clicked && runner.is_unseen() {
@@ -514,8 +541,9 @@ pub fn run(
     let comp = ancestor(&PrimType::COMP).ok_or("missing composition")?;
     let layer = ancestor(&PrimType::LAYER).ok_or("missing effect layer")?;
     let mut eval = AnimEvaluator::new(base);
+    // (The time may be before or after the layer: AE asks the plug-in then too.)
     let scene = eval
-        .evaluate(stage, &comp, time)
+        .evaluate_beyond(stage, &comp, time, &layer)
         .map_err(|e| e.to_string())?;
     let index = scene
         .layers
