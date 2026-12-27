@@ -393,14 +393,24 @@ unsafe fn place_of(h: ae::AEGP_StreamRefH, body: &str) -> Result<u32, ae::A_Err>
     said.trim().parse().map_err(|_| bad())
 }
 
+/// Whether stream `h` is a group whose members count: AE (26.2.1) adds to no other.
+///
+/// # Safety
+/// As [`on`].
+unsafe fn counts(h: ae::AEGP_StreamRefH) -> bool {
+    // SAFETY: as the caller accepts.
+    unsafe { node(h) }.is_some_and(|(e, ..)| e.group == StreamGroup::Indexed)
+}
+
 /// AEGP_CanAddStream: never while a frame is drawn.
 unsafe extern "C" fn can_add(
     group: ae::AEGP_StreamRefH,
     name: *const c_char,
     out: *mut ae::A_Boolean,
 ) -> ae::A_Err {
-    if draws() {
-        // SAFETY: the plug-in's out value.
+    // SAFETY: the plug-in's stream and out value.
+    if draws() || !unsafe { counts(group) } {
+        // SAFETY: as above.
         return unsafe { put(out, 0) };
     }
     // SAFETY: the plug-in's name.
@@ -418,7 +428,7 @@ unsafe extern "C" fn can_add(
     }
 }
 
-/// AEGP_AddStream: a member of an indexed group, or of a text animator.
+/// AEGP_AddStream: a member of an indexed group.
 unsafe extern "C" fn add(
     _: ae::AEGP_PluginID,
     group: ae::AEGP_StreamRefH,
@@ -428,6 +438,10 @@ unsafe extern "C" fn add(
     // SAFETY: the plug-in's out value (or null) and name.
     let (out, name) = unsafe { (fresh(out), named(name)) };
     let Some(name) = name else { return bad() };
+    // SAFETY: the plug-in's stream.
+    if !draws() && !unsafe { counts(group) } {
+        return bad();
+    }
     let body = format!(
         "return String(p.addProperty({}).propertyIndex - 1);",
         idle::quoted(&name)

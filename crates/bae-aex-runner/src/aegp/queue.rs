@@ -159,10 +159,18 @@ fn at(place: i64) -> Result<Option<i64>, E> {
     ))
 }
 
+/// AEGP_GetRQItemByIndex: counted from 1; 0 is none, and no error (AE 26.2.1).
 unsafe extern "C" fn by_index(place: ae::A_long, out: *mut Item) -> E {
-    let item = at(place.into()).and_then(|i| i.ok_or_else(bad));
+    let item = match place {
+        0 => Ok(None),
+        _ => at(i64::from(place) - 1).and_then(|i| i.map(Some).ok_or_else(bad)),
+    };
     // SAFETY: the plug-in's out value.
-    unsafe { put(item, out, |id| handle(&ITEMS, id).cast()) }
+    unsafe {
+        put(item, out, |id| {
+            id.map_or(std::ptr::null_mut(), |id| handle(&ITEMS, id).cast())
+        })
+    }
 }
 
 /// AEGP_GetNextRQItem: the first after none; none after the last.

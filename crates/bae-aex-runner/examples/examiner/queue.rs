@@ -58,8 +58,10 @@ pub unsafe fn ask(a: &Ask) {
         a.note(Q, "AEGP_AddCompToRenderQueue", e, "");
         count("then");
         let [mut first, mut none, mut next] = [std::ptr::null_mut(); 3];
-        let e = call!(s.item, AEGP_GetRQItemByIndex(0, &mut first));
-        a.note(I, "AEGP_GetRQItemByIndex 0", e, !first.is_null());
+        let e = call!(s.item, AEGP_GetRQItemByIndex(0, &mut none));
+        a.note(I, "AEGP_GetRQItemByIndex 0", e, !none.is_null());
+        let e = call!(s.item, AEGP_GetRQItemByIndex(1, &mut first));
+        a.note(I, "AEGP_GetRQItemByIndex 1", e, !first.is_null());
         let e = call!(s.item, AEGP_GetRQItemByIndex(9, &mut none));
         a.note(I, "AEGP_GetRQItemByIndex 9", e, !none.is_null());
         if first.is_null() {
@@ -89,14 +91,23 @@ pub unsafe fn ask(a: &Ask) {
         let mut n = -7;
         let e = call!(s.item, AEGP_GetNumOutputModulesForRQItem(first, &mut n));
         a.note(I, "how many output modules", e, n);
-        let (mut module, mut nothing) = (std::ptr::null_mut(), std::ptr::null_mut());
-        let e = call!(s.module, AEGP_GetOutputModuleByIndex(first, 0, &mut module));
-        a.note(O, "AEGP_GetOutputModuleByIndex 0", e, !module.is_null());
-        let e = call!(
-            s.module,
-            AEGP_GetOutputModuleByIndex(first, 4, &mut nothing)
-        );
-        a.note(O, "AEGP_GetOutputModuleByIndex 4", e, !nothing.is_null());
+        let mut module = std::ptr::null_mut();
+        for place in [0, 1, 4] {
+            let mut one = std::ptr::null_mut();
+            let e = call!(
+                s.module,
+                AEGP_GetOutputModuleByIndex(first, place, &mut one)
+            );
+            a.note(
+                O,
+                &format!("AEGP_GetOutputModuleByIndex {place}"),
+                e,
+                !one.is_null(),
+            );
+            if module.is_null() {
+                module = one;
+            }
+        }
         if !module.is_null() {
             output(a, &s, first, module, "at first");
             let crop = ae::A_Rect {
