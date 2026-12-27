@@ -204,6 +204,10 @@ pub fn take_crowded() -> Option<Crowded> {
 fn note_if_crowded(memory: GpuMemory) {
     static SAID: AtomicBool = AtomicBool::new(false);
     let own_limit = memory.budget / 100 * u64::from(max_percent());
+    // (Whoever set a limit of their own knows why.)
+    if MOST.load(Ordering::Relaxed) > 0 {
+        return;
+    }
     if memory.used <= memory.limit() || memory.limit() >= own_limit {
         return;
     }
@@ -729,15 +733,18 @@ impl Watcher {
             let give = over || self.tight >= TIGHT_FOR_LONG;
             if give && since(self.changed) >= CUT_EVERY && cut() {
                 self.changed = Some(now);
-                tracing::warn!(
-                    used_mib = memory.used >> 20,
-                    limit_mib = limit >> 20,
-                    budget_mib = memory.budget >> 20,
-                    beside_mib = memory.beside.unwrap_or_default() >> 20,
-                    short,
-                    scale = cache_scale(),
-                    "GPU memory over BAE's limit: frame caches made smaller, idle decoders closed"
-                );
+                // (That it is kept to is no news where somebody asked for it.)
+                if MOST.load(Ordering::Relaxed) == 0 {
+                    tracing::warn!(
+                        used_mib = memory.used >> 20,
+                        limit_mib = limit >> 20,
+                        budget_mib = memory.budget >> 20,
+                        beside_mib = memory.beside.unwrap_or_default() >> 20,
+                        short,
+                        scale = cache_scale(),
+                        "GPU memory over BAE's limit: frame caches made smaller, idle decoders closed"
+                    );
+                }
             }
         } else if memory.used < limit / 100 * RECOVER_PERCENT {
             let calm = *self.calm.get_or_insert(now);
