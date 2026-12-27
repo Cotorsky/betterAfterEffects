@@ -12,6 +12,7 @@
 //! Kept deliberately small: no CLI framework, arguments are parsed by hand.
 
 mod bench;
+mod delta;
 mod dist;
 mod dmg;
 mod icon;
