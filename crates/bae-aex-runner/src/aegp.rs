@@ -3237,8 +3237,8 @@ unsafe extern "C" fn invalidate(_: ae::PF_ContextH, _: *const ae::PF_Rect) -> ae
     ok()
 }
 
-unsafe extern "C" fn set_cursor(_: ae::PF_CursorType) -> ae::PF_Err {
-    crate::gaps::not_yet("pointer shapes");
+unsafe extern "C" fn set_cursor(to: ae::PF_CursorType) -> ae::PF_Err {
+    crate::host::events::set_cursor(to);
     ok()
 }
 
