@@ -4536,6 +4536,7 @@ impl Builder<'_, '_> {
             let facts = self.comp_facts(&**effect, &comp.path);
             let params = EffectParams {
                 comp_layers: table.as_deref().unwrap_or(&[]),
+                comp_table: table.as_ref(),
                 parameter_keys: &keys,
                 document,
                 comp: facts.as_deref(),
@@ -4724,6 +4725,7 @@ impl Builder<'_, '_> {
             let facts = self.comp_facts(&**effect, &comp.path);
             let params = EffectParams {
                 comp_layers: table.as_deref().unwrap_or(&[]),
+                comp_table: table.as_ref(),
                 parameter_keys: &keys,
                 document,
                 comp: facts.as_deref(),
@@ -5876,6 +5878,7 @@ impl Builder<'_, '_> {
             let facts = self.comp_facts(&*effects[i].0, &comp.path);
             let params = EffectParams {
                 comp_layers: table.as_deref().unwrap_or(&[]),
+                comp_table: table.as_ref(),
                 parameter_keys: &keys,
                 document,
                 comp: facts.as_deref(),
@@ -6387,16 +6390,6 @@ impl Builder<'_, '_> {
             ..frame
         };
         let (parameter_keys, document) = self.effect_keys(&*effect, &instance);
-        // Effects may vary with time on their own (noise evolution, wiggle);
-        // the others render the same picture at every time their parameters
-        // and input stay the same (one cached image for all those frames).
-        let (varies, own) = effect.kept_by(&EffectParams {
-            parameter_keys: &parameter_keys,
-            document,
-            ..frame.params(&instance)
-        });
-        frame.hash_into(varies, &mut h);
-        own.hash(&mut h);
         instance.path.hash(&mut h);
         crate::input::hash_value(&bae_model::Value::String(instance.effect.clone()), &mut h);
         for (id, value) in &instance.params {
@@ -6439,6 +6432,7 @@ impl Builder<'_, '_> {
         }
         let params = EffectParams {
             comp_layers: comp_layers.as_deref().unwrap_or(&[]),
+            comp_table: comp_layers.as_ref(),
             comp: comp_facts.as_deref(),
             ..params
         };
@@ -6483,6 +6477,7 @@ impl Builder<'_, '_> {
                 v.to_bits().hash(&mut h);
             }
             crate::input::hash_camera(&comp.camera, &mut h);
+            crate::input::hash_camera(&comp.default_camera, &mut h);
             if let Some(light) = &layer_light {
                 crate::input::hash_light(light, &mut h);
             }
@@ -6490,6 +6485,7 @@ impl Builder<'_, '_> {
                 projection,
                 light,
                 camera: comp.camera,
+                default_camera: comp.default_camera,
                 size: [comp.width, comp.height],
                 placement: layer.transform,
                 layer_light,
@@ -6538,6 +6534,13 @@ impl Builder<'_, '_> {
             ..params
         };
         let dependencies = effect.layer_dependencies(&with_scene);
+        // Effects may vary with time on their own (noise evolution, wiggle);
+        // the others render the same picture at every time their parameters
+        // and input stay the same (one cached image for all those frames).
+        // (A plug-in is asked, which has to be told all of this.)
+        let (varies, own) = effect.kept_by(&with_scene);
+        frame.hash_into(varies, &mut h);
+        own.hash(&mut h);
         let region = (dependencies.len() == 1 && effect.accepts_aligned_layer_roi())
             .then_some((frame.layer_bounds, rect));
         let mut aligned_layer_roi = false;
@@ -7223,6 +7226,7 @@ impl Builder<'_, '_> {
                 let facts = self.comp_facts(&*effect, &comp.path);
                 let params = EffectParams {
                     comp_layers: table.as_deref().unwrap_or(&[]),
+                    comp_table: table.as_ref(),
                     parameter_keys: &keys,
                     document,
                     comp: facts.as_deref(),
