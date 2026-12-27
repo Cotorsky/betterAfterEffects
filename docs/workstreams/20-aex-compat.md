@@ -431,6 +431,11 @@
   - 结束以后 `RunnerError::TooMuchMemory`：不算崩溃，不自动重画。同样的参数（带关键帧的看关键帧，不看时间；有表达式的再看工程有没有改）不再问它，除非画面小到一半以下（`effect/excess.rs`）。画自定义控件时吃光内存的，这次运行里不再画控件。
   - 每帧都很快、但一直不还内存的插件，在两帧之间换一个新的 runner。
   - `BAE_AEX_MEMORY=<MB>`：把上限设成这么多（测量用）。
+- [x] Windows 上插件自己开的窗口不露面、不抢键盘（2026-12-27，#2590）：
+  - 起因：Optical Flares 每次被读取、开始画图都开一个窗口，抢走前台 1.6 秒，用户看到 BAE “过一会闪一下”。307 个效果里只有它这样，但做法不认名字：见 `docs/spec/aex-compat.md` 的“插件自己开窗口”。
+  - `bae_platform::unseen`：不显示的桌面、在上面起进程、找那里的窗口和上面的字；`bae_aex_host::windows`：谁在等人、用户要看哪个。`Runner::start_for` 在看不见的地方，`Runner::start_for_user` 在用户的桌面上。
+  - 插件上一次回答时就开着的窗口不算在等人（有的插件一直留着一个）。
+  - 测试插件 `examples/opens_windows.rs`；`tests/unseen.rs` 里 `what_plugins_draw_and_open`（平时不跑）把装着的插件各画一帧，列出画出来的平均值和开过的窗口。
 - [ ] 之后：自定义界面（PF_Cmd_EVENT）；.aep 导入时还原为插件效果；按 5090 统计的用量逐个测真实插件（Mocha、BSKLQRLHT、Deep Glow、Unmult、rg shadow）。
 
 ## 请求（其他工作流在这里留言）
