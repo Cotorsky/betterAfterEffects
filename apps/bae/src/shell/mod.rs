@@ -2751,9 +2751,11 @@ impl Shell {
         }
     }
 
-    /// Plug-ins and scripts in the wrong place, once nothing else is said.
+    /// Plug-ins and scripts in the wrong place, once nothing else is said and neither Home nor a
+    /// dialog covers it: it is said only once.
     fn show_misplaced(&mut self) {
-        let free = self.view.as_ref().is_some_and(|v| v.status.is_free());
+        let free = self.view.as_ref().is_some_and(|v| v.status.is_free())
+            && !self.workspace.modal_open(self.app.resources());
         let Some(found) = self.misplaced.take_if(|_| free) else {
             return;
         };
