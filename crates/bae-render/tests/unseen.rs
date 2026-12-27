@@ -138,6 +138,13 @@ impl Scene {
 /// Makes `top` use the hidden pre-comp in some way.
 type Use = fn(&mut Scene);
 
+/// (On Linux there is no backend to ask: what is left out is looked at there, without pictures.)
+fn gpu() -> Option<Arc<bae_gpu::GpuContext>> {
+    (cfg!(any(windows, target_os = "macos")))
+        .then(bae_gpu::testing::shared_context)
+        .flatten()
+}
+
 /// What it is, how it is done, and whether the pre-comp's picture is needed for it.
 const USES: &[(&str, Use, bool)] = &[
     ("nothing", |_| {}, false),
@@ -287,7 +294,7 @@ impl Drawer {
         }
         let samples = Arc::new(ImageSamples::new());
         eval.set_image_samples(Some(samples.clone()));
-        let renderer = bae_gpu::testing::shared_context().map(|gpu| {
+        let renderer = gpu().map(|gpu| {
             let mut renderer = Renderer::new(gpu);
             for (name, by_number) in [("test.shows", false), ("test.by_number", true)] {
                 renderer.effects_mut().register(shows(name, by_number));
@@ -365,11 +372,7 @@ fn a_hidden_precomp_is_there_for_whoever_uses_it() {
         same(what, &seen, &Drawer::new(false).draw(&scene));
         assert_eq!(left_out(&seen.0), !needed, "{what}");
         assert!(!left_out(&Drawer::new(false).draw(&scene).0) || *what == "another time");
-        assert_eq!(
-            seen.1.is_empty(),
-            bae_gpu::testing::shared_context().is_none(),
-            "{what}"
-        );
+        assert_eq!(seen.1.is_empty(), gpu().is_none(), "{what}");
     }
 }
 

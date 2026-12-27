@@ -81,7 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect::<Result<_, _>>()?;
     println!("Milliseconds: the best and the middle one of {FRAMES}.");
     println!(
-        "layers expressions pre-comps   first   a frame played      after an edit       what is heard      MiB"
+        "layers expressions evaluated pre-comps   first   a frame played      after an edit       what is heard      MiB"
     );
     for layers in if sizes.is_empty() {
         vec![150, 1000]
@@ -89,11 +89,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sizes
     } {
         for chained in [false, true] {
-            for kind in ["none", "hidden", "later", "shown"] {
+            let kinds = ["none", "hidden", "later", "shown"];
+            let ways = [false, true].into_iter();
+            for (left_out, kind) in ways.flat_map(|way| kinds.map(|kind| (way, kind))) {
                 let (mut b, main, title) = scene(kind, layers, chained)?;
                 let before = memory();
                 let mut anim = AnimEvaluator::new(None);
                 let mut viewer = bae_anim::Evaluator::new();
+                if left_out {
+                    anim = anim.only_seen();
+                    viewer.set_only_seen(Some(bae_render::effect::only_seen(true)));
+                }
+                let way = if left_out { "left out" } else { "all of it" };
                 let ms = |from: Instant| from.elapsed().as_secs_f64() * 1e3;
                 let began = Instant::now();
                 let ec = viewer.evaluate_comp(b.stage(), &main, Time::ZERO)?;
@@ -137,7 +144,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let heard = [f64::NAN];
                 let expressions = if chained { "others" } else { "own" };
                 println!(
-                    "{layers:6} {expressions:11} {kind:9} {first:7.1}   {}   {}   {}   {:5}",
+                    "{layers:6} {expressions:11} {way:9} {kind:9} {first:7.1}   {}   {}   {}   {:5}",
                     said(play),
                     said(edit),
                     said(heard.into_iter().collect()),
