@@ -354,6 +354,7 @@ impl Window {
         }
         let mut at = self.at;
         dialog::line(ui, 24.0, |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
             ui.label(tr("Settings of:"));
             if !self.all.is_empty() {
                 let names: Vec<_> = self.all.iter().map(|ae| Choice::Item(&ae.name)).collect();
