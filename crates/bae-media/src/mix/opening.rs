@@ -250,7 +250,7 @@ mod tests {
             self.set(&item, "kind", Value::Enum("footage".into()));
             self.set(&item, "has_audio", Value::Bool(true));
             let file = file.to_string_lossy().into_owned();
-            self.set(&item, "file:original", Value::String(file.into()));
+            self.set(&item, "file:original", Value::String(file));
             self.set(&item, "duration", seconds(10.0));
             item
         }
