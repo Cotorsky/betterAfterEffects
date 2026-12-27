@@ -53,6 +53,17 @@ def moment(there, seconds):
     return time.time()
 
 
+def why(bae, box):
+    """BAE was asked to end and is still there: what is to see, and what each of its threads does."""
+    results = [name for name, *_ in box.panels.read()] if U.IsWindowVisible(bae.window) else "its window is gone"
+    print("RESULT BAD the old BAE does not end:", results, flush=True)
+    bae.shot("does_not_end")
+    look = r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe"
+    if os.path.isfile(look):
+        with open(os.path.join(bae.out, "threads.txt"), "wb") as file:
+            subprocess.run([look, "-p", str(bae.process.pid), "-pv", "-c", "~*kn 50; q"], stdout=file, timeout=240)
+
+
 def title_of(window):
     text = C.create_unicode_buffer(512)
     U.GetWindowTextW(window, text, 512)
@@ -166,7 +177,9 @@ def main():
     before = bae.process.pid
     box.press("Restart and Update")
     clicked = time.time()
-    ended = moment(lambda: bae.process.poll() is not None, 120) - clicked
+    ended = moment(lambda: bae.process.poll() is not None, 60) - clicked
+    if bae.process.poll() is None:
+        why(bae, box)
     window = moment(lambda: Running.found(bae, before), 240) - clicked
     print(f"TIME after the click: the old BAE ended {ended:.1f} s, the new window {window:.1f} s", flush=True)
     bae = Running(exe, bae, before)
