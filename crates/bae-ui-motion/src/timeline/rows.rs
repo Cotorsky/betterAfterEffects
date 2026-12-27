@@ -752,8 +752,12 @@ impl TimelinePanel {
                     let times = self.closed_group_keys(stage, layer, id);
                     let graph = Rect::from_min_max(pos2(axis.left, rect.top()), rect.max);
                     let p = graph_ui.painter().with_clip_rect(graph);
+                    let mut drawn = None;
                     for t in times.iter() {
-                        p.circle_filled(pos2(axis.x(*t), cy), 2.5, color::TEXT_DIM);
+                        let x = axis.x(*t);
+                        if graph.x_range().expand(3.0).contains(x) && keys::apart(&mut drawn, x) {
+                            p.circle_filled(pos2(x, cy), 2.5, color::TEXT_DIM);
+                        }
                     }
                     #[cfg(test)]
                     self.last_summary.push((id.clone(), times.to_vec()));
