@@ -79,7 +79,7 @@ impl Resident {
                 }
             })
             .map_err(start)?;
-        let process = runner.process();
+        let process = runner.pid();
         std::thread::Builder::new()
             .name("bae-aex-stays".into())
             .spawn(move || {
@@ -136,7 +136,7 @@ fn said_by(
             runner.tell(&Request::ScriptDone { result, stamp })
         }
         Reply::InFront(window) => {
-            serves.in_front(runner.process(), window);
+            serves.in_front(runner.pid(), window);
             Ok(())
         }
         other => {

@@ -33,7 +33,7 @@ pub fn run_here(wake: impl Fn() + Send + Sync + 'static) {
     let _ = RUNS.set((std::thread::current().id(), Box::new(wake)));
 }
 
-/// Has that thread come by soon.
+/// Has that thread come by.
 pub(crate) fn wake() {
     if let Some((_, wake)) = RUNS.get() {
         wake();

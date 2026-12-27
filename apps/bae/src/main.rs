@@ -14,7 +14,6 @@
 // builds everywhere: the AE shortcut sweep runs on both CI platforms.
 #[cfg(test)]
 mod acceptance;
-mod ae_prefs;
 mod agent_feed;
 mod agent_host;
 mod agent_render;
@@ -25,16 +24,18 @@ mod document;
 mod emergency;
 mod expr_corpus;
 mod file_association;
-mod file_error;
 mod files;
+mod folders;
 mod headless;
 mod i18n;
 mod illustrator_link;
 mod last_line;
 mod mcp_cli;
+mod misplaced;
 mod model_cli;
 mod pack_cli;
 mod plugin_failures;
+mod plugin_waits;
 mod recent;
 #[cfg(test)]
 mod save_roundtrip;
@@ -57,6 +58,7 @@ mod windowless;
 use std::process::ExitCode;
 
 use bae_app::AppBuilder;
+use bae_host::file_error;
 
 fn main() -> ExitCode {
     #[cfg(windows)]

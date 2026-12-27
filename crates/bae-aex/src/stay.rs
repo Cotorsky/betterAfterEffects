@@ -185,8 +185,9 @@ pub(crate) fn start(files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices
     for path in files {
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let began = Instant::now();
-        let started = Runner::start_for(runner_exe, &path)
-            .and_then(|mut runner| Ok((runner.stay(&path, owner)?, runner)));
+        // What one opens that stays is for the user. (Of those not known yet most do not.)
+        let known = (kept.lock().files.get(&path)).is_some_and(|k| k.stays.is_ok());
+        let started = started(runner_exe, &path, owner, known);
         let (stays, left) = match started {
             Ok((stays, runner)) => (Ok(stays), Some(runner)),
             Err(e) => (Err(e), None),
@@ -240,6 +241,36 @@ pub(crate) fn start(files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices
     let nobody = BAE.lock().residents.is_empty();
     if nobody {
         WANTED.store(false, Ordering::Release);
+    }
+}
+
+/// The plug-in file `path`, started: what it asks for, and its process, which is one whose
+/// windows the user sees if it stays, or is `known` to.
+fn started(
+    runner_exe: &Path,
+    path: &Path,
+    owner: usize,
+    known: bool,
+) -> Result<(Stays, Runner), RunnerError> {
+    let start = |seen: bool| {
+        let mut runner = match seen {
+            true => Runner::start_for_user(runner_exe, path)?,
+            false => Runner::start_for(runner_exe, path)?,
+        };
+        let owner = match runner.is_unseen() {
+            true => bae_aex_host::windows::unseen_owner(),
+            false => owner,
+        };
+        Ok((runner.stay(path, owner)?, runner))
+    };
+    match start(known) {
+        Ok((stays, runner)) if stays.idle && runner.is_unseen() => {
+            drop(runner);
+            start(true)
+        }
+        // It asks something, and the user wants to see it.
+        Err(RunnerError::Unseen) => start(false),
+        done => done,
     }
 }
 

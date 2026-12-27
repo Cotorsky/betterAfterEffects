@@ -60,6 +60,9 @@ bae-plugin.workspace = true
 bae-render.workspace = true
 tempfile.workspace = true
 
+[target.'cfg(windows)'.dev-dependencies]
+bae-platform.workspace = true
+
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true
 
@@ -70,6 +73,10 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "asks_for_suites"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "opens_windows"
 crate-type = ["cdylib"]
 
 [[example]]
