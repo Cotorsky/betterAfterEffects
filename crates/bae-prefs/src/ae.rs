@@ -935,7 +935,14 @@ mod tests {
         for p in schema::all().iter().filter(|p| !p.ae.is_empty()) {
             let (section, key) = p.ae.split_once('/').unwrap();
             // One of these is right for every kind.
-            let plain = ["\"1\"", "\"1/2\"", "\"Text\"", "\"1/0\"", "\"0xff102030\""];
+            let plain = [
+                "\"0\"",
+                "\"1\"",
+                "\"1/2\"",
+                "\"Text\"",
+                "\"1/0\"",
+                "\"0xff102030\"",
+            ];
             let read = plain.iter().any(|raw| {
                 let v = values(&[(
                     section,
