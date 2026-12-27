@@ -391,6 +391,51 @@ fn only_windows_the_user_asked_for_are_seen() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// The copy of the test's plug-in that [`it_waits_and_bae_ends`] is to read.
+const PART: &str = "BAE_TEST_UNSEEN_PART";
+
+/// BAE's side of the next test, in a process of its own: it ends while a plug-in waits for
+/// the user where nobody sees it.
+#[test]
+fn it_waits_and_bae_ends() {
+    let Some(plugin) = std::env::var_os(PART).map(PathBuf::from) else {
+        return;
+    };
+    windows::watch(|| {});
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    assert!(runner.is_unseen());
+    let pid = runner.pid();
+    std::thread::spawn(move || runner.describe(&plugin));
+    wait("a question", || !windows::waiting().is_empty());
+    println!("\nwaits {pid}");
+    std::process::exit(0);
+}
+
+#[test]
+fn a_plugin_that_waits_unseen_ends_with_bae() {
+    let folder = std::env::temp_dir().join(format!("bae-aex-ends-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let (plugin, asks) = (folder.join("opens_windows.aex"), folder.join("asks"));
+    let library = libloading::library_filename("opens_windows");
+    let library = Path::new(RUNNER).with_file_name("examples").join(library);
+    std::fs::copy(library, &plugin).unwrap();
+    std::fs::write(&asks, "box").unwrap();
+    let said = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "it_waits_and_bae_ends", "--nocapture"])
+        .env(PART, &plugin)
+        .env("BAE_OPENS_WINDOWS_ASKS", &asks)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&said.stdout).into_owned();
+    let pid = said.lines().find_map(|l| l.strip_prefix("waits "));
+    let pid: u32 = pid.unwrap_or_else(|| panic!("{said}")).parse().unwrap();
+    let there = || bae_platform::process::program_name(pid).is_some();
+    assert!(there(), "it has time to set itself down");
+    wait("its end", || !there());
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 /// Which of the plug-ins installed here open windows by themselves, and what each draws: a
 /// line for each effect, on a desktop nobody sees, or with `BAE_TEST_SEEN` on the user's. Both
 /// lists are to be the same. (`BAE_TEST_RUNNER` is the runner's path, on a computer where this

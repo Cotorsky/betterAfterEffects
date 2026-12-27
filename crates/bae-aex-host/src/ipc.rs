@@ -1666,6 +1666,10 @@ const LONGEST_TURN: Duration = Duration::from_secs(10);
 /// one does something else where nobody sees it ([`crate::windows`]).
 pub const SEEN_ENV: &str = "BAE_AEX_SEEN";
 
+/// Environment variable with the number of the process a runner nobody sees ends with
+/// (Windows): one that waits for an answer does not read that its input has ended.
+pub const ENDS_WITH_ENV: &str = "BAE_AEX_ENDS_WITH";
+
 /// A running `bae-aex-runner`.
 pub struct Runner {
     child: Helper,
@@ -1753,10 +1757,15 @@ impl Runner {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
-        let set: &[(&str, &str)] = match plugin.is_some() && cuda.is_none() {
-            true => &[("CUDA_VISIBLE_DEVICES", "-1")],
-            false => &[],
-        };
+        let mut set: Vec<(&str, &str)> = Vec::new();
+        if plugin.is_some() && cuda.is_none() {
+            set.push(("CUDA_VISIBLE_DEVICES", "-1"));
+        }
+        // Where it asks something nobody sees, nobody would ever end it.
+        let bae = std::process::id().to_string();
+        if cfg!(windows) && unseen {
+            set.push((ENDS_WITH_ENV, &bae));
+        }
         #[cfg(unix)]
         let (mut child, stdin, mut stdout, stderr, unseen) = {
             use std::os::fd::OwnedFd;
@@ -1781,7 +1790,7 @@ impl Runner {
             mut stdout,
             stderr,
             unseen,
-        } = bae_platform::unseen::start(program, set, unseen)
+        } = bae_platform::unseen::start(program, &set, unseen)
             .map_err(|e| RunnerError::Start(format!("{}: {e}", program.display())))?;
         let pid = child.id();
         // Read until the runner ends, or it would block once the pipe is
