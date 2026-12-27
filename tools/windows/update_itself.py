@@ -154,6 +154,8 @@ def main():
     until(lambda: bae.process.poll() is not None, 120, "end of the old BAE")
     bae = Running(exe, bae, before)
     results.add(bae.window is not None, "BAE is there again")
+    time.sleep(3)
+    results.add(U.GetForegroundWindow() == bae.window, "in front of everything, by itself")
     bae.front()
     results.add(version_of(exe) == second, f"it is {second}")
     box = Box(bae)
