@@ -91,6 +91,10 @@
 | 图层开关（运动模糊等） | `layer_set_attr` | `layers`、`attr`（`motion_blur`……）、`value`、`enable_comp_switch`（合成的总开关一起开） | 可用 |
 | 把 Illustrator / PDF 素材变成形状图层 | `layer_create_shapes_from_vector` | `layers` | 可用。文字、剪切蒙版和图层名不会带过来 |
 | 运行 AE 脚本 | `script_run` | `source`、`name`；脚本里还能用 `bae.commands.invoke(命令 ID, 参数)` 调上面这些命令 | 可用 |
+| 新建跟踪器 / 改它的方式和目标 / 把结果写到目标上 | `tracker_create` / `tracker_configure` / `tracker_apply` | `layer`、`center`（素材像素）/ `tracker`、`values` / `tracker`、`axes`（`xy` / `x` / `y`） | 可用 |
+| 开始分析：跟踪点、蒙版、三维摄像机、画面稳定 | `track_start` | `targets`、`frame`（合成帧号）、`direction`（`forward` / `backward` / `both`）、`method`（只有蒙版用） | 可用，没有窗口也能用。立即返回 `job` |
+| 问进度；算完就写进工程（一步，能撤销） | `track_status` | `job`、`wait_seconds`（默认 20） | 可用。`done` 时带每一帧的可信度 |
+| 停下分析 | `track_cancel` | `job`、`keep`（留下已经算好的帧） | 可用 |
 
 逐字升起（`<L>` 是文本图层的路径，30 fps 下第 4 到第 34 帧）：
 
@@ -105,6 +109,8 @@
   {"command": "key_ease", "params": {"mode": "ease_in", "influence": 80, "keys": [{"path": "<L>/animators/in/range", "attr": "offset", "time": "34f"}]}}
 ]}}
 ```
+
+跟踪的完整做法见 [把图或字挂到实拍上](recipes/hang-on-footage.md)。
 
 `key_ease` 只设影响、速度固定为 0，正好覆盖指南的缓动预设（见 [03 动画规范](03-animation.md) 2.4）。`key_delete` 和 02 的 `key_remove` 的区别：删光关键帧时 `key_delete` 会关掉秒表并保留当前值。
 
