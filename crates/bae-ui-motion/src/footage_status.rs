@@ -97,11 +97,12 @@ impl Snapshot {
 
     /// The files that only the decoder component would read.
     pub fn needing_decoder(&self) -> Vec<PathBuf> {
-        let needs = self
-            .items
-            .iter()
-            .filter(|(_, why)| matches!(why, Unavailable::NeedsDecoder(_)));
-        let mut files: Vec<_> = needs
+        self.files_that(|why| matches!(why, Unavailable::NeedsDecoder(_)))
+    }
+
+    fn files_that(&self, are: impl Fn(&Unavailable) -> bool) -> Vec<PathBuf> {
+        let items = self.items.iter().filter(|(_, why)| are(why));
+        let mut files: Vec<_> = items
             .filter_map(|(item, _)| self.files.get(item))
             .cloned()
             .collect();
@@ -279,7 +280,9 @@ impl FootageStatus {
                 .name("bae-footage-status".into())
                 .spawn(move || {
                     if again && let Some(library) = &library {
-                        let files = previous.needing_decoder();
+                        // (Not only those that need the decoder: as soon as it is there,
+                        // they are only unreadable.)
+                        let files = previous.files_that(|why| *why != Unavailable::Missing);
                         files.iter().for_each(|path| library.invalidate(path));
                     }
                     let mut next = check(&inputs, library.as_deref(), &mut look.lock().unwrap());
@@ -748,15 +751,21 @@ mod tests {
         bae_motion::register_commands(&mut reg);
         let mut stage = Stage::new();
         let author = bae_model::AuthorId::new("user:test").unwrap();
-        let files = serde_json::json!({"files": [{"path": path}]});
+        // One that cannot be read for another reason, as the first is, too, once the
+        // component is there.
+        let broken = dir.path().join("broken.png");
+        std::fs::write(&broken, b"no picture").unwrap();
+        let files = serde_json::json!({"files": [{"path": path}, {"path": broken}]});
         reg.execute(&mut stage, &author, "item.import", files)
             .unwrap();
         let library = Arc::new(bae_media::MediaLibrary::new(
             bae_media::MediaFormats::builtin(),
             Arc::new(bae_media::FrameCache::new(1 << 20)),
         ));
+        let single = bae_media::OpenOptions::default();
+        assert!(library.source_info(&broken, &single).is_err());
         let mut resources = Resources::new();
-        resources.insert(library);
+        resources.insert(library.clone());
         let ctx = egui::Context::default();
         let status = FootageStatus::shared(&ctx);
         let wait = |until: &dyn Fn(&Snapshot) -> bool| {
@@ -775,7 +784,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
             }
         };
-        let found = wait(&|s| !s.items.is_empty());
+        let found = wait(&|s| s.items.len() == 2);
         let named = |files: Vec<PathBuf>| -> Vec<String> {
             let name = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
             files.iter().map(name).collect()
@@ -788,8 +797,12 @@ mod tests {
         assert!(decoder.next(&ctx).is_none());
 
         // (The component would be there now.)
+        let before = library.generation();
         status.try_again();
         let again = wait(&|s| s.generation != found.generation && !s.items.is_empty());
+        // Everyone who draws with the library hears of both.
+        assert_eq!(library.generation(), before + 2);
+        assert_eq!(library.open_error(&broken), None);
         assert_eq!(named(again.needing_decoder()), ["clip.mkv"]);
     }
 

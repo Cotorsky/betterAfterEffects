@@ -107,7 +107,10 @@ class Person:
         comps = sorted(self.bae.comps())
         self.results.add(len(comps) == len(CLIPS), f"{when}: {len(comps)} comps")
         for comp in comps:
-            off = apart(self.picture(comp))
+            picture = self.picture(comp)
+            off = apart(picture)
+            if picture is not None and (off is None or off >= 6):
+                picture.save(os.path.join(self.bae.out, f"{when.replace(' ', '_')}{comp.replace('/', '_')}.png"))
             self.results.add(off is not None and off < 6, f"{when}: {comp} is {off} of 255 from the picture ffmpeg makes")
 
     def close(self):
