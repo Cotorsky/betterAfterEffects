@@ -29,6 +29,8 @@ use crate::error::Error;
 pub struct Page {
     pub size: [f64; 2],
     pub scene: VectorScene,
+    /// The names of the file's layers, from the lowest up.
+    pub layers: Vec<String>,
     /// What is in it and not in the drawing.
     pub lacks: BTreeSet<Lack>,
 }
@@ -96,6 +98,10 @@ pub(crate) fn first_page(bytes: &[u8]) -> Result<Page, Error> {
         scene: VectorScene {
             items: out.take(0).done(),
         },
+        layers: super::layer_entries(&pdf, &sheet.root)
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect(),
         lacks: painter.lacks,
     })
 }
