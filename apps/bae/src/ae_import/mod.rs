@@ -148,6 +148,24 @@ pub fn run(
     {
         take_shortcuts(name, changed, workbench, &mut import, &mut done);
     }
+    if window.is_chosen(Kind::Templates) {
+        take_templates(&contents.templates, resources, &mut import, &mut done);
+    }
+    if window.is_chosen(Kind::Recent)
+        && let Some(dirs) = resources.get::<AppDirs>()
+    {
+        match crate::recent::add(dirs, &contents.recent) {
+            Ok(added) => {
+                let said = tr("{n} added").replace("{n}", &added.len().to_string());
+                done.moved.push((Kind::Recent, said));
+                import.recent = added;
+            }
+            Err(error) => {
+                let what = tr("Recent Projects").to_owned();
+                done.left.push((what, error.to_string()));
+            }
+        }
+    }
     let something = import
         != Import {
             from: ae.name.clone(),
