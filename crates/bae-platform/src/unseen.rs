@@ -15,7 +15,9 @@ use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{
     GENERIC_ALL, HANDLE, HANDLE_FLAG_INHERIT, HWND, LPARAM, RECT, SetHandleInformation,
 };
-use windows_sys::Win32::System::StationsAndDesktops::{CreateDesktopW, EnumDesktopWindows};
+use windows_sys::Win32::System::StationsAndDesktops::{
+    CreateDesktopW, EnumDesktopWindows, SetThreadDesktop,
+};
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList,
@@ -23,8 +25,9 @@ use windows_sys::Win32::System::Threading::{
     UpdateProcThreadAttribute,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, EnumChildWindows, GetClassNameW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow,
+    AllowSetForegroundWindow, CreateWindowExW, DispatchMessageW, EnumChildWindows, GetClassNameW,
+    GetMessageW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, MSG,
+    SetForegroundWindow, WS_OVERLAPPEDWINDOW,
 };
 use windows_sys::core::BOOL;
 
@@ -48,6 +51,54 @@ fn desktop() -> Option<(HANDLE, &'static [u16])> {
     });
     let (desktop, name) = desktop.as_ref()?;
     Some((*desktop as HANDLE, name))
+}
+
+/// What stands in for BAE's main window on that desktop (its HWND; 0: there is none): a window
+/// there cannot belong to one of the user's. It never shows, not even there.
+pub fn owner() -> usize {
+    static OWNER: OnceLock<usize> = OnceLock::new();
+    *OWNER.get_or_init(|| {
+        let (made, window) = std::sync::mpsc::channel();
+        let began = std::thread::Builder::new()
+            .name("bae-unseen".into())
+            .spawn(move || {
+                let Some((desktop, _)) = desktop() else {
+                    return;
+                };
+                let (class, title) = (
+                    windows_sys::core::w!("STATIC"),
+                    windows_sys::core::w!("BAE"),
+                );
+                let (none, style) = (null_mut(), WS_OVERLAPPEDWINDOW);
+                // SAFETY: a thread without windows yet; then a window of a class of the
+                // system's, and its messages for as long as BAE runs.
+                unsafe {
+                    if SetThreadDesktop(desktop) == 0 {
+                        return;
+                    }
+                    let window = CreateWindowExW(
+                        0,
+                        class,
+                        title,
+                        style,
+                        0,
+                        0,
+                        1920,
+                        1080,
+                        none,
+                        none,
+                        none,
+                        null(),
+                    );
+                    let _ = made.send(window as usize);
+                    let mut message: MSG = std::mem::zeroed();
+                    while GetMessageW(&mut message, none, 0, 0) > 0 {
+                        DispatchMessageW(&message);
+                    }
+                }
+            });
+        began.ok().and_then(|_| window.recv().ok()).unwrap_or(0)
+    })
 }
 
 /// A program that was started, and the other ends of its input and its two outputs.
@@ -287,6 +338,17 @@ mod tests {
             assert_eq!(it.process.wait().unwrap().code(), Some(7));
             assert_eq!(it.process.try_wait().unwrap().unwrap().code(), Some(7));
         }
+    }
+
+    #[test]
+    fn a_window_stands_in_for_the_main_one() {
+        let window = owner();
+        // SAFETY: looks at any handle.
+        let there =
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(window as HWND) };
+        assert!(window != 0 && there != 0);
+        assert_eq!(owner(), window);
+        assert_eq!(window_of(std::process::id(), true, &[]), None, "it shows");
     }
 
     /// Its windows are found where they are, with what they say, and only there.

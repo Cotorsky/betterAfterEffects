@@ -179,7 +179,10 @@ fn ask(
     let dialog = Dialog {
         action,
         instance: 1,
-        owner: 0,
+        owner: match runner.is_unseen() {
+            true => windows::unseen_owner(),
+            false => 0,
+        },
         at: AT,
         layer: layer(),
         values: vec![ParamValue::None],

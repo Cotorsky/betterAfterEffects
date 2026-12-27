@@ -51,6 +51,14 @@ pub fn show(plugin: &Path) {
     }
 }
 
+/// The HWND of what stands in for BAE's main window where nobody sees what a plug-in opens.
+pub fn unseen_owner() -> usize {
+    #[cfg(windows)]
+    return bae_platform::unseen::owner();
+    #[cfg(not(windows))]
+    0
+}
+
 /// Whether the user is to see the windows of the process that starts for `plugin` now.
 pub(crate) fn take_shown(plugin: &Path) -> bool {
     let mut shown = lock(&SHOWN);
@@ -82,16 +90,6 @@ impl Open {
         #[cfg(not(windows))]
         false
     }
-
-    /// The plug-in answered.
-    pub(crate) fn answered(&mut self) {
-        #[cfg(windows)]
-        {
-            self.known
-                .extend(self.since.take().map(|(_, window)| window));
-            (self.looked, self.waits) = (None, None);
-        }
-    }
 }
 
 #[cfg(windows)]
@@ -102,6 +100,13 @@ impl Open {
     /// probably does. (Plug-ins show their picture for a second or two.)
     const BOX: Duration = Duration::from_millis(500);
     const PICTURE: Duration = Duration::from_secs(5);
+
+    /// The plug-in answered.
+    pub(crate) fn answered(&mut self) {
+        self.known
+            .extend(self.since.take().map(|(_, window)| window));
+        (self.looked, self.waits) = (None, None);
+    }
 
     /// Looks at what the process `pid` of `plugin` has open. Whether the user is to see it
     /// and does not: they said so, or `clicked` on something of the plug-in's that opened it.

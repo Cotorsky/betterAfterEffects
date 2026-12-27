@@ -302,8 +302,7 @@ fn ask_quietly(
     let mut runner = runner.lock();
     let ask = |runner: &mut Runner, mut dialog: Dialog| {
         if runner.is_unseen() {
-            // (No window there can belong to one of BAE's.)
-            dialog.owner = 0;
+            dialog.owner = bae_aex_host::windows::unseen_owner();
         }
         let (path, pick) = (plugin.path.clone(), &mut super::drawn::pick);
         let script = &mut |source: &str| super::scripts::run(&plugin.name, source);
