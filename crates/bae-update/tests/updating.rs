@@ -457,6 +457,31 @@ fn a_power_cut_leaves_the_old_version() {
     }
 }
 
+/// Started while the files are being exchanged: it waits for that and does not begin to undo it.
+#[test]
+fn a_start_in_the_middle_waits() {
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let folder = computer.install("0.2.6");
+    computer.update(&program(&folder), &releases, "wait");
+    let state = folder.join(".update/state.json");
+    let ready = std::fs::read_to_string(&state).unwrap();
+    let lock = std::fs::File::create(folder.join(".update/lock")).unwrap();
+    lock.lock().unwrap();
+    std::fs::write(&state, ready.replace("ready", "swapping")).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| computer.run(&program(&folder), &["x.bae"]));
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(computer.log(), "", "it waits");
+        std::fs::write(&state, &ready).unwrap();
+    });
+    let log = computer.log();
+    assert!(
+        log.contains("0.2.6 Waiting") && !log.contains("End"),
+        "{log}"
+    );
+}
+
 #[test]
 fn only_what_bae_signed_is_installed() {
     let computer = Computer::new();

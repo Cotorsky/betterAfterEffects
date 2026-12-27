@@ -37,6 +37,7 @@ pub use version::Version;
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 /// Puts the Chinese of what this crate says into the table.
 pub fn register_words() {
@@ -87,6 +88,9 @@ pub enum Start {
     End,
 }
 
+/// (Longer than a step waits for a file that is in use.)
+const EXCHANGED_WITHIN: Duration = Duration::from_secs(60);
+
 /// To be asked first when BAE with its window starts, `arguments` being its own. Without an
 /// update under way it only looks whether there is a file.
 pub fn at_start(product: &Product, exe: &std::path::Path, arguments: &[OsString]) -> Start {
@@ -96,6 +100,18 @@ pub fn at_start(product: &Product, exe: &std::path::Path, arguments: &[OsString]
     let Some(mut state) = place.state() else {
         return Start::Nothing;
     };
+    // Started in the moment the files are exchanged: that is over soon, one way or the other.
+    let began = Instant::now();
+    while matches!(state.phase, Phase::Swapping | Phase::Returning)
+        && began.elapsed() < EXCHANGED_WITHIN
+        && place.hold().is_ok_and(|held| held.is_none())
+    {
+        std::thread::sleep(Duration::from_millis(50));
+        match place.state() {
+            Some(now) => state = now,
+            None => return Start::Nothing,
+        }
+    }
     let now = product.version.to_string();
     let back = |state: &State| {
         let then = Then::Start(arguments.to_vec());

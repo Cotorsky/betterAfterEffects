@@ -113,6 +113,18 @@ pub fn run(product: &Product, arguments: Vec<OsString>, log: &dyn Fn(&str)) -> E
         log("the program that started this did not end");
         return ExitCode::FAILURE;
     }
+    // (One at a time. The one that goes on already knows what to do.)
+    let _held = match place.hold() {
+        Ok(Some(held)) => held,
+        Ok(None) => {
+            log("another step goes on");
+            return ExitCode::FAILURE;
+        }
+        Err(error) => {
+            log(&format!("{}: {error}", place.waiting.display()));
+            return ExitCode::FAILURE;
+        }
+    };
     let step = Step {
         product,
         place: &place,
