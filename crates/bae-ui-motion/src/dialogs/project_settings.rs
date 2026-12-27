@@ -230,7 +230,8 @@ impl ProjectSettings {
             }
         });
         // (A custom configuration is not chosen yet.)
-        fields::buttons(ui, !self.colors.is_ocio() || self.config().is_some())
+        let chosen = self.colors.configuration() != NO_FILE;
+        fields::buttons(ui, !self.colors.is_ocio() || chosen)
     }
 
     fn time_display(&mut self, ui: &mut Ui) {
