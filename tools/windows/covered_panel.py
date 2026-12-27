@@ -87,7 +87,7 @@ def main():
     folder = make(kept)
     before = unsigned("1")
     try:
-        bae = Bae(os.path.abspath(sys.argv[1]), out, keep=kept)
+        bae = Bae(os.path.abspath(sys.argv[1]), out, home=kept)
         until(bae.endpoint, 60, "endpoint")
         bae.prepared()
         bae.front()
