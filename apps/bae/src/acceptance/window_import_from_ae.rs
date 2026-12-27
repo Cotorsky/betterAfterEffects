@@ -92,6 +92,7 @@ fn workspaces_of_ae_are_imported_and_put_back() {
     // It says what was left out.
     assert!(find_text(&h, bae_ui::tr("Not Imported")).is_some());
     assert!(shows(&h, "com.example.none"));
+    assert!(h.query_by_label(bae_ui::tr("Put Back")).is_some());
     key(&mut h, Modifiers::NONE, Key::Enter);
     assert!(h.state_mut().workspace.ae_import().is_none());
 

@@ -222,10 +222,10 @@ impl Window {
             .iter()
             .any(|kind| self.is_chosen(*kind));
         let (ok, cancel, ready) = match self.done {
-            Some(_) => (tr("Done"), None, true),
+            Some(_) => (tr("Done"), self.last.as_ref().map(|_| tr("Put Back")), true),
             None => (tr("Import"), Some(tr("Cancel")), can_import),
         };
-        // OK and Cancel, one under the other.
+        // OK and Cancel, one under the other; after the import Put Back is in Cancel's place.
         let bold = theme::bold(ui.ctx(), theme::metrics::FONT_SIZE);
         let font = bold.unwrap_or_else(theme::body);
         let width = [ok, cancel.unwrap_or_default()].map(|text| {
@@ -240,14 +240,16 @@ impl Window {
             dialog::pill_width(&mut buttons, text, default, enabled, width).clicked()
         };
         let clicked_ok = button(ok, true, ready);
-        let clicked_cancel = cancel.is_some_and(|text| button(text, false, true));
+        let clicked_other = cancel.is_some_and(|text| button(text, false, true));
         let keys = dialog::keys(ui.ctx(), ready);
         if clicked_ok || keys == dialog::Outcome::Ok {
             answer = Some(match self.done {
                 Some(_) => Answer::Close,
                 None => Answer::Import,
             });
-        } else if clicked_cancel || keys == dialog::Outcome::Cancel {
+        } else if clicked_other && self.done.is_some() {
+            answer = Some(Answer::PutBack);
+        } else if clicked_other || keys == dialog::Outcome::Cancel {
             answer = Some(Answer::Close);
         }
 
@@ -256,7 +258,8 @@ impl Window {
         if self.top(&mut top) {
             answer = Some(Answer::ChooseFolder);
         }
-        let foot = if self.last.is_some() { FOOT } else { 0.0 };
+        let last = self.last.clone().filter(|_| self.done.is_none());
+        let foot = if last.is_some() { FOOT } else { 0.0 };
         let bottom = all.bottom() - foot;
         let list = Rect::from_min_max(
             pos2(all.left(), all.top() + TOP),
@@ -282,14 +285,14 @@ impl Window {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             self.page(ui, workbench);
         });
-        if let Some(from) = &self.last {
+        if let Some(from) = last {
             let mut line = part(ui, pos2(all.left(), bottom + foot - 24.0), all.max);
             line.horizontal(|ui| {
                 if dialog::button(ui, tr("Put Back"), 0.0).clicked() {
                     answer = Some(Answer::PutBack);
                 }
                 let last = tr("Goes back to how BAE was before the import from {name}.");
-                let last = last.replace("{name}", from);
+                let last = last.replace("{name}", &from);
                 ui.label(RichText::new(last).color(color::TEXT_DIM));
             });
         }
@@ -304,7 +307,7 @@ impl Window {
             let said = tr("Imported from {name}").replace("{name}", name);
             ui.label(RichText::new(said).color(color::TEXT_STRONG));
             if self.last.is_some() {
-                let more = tr("Put Back, below, is also there when this window is opened again.");
+                let more = tr("It can be put back later too: open this window again.");
                 ui.label(RichText::new(more).color(color::TEXT_DIM));
             }
             return false;
@@ -357,9 +360,19 @@ impl Window {
         let on = found.workspaces.iter().filter(|p| p.on).count();
         let workspaces = match contents.workspaces.len() {
             0 => tr("None were changed or made").to_owned(),
-            n => tr("{on} of {n}")
-                .replace("{on}", &on.to_string())
-                .replace("{n}", &n.to_string()),
+            n => {
+                let chosen = || found.workspaces.iter().filter(|p| p.on);
+                let all = &contents.workspaces;
+                let used = chosen().find(|p| all[p.of].1 == Whose::InUse);
+                let front = used.or_else(|| chosen().next()).map(|p| &all[p.of].0.name);
+                let said = match front {
+                    Some(_) => tr("{on} of {n}, then “{name}” in front"),
+                    None => tr("{on} of {n}"),
+                };
+                said.replace("{on}", &on.to_string())
+                    .replace("{n}", &n.to_string())
+                    .replace("{name}", front.map_or("", |f| f))
+            }
         };
         let panels: Vec<_> = contents
             .panels
@@ -368,16 +381,22 @@ impl Window {
             .collect();
         let panels = match panels.len() {
             0 => tr("None were open").to_owned(),
-            _ => panels.join(", "),
+            n => tr("{n} open: {panels}")
+                .replace("{n}", &n.to_string())
+                .replace("{panels}", &panels.join(", ")),
         };
         let here = self.after_effects().is_some_and(|ae| ae.here);
-        let counts = [contents.plug_ins, contents.scripts].map(|n| n.to_string());
         let shortcuts = match &contents.shortcuts {
             None => tr("AE's own, none were changed").to_owned(),
             Some((name, changed)) => tr("“{name}”, {n} commands changed")
                 .replace("{name}", name)
                 .replace("{n}", &changed.len().to_string()),
         };
+        let counts = [
+            ("{n}, from After Effects' folders", contents.plug_ins),
+            ("{n}, in File ▸ Scripts and Window", contents.scripts),
+        ];
+        let counts = counts.map(|(said, n)| tr(said).replace("{n}", &n.to_string()));
         let marks = [
             Mark::check(contents.shortcuts.is_none(), found.shortcuts),
             Mark::check(found.workspaces.is_empty(), on > 0),
@@ -472,6 +491,11 @@ impl Window {
                 return;
             }
             dialog::group(ui, tr("Not Imported"), |ui| {
+                dialog::line(ui, 20.0, |ui| {
+                    let half = ui.available_width() * 0.5;
+                    cell(ui, tr("What"), half, color::TEXT_DIM);
+                    cell(ui, tr("Why"), half, color::TEXT_DIM);
+                });
                 for (what, why) in &done.left {
                     let height = 20.0;
                     dialog::line(ui, height, |ui| {

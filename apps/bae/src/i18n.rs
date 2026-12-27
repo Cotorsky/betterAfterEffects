@@ -59,6 +59,21 @@ const ZH: &[(&str, &str)] = &[
     ("None were open", "上次没有开着的"),
     ("{on} of {n}", "{n} 个里选了 {on} 个"),
     (
+        "{on} of {n}, then “{name}” in front",
+        "{n} 个里选了 {on} 个，导入后用“{name}”",
+    ),
+    ("{n} open: {panels}", "上次开着 {n} 个：{panels}"),
+    (
+        "{n}, from After Effects' folders",
+        "{n} 个，直接用 AE 文件夹里的",
+    ),
+    (
+        "{n}, in File ▸ Scripts and Window",
+        "{n} 个，在“文件 ▸ 脚本”和“窗口”里",
+    ),
+    ("What", "什么"),
+    ("Why", "为什么"),
+    (
         "There are no settings of an After Effects on this computer. To take over those of another computer, copy this folder here and choose it:",
         "这台电脑上没有 After Effects 的设置。要搬别的电脑上的，把那边的这个文件夹拷过来，再点“选择文件夹...”：",
     ),
@@ -103,8 +118,8 @@ const ZH: &[(&str, &str)] = &[
     ("Imported from {name}", "已从 {name} 导入"),
     ("Put Back", "还原"),
     (
-        "Put Back, below, is also there when this window is opened again.",
-        "下面的“还原”以后也在：再打开这个窗口就能看到。",
+        "It can be put back later too: open this window again.",
+        "以后也能还原：再打开这个窗口，下面有“还原”。",
     ),
     (
         "Goes back to how BAE was before the import from {name}.",
