@@ -163,6 +163,7 @@ pub(super) fn register(app: &mut AppBuilder) {
             camera_track::LOST,
             "到第 @0 帧，@2 个跟踪点里只有 @1 个对得上",
         ),
+        (camera_track::FEW, "只有 @0% 的跟踪点对得上"),
         (camera_track::NO_PARALLAX, "视差不足"),
         (camera_track::NO_START, "分布够广的跟踪点太少"),
         (camera_track::NO_LINKS, "跟踪点中断"),

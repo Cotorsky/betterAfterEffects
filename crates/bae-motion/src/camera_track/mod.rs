@@ -135,6 +135,9 @@ pub enum Trouble {
     Stopped,
     /// The points are so many pixels off on average.
     Off(f64),
+    /// Only this share of the measurements is where the cameras see it: they would be
+    /// made up.
+    Few(f64),
     /// In `frame` only `near` of the `seen` points are where the camera sees them.
     Lost {
         frame: usize,
@@ -146,6 +149,7 @@ pub enum Trouble {
 /// One line for each method tried, `Method\tReason\t@0\t@1…`, under [`UNSTABLE`].
 pub const OFF: &str = "track points are @0 pixels off on average";
 pub const LOST: &str = "at frame @0 only @1 of @2 track points fit";
+pub const FEW: &str = "only @0% of the track points fit";
 pub const NO_PARALLAX: &str = "not enough parallax";
 pub const NO_START: &str = "too few track points in several places";
 pub const NO_LINKS: &str = "track points were lost";
@@ -161,6 +165,7 @@ impl Trouble {
             Self::Wide => (UNSTABLE, NO_CAMERA, vec![]),
             Self::Stopped => (STOPPED, STOPPED, vec![]),
             Self::Off(by) => (UNSTABLE, OFF, vec![format!("{by:.1}")]),
+            Self::Few(share) => (UNSTABLE, FEW, vec![format!("{:.0}", share * 100.)]),
             Self::Lost { frame, near, seen } => {
                 let numbers = [frame + 1, near, seen];
                 (UNSTABLE, LOST, numbers.map(|n| n.to_string()).to_vec())

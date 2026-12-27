@@ -16,6 +16,11 @@ const KEYS: usize = 80;
 const MANY: usize = 150;
 /// Starts worth more than a first look.
 const HOPEFUL: usize = 4;
+/// Cameras that fewer of the measurements agree with are made up: in shots they were
+/// right in it was 42 % and more, in a crowd before a standing camera 27 %.
+const FAIR: f64 = 1. / 3.;
+/// Where not even half agree, the points have to be seen from this far apart, in degrees.
+const APART: f64 = 0.6;
 
 pub(super) struct Shot {
     pub ids: Vec<u32>,
@@ -174,6 +179,7 @@ impl Shot {
     /// Cameras relative to the first, and the points that fit, with how far
     /// off they are on average.
     pub fn export(&self, solved: Solved) -> Result<Exported, Trouble> {
+        let method = solved.method;
         let mut cameras: Vec<Pose> = solved
             .cameras
             .into_iter()
@@ -191,6 +197,7 @@ impl Shot {
         }
         let mut points = BTreeMap::new();
         let mut found = vec![0; cameras.len()];
+        let mut apart = Vec::new();
         let (mut sum, mut count) = (0., 0);
         for ((track, point), &id) in self.tracks.iter().zip(&solved.points).zip(&self.ids) {
             let Some(point) = *point else { continue };
@@ -212,6 +219,10 @@ impl Shot {
             }
             sum += off;
             count += near;
+            if let [(first, _), .., (last, _)] = track.seen[..] {
+                let [a, b] = [first, last].map(|f| world - cameras[f as usize].position());
+                apart.push(a.angle_between(b).to_degrees());
+            }
             points.insert(
                 id,
                 Landmark {
@@ -227,6 +238,10 @@ impl Shot {
                 near: found[worst],
                 seen: self.frames[worst].len(),
             });
+        }
+        let share = count as f64 / self.frames.iter().map(Vec::len).sum::<usize>() as f64;
+        if share < FAIR || (method != Method::Tripod && share < 0.5 && median(apart) < APART) {
+            return Err(Trouble::Few(share));
         }
         Ok((cameras, points, sum / count as f64))
     }
@@ -531,7 +546,7 @@ impl Shot {
     ) -> Result<Solved, Trouble> {
         // A few frames tell which could be right; more, which is.
         starts.truncate(HOPEFUL);
-        let grown: Vec<_> = starts
+        let mut grown: Vec<_> = starts
             .into_par_iter()
             .filter_map(|mut start| {
                 let from = start.near.binary_search(&keys[start.from]).expect("start");
@@ -544,12 +559,42 @@ impl Shot {
         if cancelled() {
             return Err(Trouble::Stopped);
         }
-        let best = grown.into_iter().min_by(|a, b| a.error.total_cmp(&b.error));
-        let Start {
+        grown.sort_by(|a, b| a.error.total_cmp(&b.error));
+        // The next best where the best leads nowhere.
+        let mut trouble = None;
+        for Start {
             mut solved, from, ..
-        } = best.ok_or(Trouble::Depth)?;
-        self.grow(&mut solved, keys, from, true, cancelled)?;
-        Ok(solved)
+        } in grown
+        {
+            let grown = self.grow(&mut solved, keys, from, true, cancelled);
+            match grown.and_then(|()| self.fair(&solved, keys)) {
+                Ok(()) => return Ok(solved),
+                Err(Trouble::Stopped) => return Err(Trouble::Stopped),
+                Err(e) => trouble = trouble.or(Some(e)),
+            }
+        }
+        Err(trouble.unwrap_or(Trouble::Depth))
+    }
+
+    /// Whether enough of what the frames `keys` measured is where `solved` sees it.
+    fn fair(&self, solved: &Solved, keys: &[usize]) -> Result<(), Trouble> {
+        let (mut near, mut all) = (0, 0);
+        for &k in keys {
+            let Some(camera) = solved.cameras[k] else {
+                continue;
+            };
+            all += self.frames[k].len();
+            let fits = |&&(t, xy): &&(u32, DVec2)| {
+                let seen = solved.points[t as usize].and_then(|p| camera.pixel(p));
+                seen.is_some_and(|p| p.distance(xy) < 4. * self.slack)
+            };
+            near += self.frames[k].iter().filter(fits).count();
+        }
+        let share = near as f64 / all.max(1) as f64;
+        if share < FAIR {
+            return Err(Trouble::Few(share));
+        }
+        Ok(())
     }
 
     /// Reconstructions of a few frames around two, from several focal lengths:
