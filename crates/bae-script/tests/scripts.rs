@@ -246,6 +246,57 @@ fn script_windows_have_sizes() {
     );
 }
 
+/// `list.selection == 1`, `layers[list.selection.index]`, `"use " + list.selection.text`: how a
+/// script finds out what was chosen (AE 26.2.1).
+#[test]
+fn a_list_item_is_its_number_or_its_text() {
+    let out = Fx::new().ok(r#"
+        var w = new Window("palette", "Lists"), list = w.add("dropdownlist", undefined, ["zero", "one", "two"]);
+        list.selection = 1;
+        var s = list.selection, found = -1;
+        for (var i = 0; i < 3; i++) if (list.selection == i) found = i;
+        [found, Number(s), s.valueOf(), String(s), s == "one", s.index, list.find("two").index, list.items[1] === s]
+    "#);
+    assert_eq!(out, norm(json!([1, 1, 1, "one", false, 1, 2, true])));
+}
+
+/// A script that chooses in a list hears of it as when the user does, once and only when the
+/// choice is another one; it does not for any other control (AE 26.2.1).
+#[test]
+fn a_choice_the_script_makes_is_told_to_it() {
+    let out = Fx::new().ok(r#"
+        var w = new Window("palette", "Told"), told = [], r = [];
+        var list = w.add("dropdownlist", undefined, ["a", "b", "c"]), box = w.add("listbox", undefined, ["a", "b", "c"], {multiselect: true});
+        var tree = w.add("treeview"), node = tree.add("node", "n"), check = w.add("checkbox"), slider = w.add("slider");
+        list.onChange = function () { told.push("list " + (this.selection && this.selection.text)); };
+        box.onChange = function () { told.push("box " + (this.selection ? this.selection.length : 0)); };
+        tree.onChange = function () { told.push("tree"); };
+        tree.onExpand = function (item) { told.push("open " + item.text); };
+        check.onClick = check.onChange = slider.onChange = slider.onChanging = function () { told.push("not this"); };
+        list.selection = 1; list.selection = 1; list.selection = list.items[2]; list.remove(2); list.items[0].selected = true;
+        list.removeAll(); list.add("item", "z"); list.selection = 0;
+        box.selection = [0, 2]; box.selection = [0, 2]; box.selection = null;
+        tree.selection = node; node.expanded = true; node.expanded = true;
+        check.value = true; slider.value = 30;
+        told
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            "list b",
+            "list c",
+            "list null",
+            "list a",
+            "list null",
+            "list z",
+            "box 2",
+            "box 0",
+            "tree",
+            "open n"
+        ]))
+    );
+}
+
 #[test]
 fn creates_comps_and_layers_like_ae() {
     let mut fx = Fx::new();
@@ -1226,6 +1277,48 @@ fn held_layers_and_missing_members_read_as_before() {
     "#;
     let expected = expected.replace("\n        ", "").replace("GONE", gone);
     assert_eq!(out.to_string(), format!("[{}]", expected.trim()));
+}
+
+/// What is beyond AE's limits is an error in a script, in AE's words; the speed of a
+/// position below nothing is nothing (AE 26.2.1 says none of that).
+#[test]
+fn numbers_beyond_what_ae_takes() {
+    let mut fx = Fx::new();
+    let out = fx.ok(
+        r#"
+        var comp = app.project.items.addComp("Comp", 1000, 1000, 1, 4, 30);
+        var layer = comp.layers.addSolid([1, 0, 0], "s", 100, 100, 1);
+        function no(set) { try { set(); return "taken"; } catch (e) { return e.message.replace("After Effects error: Unable to set ", ""); } }
+        var place = layer.property("Position"), back = [new KeyframeEase(-300, 50)];
+        place.setValueAtTime(0, [100, 500]); place.setValueAtTime(2, [900, 500]);
+        place.setTemporalEaseAtKey(1, back, back);
+        [no(function () { comp.shutterAngle = 900; }), no(function () { comp.shutterPhase = -400; }),
+         no(function () { comp.motionBlurSamplesPerFrame = 100; }), no(function () { comp.motionBlurSamplesPerFrame = 3.5; }),
+         no(function () { comp.motionBlurAdaptiveSampleLimit = 1; }), no(function () { layer.stretch = 99999; }),
+         comp.shutterAngle, layer.stretch, place.keyOutTemporalEase(1)[0].speed];
+        "#,
+    );
+    let quoted = |name: &str, why: &str| json!(format!("\u{201c}{name}\u{201d}. {why}"));
+    assert_eq!(
+        out,
+        json!([
+            quoted("shutterAngle", "Value 900 out of range 0 to 720."),
+            quoted("shutterPhase", "Value -400 out of range -360 to 360."),
+            quoted(
+                "motionBlurSamplesPerFrame",
+                "Value 100 out of range 2 to 64."
+            ),
+            quoted("motionBlurSamplesPerFrame", "3.5 is not an integer."),
+            quoted(
+                "motionBlurAdaptiveSampleLimit",
+                "Value 1 out of range 16 to 256."
+            ),
+            quoted("stretch", "Value 99999 out of range -9900 to 9900."),
+            180.0,
+            100.0,
+            0.0
+        ])
+    );
 }
 
 /// Generic attribute commands cannot write an Asset's file reference: a
