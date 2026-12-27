@@ -374,6 +374,7 @@ impl AppModule for MotionUiModule {
             panels: panels.clone(),
             owner: owner.clone(),
             windows: windows.clone(),
+            turn: Default::default(),
         });
         let script_actions: std::sync::Arc<dyn ActionHandler> =
             std::sync::Arc::new(scripts::ScriptActions {

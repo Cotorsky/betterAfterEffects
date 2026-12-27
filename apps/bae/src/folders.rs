@@ -59,7 +59,15 @@ pub fn with(prefs: &Preferences, folder: &Path) -> String {
 /// has the folders in it).
 pub fn without(prefs: &Preferences, path: &Path) -> String {
     let mut folders = added(prefs);
-    folders.retain(|f| !path.starts_with(f));
+    // (The nearest: one may be in another.)
+    let of = |f: &&PathBuf| path.starts_with(f);
+    let of = folders
+        .iter()
+        .filter(of)
+        .max_by_key(|f| f.components().count());
+    if let Some(of) = of.cloned() {
+        folders.retain(|f| *f != of);
+    }
     setting(&folders)
 }
 
@@ -98,7 +106,48 @@ fn list(dirs: &AppDirs, added: &[PathBuf]) -> Vec<Folder> {
         let needless = other.is_some_and(|o| f.scripts || o.is_some_and(|n| n > 0));
         !(f.whose == Whose::Added && empty && needless)
     });
+    // One that does not answer was passed over: it is there to be removed.
+    for folder in added {
+        if !all.iter().any(|f| f.path.starts_with(folder)) {
+            all.push(Folder {
+                path: folder.clone(),
+                scripts: false,
+                found: None,
+                whose: Whose::Added,
+            });
+        }
+    }
     all
+}
+
+/// Takes the folders `added` in the preferences when BAE starts. The scripts in them come into
+/// the menus once they are read, on a thread of its own: a folder may be on a server that is
+/// away.
+pub fn begin(
+    menus: Option<ScriptMenus>,
+    dirs: AppDirs,
+    added: Vec<PathBuf>,
+) -> Option<std::thread::JoinHandle<()>> {
+    if added.is_empty() {
+        return None;
+    }
+    bae_aex::set_added_folders(added.clone());
+    search_later(menus?, move || bae_aex::script_folders(&dirs, &added))
+}
+
+/// The scripts in what `folders` finds, in the menus once they are read.
+pub fn search_later(
+    menus: ScriptMenus,
+    folders: impl FnOnce() -> Vec<(Whose, PathBuf)> + Send + 'static,
+) -> Option<std::thread::JoinHandle<()>> {
+    let thread = std::thread::Builder::new().name("bae-added-scripts".into());
+    match thread.spawn(move || _ = menus.search(folders)) {
+        Ok(thread) => Some(thread),
+        Err(e) => {
+            tracing::warn!("the scripts of the folders added are not read: {e}");
+            None
+        }
+    }
 }
 
 /// `folders` as the table shows them.
@@ -175,11 +224,8 @@ impl Searcher {
     pub fn search(&self, added: Vec<PathBuf>) {
         bae_aex::set_added_folders(added.clone());
         self.run("bae-search-again", move |me| {
-            let folders = bae_aex::script_folders(&me.dirs, &added);
-            let scripts = me
-                .scripts
-                .as_ref()
-                .map_or(0, |menus| menus.search(&folders));
+            let folders = || bae_aex::script_folders(&me.dirs, &added);
+            let scripts = me.scripts.as_ref().map_or(0, |menus| menus.search(folders));
             let plug_ins = me.plug_ins.as_ref().map(|p| p.search()).unwrap_or_default();
             tracing::info!("searched the folders again: {plug_ins:?}, {scripts} scripts");
             let text = tr("Effects: {found} new, {gone} gone. Scripts in the menus: {scripts}.");
@@ -222,6 +268,17 @@ mod tests {
         // The line of an After Effects is that of a folder in it.
         let text = without(&prefs, Path::new("/b/ae/Plug-ins"));
         assert_eq!(text, "/a/one");
+        // One in another: only its own line goes.
+        for folder in ["/a/one/deeper", "/a"] {
+            let text = with(&prefs, Path::new(folder));
+            prefs.set(keys::ADDED_FOLDERS, text);
+        }
+        let text = without(&prefs, Path::new("/a/one/deeper"));
+        assert_eq!(text, "/a/one\n/b/ae\n/a");
+        assert_eq!(
+            without(&prefs, Path::new("/elsewhere")),
+            prefs.str(keys::ADDED_FOLDERS)
+        );
     }
 
     /// BAE's own folders are listed before they are there; one the user added is one line, for

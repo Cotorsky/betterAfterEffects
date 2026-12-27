@@ -134,6 +134,33 @@ fn folders_are_listed_and_buttons_are_for_the_row_chosen() {
     assert_eq!(kept, ["/mine", "/new"].map(std::path::PathBuf::from));
 }
 
+/// Scripts in a folder the user added come into the menus when they are read, and nothing waits
+/// for that: the folder may be on a server that is away.
+#[test]
+fn the_start_does_not_wait_for_folders_that_were_added() {
+    let h = gui();
+    let has = |title: &str| h.state().menu_items().iter().any(|i| i.title == title);
+    let menus = h
+        .state()
+        .app
+        .resource::<bae_ui_motion::scripts::ScriptMenus>();
+    let menus = menus.unwrap().clone();
+    let folder = tempfile::tempdir().unwrap();
+    let read = |name: &str| {
+        std::fs::write(folder.path().join(name), "1").unwrap();
+        vec![(bae_aex::Whose::Added, folder.path().to_owned())]
+    };
+    let first = read("there already.jsx");
+    assert_eq!(menus.search(move || first), 1);
+    let (answer, answered) = std::sync::mpsc::channel();
+    // (It would hang here if it waited.)
+    let reading = crate::folders::search_later(menus, move || answered.recv().unwrap()).unwrap();
+    assert!(has("there already.jsx") && !has("late.jsx"));
+    answer.send(read("late.jsx")).unwrap();
+    reading.join().unwrap();
+    assert!(has("there already.jsx") && has("late.jsx"));
+}
+
 #[test]
 fn cancel_keeps_the_stored_values() {
     let mut h = gui();

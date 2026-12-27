@@ -53,14 +53,50 @@ pub enum Whose {
     Environment,
 }
 
+/// How long the folders the user added may take to say that they are there. (A disk of a server
+/// that sleeps takes some seconds; one that is away half a minute, each time it is asked.)
+const ANSWERS: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// What of each folder in `added` to look in: `inside` it, where it is an After Effects' own,
-/// else the folder itself.
-fn inside(added: &[PathBuf], inside: &str) -> Vec<(Whose, PathBuf)> {
-    let folders = added.iter().map(|folder| {
-        let ae = bae_aex_host::scan::ae_in_folder(folder);
-        ae.map_or_else(|| folder.clone(), |ae| ae.join(inside))
+/// else the folder itself. One that does not answer is left out this time.
+fn inside(added: &[PathBuf], inside: &'static str) -> Vec<(Whose, PathBuf)> {
+    let look = |folder: &PathBuf| {
+        let folder = folder.clone();
+        move || {
+            let ae = bae_aex_host::scan::ae_in_folder(&folder);
+            ae.map_or(folder, |ae| ae.join(inside))
+        }
+    };
+    let answers = in_time(added.iter().map(look), ANSWERS);
+    let folders = answers
+        .into_iter()
+        .zip(added)
+        .filter_map(|(answer, folder)| {
+            if answer.is_none() {
+                tracing::warn!("{} does not answer: passed over", folder.display());
+            }
+            Some((Whose::Added, answer?))
+        });
+    folders.collect()
+}
+
+/// What each of `questions` says, asked at the same time; `None` where it takes longer than
+/// `time`.
+fn in_time<T: Send + 'static>(
+    questions: impl Iterator<Item = impl FnOnce() -> T + Send + 'static>,
+    time: std::time::Duration,
+) -> Vec<Option<T>> {
+    let asked = questions.map(|question| {
+        let (tell, told) = std::sync::mpsc::channel();
+        let thread = std::thread::Builder::new().name("bae-added-folder".into());
+        let asked = thread.spawn(move || drop(tell.send(question())));
+        asked.ok().map(|_| told)
     });
-    folders.map(|folder| (Whose::Added, folder)).collect()
+    let asked: Vec<_> = asked.collect();
+    let end = std::time::Instant::now() + time;
+    let left = || end.saturating_duration_since(std::time::Instant::now());
+    let answer = |told: Option<std::sync::mpsc::Receiver<T>>| told?.recv_timeout(left()).ok();
+    asked.into_iter().map(answer).collect()
 }
 
 /// How many plug-in files are in `folder`.
@@ -255,5 +291,25 @@ impl bae_gpu::warm_up::WarmUp for FrameWarmUp {
         gpu_frame::FramePasses::get(gpu);
         gpu_frame::direct_frames(gpu);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A folder on a server that is away holds the others up no longer than it may.
+    #[test]
+    fn a_folder_that_does_not_answer_is_passed_over() {
+        let (answer, answered) = std::sync::mpsc::channel();
+        let mut answered = Some(answered);
+        let questions = (1..=3).map(|n| {
+            let waits = answered.take_if(|_| n == 2);
+            move || waits.map_or(n, |answer| answer.recv().unwrap_or(0))
+        });
+        let answers = in_time(questions, Duration::from_millis(300));
+        assert_eq!(answers, [Some(1), None, Some(3)]);
+        drop(answer);
     }
 }

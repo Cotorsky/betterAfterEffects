@@ -57,6 +57,7 @@ AE 没有这些项。生成脚本开头的 `BAE_ITEMS`（放在页首）和 `BAE
 - 插件和脚本文件夹（最后一页，由生成脚本的 `BAE_PAGES` 加入）：按查找的次序列出 BAE 找插件和脚本的每个文件夹、里面有几个、是谁的（BAE、After Effects、自己添加的、环境变量）。表格和按钮由外壳填写和执行（`apps/bae/src/folders.rs`），读盘和查找都在后台线程。
   - “移除”只对自己添加的行有效，“打开文件夹”对有这个文件夹的行有效；BAE 自己的文件夹还没有时，打开前先建好。
   - 添加、移除按“确定”才保存；“重新查找”马上按表里现在的样子找一遍，之后又点了“取消”的，再按原来的找一遍。
+  - 启动时，添加的文件夹里的脚本在后台读，读完才进菜单，读之前菜单里是原来的那些。添加的文件夹 10 秒内没有回应的（连不上的网盘），这一次跳过，表里还列着，能移除。
   - 存在 `folders.added` 里，一行一个文件夹，不单独显示。
 - 启动和修复 ▸ 文件关联（File Association）：显示现在由哪个应用打开 After Effects 项目 (.aep)，并有两个按钮："设为 BAE"、"恢复为 After Effects"。应用名和按钮状态由外壳读取（`apps/bae/src/file_association.rs`）：每次打开首选项都重读，读到之前两个按钮置灰；已经是默认的那一方置灰；没装 AE 时"恢复为 After Effects"置灰。
   - macOS：用 LaunchServices（`NSWorkspace setDefaultApplicationAtURL:toOpenContentType:`）改默认应用。BAE 不是从 .app 包运行时，"设为 BAE"置灰。

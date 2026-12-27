@@ -241,11 +241,18 @@ pub struct ScriptMenus {
     pub(crate) panels: Arc<Registry<bae_ui::PanelKind>>,
     pub(crate) owner: Owner,
     pub(crate) windows: bae_script::ScriptWindows,
+    /// One search at a time.
+    pub(crate) turn: Arc<parking_lot::Mutex<()>>,
 }
 
 impl ScriptMenus {
-    /// Those in `folders` now; how many there are.
-    pub fn search(&self, folders: &[(Whose, PathBuf)]) -> usize {
+    /// Those in `folders` now; how many there are. Reads the disk, off the UI thread: the menus
+    /// have what they had until all is read.
+    pub fn search(&self, folders: impl FnOnce() -> Vec<(Whose, PathBuf)>) -> usize {
+        let _turn = self.turn.lock();
+        let folders = folders();
+        let items = menu_items(&folders);
+        let panels = crate::scriptui::panel_files(&folders);
         let old = self.menu.snapshot();
         let old = old.iter().map(|e| e.id()).filter(|id| id.starts_with(ITEM));
         let old: Vec<String> = old.map(|id| id.to_string()).collect();
@@ -253,9 +260,10 @@ impl ScriptMenus {
             for id in &old {
                 tx.unregister(id);
             }
+            for (id, spec) in items {
+                let _ = tx.register(self.owner.clone(), id, spec);
+            }
         });
-        register_menu(&self.menu, &self.owner, folders);
-        let panels = crate::scriptui::panel_files(folders);
         crate::scriptui::keep_panels(self, &panels);
         let menu = self.menu.snapshot();
         let scripts = menu.iter().filter(|e| e.id().starts_with(ITEM)).count();
@@ -324,16 +332,24 @@ fn menu_item(whose: Whose, path: &Path, order: i32) -> (String, MenuItemSpec) {
 
 /// Registers the scripts in `folders` under File ▸ Scripts.
 pub fn register_menu(menu: &Registry<MenuItemSpec>, owner: &Owner, folders: &[(Whose, PathBuf)]) {
-    let all = (folders.iter())
-        .flat_map(|(whose, dir)| scripts_below(dir).into_iter().map(|path| (*whose, path)));
+    let items = menu_items(folders);
     menu.batch(|tx| {
-        for (i, (whose, path)) in all.enumerate() {
-            let (id, spec) = menu_item(whose, &path, i as i32);
+        for (id, spec) in items {
             if !tx.contains(&id) {
                 let _ = tx.register(owner.clone(), id, spec);
             }
         }
     });
+}
+
+/// The menu items of the scripts in `folders`, of each name the first. Reads the disk.
+fn menu_items(folders: &[(Whose, PathBuf)]) -> Vec<(String, MenuItemSpec)> {
+    let all = (folders.iter())
+        .flat_map(|(whose, dir)| scripts_below(dir).into_iter().map(|path| (*whose, path)));
+    let mut seen = std::collections::HashSet::new();
+    let items = all.enumerate();
+    let items = items.map(|(i, (whose, path))| menu_item(whose, &path, i as i32));
+    items.filter(|(id, _)| seen.insert(id.clone())).collect()
 }
 
 #[derive(Default)]
@@ -756,10 +772,18 @@ mod tests {
             panels: Arc::new(Registry::new()),
             owner: Owner::Core,
             windows: Default::default(),
+            turn: Default::default(),
         };
         let folders = [(Whose::Added, dir.path().to_owned())];
+        let before = std::cell::Cell::new(0);
         let search = || {
-            let n = menus.search(&folders);
+            let n = menus.search(|| {
+                // What is there stays until the folders are read, however long that takes.
+                let shown = menus.menu.snapshot().len();
+                assert_eq!(shown, before.replace(0));
+                folders.to_vec()
+            });
+            before.set(menus.menu.snapshot().len());
             let items = menus.menu.snapshot();
             let mut names: Vec<_> = items.iter().map(|e| e.item().title.clone()).collect();
             names.sort();
