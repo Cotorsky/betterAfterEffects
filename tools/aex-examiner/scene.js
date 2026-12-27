@@ -183,6 +183,7 @@ watching.zoom.setValueAtTime(2, 400);
 trees.layers.addLight("a light", [W / 2, H / 2]).property("ADBE Light Options Group").property("ADBE Light Intensity").setValue(80);
 CHANGE(fx, 23);
 CHANGE(fx, 24);
+CHANGE(fx, 25);
 drop.dropFrame = true;
 DRAW("first", first, [0, 1]);
 DRAW("moving", moving, [1]);
