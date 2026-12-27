@@ -2,7 +2,7 @@
 //! A binary project keeps its source file and the corresponding BAE model
 //! together. Both advance only after a successful replacement.
 use super::{Document, OpenedProject};
-use bae_host::view::ViewState;
+use bae_host::{aep::Saving, view::ViewState};
 use bae_interop_ae::EffectLookup;
 use std::path::Path;
 
@@ -29,10 +29,29 @@ impl Document {
     /// Writes the project as the AE project `path`; what to tell the user of
     /// it besides ([`Document::take_save_notes`]).
     pub(super) fn write_aep(&self, path: &Path) -> anyhow::Result<(AepSource, Vec<String>)> {
-        let (base_dir, source) = (self.project.base_dir(), self.aep.as_ref());
         let view = ViewState::saved_in(&self.project.manifest);
-        let (stage, view) = (self.stage(), view.as_ref());
-        bae_host::aep::write_aep(stage, base_dir, view, source, self.ae_without, path)
+        let (what, source) = (self.saving(view.as_ref()), self.aep.as_ref());
+        bae_host::aep::write_aep(what, source, self.ae_without, path)
+    }
+
+    /// Writes a copy for the older After Effects `to` at `path`; what to tell the
+    /// user of it besides.
+    pub(super) fn write_older_copy(
+        &self,
+        path: &Path,
+        to: bae_interop_ae::aep::Older,
+    ) -> anyhow::Result<Vec<String>> {
+        let view = ViewState::saved_in(&self.project.manifest);
+        let (what, source) = (self.saving(view.as_ref()), self.aep.as_ref());
+        bae_host::aep::write_older_copy(what, source, self.ae_without, path, to)
+    }
+
+    fn saving<'a>(&'a self, view: Option<&'a ViewState>) -> Saving<'a> {
+        Saving {
+            stage: self.stage(),
+            base_dir: self.project.base_dir(),
+            view,
+        }
     }
 }
 
