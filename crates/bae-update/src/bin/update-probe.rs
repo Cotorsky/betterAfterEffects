@@ -9,12 +9,13 @@ use std::time::Duration;
 
 use bae_update::{Product, Start, Then, Version, signature, step};
 
-/// A file that goes with the program, wherever it is installed.
+/// A file that goes with the program, wherever it is installed. (The copy that puts it in place
+/// is alone: the others are where that came from.)
 fn beside(exe: &Path, name: &str) -> Option<String> {
     let folder = exe.parent()?;
-    let found = std::fs::read_to_string(folder.join(name))
-        .or_else(|_| std::fs::read_to_string(folder.join("../Resources").join(name)));
-    Some(found.ok()?.trim().to_owned())
+    let mut places = [".", "../Resources", "../new"].iter();
+    let found = places.find_map(|at| std::fs::read_to_string(folder.join(at).join(name)).ok());
+    Some(found?.trim().to_owned())
 }
 
 fn product(exe: &Path, releases: &str, key: &str) -> Product {
