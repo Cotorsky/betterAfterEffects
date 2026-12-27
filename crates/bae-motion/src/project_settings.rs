@@ -14,16 +14,21 @@ use crate::util::{create, fail, set};
 pub const PROJECT: &str = "/project";
 
 /// The working spaces Project Settings offers; `""` is None.
-pub const WORKING_SPACES: [&str; 9] = [
+pub const WORKING_SPACES: [&str; 14] = [
     "",
     "sRGB IEC61966-2.1",
     "HDTV (Rec. 709)",
     "Rec.709 Gamma 2.4",
     "Rec.2020 Gamma 2.4",
+    "Rec.2100 PQ",
+    "Rec.2100 HLG W100",
+    "P3 D65 Gamma 2.4",
+    "P3 D65 Gamma 2.6",
     "Adobe RGB (1998)",
     "image P3",
     "ProPhoto RGB",
     "ACEScg ACES Working Space AMPAS S-2014-004",
+    "ACEScct",
 ];
 
 /// The project's color depth in bits per channel (8, 16 or 32), as Project
@@ -443,7 +448,7 @@ mod tests {
 
         // OCIO: what a project begins with, and what it does not take.
         let text = |stage: &Stage, attr: &str| super::text(stage, attr).unwrap_or_default();
-        let mut run = |stage: &mut Stage, settings: serde_json::Value| {
+        let run = |stage: &mut Stage, settings: serde_json::Value| {
             reg.execute(stage, &author, "project.set_settings", settings)
         };
         run(&mut stage, json!({"color_engine": "ocio"})).unwrap();
