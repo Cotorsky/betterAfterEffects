@@ -18,6 +18,7 @@
 
 mod command;
 pub mod fetch;
+mod go;
 mod keys;
 pub mod patience;
 mod place;
@@ -32,6 +33,7 @@ mod updater;
 mod version;
 
 pub use command::UpdateCliModule;
+pub use go::Go;
 pub use place::{Kind, Place};
 pub use problem::Problem;
 pub use product::Product;
@@ -81,8 +83,12 @@ pub fn step_if_asked(product: &Product) -> Option<ExitCode> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
     Nothing,
-    /// A new version was downloaded and waits.
-    Waiting(Version),
+    /// A new version was downloaded and waits. `why`: what was in its way when BAE was closed
+    /// the last time (said once).
+    Waiting {
+        version: Version,
+        why: Option<Problem>,
+    },
     /// This version is new and starts for the first time: [`good`] once its window is there.
     First,
     /// The new version did not work, this is the old one again.
@@ -107,8 +113,14 @@ pub fn at_start(product: &Product, exe: &std::path::Path, arguments: &[OsString]
     let Ok(place) = Place::of(product, exe) else {
         return Start::Nothing;
     };
-    let Some(mut state) = place.state() else {
-        return Start::Nothing;
+    let mut state = match place.state() {
+        Ok(Some(state)) => state,
+        Ok(None) => return Start::Nothing,
+        // (BAE opens whatever is wrong with it.)
+        Err(error) => {
+            tracing::error!("update state: {error}");
+            return Start::Nothing;
+        }
     };
     // Started in the moment the files are exchanged: that is over soon, one way or the other.
     let began = Instant::now();
@@ -117,9 +129,11 @@ pub fn at_start(product: &Product, exe: &std::path::Path, arguments: &[OsString]
         && place.hold().is_ok_and(|held| held.is_none())
     {
         std::thread::sleep(Duration::from_millis(50));
-        match place.state() {
-            Some(now) => state = now,
-            None => return Start::Nothing,
+        match place.read_state() {
+            Ok(Some(now)) => state = now,
+            Ok(None) => return Start::Nothing,
+            // (It is just being written: the next time.)
+            Err(_) => {}
         }
     }
     let now = product.version.to_string();
@@ -136,7 +150,11 @@ pub fn at_start(product: &Product, exe: &std::path::Path, arguments: &[OsString]
     match state.phase {
         Phase::Ready => match Version::parse(&state.to) {
             Some(version) if version > product.version && state.from == now => {
-                Start::Waiting(version)
+                let why = state.why.take();
+                if why.is_some() {
+                    let _ = place.set_state(&state);
+                }
+                Start::Waiting { version, why }
             }
             _ => {
                 place.clear();
@@ -173,7 +191,7 @@ pub fn at_start(product: &Product, exe: &std::path::Path, arguments: &[OsString]
         Phase::Back => {
             place.clear();
             // (The step may still run from there. It is told once all the same.)
-            if let Some(mut left) = place.state() {
+            if let Ok(Some(mut left)) = place.state() {
                 left.phase = Phase::Good;
                 let _ = place.set_state(&left);
             }
@@ -188,10 +206,14 @@ pub fn good(product: &Product, exe: &std::path::Path) {
     let Ok(place) = Place::of(product, exe) else {
         return;
     };
-    if let Some(mut state) = place.state() {
-        state.phase = Phase::Good;
-        if let Err(error) = place.set_state(&state) {
-            tracing::warn!("update state: {error}");
-        }
+    let done = place.state().and_then(|state| match state {
+        Some(state) => place.set_state(&State {
+            phase: Phase::Good,
+            ..state
+        }),
+        None => Ok(()),
+    });
+    if let Err(error) = done {
+        tracing::warn!("update state: {error}");
     }
 }

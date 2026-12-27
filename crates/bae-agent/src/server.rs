@@ -19,6 +19,7 @@ use crate::render::{
 };
 use crate::session::{AgentError, AgentSession, ExecOutcome, Step};
 use crate::tools::{self, ToolEntry, ToolKind};
+use crate::track::{Analyses, TrackCancelParams, TrackStartParams, TrackStatusParams};
 use crate::workspace::{HistoryError, Host, SharedWorkspace, WorkspaceMut};
 
 /// Operating rules from the agent guide (workstream 18), English (default).
@@ -112,6 +113,8 @@ pub struct BaeMcpServer {
     renderer: Arc<dyn FrameRenderer>,
     save_error_text: Option<SaveErrorText>,
     scripts: Option<Arc<dyn ScriptHost>>,
+    footage: Option<crate::ReadFootage>,
+    analyses: Option<Arc<dyn Analyses>>,
 }
 
 /// Does what scripts wait for that the workspace alone cannot give them: another
@@ -283,6 +286,32 @@ fn saved(saves: &crate::SaveResults) -> Json {
     }
 }
 
+impl Done {
+    /// With `more` said in its reply, whenever that comes.
+    fn told(self, more: Json) -> Self {
+        fn join(reply: &mut Reply, more: Json) {
+            if let (Reply::Json(Json::Object(reply)), Json::Object(more)) = (reply, more) {
+                reply.extend(more);
+            }
+        }
+        let reply = match self.reply {
+            Reply::Later(later) => Reply::Later(Box::new(move || {
+                let mut reply = later()?;
+                join(&mut reply, more);
+                Ok(reply)
+            })),
+            mut reply => {
+                join(&mut reply, more);
+                reply
+            }
+        };
+        Done {
+            reply,
+            event: self.event,
+        }
+    }
+}
+
 impl From<Reply> for Done {
     fn from(reply: Reply) -> Self {
         Done { reply, event: None }
@@ -290,11 +319,13 @@ impl From<Reply> for Done {
 }
 
 fn parse<P: DeserializeOwned>(tool: &ToolEntry, args: &Json) -> Result<P, AgentError> {
+    let schema = Json::Object((*tool.input_schema).clone());
+    crate::unknown::check(&schema, args)
+        .map_err(|e| AgentError::Invalid(format!("{}: {e}", tool.name)))?;
     serde_json::from_value(args.clone()).map_err(|e| {
         AgentError::Invalid(format!(
-            "invalid arguments for {}: {e}. Expected schema: {}",
+            "invalid arguments for {}: {e}. Expected schema: {schema}",
             tool.name,
-            Json::Object((*tool.input_schema).clone())
         ))
     })
 }
@@ -351,7 +382,21 @@ impl BaeMcpServer {
             renderer: Arc::new(PlaceholderRenderer),
             save_error_text: None,
             scripts: None,
+            footage: None,
+            analyses: None,
         }
+    }
+
+    /// Files that agents only name are looked into: `read` does it.
+    pub fn with_footage_reader(mut self, read: crate::ReadFootage) -> Self {
+        self.footage = Some(read);
+        self
+    }
+
+    /// Agents can track motion: `analyses` does it.
+    pub fn with_analyses(mut self, analyses: Arc<dyn Analyses>) -> Self {
+        self.analyses = Some(analyses);
+        self
     }
 
     /// Scripts can open and save projects: `scripts` does it.
@@ -431,6 +476,41 @@ impl BaeMcpServer {
         Some(prepared)
     }
 
+    /// `args` with what is in the files they only name: read here, on the
+    /// server's thread, not the host's (a file on a share takes its time).
+    fn read_footage(&self, name: &str, mut args: Json) -> Result<Json, AgentError> {
+        let Some(read) = &self.footage else {
+            return Ok(args);
+        };
+        if !crate::footage::may_name_files(&args) {
+            return Ok(args);
+        }
+        // The command called, and those of a batch: which, and with what.
+        let mut commands = vec![name.to_owned()];
+        let batch = args.get("commands").and_then(Json::as_array);
+        commands.extend(batch.into_iter().flatten().map(|step| {
+            let command = step.get("command").and_then(Json::as_str);
+            command.unwrap_or_default().to_owned()
+        }));
+        let schemas = self.with_ws(move |ws| {
+            let schema = |command: &String| {
+                let id = tools::resolve_command(ws.registry, command)?;
+                Some(ws.registry.get(&id)?.info().params_schema.clone())
+            };
+            commands.iter().map(schema).collect::<Vec<_>>()
+        })?;
+        for (i, schema) in schemas.iter().enumerate() {
+            let params = match i.checked_sub(1) {
+                None => Some(&mut args),
+                Some(step) => args.pointer_mut(&format!("/commands/{step}/params")),
+            };
+            if let (Some(schema), Some(params)) = (schema, params) {
+                crate::footage::complete(schema, params, read).map_err(AgentError::Invalid)?;
+            }
+        }
+        Ok(args)
+    }
+
     /// Run `f` with the workspace on the host and wait for its result.
     fn with_ws<R: Send + 'static>(
         &self,
@@ -456,12 +536,16 @@ impl BaeMcpServer {
             .lock()
             .as_ref()
             .map_or(self.options.permission, AgentSession::permission);
-        self.with_ws(move |ws| Self::entries(ws, permission))
+        let tracks = self.analyses.is_some();
+        self.with_ws(move |ws| Self::entries(ws, permission, tracks))
             .unwrap_or_default()
     }
 
-    fn entries(ws: &WorkspaceMut<'_>, permission: Permission) -> Vec<ToolEntry> {
+    fn entries(ws: &WorkspaceMut<'_>, permission: Permission, tracks: bool) -> Vec<ToolEntry> {
         let mut entries = tools::catalog(ws.registry, permission);
+        if !tracks {
+            entries.retain(|t| !tools::TRACK_TOOLS.contains(&t.id.as_str()));
+        }
         if ws.user.is_none() {
             // Only the desktop app has a user who selects things.
             entries.retain(|t| t.id != tools::SELECTION_GET);
@@ -516,9 +600,9 @@ impl BaeMcpServer {
         // until the call is done.
         let prepared = self.prepare_revert(name, &args);
         let server = self.clone();
-        let (wanted, call_args) = (name.to_owned(), args.clone());
-        let (tool, result) = self
-            .with_ws(move |ws| {
+        let wanted = name.to_owned();
+        let call = self.read_footage(name, args.clone()).and_then(|call_args| {
+            self.with_ws(move |ws| {
                 let tool = tools::resolve(ws.registry, &wanted);
                 let result = match &tool {
                     Some(t) => server.dispatch(ws, t, &call_args),
@@ -528,7 +612,8 @@ impl BaeMcpServer {
                 };
                 (tool, result)
             })
-            .unwrap_or_else(|e| (None, Err(e)));
+        });
+        let (tool, result) = call.unwrap_or_else(|e| (None, Err(e)));
         let result = result.and_then(|done| match done.reply {
             Reply::Later(finish) => finish().map(|reply| Done {
                 reply,
@@ -604,6 +689,11 @@ impl BaeMcpServer {
             },
             Err(e) => ToolResult::error(e.to_string()),
         }
+    }
+
+    fn analyses(&self) -> Result<&Arc<dyn Analyses>, AgentError> {
+        let missing = || AgentError::Invalid("this BAE cannot track motion".into());
+        self.analyses.as_ref().ok_or_else(missing)
     }
 
     /// Fails for a read-only agent: it may not `what`.
@@ -905,6 +995,38 @@ impl BaeMcpServer {
             tools::RENDER_CONTACT_SHEET => {
                 let p: tools::ContactSheetParams = parse(tool, args)?;
                 self.render_contact_sheet(ws, &p).map(Done::from)
+            }
+            tools::TRACK_START => {
+                let p: TrackStartParams = parse(tool, args)?;
+                self.writable("track motion")?;
+                let analyses = self.analyses()?;
+                let started = analyses.start(&ws.project.stage, &p);
+                Ok(Reply::Json(started.map_err(AgentError::Invalid)?).into())
+            }
+            tools::TRACK_STATUS => {
+                let p: TrackStatusParams = parse(tool, args)?;
+                let analyses = self.analyses()?.clone();
+                let found = analyses.found(&ws.project.stage, p.job);
+                let Some(found) = found.map_err(AgentError::Invalid)? else {
+                    let wait = p.wait();
+                    return Ok(Reply::Later(Box::new(move || {
+                        let status = analyses.status(p.job, wait);
+                        status.map(Reply::Json).map_err(AgentError::Invalid)
+                    }))
+                    .into());
+                };
+                let step = Step {
+                    command: found.command,
+                    params: found.params,
+                };
+                let done = self.run_steps(ws, Some("Analyze Motion"), vec![step])?;
+                analyses.kept(p.job);
+                Ok(done.told(found.told))
+            }
+            tools::TRACK_CANCEL => {
+                let p: TrackCancelParams = parse(tool, args)?;
+                let ended = self.analyses()?.cancel(p.job, p.keep);
+                Ok(Reply::Json(ended.map_err(AgentError::Invalid)?).into())
             }
             tools::COMMAND_BATCH => {
                 let p: tools::BatchParams = parse(tool, args)?;

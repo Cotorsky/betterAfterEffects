@@ -45,6 +45,7 @@ mod essential_graphics;
 mod expr;
 mod expr_menu;
 mod flowchart;
+pub mod fonts_used;
 pub mod footage_panel;
 mod footage_status;
 mod frame_cost;
@@ -99,7 +100,7 @@ pub mod tools;
 mod tracker;
 #[cfg(windows)]
 pub use tracker::prepare_distribution;
-pub use tracker::project_opened as end_tracking;
+pub use tracker::{alone as alone_for_tracking, project_opened as end_tracking};
 mod viewer;
 mod vr_editor;
 pub mod why;
