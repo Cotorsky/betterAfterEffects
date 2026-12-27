@@ -629,6 +629,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 
@@ -641,6 +642,7 @@ dependencies = [
  "bae-platform",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 

@@ -40,6 +40,54 @@ BAE_ITEMS = {
     ),
 }
 
+# BAE's own page (AE has none), the last: id, title in English and Chinese, items, strings.
+# The host fills the table and runs the buttons (apps/bae `folders`).
+BAE_PAGES = [
+    (
+        "folders", "Plug-in & Script Folders", "插件和脚本文件夹",
+        'Item::Table("BAE looks for plug-ins and scripts in these folders, the first first:", '
+        '&["Folder", "What", "Found", "Whose"]), '
+        'Item::Row(&[Item::Button("folders.add", "Add Folder..."), Item::Button("folders.remove", "Remove"), '
+        'Item::Button("folders.open", "Open Folder"), Item::Button("folders.again", "Search Again")]), '
+        'Item::Info("A folder you add can hold plug-ins and scripts, or be an After Effects that was copied here: '
+        'then its Plug-ins, Scripts and Presets are used.", ""), '
+        'Item::Info("Plug-ins with an installer (Sapphire, Red Giant) have to be installed with it: '
+        'copying their files is not enough.", "")',
+        {
+            "BAE looks for plug-ins and scripts in these folders, the first first:":
+                "BAE 按这个次序在这些文件夹里找插件和脚本：",
+            "Folder": "文件夹", "What": "内容", "Found": "找到", "Whose": "来源",
+            "Add Folder...": "添加文件夹...", "Remove": "移除", "Open Folder": "打开文件夹",
+            "Search Again": "重新查找",
+            "A folder you add can hold plug-ins and scripts, or be an After Effects that was copied here: "
+            "then its Plug-ins, Scripts and Presets are used.":
+                "添加的文件夹里可以放插件和脚本；也可以选拷贝过来的 AE 主文件夹，会用它里面的 Plug-ins、Scripts 和 Presets。",
+            "Plug-ins with an installer (Sapphire, Red Giant) have to be installed with it: "
+            "copying their files is not enough.":
+                "带安装程序的插件（蓝宝石、Red Giant）要用它的安装程序装，只拷文件不行。",
+        },
+    ),
+    # New versions of BAE (`apps/bae/src/updates.rs`).
+    (
+        "updates", "Updates", "更新",
+        'Item::Group("New Versions", &['
+        'Item::P(b("updates.check_automatically", "Check for new versions automatically", true)), '
+        'Item::P(b("updates.install_automatically", "Download new versions and install them when BAE quits, without asking", false)'
+        '.when(When::On("updates.check_automatically")).indent()), '
+        'Item::Row(&[Item::Button("updates.check_now", "Check Now"), Item::Info("", "<UpdateStatus>")])]), '
+        'Item::Info("This version:", "<Version>"), Item::Info("Last checked:", "<LastChecked>")',
+        {
+            "New Versions": "新版本",
+            "Check for new versions automatically": "自动检查新版本",
+            "Download new versions and install them when BAE quits, without asking":
+                "自动下载并安装：不再询问，退出 BAE 时换好",
+            "Check Now": "现在检查",
+            "This version:": "当前版本：",
+            "Last checked:": "上次检查：",
+        },
+    ),
+]
+
 # BAE's own groups (not in AE), last on their page. File Association: which
 # app opens After Effects projects by default (the host fills
 # <AepDefaultApp> and runs the buttons; docs/ui/settings.md). Windows lets
@@ -152,27 +200,6 @@ AFTER = {
     ),
 }
 
-# BAE's own page (not in AE), the last: new versions of BAE (`apps/bae/src/updates.rs`).
-BAE_PAGES = [
-    (
-        'Page { id: "updates", title: "Updates", items: &[Item::Group("New Versions", &['
-        'Item::P(b("updates.check_automatically", "Check for new versions automatically", true)), '
-        'Item::P(b("updates.install_automatically", "Download new versions and install them when BAE quits, without asking", false)'
-        '.when(When::On("updates.check_automatically")).indent()), '
-        'Item::Row(&[Item::Button("updates.check_now", "Check Now"), Item::Info("", "<UpdateStatus>")])]), '
-        'Item::Info("This version:", "<Version>"), Item::Info("Last checked:", "<LastChecked>")] }',
-        {
-            "Updates": "更新",
-            "New Versions": "新版本",
-            "Check for new versions automatically": "自动检查新版本",
-            "Download new versions and install them when BAE quits, without asking":
-                "自动下载并安装：不再询问，退出 BAE 时换好",
-            "Check Now": "现在检查",
-            "This version:": "当前版本：",
-            "Last checked:": "上次检查：",
-        },
-    ),
-]
 # BAE's own controls before an AE control: (page, control id) -> (item,
 # {English: Chinese}). Appearance > Theme > Skin (docs/ui/skins.md): the UI's
 # colors; Color Theme only applies to the Adobe skin. Settings draws the
@@ -452,10 +479,11 @@ def main():
             tr(c.get("labelEn", ""), c.get("labelZh", ""))
             items.append(f"Item::Info({s(c['labelEn'])}, \"\")")
         pages.append(f"Page {{ id: {s(pid)}, title: {s(p['labelEn'])}, items: &[{', '.join(items)}] }}")
-    for page, strings in BAE_PAGES:
-        pages.append(page)
-        for en, cn in strings.items():
-            tr(en, cn)
+    for pid, en, cn, items, strings in BAE_PAGES:
+        tr(en, cn)
+        for a, b in strings.items():
+            tr(a, b)
+        pages.append(f"Page {{ id: {s(pid)}, title: {s(en)}, items: &[{items}] }}")
     rs = [
         "// @generated by crates/bae-prefs/gen/pages.py from",
         "// docs/reference/ae/ui/preferences-dialog.json (R1, AE 26.0 on Windows). Do not edit;",
@@ -465,7 +493,7 @@ def main():
         "",
         "use crate::schema::*;",
         "",
-        "/// The 16 pages of AE 26's Preferences dialog, in order, and BAE's own.",
+        "/// The 16 pages of AE 26's Preferences dialog, in order, then BAE's own.",
         "pub static PAGES: &[Page] = &[",
         *[f"    {p}," for p in pages],
         "];",
