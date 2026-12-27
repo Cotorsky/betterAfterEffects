@@ -18,7 +18,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bae_window import CTRL, ESC, Results, U, W, click, press, start, until, write  # noqa: E402
+from bae_window import CTRL, ESC, HOME_NEW_PROJECT, Results, U, W, click, press, start, until, write  # noqa: E402
 
 COMP = """var c = app.project.items.addComp("Film", 320, 180, 1, 5, 25), l = c.layers.addSolid([1, 0, 0], "Red", 320, 180, 1);
 l.property("ADBE Effect Parade").addProperty("BAE Opens Windows"); c.openInViewer(); l.selected = true; "made";"""
@@ -171,14 +171,16 @@ def one(results, front, bae, what, log, asks, since):
     results.add(bool(got), f"{what}: the plug-in got the answer: {said()[-3:]}")
     results.add(bool(until(ours, 10, None)), f"{what}: BAE is in front again: {about(U.GetForegroundWindow())}")
     if what == "closed":
-        failed = until(lambda: names.find("could not be loaded") or names.find("没能载入"), 60, None)
-        results.add(bool(failed), f"closed: BAE says that the plug-in is not there: {failed}")
+        failed = until(lambda: bae_said("AE plug-in not loaded"), 60, None)
+        results.add(bool(failed), "closed: BAE notes that the plug-in is not there")
     else:
         effects = until(lambda: bae_said("AE plug-ins: 1 effects"), 60, None)
         results.add(bool(effects), f"{what}: its effect is there")
         gone = until(lambda: not names.find("opens_windows"), 30, None)
         results.add(bool(gone), f"{what}: the line is gone")
-    # BAE goes on, and so does the plug-in.
+    # BAE goes on, and so does the plug-in. (Its first page takes the keys while it is there.)
+    click(*bae.at(HOME_NEW_PROJECT))
+    time.sleep(2)
     since = max(0, len(front.seen) - 1)
     if what != "closed":
         print(bae.tool("script_run", source=COMP)[:300])
