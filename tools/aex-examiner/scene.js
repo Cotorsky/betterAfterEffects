@@ -11,7 +11,7 @@ function solid(c, name, color) {
 }
 function note(text, more) {
     var m = new MarkerValue(text), k;
-    for (k in more) m[k] = more[k];
+    for (k in more || {}) m[k] = more[k];
     return m;
 }
 function examined(c, n) {

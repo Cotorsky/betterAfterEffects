@@ -88,7 +88,7 @@ def scene(window, draw):
         w.writeframes(b"".join(struct.pack("<hh", i % 3000, -(i % 3000)) for i in range(44100)))
     source = f"var WAVE = {json.dumps(str(sound))};\n"
     # In a window the hook for idle time runs between two scripts; there each change is one.
-    source += "function CHANGE(fx, n) { fx.property(2).setValue(n); say('change ' + n); }\n"
+    source += "function CHANGE(fx, n) { try { fx.property(2).setValue(n); } catch (e) { say(e.message); } say('change ' + n); }\n"
     source += (here / "scene.js").read_text()
     if draw:
         source += """

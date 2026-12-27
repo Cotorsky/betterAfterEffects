@@ -65,7 +65,8 @@ unsafe fn utility(a: &Ask) {
         let mut none = std::ptr::null_mut();
         let items: Option<&ae::AEGP_ProjSuite6> =
             a.suite(ae::kAEGPProjSuite, ae::kAEGPProjSuiteVersion6 as u32);
-        if let Some(p) = items {
+        // (After Effects tells the script of it that caused the command: only where that goes on.)
+        if let Some(p) = items.filter(|_| a.is("USER_CHANGED_PARAM")) {
             let e = call!(p, AEGP_GetProjectByIndex(5, &mut none));
             a.note(
                 "AEGP Proj Suite",
