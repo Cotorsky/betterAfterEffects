@@ -1,7 +1,11 @@
-//! An effect for tests (`tests/unseen.rs`) that opens a window and takes the keyboard whatever
-//! it is asked for: when it starts, when it draws, in its idle time, and when its button is
-//! clicked. While there is a file `BAE_OPENS_WINDOWS_ASKS` names it asks something when it
-//! starts, and waits. (Windows only; elsewhere it opens none.) No code of Adobe's.
+//! An effect for tests (`tests/unseen.rs`, `tools/windows/plugin_windows.py`) that opens a window
+//! and takes the keyboard whatever it is asked for: when it starts, when it draws (what comes
+//! out is the negative), in its idle time, and when its button is clicked, which opens a form to
+//! fill in. When it starts it may ask something and wait: what is in the file
+//! `BAE_OPENS_WINDOWS_ASKS` names, `box` for a message box, `form` for a form as for a licence.
+//! Without the variable it asks for a name until it has one, in `BAE Opens Windows.txt` in the
+//! folder for temporary files. What it does goes line by line into the file
+//! `BAE_OPENS_WINDOWS_LOG` names. (Windows only; elsewhere it opens none.) No code of Adobe's.
 
 // (The bindings' constants are signed on Windows.)
 #![allow(clippy::unnecessary_cast)]
@@ -52,12 +56,49 @@ unsafe fn suite<T>(basic: *const ae::SPBasicSuite, name: &CStr, version: i32) ->
     }
 }
 
+fn say(line: &str) {
+    use std::io::Write as _;
+    let Some(file) = std::env::var_os("BAE_OPENS_WINDOWS_LOG") else {
+        return;
+    };
+    let mut how = std::fs::File::options();
+    if let Ok(mut file) = how.append(true).create(true).open(file) {
+        let _ = file.write_all(format!("{line}\n").as_bytes());
+    }
+}
+
+/// Asks what it is to ask when it starts: whether it goes on.
+fn asks() -> bool {
+    let named = std::env::temp_dir().join("BAE Opens Windows.txt");
+    let what = match std::env::var_os("BAE_OPENS_WINDOWS_ASKS") {
+        Some(file) => std::fs::read_to_string(file).unwrap_or_default(),
+        None if named.exists() => String::new(),
+        None => "form".into(),
+    };
+    match what.trim() {
+        "box" => say(&format!("answered {}", windows::ask())),
+        "form" => {
+            let Some(name) = windows::form("BAE Registration") else {
+                say("closed");
+                return false;
+            };
+            say(&format!("registered {name}"));
+            if std::env::var_os("BAE_OPENS_WINDOWS_ASKS").is_none() {
+                let _ = std::fs::write(named, name);
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
 unsafe extern "C" fn idle(
     _: ae::AEGP_GlobalRefcon,
     _: ae::AEGP_IdleRefcon,
     _: *mut ae::A_long,
 ) -> ae::A_Err {
     windows::open("BAE idles", 300);
+    say("idles");
     0
 }
 
@@ -78,9 +119,8 @@ pub unsafe extern "C" fn EffectMain(
         if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
             o.my_version = 1 << 19;
             windows::open("BAE starts", 700);
-            let asks = std::env::var_os("BAE_OPENS_WINDOWS_ASKS");
-            if asks.is_some_and(|f| std::path::Path::new(&f).exists()) {
-                windows::ask();
+            if !asks() {
+                return ae::PF_Err_INTERNAL_STRUCT_DAMAGED as ae::PF_Err;
             }
             let (basic, mut id) = (i.pica_basicP, 0);
             let utility: &ae::AEGP_UtilitySuite6 = suite(basic, c"AEGP Utility Suite", 13);
@@ -101,14 +141,25 @@ pub unsafe extern "C" fn EffectMain(
             add(i.effect_ref, -1, &mut button);
             o.num_params = 2;
         } else if cmd as u32 == ae::PF_Cmd_USER_CHANGED_PARAM as u32 {
-            windows::open("BAE answers", 2000);
+            if let Some(text) = windows::form("BAE answers") {
+                say(&format!("told {text}"));
+            }
         } else if cmd as u32 == ae::PF_Cmd_RENDER as u32 {
             windows::open("BAE draws", 300);
+            say("draws");
             let (from, to) = (&(**params).u.ld, &*output);
             for y in 0..from.height.min(to.height) as isize {
                 let a = from.data.cast::<u8>().offset(y * from.rowbytes as isize);
                 let b = to.data.cast::<u8>().offset(y * to.rowbytes as isize);
-                std::ptr::copy_nonoverlapping(a, b, from.width.min(to.width) as usize * 4);
+                // (Alpha comes first.)
+                for x in 0..from.width.min(to.width) as usize * 4 {
+                    let v = *a.add(x);
+                    *b.add(x) = if x % 4 == 0 {
+                        v
+                    } else {
+                        *a.add(x / 4 * 4) - v.min(*a.add(x / 4 * 4))
+                    };
+                }
             }
         }
     }
@@ -118,59 +169,155 @@ pub unsafe extern "C" fn EffectMain(
 #[cfg(not(windows))]
 mod windows {
     pub fn open(_: &str, _: u64) {}
-    pub fn ask() {}
+    pub fn ask() -> i32 {
+        0
+    }
+    pub fn form(_: &str) -> Option<String> {
+        Some(String::new())
+    }
 }
 
 #[cfg(windows)]
 mod windows {
-    use std::ptr::null_mut;
+    use std::ptr::{null, null_mut};
+    use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, CreateWindowExW, DestroyWindow, DispatchMessageW, MB_YESNO, MSG,
-        MessageBoxW, PM_REMOVE, PeekMessageW, SW_SHOW, SetForegroundWindow, ShowWindow,
-        WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+        BringWindowToTop, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+        GetMessageW, GetWindowTextW, IsDialogMessageW, IsWindow, MB_YESNO, MSG, MessageBoxW,
+        PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOW, SetForegroundWindow, ShowWindow,
+        TranslateMessage, WM_CLOSE, WM_COMMAND, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD,
+        WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
     };
-    use windows_sys::core::w;
+    use windows_sys::core::{PCWSTR, w};
 
-    /// A window with `title`, over all others and with the keyboard, for so many milliseconds.
-    pub fn open(title: &str, time: u64) {
-        let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
-        let (nobody, nothing) = (null_mut(), null_mut());
-        // SAFETY: a window of a class of the system's, and its messages, on this thread.
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
+    }
+
+    /// A window of `class` with `title`: where, how large, and in which other one.
+    fn window(class: PCWSTR, title: &str, style: u32, at: [i32; 4], on: HWND) -> HWND {
+        let (title, nothing) = (wide(title), null_mut());
+        let extended = if on.is_null() { WS_EX_TOPMOST } else { 0 };
+        let [x, y, w, h] = at;
+        // SAFETY: a class there is, and a title that ends with 0.
         unsafe {
-            let window = CreateWindowExW(
-                WS_EX_TOPMOST,
-                w!("STATIC"),
+            CreateWindowExW(
+                extended,
+                class,
                 title.as_ptr(),
-                WS_OVERLAPPEDWINDOW,
-                2,
-                2,
-                480,
-                270,
-                nobody,
+                style,
+                x,
+                y,
+                w,
+                h,
+                on,
                 nothing,
                 nothing,
-                std::ptr::null(),
-            );
-            ShowWindow(window, SW_SHOW);
-            BringWindowToTop(window);
-            SetForegroundWindow(window);
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_millis(time) {
-                let mut message: MSG = std::mem::zeroed();
-                while PeekMessageW(&mut message, nobody, 0, 0, PM_REMOVE) != 0 {
-                    DispatchMessageW(&message);
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            DestroyWindow(window);
+                null(),
+            )
         }
     }
 
-    pub fn ask() {
+    fn show(window: HWND) {
+        // SAFETY: a window of this thread's.
+        unsafe {
+            ShowWindow(window, SW_SHOW);
+            BringWindowToTop(window);
+            SetForegroundWindow(window);
+        }
+    }
+
+    /// A window with `title`, over all others and with the keyboard, for so many milliseconds.
+    pub fn open(title: &str, time: u64) {
+        let window = window(
+            w!("STATIC"),
+            title,
+            WS_OVERLAPPEDWINDOW,
+            [2, 2, 480, 270],
+            null_mut(),
+        );
+        show(window);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(time) {
+            // SAFETY: the messages of this thread's windows.
+            unsafe {
+                let mut message: MSG = std::mem::zeroed();
+                while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    DispatchMessageW(&message);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // SAFETY: the window above.
+        unsafe { DestroyWindow(window) };
+    }
+
+    /// Asks in a message box: which button was chosen.
+    pub fn ask() -> i32 {
         let (text, title) = (w!("Is it all right?"), w!("BAE asks"));
         // SAFETY: strings that end with 0.
-        unsafe { MessageBoxW(null_mut(), text, title, MB_YESNO) };
+        unsafe { MessageBoxW(null_mut(), text, title, MB_YESNO) }
+    }
+
+    /// The field of the open form, and what was in it when "OK" was clicked.
+    static FORM: Mutex<(usize, Option<String>)> = Mutex::new((0, None));
+
+    unsafe extern "system" fn proc(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        // SAFETY: a window of the class below, on its thread.
+        unsafe {
+            match message {
+                // (The button's number is 0: what it is clicked with, too.)
+                WM_COMMAND if l != 0 && w == 0 => {
+                    let mut form = FORM.lock().unwrap();
+                    let mut text = [0_u16; 200];
+                    let n = GetWindowTextW(form.0 as HWND, text.as_mut_ptr(), text.len() as i32);
+                    if n > 0 {
+                        form.1 = Some(String::from_utf16_lossy(&text[..n as usize]));
+                        drop(form);
+                        DestroyWindow(window);
+                    }
+                    0
+                }
+                WM_CLOSE => {
+                    DestroyWindow(window);
+                    0
+                }
+                _ => DefWindowProcW(window, message, w, l),
+            }
+        }
+    }
+
+    /// A form called `title` with a field and "OK": what was typed; none if it was closed.
+    pub fn form(title: &str) -> Option<String> {
+        let class = w!("BAE form");
+        // SAFETY: a class whose name and procedure stay; then this thread's windows and their
+        // messages.
+        unsafe {
+            let mut known: WNDCLASSW = std::mem::zeroed();
+            (known.lpfnWndProc, known.lpszClassName) = (Some(proc), class);
+            known.hbrBackground = 6 as _;
+            RegisterClassW(&known);
+            let style = WS_CAPTION | WS_SYSMENU;
+            let window = window(class, title, style, [300, 260, 420, 200], null_mut());
+            let on = WS_CHILD | WS_VISIBLE;
+            self::window(w!("STATIC"), "Your name:", on, [20, 20, 360, 24], window);
+            let field = on | WS_BORDER | WS_TABSTOP;
+            let field = self::window(w!("EDIT"), "", field, [20, 50, 360, 28], window);
+            let button = on | WS_TABSTOP;
+            self::window(w!("BUTTON"), "OK", button, [280, 100, 100, 32], window);
+            *FORM.lock().unwrap() = (field as usize, None);
+            show(window);
+            let mut message: MSG = std::mem::zeroed();
+            while IsWindow(window) != 0 && GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                if IsDialogMessageW(window, &message) == 0 {
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+        }
+        FORM.lock().unwrap().1.take()
     }
 }
