@@ -833,6 +833,8 @@ mod imp {
         gpu: Arc<MediaGpu>,
         revisions: FxHashMap<bae_model::PrimPath, i64>,
         sources: FxHashMap<SourceKey, Result<Arc<FootageSource>, String>>,
+        /// [`MediaLibrary::generation`] when `sources` were made.
+        generation: u64,
     }
 
     type Shared = (Weak<GpuContext>, Weak<MediaLibrary>, Weak<MediaGpu>);
@@ -909,6 +911,7 @@ mod imp {
                 gpu,
                 revisions: FxHashMap::default(),
                 sources: FxHashMap::default(),
+                generation: 0,
             }
         }
 
@@ -969,6 +972,13 @@ mod imp {
             let options = options_of(footage);
             if footage.pass.is_some() {
                 self.library.looped(path, &options);
+            }
+            // A viewer is told of files that changed ([`Self::refresh_preview`]), others see
+            // it here: a file that could not be read may be there now.
+            let generation = self.library.generation();
+            if std::mem::replace(&mut self.generation, generation) != generation && !self.background
+            {
+                self.sources.clear();
             }
             let key = (path.to_path_buf(), options, footage.color.clone(), depth);
             if let Some(entry) = self.sources.get(&key) {

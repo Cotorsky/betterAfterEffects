@@ -2449,6 +2449,11 @@ impl MediaLibrary {
         }
     }
 
+    /// Another number after each [`Self::invalidate`]: what is known of files may be old.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
     /// Number of open files.
     pub fn open_count(&self) -> usize {
         self.sources.lock().slots.len()
