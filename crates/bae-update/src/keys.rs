@@ -26,10 +26,8 @@ mod tests {
     fn every_key_is_one() {
         for key in super::RELEASES {
             let bytes = crate::signature::from_hex(key).expect("hexadecimal");
-            assert!(
-                ed25519_compact::PublicKey::from_slice(&bytes).is_ok(),
-                "{key}"
-            );
+            let point = ed25519_compact::PublicKey::from_slice(&bytes).unwrap();
+            point.validate().expect(key);
         }
         assert!(!super::releases().is_empty());
     }
