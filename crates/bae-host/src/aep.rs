@@ -1756,7 +1756,7 @@ mod tests {
             let assets = assets.iter();
             assets
                 .filter_map(|path| {
-                    let prim = stage.prim(&path)?;
+                    let prim = stage.prim(path)?;
                     let file = prim.value("file:original")?.as_str()?.to_owned();
                     Some((path.name().to_owned(), file))
                 })
@@ -1764,14 +1764,18 @@ mod tests {
         };
         let (opened, _) = load_ae(&film, &defs).unwrap();
         let recorded = files(&opened.project);
-        let (item, old) = recorded.iter().next().expect("footage").clone();
+        let (item, old) = recorded.iter().next().expect("footage");
         // Its folder and it, beside the project.
         let mut parts = old.rsplit(['/', '\\']);
         let (name, folder) = (parts.next().unwrap(), parts.next().unwrap());
         let moved = here.join(folder).join(name);
         std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
         std::fs::write(&moved, b"a file").unwrap();
-        let shown = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        // (Windows' full path begins with `\\?\`.)
+        let shown = |p: &Path| {
+            let path = p.to_string_lossy().replace('\\', "/");
+            path.trim_start_matches("//?/").to_owned()
+        };
 
         let (opened, (source, _)) = load_ae(&film, &defs).unwrap();
         assert_eq!(files(&opened.project)[item], shown(&moved));
