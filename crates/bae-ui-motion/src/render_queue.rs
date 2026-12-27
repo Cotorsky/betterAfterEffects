@@ -2804,7 +2804,7 @@ impl RenderQueuePanel {
         order: &[u64],
         change: impl FnOnce(&mut crate::pick::Picks<u64>, &mut Vec<u64>),
     ) {
-        let is = |id: &&u64| self.views.get(id).is_some_and(|v| v.selected);
+        let is = |id: &&u64| self.views.get(*id).is_some_and(|v| v.selected);
         let mut selected: Vec<u64> = order.iter().filter(is).copied().collect();
         change(&mut self.picks, &mut selected);
         for id in order {

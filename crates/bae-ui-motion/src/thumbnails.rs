@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 
 mod items;
-pub(crate) use items::{Pictures, Shown};
+pub(crate) use items::{Facts, Pictures, Shown};
 
 pub(crate) type ResultImage = (PathBuf, Option<ColorImage>);
 
