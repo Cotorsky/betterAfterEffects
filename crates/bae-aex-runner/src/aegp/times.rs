@@ -46,8 +46,21 @@ fn frames(value: i64, scale: u32, [num, den]: [u32; 2], lasts: bool) -> i64 {
     n as i64
 }
 
-/// Frame `frame` as text: a number of five digits, or hours to frames. (AE leaves out no
-/// numbers here, whatever the comp does.)
+/// Frame `frame` of a comp in drop-frame time code: of its numbers two (of 59.94, four) are
+/// left out each minute but the tenth.
+fn dropped(frame: i64, base: i64) -> String {
+    let (f, drop) = (frame.abs(), base / 15);
+    let (minute, ten) = (base * 60 - drop, base * 600 - 9 * drop);
+    let past = ((f % ten - drop).max(0)) / minute;
+    let f = f + drop * (9 * (f / ten) + past);
+    let s = f / base;
+    let sign = if frame < 0 { "-" } else { "" };
+    // (After a day it begins again.)
+    let (hours, minutes) = (s / 3600 % 24, s / 60 % 60);
+    format!("{sign}{hours};{minutes:02};{:02};{:02}", s % 60, f % base)
+}
+
+/// Frame `frame` as text: a number of five digits, or hours to frames.
 fn written(frame: i64, [num, den]: [u32; 2], in_frames: bool) -> String {
     if in_frames {
         return format!("{frame:05}");
@@ -56,15 +69,15 @@ fn written(frame: i64, [num, den]: [u32; 2], in_frames: bool) -> String {
     let sign = if frame < 0 { "-" } else { "" };
     let f = frame.abs();
     let s = f / base;
-    let (hours, minutes) = (s / 3600, s / 60 % 60);
+    // (After a day it begins again.)
+    let (hours, minutes) = (s / 3600 % 24, s / 60 % 60);
     format!("{sign}{hours}:{minutes:02}:{:02}:{:02}", s % 60, f % base)
 }
 
-/// Writes the time into the plug-in's buffer (of PF_MAX_TIME_LEN bytes, 32). `start`:
-/// where the display begins, in seconds.
+/// Writes the time into the plug-in's buffer (of PF_MAX_TIME_LEN bytes, 32), counted as
+/// [`of_comp`] says.
 fn write(
-    rate: [u32; 2],
-    start: f64,
+    (rate, start, drops): ([u32; 2], f64, bool),
     (value, scale): (ae::A_long, ae::A_u_long),
     lasts: bool,
     out: *mut c_char,
@@ -76,7 +89,11 @@ fn write(
     let first = if lasts { 0 } else { first.round() as i64 };
     let frame = frames(i64::from(value), scale as u32, rate, lasts) + first;
     let in_frames = comp().is_some_and(|c| c.display.frames);
-    let text = written(frame, rate, in_frames);
+    let base = (f64::from(rate[0]) / f64::from(rate[1].max(1))).round() as i64;
+    let text = match drops && !in_frames && base > 0 && base % 30 == 0 {
+        true => dropped(frame, base),
+        false => written(frame, rate, in_frames),
+    };
     // SAFETY: the plug-in's buffer; the text is ASCII and shorter.
     unsafe {
         std::ptr::copy_nonoverlapping(text.as_ptr().cast(), out, text.len());
@@ -85,10 +102,12 @@ fn write(
     ok()
 }
 
-/// How the comp counts, and where it begins.
-fn of_comp() -> ([u32; 2], f64) {
+/// How the comp counts, where it begins, and whether it leaves out numbers.
+fn of_comp() -> ([u32; 2], f64, bool) {
     let comp = comp().filter(|c| c.frame_rate[0] > 0);
-    comp.map_or(([30, 1], 0.0), |c| (c.frame_rate, c.display_start))
+    comp.map_or(([30, 1], 0.0, false), |c| {
+        (c.frame_rate, c.display_start, c.display.drop_frame)
+    })
 }
 
 /// PF_FormatTimeActiveItem.
@@ -104,8 +123,8 @@ unsafe extern "C" fn of_the_active(
         unsafe { *out = 0 };
         return ok();
     }
-    let (rate, start) = of_comp();
-    write(rate, start, (value, scale), lasts != 0, out)
+    let how = of_comp();
+    write(how, (value, scale), lasts != 0, out)
 }
 
 /// PF_FormatTime: a time of the layer the effect is on, as its source counts.
@@ -134,11 +153,11 @@ unsafe extern "C" fn of_either(
     let Some(layers) = layers_rate() else {
         return crate::gaps::refused(ae::PF_Err_INTERNAL_STRUCT_DAMAGED as ae::PF_Err);
     };
-    let (rate, start) = match of_the_comp {
-        0 => (layers, 0.0),
+    let how = match of_the_comp {
+        0 => (layers, 0.0, false),
         _ => of_comp(),
     };
-    write(rate, start, (value, scale), lasts != 0, out)
+    write(how, (value, scale), lasts != 0, out)
 }
 
 /// (AE's modes: timecode, frames.)
@@ -303,6 +322,16 @@ mod tests {
         assert_eq!(one(59, 1, ntsc, true), "0:00:58:29");
         assert_eq!(one(3600, 1, ntsc, true), "0:59:56:12");
         assert_eq!(one(-1, 1, ntsc, true), "-0:00:01:00");
+        assert_eq!(one(100_000, 1, pal, false), "3:46:40:00");
+        for (frame, want) in [
+            (107_892, "1;00;00;00"),
+            (-30, "-0;00;01;00"),
+            (1800, "0;01;00;02"),
+            (107_892 + 1798, "1;00;59;28"),
+            (107_892 + 2_997_000, "4;46;40;00"),
+        ] {
+            assert_eq!(dropped(frame, 30), want);
+        }
         assert_eq!(written(-24, pal, true), "-0024");
         assert_eq!(written(2_500_000, pal, true), "2500000");
     }

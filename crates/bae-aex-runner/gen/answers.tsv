@@ -10,7 +10,7 @@ AEGP Register Suite	AEGP_RegisterVersionHook	nothing	收下不用；只影响“
 AEGP Register Suite	AEGP_RegisterAboutStringHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterAboutHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterPresetLocalizationString	nothing	收下不用；只影响“关于”里的文字和预设的译名
-AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的会跑；只为借接口而启动的通用插件不跑。aex/stay（未合）让常驻的通用插件也跑
+AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑
 AEGP Command Suite	AEGP_InsertMenuCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
 AEGP Command Suite	AEGP_RemoveMenuCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
 AEGP Command Suite	AEGP_SetMenuCommandName	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
@@ -22,8 +22,6 @@ AEGP Workspace Panel Suite	AEGP_UnRegisterCreatePanelHook	pretends	收下，面�
 AEGP Workspace Panel Suite	AEGP_SetTitle	pretends	收下，面板不出现（日志说一次 BAE 还没有）
 AEGP Workspace Panel Suite	AEGP_ToggleVisibility	pretends	收下，面板不出现（日志说一次 BAE 还没有）
 AEGP Workspace Panel Suite	AEGP_IsShown	other	永远答“没显示”
-AEGP Utility Suite	AEGP_StartUndoGroup	pretends	返回成功但没有合成一步撤销；aex/stay（未合）里做了
-AEGP Utility Suite	AEGP_EndUndoGroup	pretends	返回成功但没有合成一步撤销；aex/stay（未合）里做了
 AEGP Utility Suite	AEGP_StartQuietErrors	nothing	插件进程本来就不弹错误框
 AEGP Utility Suite	AEGP_EndQuietErrors	nothing	插件进程本来就不弹错误框
 AEGP Utility Suite	AEGP_PaintPalSetForeColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
@@ -34,11 +32,11 @@ AEGP Utility Suite	AEGP_ShowHideAllFloaters	pretends	面板不隐藏（日志说
 AEGP Utility Suite	AEGP_UpdateFontList	nothing	BAE 自己会看到新装的字体
 AEGP Memory Suite	AEGP_SetMemReportingOn	nothing	不统计，数量答 0；只给调试用
 AEGP Memory Suite	AEGP_GetMemStats	nothing	不统计，数量答 0；只给调试用
-PF AE Adv App Suite	PF_InfoDrawText	pretends	信息面板里不显示（拖自绘控件时的读数看不到）（日志说一次 BAE 还没有）
-PF AE Adv App Suite	PF_InfoDrawColor	pretends	信息面板里不显示（拖自绘控件时的读数看不到）（日志说一次 BAE 还没有）
-PF AE Adv App Suite	PF_InfoDrawText3	pretends	信息面板里不显示（拖自绘控件时的读数看不到）（日志说一次 BAE 还没有）
-PF AE Adv App Suite	PF_InfoDrawText3Plus	pretends	信息面板里不显示（拖自绘控件时的读数看不到）（日志说一次 BAE 还没有）
-PF AE Adv App Suite	PF_AppendInfoText	pretends	信息面板里不显示（拖自绘控件时的读数看不到）（日志说一次 BAE 还没有）
+PF AE Adv App Suite	PF_InfoDrawText	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
+PF AE Adv App Suite	PF_InfoDrawColor	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
+PF AE Adv App Suite	PF_InfoDrawText3	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
+PF AE Adv App Suite	PF_InfoDrawText3Plus	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
+PF AE Adv App Suite	PF_AppendInfoText	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
 PF AE Adv App Suite	PF_SetProjectDirty	nothing	BAE 自己知道工程变没变、窗口要不要重画
 PF AE Adv App Suite	PF_RefreshAllWindows	nothing	BAE 自己知道工程变没变、窗口要不要重画
 PF AE Adv App Suite	PF_SaveBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
@@ -47,10 +45,8 @@ PF AE Adv App Suite	PF_RestoreBackgroundState	pretends	不把 BAE 带到前面�
 PF AE Adv App Suite	PF_SaveProject	part	报错；AE 存盘
 PF AE Adv Item Suite	PF_MoveTimeStep	pretends	当前时间不动（日志说一次 BAE 还没有）
 PF AE Adv Item Suite	PF_MoveTimeStepActiveItem	pretends	当前时间不动（日志说一次 BAE 还没有）
-PF AE Adv Item Suite	PF_ForceRerender	pretends	不重画；插件在自己窗口里改了授权、外部文件之后画面不更新（日志说一次 BAE 还没有）
 PF AE Adv Item Suite	PF_TouchActiveItem	nothing	
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	other	永远答“开着”
-PF AE App Suite	PF_SetCursor	pretends	光标不变（日志说一次 BAE 还没有）
 PF AE App Suite	PF_CreateNewAppProgressDialog	pretends	进度窗口不出现，插件照样往下做（日志说一次 BAE 还没有）
 PF AE App Suite	PF_AppProgressDialogUpdate	pretends	进度窗口不出现，永远答“没有取消”
 AE Plugin Helper Suite	PF_GetCurrentTool	other	永远答“选取工具”
@@ -66,7 +62,7 @@ PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁�
 PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁的
 AEGP Layer Mask Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝
 AEGP Dynamic Stream Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有，加、删、改名一律拒绝
-AEGP Keyframe Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有
+AEGP Keyframe Suite	*	part	画帧时能读；空闲时、点按时图层和合成的关键帧能读能改；效果参数以外的动态属性空闲时没有
 AEGP Camera Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有
 AEGP Text Layer Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有
 AEGP Text Document Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有，改文字拒绝
@@ -78,16 +74,8 @@ AEGP Layer Suite	AEGP_GetLayerToWorldXform	part	空闲时没有
 AEGP Layer Suite	AEGP_GetLayerToWorldXformFromView	part	空闲时没有
 AEGP Layer Suite	AEGP_SetLayerFlag	part	21 个开关里能改 7 个
 AEGP Comp Suite	AEGP_CreateComp	part	只能建在最外层，给了文件夹就拒绝
-AEGP Item Suite	AEGP_GetFirstProjItem	part	空闲时只列出当前合成，别的都没有
-AEGP Item Suite	AEGP_GetNextProjItem	part	空闲时只列出当前合成，别的都没有
-AEGP Item Suite	AEGP_GetItemParentFolder	other	永远答最外层的文件夹
-AEGP Item Suite	AEGP_GetItemFlags	part	少“丢失”“有代理”“正在用代理”“声音开着”
 PF Color Settings Suite	AEGP_GetNewWorkingSpaceColorProfile	part	OCIO 的工程一律答 Rec. 709（AE 也这样）
-AEGP PF Interface Suite	AEGP_GetEffectCameraMatrix	other	带表达式的镜头，别的时间也给这一帧的
-PF Path Query Suite	PF_CheckoutPath	other	会动的蒙版，别的时间也给这一帧的
-AEGP Text Layer Suite	AEGP_GetNewTextOutlines	other	会动的文字，别的时间也给这一帧的；空闲时没有
-AEGP Stream Suite	AEGP_GetNewStreamValue	other	图层属性带表达式、蒙版会动的，别的时间也给这一帧的
-AEGP Stream Suite	AEGP_GetLayerStreamValue	other	图层属性带表达式、蒙版会动的，别的时间也给这一帧的
+AEGP Text Layer Suite	AEGP_GetNewTextOutlines	part	空闲时没有
 command	PF_Cmd_AUDIO_RENDER	none	不发：声音效果没有声音，画面照旧
 command	PF_Cmd_AUDIO_SETUP	none	不发：声音效果没有声音，画面照旧
 command	PF_Cmd_AUDIO_SETDOWN	none	不发：声音效果没有声音，画面照旧
@@ -103,11 +91,9 @@ event	PF_Event_ACTIVATE	none	不发
 event	PF_Event_DEACTIVATE	none	不发
 event	PF_Event_MOUSE_EXITED	none	不发
 event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
-event	PF_Event_ADJUST_CURSOR	part	发；插件要的光标形状不用，只看“有没有”
 event out_flags	PF_EO_HANDLED_EVENT	none	不看
 event out_flags	PF_EO_ALWAYS_UPDATE	none	不看
 event out_flags	PF_EO_NEVER_UPDATE	none	不看
-out_flags	PF_OutFlag_FORCE_RERENDER	none	不看：靠插件存的数据变没变决定重不重画，别的原因（授权、外部文件）不会重画
 out_flags	PF_OutFlag_REFRESH_UI	none	不看：控件点完总会重画一次，别处要的不画
 out_flags	PF_OutFlag_SEND_DO_DIALOG	none	不看：第一次加上效果时该弹的选项窗口不弹
 out_flags	PF_OutFlag_DISPLAY_ERROR_MESSAGE	none	不分错误和提示，消息照样显示
@@ -150,8 +136,10 @@ callback	abort	other	永远答“继续”：用户取消时插件不会停（BA
 callback	progress	nothing	BAE 没有单帧的进度条
 callback	app	none	报错并写日志
 callback	get_batch_func_is_deprecated	nothing	手册写明停用
-callback	info_draw_color	pretends	信息面板里不显示
-callback	info_draw_text	pretends	信息面板里不显示
+callback	info_draw_color	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
+callback	info_draw_text	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
 callback	begin_sampling	nothing	不用准备
 callback	end_sampling	nothing	不用准备
 callback	checkin_layer_pixels	nothing	
+AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	插件自己记得住，合成面板的栏不变（日志说一次）
+AEGP Comp Suite	AEGP_SetShowBlendModes	part	插件自己记得住，合成面板的栏不变（日志说一次）

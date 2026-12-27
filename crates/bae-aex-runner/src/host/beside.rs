@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use after_effects_sys as ae;
 use bae_aex_host::ipc::{Animation, BesideEffect, FrameContext, LayerDetail};
 
-use super::{Call, FrameCall, Instance, Module, World};
+use super::{Around, Call, FrameCall, Instance, Module, World};
 
 /// A plug-in the one of this process called, and its uses, which stay from frame to frame.
 struct Called {

@@ -3,9 +3,9 @@
 and says where their answers differ.
 
     run.py ae <library>                   After Effects' answers (macOS, no window: tools/ae/ae_script)
-    run.py ae-window <library>            the same in the After Effects with windows (tools/ae/aectl)
     run.py bae <library> <bae> <runner>   BAE's
-    run.py diff [part of a name ...]      where they differ
+    run.py used <library> <tests> <runner>  BAE's while the user changes a parameter (after `bae`; the tests of apps/bae)
+    run.py diff [part of a name ...]      where they differ (known.tsv: what was looked at)
     run.py keep                           After Effects' answers to tests/examiner/ae-26.2.1.tsv
 
 `<library>`: the examiner as cargo built it. Answers go to $EXAMINER_WORK (target/examiner).
@@ -159,8 +159,8 @@ def bae(library, program, runner):
 
     call("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "examiner", "version": "1"}})
     call("notifications/initialized", {}, wait=False)
-    source = "var SAID = []; function say(t) { SAID.push(t); }\n" + scene(False, False) + "\nSAID.join('; ');"
-    print(json.dumps(call("tools/call", {"name": "script_run", "arguments": {"source": source}}), ensure_ascii=False)[:2500])
+    source = "var SAID = []; function say(t) { SAID.push(t); }\ntry {\n" + scene(False, False) + "\n} catch (e) { say('line ' + e.line + ': ' + e.message); }\nSAID.join('; ');"
+    print(json.dumps(call("tools/call", {"name": "script_run", "arguments": {"source": source}})["structuredContent"]["output"], ensure_ascii=False)[:4000])
     p.stdin.close()
     p.wait(60)
     for comp, times in (("first", (0, 1)), ("drop", (0.5,)), ("moving", (1,))):
@@ -171,20 +171,40 @@ def bae(library, program, runner):
     counted(folder)
 
 
-def read(path):
+def used(library, program, runner):
+    """The rest: what is asked while the user changes a parameter (`program`: the tests of apps/bae)."""
+    plug_ins, folder = bundle(library), work / "bae"
+    folder.mkdir(parents=True, exist_ok=True)
+    text = scene(False, False)
+    (work / "scene.js").write_text("\n".join(line for line in text.splitlines() if not line.startswith("function CHANGE") and not line.startswith("function DRAW")), encoding="utf-8")
+    env = dict(os.environ, BAE_AEX_ONLY_PLUGIN_PATH="1", BAE_AEX_PLUGIN_PATH=str(plug_ins), BAE_AEX_RUNNER=str(runner), BAE_EXAMINER=str(folder), EXAMINER_SCENE=str(work / "scene.js"))
+    p = subprocess.run([program, "the_examiner_is_answered_while_the_user_works", "--ignored", "--nocapture"], capture_output=True, text=True, env=env, encoding="utf-8", errors="replace")
+    print(p.stdout[-3000:], p.stderr[-3000:] if p.returncode else "")
+    counted(folder)
+
+
+def read(path, last=False):
+    """Everything that was answered, by question; `last`: only what was answered last."""
     said = collections.defaultdict(set)
     for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
             name, about, when, err, value = (line.split("\t") + [""] * 5)[:5]
             for one in when.split(", "):
+                if last:
+                    said[name, about, one].clear()
                 said[name, about, one].add((err, value))
     return said
 
 
+def looked_at():
+    lines = (here / "known.tsv").read_text(encoding="utf-8").splitlines()
+    return [re.compile(line.split("\t")[0]) for line in lines if line and not line.startswith("#")]
+
+
 def diff(*parts):
-    ours = read(work / "bae/answers.tsv")
+    ours = read(work / "bae/answers.tsv", last=True)
     theirs = read(work / "ae/answers.tsv" if (work / "ae/answers.tsv").exists() else kept)
-    same = collections.Counter()
+    same, known = collections.Counter(), looked_at()
     different = collections.defaultdict(list)
     for key, said in theirs.items():
         if parts and not any(p.lower() in " ".join(key).lower() for p in parts):
@@ -194,15 +214,18 @@ def diff(*parts):
             same[name, "not asked in BAE"] += 1
         elif said & ours[key]:
             same[name, "same"] += 1
+        elif not parts and any(k.match(f"{key[0]} {key[1]} [{key[2]}]") for k in known):
+            same[name, "known"] += 1
         else:
             different[name].append((key, said, ours[key]))
     names = sorted({n for n, _ in same} | set(different))
-    print(f"{'same':>6} {'differ':>6} {'absent':>6}")
+    print(f"{'same':>6} {'differ':>6} {'known':>6} {'absent':>6}")
     for n in names:
-        print(f"{same[n, 'same']:6} {len(different[n]):6} {same[n, 'not asked in BAE']:6}  {n}")
+        print(f"{same[n, 'same']:6} {len(different[n]):6} {same[n, 'known']:6} {same[n, 'not asked in BAE']:6}  {n}")
         for key, a, b in different[n][: 400 if parts else 3]:
             print(f"          {key[1]} | {key[2]}\n             AE  {sorted(a)}\n             BAE {sorted(b)}")
-    print(sum(v for (_, k), v in same.items() if k == "same"), "the same,", sum(map(len, different.values())), "different,", sum(v for (_, k), v in same.items() if k != "same"), "not asked in BAE")
+    count = lambda kind: sum(v for (_, k), v in same.items() if k == kind)
+    print(count("same"), "the same,", sum(map(len, different.values())), "different,", count("known"), "in known.tsv,", count("not asked in BAE"), "not asked in BAE")
 
 
 def keep():
@@ -219,4 +242,4 @@ def keep():
 
 if __name__ == "__main__":
     work.mkdir(parents=True, exist_ok=True)
-    {"ae": ae, "bae": bae, "diff": diff, "keep": keep}[sys.argv[1]](*sys.argv[2:])
+    {"ae": ae, "bae": bae, "used": used, "diff": diff, "keep": keep}[sys.argv[1]](*sys.argv[2:])

@@ -335,7 +335,8 @@ unsafe fn command(
         if cmd == ae::PF_Cmd_GLOBAL_SETUP as u32 {
             register(&a);
         }
-        if log::first(&a.when) {
+        // (BAE draws a frame again with what was asked for: the last answers count.)
+        if log::first(&a.when) || log::is_bae() {
             ask(&a);
         }
     }
