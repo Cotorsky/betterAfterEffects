@@ -244,8 +244,9 @@ fn put_back_shortcuts(workbench: &mut Workbench, import: &Import) -> io::Result<
     let Some(shortcuts) = &import.shortcuts else {
         return Ok(true);
     };
-    if workbench.shortcuts_in_use(AE_KEYMAP) != shortcuts.after {
-        return Ok(false);
+    let now = workbench.shortcuts_in_use(AE_KEYMAP);
+    if now != shortcuts.after {
+        return Ok(now == shortcuts.before);
     }
     workbench.use_shortcuts(AE_KEYMAP, shortcuts.before.clone());
     if let Some(made) = &shortcuts.after.preset {
