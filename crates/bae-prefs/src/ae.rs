@@ -176,7 +176,7 @@ fn chords(keys: &[u8]) -> Vec<String> {
         let order = ["Cmd", "Ctrl", "Alt", "Option", "Shift", "macControl"];
         parts.sort_by_key(|p| order.iter().position(|o| o == p));
         parts.push(key);
-        Some(parts.join("+")).filter(|_| !key.is_empty())
+        (!key.is_empty()).then(|| parts.join("+"))
     };
     let mut keys: Vec<String> = keys.filter_map(chord).collect();
     keys.sort_unstable();
