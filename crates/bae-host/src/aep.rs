@@ -1704,6 +1704,56 @@ mod tests {
         }
     }
 
+    /// What an older After Effects has no place for is named with its layer before a copy
+    /// is saved for it, and the copy has the rest.
+    #[test]
+    fn a_copy_for_an_older_ae_says_what_is_not_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Meshes.aep");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../crates/bae-interop-ae/tests/aep/meshes.aep.gz"
+        );
+        let mut bytes = Vec::new();
+        let mut packed = flate2::read::GzDecoder::new(std::fs::File::open(fixture).unwrap());
+        std::io::Read::read_to_end(&mut packed, &mut bytes).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
+        let (opened, (source, _)) = load_ae(&file, &defs).unwrap();
+        let said = [
+            (aep::Older::V25, "Invert Slice", "the materials"),
+            (aep::Older::V24, "the materials", "a 3D mesh"),
+            (aep::Older::V23, "a 3D mesh", "The 3D meshes are"),
+        ];
+        for (to, is_said, is_not) in said {
+            let copy = dir.path().join(format!("Copy {}.aep", to.name()));
+            let stage = &opened.project.stage;
+            let asked = write_older_copy(stage, None, Some(&source), false, &copy, to);
+            let asked = asked.expect_err("it is asked");
+            let asked = asked
+                .downcast_ref::<AeRefused>()
+                .expect("what is not in it");
+            assert!(asked.text.contains(&format!("After Effects {}", to.name())));
+            assert!(asked.text.contains(is_said), "{}", asked.text);
+            assert!(asked.text.contains("Cylinder"), "{}", asked.text);
+            assert!(!copy.exists());
+            let lacks = save_older_ae(&opened.project, Some(&source), &copy, to).unwrap();
+            let lacks = lacks.join("\n");
+            assert!(
+                lacks.contains(is_said) && !lacks.contains(is_not),
+                "{lacks}"
+            );
+            let (again, _) = load_ae(&copy, &defs).unwrap();
+            let layers = |stage: &Stage| {
+                let comps = bae_motion::query::comps(stage).into_iter();
+                comps
+                    .map(|c| bae_motion::query::comp_layers(stage, &c).len())
+                    .sum::<usize>()
+            };
+            assert_eq!(layers(&again.project.stage), layers(stage));
+        }
+    }
+
     /// Changes that cannot be put into the AE file: the project is written
     /// anew, and the user is told which file has what BAE does not know of
     /// the old one.

@@ -1383,6 +1383,48 @@ mod tests {
         assert_eq!(d.suggested.len(), 2);
     }
 
+    /// File ▸ Save As ▸ Save a Copy As 24.x: named after the project and the version, in
+    /// the format of that After Effects; the open project stays where and as it is.
+    #[test]
+    fn a_copy_for_an_older_after_effects_leaves_the_open_project_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let aep = dir.path().join("Film.aep");
+        aep_fixture("t1", &aep);
+        let mut doc = Document::new(None);
+        let mut d = Script::default();
+        d.open.push_back(Some(aep.clone()));
+        cmd(&mut doc, &mut d, ids::OPEN_PROJECT);
+        let bytes = fs::read(&aep).unwrap();
+        let mut save = |doc: &mut Document, version: &str, to: &str| {
+            d.save.push_back(Some(dir.path().join(to)));
+            let params = serde_json::json!({"for": version});
+            let command = Invocation::with_params(ids::SAVE_A_COPY, params);
+            let outcome = run(doc, &mut d, &command, None);
+            (outcome, d.suggested.pop())
+        };
+        for (version, saved_by) in [("25.x", "25.6"), ("24.x", "24.6"), ("23.x", "23.6")] {
+            // (The extension is left off, as somebody may.)
+            let to = format!("For {version}");
+            let (outcome, suggested) = save(&mut doc, version, &to);
+            assert_eq!(outcome, Some(FileOutcome::Saved));
+            assert_eq!(suggested.unwrap(), format!("Film copy {version}.aep"));
+            let copy = fs::read(dir.path().join(format!("{to}.aep"))).unwrap();
+            assert_eq!(bae_interop_ae::aep::older(&copy).as_deref(), Some(saved_by));
+            assert_eq!(doc.location(), Some(aep.as_path()));
+            assert!(!doc.is_dirty());
+        }
+        assert_eq!(fs::read(&aep).unwrap(), bytes);
+        // Never over another file.
+        let (outcome, _) = save(&mut doc, "24.x", "For 24.x.aep");
+        assert_eq!(outcome, Some(FileOutcome::Failed));
+        assert_eq!(d.errors.len(), 1);
+        // The copy opens as one of an older version.
+        let copy = dir.path().join("For 24.x.aep");
+        d.open.push_back(Some(copy));
+        cmd(&mut doc, &mut d, ids::OPEN_PROJECT);
+        assert_eq!(doc.converted(), Some("24.6"));
+    }
+
     /// Open, Save in place, Save As a native folder and reopen the recent file.
     #[test]
     fn after_effects_projects_save_in_place_and_can_switch_to_bae() {

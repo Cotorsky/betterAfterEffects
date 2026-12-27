@@ -229,10 +229,25 @@ fn a_copy_for_an_older_ae_has_all_of_the_project() {
             assert_eq!(not_there, [], "{name} {to:?}");
             assert_eq!(aep::older(&copy).as_deref(), Some(version));
             assert_eq!(aep::missing(&doc, &copy, true), None, "{name} {to:?}");
-            let new = ["ADBE Shadow Color", "ADBE EP Text Document"];
-            let mut was = properties(&file);
-            was.retain(|n| to != Older::V23 || !new.contains(&n.as_str()));
-            assert_eq!(properties(&copy), was, "{name} {to:?}");
+            let (was, is) = (properties(&file), properties(&copy));
+            if to != Older::V23 {
+                assert_eq!(is, was, "{name} {to:?}");
+            }
+            // Of 24: the color of shadows and what a light has for its environment.
+            let new = |n: &str| {
+                n == "ADBE Shadow Color"
+                    || n.starts_with("ADBE Light Env Atom")
+                    || n.starts_with("ADBE Light Backgd")
+            };
+            let known = |names: &[String]| {
+                let known = names.iter().filter(|n| !new(n) && *n != "ADBE Group End");
+                known.cloned().collect::<Vec<_>>()
+            };
+            assert_eq!(known(&is), known(&was), "{name} {to:?}");
+            assert_eq!(
+                is.iter().any(|n| new(n)),
+                to != Older::V23 && was.iter().any(|n| new(n))
+            );
             // And back: AE 26 opens it as one of an older version.
             is_all_of_26(&aep::current(&copy).unwrap());
         }
