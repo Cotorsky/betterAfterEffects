@@ -868,8 +868,10 @@ fn an_effect_from_the_right_click_menu_of_a_layer() {
     let row = layer_row(&h, &below);
     right_click(&mut h, row);
     for submenu in ["Effect", "Blur & Sharpen"] {
-        let at = entry(&h, submenu).center();
-        click_at(&mut h, at);
+        // (By its text, the last that is painted: the button's name has the arrow in it.)
+        let all = find_texts(&h, |t| t == submenu);
+        let at = all.last().unwrap_or_else(|| panic!("no {submenu}"));
+        click_at(&mut h, at.center());
         settle(&mut h);
     }
     let shown = painted_texts(&h);
