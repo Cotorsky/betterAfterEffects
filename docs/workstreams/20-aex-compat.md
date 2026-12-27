@@ -157,7 +157,8 @@
     - CheckoutCached 没有就报 A_Err_NOT_IN_CACHE_OR_COMPUTE_PENDING。
     - 收据持有值，交回后可以回收。超过 512 MiB 删掉最旧的、没人持有的值。注销类时全部删掉。
 - [x] 插件的图层参数（2026-12-09；Liquid Glass 的背景图层、置换图一类都要）：
-  - 图层参数设成别的图层时，值是那个图层的 id（`ParamValue::Layer`）。BAE 把那个图层（带遮罩和效果，AE 给插件的图层参数一直如此）在这一帧时间的像素随帧发过去（`OtherFrame::param`）。
+  - 图层参数设成别的图层时，值是那个图层的 id（`ParamValue::Layer`）。BAE 把那个图层在这一帧时间的像素随帧发过去（`OtherFrame::param`）。带不带蒙版和效果，看图层参数旁边的菜单“源、蒙版、效果和蒙版”，一开始是“源”（AE 26.2.1，2026-12-27 用探针量的；以前以为一律带上，不对）。
+  - 探针在 20 种图层上问到的（AE 26.2.1）：文字、形状图层给的是合成那么大的一张图，内容在合成里的位置上，三维的按摄像机看到的画；没到入点、关着眼睛也给。纯色、素材、预合成、空对象给图层自己大小的图。`PF_CHECKOUT_PARAM` 在 SMART_PRE_RENDER 里就有宽高和像素；`checkout_layer` 的 `max_result_rect` 只有内容那一块，`ref_width`、`ref_height` 是合成的大小。BAE 问范围时还没有那张图，按“和输入一样大”回答，渲染时重新问一次。入点出点不管，只看源在那个时间有没有画面：纯色、文字、形状一直有，预合成过了自己的时长是透明的。要的矩形和内容没有交集时，`checkout_layer_pixels` 给空指针。空对象给 100×100 的白色，BAE 还是当作没有
   - runner 里拿到这一层的方式：
     - SmartFX 的 checkout_layer(参数序号) 拿到它；
     - PF_CHECKOUT_PARAM 拿到带像素的图层定义；
@@ -330,7 +331,7 @@
   - **图层信息问了才发**：每帧把 200 个图层的名字、开关、源发给插件要 1.4–2.9 毫秒，多数插件从不问。分三档（`LayerDetail`）：只有位置；名字、开关和源（问过 Layer 套件的）；整棵属性树和预合成（走过 Dynamic Stream 的）。插件第一次问，BAE 记住（`aex-learned.json`，下次启动还在），同一帧带上再画一遍；以前这一帧没有效果，导出时记成失败。
   - **图层参数是“无”**：`checkout_layer` 成功、范围为空，`checkout_layer_pixels` 给空指针。BAE 一样。
   - **“AEGP Mask Suite”** 在 AE 里只有第 1 版，和 “AEGP Layer Mask Suite”（第 2 版起）不是一个。
-  - **给插件渲染的图层**（`AEGP_RenderAndCheckoutLayerFrame`）：文字、形状图层在合成坐标里，AE 只裁到有内容的范围；纯色、素材、预合成在自己的坐标里；折叠变换的预合成没有画面。文字轮廓（Text Layer 套件）也在合成坐标里，形状的路径在图层坐标里。文字、形状图层带 `AEGP_LayerFlag_COLLAPSE`，没有音频的图层也带 `AUDIO_ACTIVE`。没改过名的图层，`AEGP_GetLayerName` 给空名字。
+  - **给插件渲染的图层**（`AEGP_RenderAndCheckoutLayerFrame`）：文字、形状图层在合成坐标里，AE 只裁到有内容的范围；纯色、素材、预合成在自己的坐标里；折叠变换的预合成没有画面。文字轮廓（Text Layer 套件）也在合成坐标里，形状的路径在图层坐标里。三维文字图层的轮廓按二维算：位置、缩放和 Z 旋转算，X、Y 旋转、方向、Z 位置和摄像机不算，父级也一样。轮廓的顺序：TrueType 字体从字体里最后一个在线上的点（包括两个线外点之间隐含的）倒着走到第一个，PostScript 字体（CFF）照字体的顺序，“从文字创建形状”也是这样。`PF_PathVertexInfo` 的切线是切线端点的绝对坐标，Mask Outline 套件的是相对顶点的。文字、形状图层带 `AEGP_LayerFlag_COLLAPSE`，没有音频的图层也带 `AUDIO_ACTIVE`。没改过名的图层，`AEGP_GetLayerName` 给空名字。
   - **半透明边缘的颜色**：发给插件的画面早就是直通颜色，这条路又除了一次透明度，边缘偏亮（FMT 的玻璃类效果也走这里）。
   - **到 `SMART_RENDER` 才渲染别的图层的插件**（Swarm Builder）：AE 当场渲染，BAE 要事先知道。画的时候缺了哪张就记下来，这一帧补上再画一遍；下一帧按离当前时间同样远的位置提前渲好（和读其他时间的图层同一套，`host/times.rs`）。以前是每帧先对着空白画面试跑一次 `SMART_RENDER`：取过 Layer Render Options 套件的插件每帧都画两遍；按 `PF_GetCurrentState` 给输入做缓存的插件（LaForge 全套）还会把空白当成这一帧存下来，只剩水印。
   - **缺着东西画的那一帧**（图层、声音、表达式的值还没送到）：之后图层参数和带表达式的参数换一个状态号（`Instance::missed`），插件为残缺那一帧存下的结果不会再被用到。
@@ -431,6 +432,11 @@
   - 结束以后 `RunnerError::TooMuchMemory`：不算崩溃，不自动重画。同样的参数（带关键帧的看关键帧，不看时间；有表达式的再看工程有没有改）不再问它，除非画面小到一半以下（`effect/excess.rs`）。画自定义控件时吃光内存的，这次运行里不再画控件。
   - 每帧都很快、但一直不还内存的插件，在两帧之间换一个新的 runner。
   - `BAE_AEX_MEMORY=<MB>`：把上限设成这么多（测量用）。
+- [x] Windows 上插件自己开的窗口不露面、不抢键盘（2026-12-27，#2590）：
+  - 起因：Optical Flares 每次被读取、开始画图都开一个窗口，抢走前台 1.6 秒，用户看到 BAE “过一会闪一下”。307 个效果里只有它这样，但做法不认名字：见 `docs/spec/aex-compat.md` 的“插件自己开窗口”。
+  - `bae_platform::unseen`：不显示的桌面、在上面起进程、找那里的窗口和上面的字；`bae_aex_host::windows`：谁在等人、用户要看哪个。`Runner::start_for` 在看不见的地方，`Runner::start_for_user` 在用户的桌面上。
+  - 插件上一次回答时就开着的窗口不算在等人（有的插件一直留着一个）。
+  - 测试插件 `examples/opens_windows.rs`；`tests/unseen.rs` 里 `what_plugins_draw_and_open`（平时不跑）把装着的插件各画一帧，列出画出来的平均值和开过的窗口。
 - [ ] 之后：自定义界面（PF_Cmd_EVENT）；.aep 导入时还原为插件效果；按 5090 统计的用量逐个测真实插件（Mocha、BSKLQRLHT、Deep Glow、Unmult、rg shadow）。
 
 ## 请求（其他工作流在这里留言）
