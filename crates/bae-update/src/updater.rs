@@ -138,10 +138,10 @@ pub fn ready(
             problem @ (Problem::Stopped
             | Problem::NoSpace
             | Problem::NoPermission(_)
-            | Problem::DoesNotStart(_)
-            | Problem::NoConnection(_)),
+            | Problem::DoesNotStart(_)),
         ) => Err(problem),
-        // There is none from this version, or the installation is not as it was.
+        // There is none from this version, the installation is not as it was, or one of the
+        // places did not answer and the others have none.
         Err(problem) => {
             tracing::info!("{delta}: {problem:?}, so the whole package");
             one(whole, false)

@@ -48,10 +48,14 @@ pub(crate) fn begin(product: &Product, place: &Place, back: bool, then: &Then) -
         // (Not one of those that are exchanged: a program that runs cannot be on Windows.)
         Kind::Folder => {
             if back {
+                // (Kept is only what is another one in the new version.)
+                let kept = place.kept();
+                let has = program_in(place.kind, &kept, &product.program).is_file();
+                let from = if has { &kept } else { &place.root };
                 copy_for(
                     place,
                     product,
-                    &place.kept(),
+                    from,
                     &format!("step-{}", std::process::id()),
                 )?
             } else {

@@ -186,13 +186,13 @@ impl Computer {
     fn files(&self, to: &Path, version: &str, behave: &str) {
         std::fs::create_dir_all(to.join("ThirdPartyNotices")).unwrap();
         std::fs::create_dir_all(to.join("shaders/v1")).unwrap();
-        std::fs::copy(
-            env!("CARGO_BIN_EXE_update-probe"),
-            to.join(format!("bae{EXE}")),
-        )
-        .unwrap();
+        let exe = to.join(format!("bae{EXE}"));
+        std::fs::copy(env!("CARGO_BIN_EXE_update-probe"), &exe).unwrap();
+        // (Every version is another program.)
+        let mut more = std::fs::OpenOptions::new().append(true).open(exe).unwrap();
+        more.write_all(version.as_bytes()).unwrap();
         for (name, text) in [
-            ("LICENSE", "licence"),
+            ("LICENSE", &*format!("licence {version}")),
             ("version.txt", version),
             ("behave.txt", behave),
             ("ThirdPartyNotices/a.txt", "notice"),
@@ -201,8 +201,10 @@ impl Computer {
         ] {
             std::fs::write(to.join(name), text).unwrap();
         }
-        // Something large enough to be cut.
-        std::fs::write(to.join("data.bin"), noise(version, 300_000)).unwrap();
+        // Something large enough to be cut, and mostly the same in every version.
+        let mut data = noise("data", 300_000);
+        data[150_000..150_100].copy_from_slice(&noise(version, 100));
+        std::fs::write(to.join("data.bin"), data).unwrap();
     }
 
     fn install(&self, version: &str) -> PathBuf {
@@ -626,7 +628,9 @@ fn only_what_bae_signed_is_installed() {
             "{what}: {said}"
         );
         assert_eq!(contents(&folder), before, "{what}");
-        let left = std::fs::read_dir(computer.at("downloads")).map_or(0, |d| d.count());
+        let left = std::fs::read_dir(computer.at("downloads")).into_iter();
+        let left = left.flatten().flatten().filter(|f| f.file_name() != "lock");
+        let left = left.count();
         assert_eq!(left, 0, "{what}");
     }
     assert_eq!(computer.log(), "");
@@ -665,7 +669,7 @@ fn a_small_package_is_enough_where_it_fits() {
         (
             "a file is gone",
             true,
-            |at| std::fs::remove_file(at.join("LICENSE")).unwrap(),
+            |at| std::fs::remove_file(at.join("ThirdPartyNotices/a.txt")).unwrap(),
             [1, 1],
         ),
     ];
