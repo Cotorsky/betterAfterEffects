@@ -771,6 +771,15 @@ mod tests {
         assert_eq!(library.open_error(&bad), None);
     }
 
+    /// Where `stage` has the footage called `name`.
+    fn imported(stage: &Stage, name: &str) -> PathBuf {
+        let items = stage.prims_of(&bae_model::PrimType::ASSET);
+        let mut files = (items.iter())
+            .filter_map(|p| Some(AssetFile::from_prim(&stage.prim(p)?)?.original))
+            .filter(|file| file.ends_with(name));
+        PathBuf::from(files.next().unwrap())
+    }
+
     /// A movie only the decoder component would read is found in a project nobody looked
     /// at yet, once; after [`FootageStatus::try_again`] it is opened anew and what shows
     /// it is drawn again.
@@ -798,6 +807,8 @@ mod tests {
             Arc::new(bae_media::FrameCache::new(1 << 20)),
         ));
         let single = bae_media::OpenOptions::default();
+        // (As the project has it: the temporary folder of Windows has a short name, too.)
+        let broken = imported(&stage, "broken.png");
         assert!(library.source_info(&broken, &single).is_err());
         let mut resources = Resources::new();
         resources.insert(library.clone());
