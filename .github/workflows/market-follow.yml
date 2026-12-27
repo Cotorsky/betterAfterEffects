@@ -1,5 +1,5 @@
 # New versions of listed plug-ins, once an hour (docs/spec/plugin-market.md, 10). What passes is
-# put on the branch `market` unsigned: BAE takes it only after another computer looked at it again
+# put on the branch `market-catalog` unsigned: BAE takes it after another computer looked at it again
 # and signed it. (A schedule runs from the default branch only.)
 name: Market, new versions
 
@@ -28,7 +28,7 @@ jobs:
         with: { ref: dev, sparse-checkout: "market\ntools/market" }
       - id: look
         run: |
-          served=$(git ls-remote --heads origin market | cut -f1)
+          served=$(git ls-remote origin refs/heads/market-catalog | cut -f1)
           echo "served=$served" >> "$GITHUB_OUTPUT"
           [ -n "$served" ] || { echo "nothing is published yet"; exit 0; }
           git fetch -q --depth 1 origin "$served" && git worktree add -q --detach served FETCH_HEAD
@@ -90,7 +90,7 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           for try in 1 2 3; do
             rm -rf served && git worktree prune
-            git fetch -q --depth 1 origin market && git worktree add -q --detach served FETCH_HEAD
+            git fetch -q --depth 1 origin market-catalog && git worktree add -q --detach served FETCH_HEAD
             git -C served sparse-checkout disable
             python3 tools/market/follow.py write --market market --served served --new new/new.json \
               --results results-macos-latest --results results-windows-latest --issue issue.md
@@ -98,7 +98,7 @@ jobs:
             git add -- state.json waiting.json entries pictures
             git diff --cached --quiet && exit 0
             git commit -q -m "market: looked for new versions"
-            git push -q origin HEAD:market && exit 0
+            git push -q origin HEAD:market-catalog && exit 0
             cd ..
           done
           exit 1

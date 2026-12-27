@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """New versions of plug-ins whose authors listed their repository once (docs/spec/plugin-market.md, 10).
 
-    follow.py look  --market <market of dev> --served <branch market> --out new.json
+    follow.py look  --market <market of dev> --served <branch market-catalog> --out new.json
     follow.py check --market ... --served ... --new new.json --bae <bae> --out <results>
     follow.py write --market ... --served ... --new new.json --results <folder> --results <folder>
 

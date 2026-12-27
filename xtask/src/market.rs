@@ -1,5 +1,5 @@
 //! `cargo xtask market`: makes the catalog of the plug-in market and signs it
-//! (docs/spec/plugin-market.md). BAE reads it from the branch `market`, where [`publish`] puts it.
+//! (docs/spec/plugin-market.md). BAE reads it from the branch `market-catalog`, where [`publish`] puts it.
 
 mod publish;
 
@@ -26,7 +26,7 @@ Usage: cargo xtask market --publish [--look] [--bae <program>] [--remote <name>]
        cargo xtask market [--dir <folder>] [--key <file>]
 
 --publish  what is listed on `dev`, and the new versions GitHub's job found, are the catalog on
-           the branch `market`: every new version is downloaded and looked at here again, by a
+           the branch `market-catalog`: every new version is downloaded and looked at again, by a
            BAE of 0.2.7 or later (/Applications/BAE.app without --bae), none is installed. What
            carries code becomes a pull request. Stops if the branch has another catalog than the
            one that was pushed from here. With --look nothing is pushed
