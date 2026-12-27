@@ -397,12 +397,8 @@ fn the_layers_around_one_are_told_of_without_pictures() {
         let at = [30.0, 40.0];
         b.solid_layer(&comp, name, [1.0; 4], [20, 20], at).unwrap()
     });
-    b.set(
-        &other,
-        "blend_mode",
-        Value::String("dancing_dissolve".into()),
-    )
-    .unwrap();
+    b.set(&other, "blend_mode", Value::Enum("dancing_dissolve".into()))
+        .unwrap();
     b.set(&other, "in_point", Value::Time(t(0.5))).unwrap();
     let stage = b.into_stage();
     let mut eval = AnimEvaluator::new(None);
