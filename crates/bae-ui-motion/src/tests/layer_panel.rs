@@ -629,6 +629,67 @@ fn roto_layer() -> (
     (h, layer, serde_json::from_value(fx).unwrap(), info)
 }
 
+/// A press where nothing can be drawn says why, at once and in the panel: a
+/// background stroke before any foreground, a locked layer, a time the layer
+/// does not show at.
+#[test]
+fn a_press_that_draws_nothing_says_why() {
+    let (mut h, layer, _, info) = roto_layer();
+    let other = h.comp_with_layers().1;
+    let comp = query::owning_comp(&h.stage, &other).unwrap();
+    let mut panel = LayerPanel::new(None);
+    let press = |h: &mut Harness, panel: &mut LayerPanel, modifiers: egui::Modifiers| {
+        let button = |pressed| Event::PointerButton {
+            pos: pos2(640.0, 300.0),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        let moved = vec![Event::PointerMoved(pos2(640.0, 300.0))];
+        h.frame_mods("layer", panel, moved, modifiers);
+        let mut ids = Vec::new();
+        for pressed in [true, false] {
+            let r = h.frame_mods("layer", panel, vec![button(pressed)], modifiers);
+            ids.extend(r.invocations.into_iter().map(|i| i.id));
+        }
+        ids
+    };
+    // Another comp's layer, without a matte yet: Alt first.
+    h.session().lock().open_comp(&info.path);
+    h.session().lock().layer_panel = Some(other.clone());
+    let sent = press(&mut h, &mut panel, egui::Modifiers::ALT);
+    assert!(sent.is_empty(), "{sent:?}");
+    let why = panel.roto.refused().expect("no reason").to_owned();
+    assert!(why.starts_with("Mark foreground first"), "{why}");
+    // The panel shows that layer although its comp was not the active one, and
+    // pressing in it makes it so.
+    assert_eq!(h.session().lock().active_comp.as_ref(), Some(&comp));
+    let sent = press(&mut h, &mut panel, egui::Modifiers::NONE);
+    assert_eq!(sent, ["roto.stroke"]);
+    assert_eq!(panel.roto.refused(), None, "a stroke clears it");
+
+    h.session().lock().layer_panel = Some(layer.clone());
+    h.run(
+        "attr.set",
+        serde_json::json!({"path": layer, "attr": "locked", "value": {"type": "bool", "value": true}}),
+    );
+    let sent = press(&mut h, &mut panel, egui::Modifiers::NONE);
+    assert!(sent.is_empty(), "{sent:?}");
+    let why = panel.roto.refused().expect("no reason").to_owned();
+    assert!(why.contains("is locked"), "{why}");
+    h.stage.undo(&h.author).unwrap();
+
+    let out = Time(info.frame_duration().0 * 2);
+    h.run(
+        "layer.trim",
+        serde_json::json!({"layers": [layer], "out_point": out}),
+    );
+    let sent = press(&mut h, &mut panel, egui::Modifiers::NONE);
+    assert!(sent.is_empty(), "{sent:?}");
+    let why = panel.roto.refused().expect("no reason").to_owned();
+    assert!(why.contains("does not show at the current time"), "{why}");
+}
+
 fn write_matte(matte: &std::path::Path) {
     let file = std::fs::File::create(matte).unwrap();
     let mut encoder = png::Encoder::new(file, 16, 16);
