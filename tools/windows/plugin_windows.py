@@ -23,7 +23,6 @@ from bae_window import CTRL, ESC, Results, U, W, click, press, start, until, wri
 
 COMP = """var c = app.project.items.addComp("Film", 320, 180, 1, 5, 25), l = c.layers.addSolid([1, 0, 0], "Red", 320, 180, 1);
 l.property("ADBE Effect Parade").addProperty("BAE Opens Windows"); c.openInViewer(); l.selected = true; "made";"""
-CHANGE = """var p = app.project.activeItem.layer(1).property("ADBE Effect Parade").property(1).property(2); p.setValue(p.value ? 0 : 1); "set";"""
 NAME = """app.project.activeItem.comment = "another"; "changed";"""
 STATE = """var n = 0, said = ""; for (var i = 1; i <= app.project.numItems; i++) { var c = app.project.item(i); said += c.comment;
 if (c instanceof CompItem) for (var k = 1; k <= c.numLayers; k++) n += c.layer(k).property("ADBE Effect Parade").numProperties; } "effects " + n + " " + said;"""
@@ -253,8 +252,8 @@ def asked_later(results, front, bae, names, said, ours, asks):
     if found:
         answered("change")
 
-    # What it asks when it only updates its controls (a script changed one), or in its idle time, is said in the corner first.
-    for what, script in (("update", CHANGE), ("idle", NAME)):
+    # What it asks when it only updates its controls, which show one more effect of its, or in its idle time, is said in the corner first.
+    for what, script in (("update", COMP), ("idle", NAME)):
         starts = len([line for line in said() if line.startswith("starts")])
         with open(asks, "w") as file:
             file.write(what)
