@@ -572,6 +572,7 @@ dependencies = [
  "bae-update",
  "bae-vector",
  "cc",
+ "chrono",
  "clap",
  "egui",
  "egui-wgpu",

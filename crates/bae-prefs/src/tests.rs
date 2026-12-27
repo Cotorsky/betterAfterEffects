@@ -23,6 +23,8 @@ fn pages_in_ae_order() {
             "Video",
             "3D",
             "Scripting & Expressions",
+            // (BAE's own.)
+            "Updates",
         ]
     );
 }

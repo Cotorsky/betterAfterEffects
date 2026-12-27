@@ -50,6 +50,7 @@ mod ui;
 #[cfg(test)]
 mod ui_text;
 mod unlike_illustrator;
+mod updates;
 mod view_state;
 mod windowless;
 
