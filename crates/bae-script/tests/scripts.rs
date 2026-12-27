@@ -1949,6 +1949,139 @@ fn what_is_selected_in_a_layer_selects_the_layer() {
     );
 }
 
+/// The Puppet effect as After Effects' scripts have it (26.2.1): the effect, `arap`, Mesh, a mesh,
+/// Deform or Overlap, a pin; what a script adds is on no mesh, so it moves nothing. What is
+/// selected in a layer comes in the order of its property tree, whatever was selected first.
+#[test]
+fn puppet_pins_are_properties() {
+    let mut fx = Fx::new();
+    let number = |id: u32, name: &str, start: f64| bae_model::EffectParamDef {
+        id,
+        name: name.into(),
+        match_name: Some(format!("ADBE FreePin3 {name}")),
+        kind: bae_model::ParamKind::Slider {
+            valid_min: 0.0,
+            valid_max: 20.0,
+            slider_min: 0.0,
+            slider_max: 20.0,
+            precision: 0,
+            integer: false,
+            display: "none".into(),
+        },
+        default: Some(Value::Float(start)),
+        flags: Default::default(),
+    };
+    let params = vec![
+        number(1, "Puppet Engine", 2.0),
+        number(2, "Auto Rotate Pins", 20.0),
+        number(3, "On Transparent", 0.0),
+        number(4, "Mesh Expansion", 3.0),
+        number(5, "Mesh Tri Density", 10.0),
+    ];
+    let puppet = EffectDef {
+        match_name: "ADBE FreePin3".into(),
+        name: "Puppet".into(),
+        category: "Distort".into(),
+        plugin: None,
+        params,
+        thread_safe: true,
+        gpu: true,
+    };
+    fx.defs
+        .register(Owner::Core, "ADBE%20FreePin3", puppet)
+        .unwrap();
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp("C", 640, 360, 1, 4, 25), l = c.layers.addSolid([1, 1, 1], "S", 40, 240, 1);
+        var e = l.property("ADBE Effect Parade").addProperty("ADBE FreePin3"), r = [];
+        function short(p) { return p.matchName.replace("ADBE FreePin3 ", ""); }
+        function list(gr) { for (var o = [], i = 1; i <= gr.numProperties; i++) o.push(short(gr.property(i))); return o.join(","); }
+        r.push(list(e), list(e.property("arap")));
+        var meshes = e.property("ADBE FreePin3 ARAP Group").property("ADBE FreePin3 Mesh Group");
+        r.push(meshes.numProperties, meshes.canAddProperty("ADBE FreePin3 PosPin Atom"));
+        var m = meshes.addProperty("ADBE FreePin3 Mesh Atom");
+        r.push(meshes.numProperties, m.name, list(m));
+        r.push([m.property(2).value, m.property(3).value, m.property(4).value]);
+        var pins = m.property("ADBE FreePin3 PosPins"), over = m.property("ADBE FreePin3 HghtPins");
+        for (var i = 0; i < 3; i++) pins.addProperty("ADBE FreePin3 PosPin Atom").property("ADBE FreePin3 PosPin Position").setValue([20, 60 * i]);
+        over.addProperty("ADBE FreePin3 HghtPin Atom");
+        r.push(list(pins.property(1)), list(over.property(1)), over.property(1).property(2).value);
+        var at = pins.property(2).property("ADBE FreePin3 PosPin Position"), type = pins.property(2).property("ADBE FreePin3 PosPin Type");
+        r.push(at.value, at.numKeys, at.propertyDepth, pins.property(2).property(2).value);
+        r.push(at.parentProperty.name, at.propertyGroup(3).name, at.propertyGroup(6).name);
+        r.push(type.value, pins.property(2).property(5).canSetExpression);
+        type.setValue(3);
+        r.push(type.value, pins.property(2).property(5).canSetExpression);
+        pins.property(1).name = "tip";
+        r.push(pins.property("tip").propertyIndex, pins.property(1).duplicate().name, pins.numProperties);
+        pins.property(1).moveTo(3);
+        function names() { for (var o = [], i = 1; i <= pins.numProperties; i++) o.push(pins.property(i).name); return o.join(","); }
+        r.push(names());
+        pins.property(3).remove();
+        m.name = "net";
+        r.push(names(), meshes.property("net").property(5).numProperties, meshes.addProperty("ADBE FreePin3 Mesh Atom").name);
+        try { pins.addProperty("ADBE FreePin3 HghtPin Atom"); } catch (x) { r.push("refused"); }
+        r
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            "Puppet Engine,Auto Rotate Pins,On Transparent,ARAP Group",
+            "Outlines,Mesh Group",
+            0,
+            false,
+            1,
+            "Mesh 1",
+            "Mesh,Mesh Tri Count,Mesh Tri Density,Mesh Expansion,PosPins,HghtPins,StarchPins",
+            [350, 10, 3],
+            "PosPin Vtx Offset,PosPin Vtx Index,PosPin Type,PosPin Position,PosPin Scale,PosPin Rotation",
+            "HghtPin Position,HghtPin InFront,HghtPin Extent",
+            50,
+            [20, 60],
+            0,
+            8,
+            -1,
+            "Puppet Pin 2",
+            "Mesh 1",
+            "Puppet",
+            1,
+            false,
+            3,
+            true,
+            1,
+            "tip 2",
+            4,
+            "tip 2,Puppet Pin 2,tip,Puppet Pin 3",
+            "tip 2,Puppet Pin 2,Puppet Pin 3",
+            3,
+            "Mesh 1",
+            "refused"
+        ]))
+    );
+    let out = fx.ok(r#"
+        var c = app.project.item(1), l = c.layer(1), t = l.property("ADBE Transform Group");
+        for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i) instanceof CompItem) { c = app.project.item(i); l = c.layer(1); }
+        t = l.property("ADBE Transform Group");
+        function pins() { return l.property("ADBE Effect Parade").property(1).property("arap").property("Mesh").property(1).property("Deform"); }
+        function show() { for (var o = [], s = c.selectedProperties, i = 0; i < s.length; i++) o.push(s[i].propertyType === PropertyType.PROPERTY ? s[i].parentProperty.name + "/" + s[i].name : s[i].name); return o.join(" "); }
+        function none() { l.selected = false; }
+        var r = [];
+        none(); pins().property(3).selected = true; pins().property(1).selected = true; r.push(show());
+        none(); pins().property(3).property("Position").selected = true; pins().property(1).property("Position").selected = true; r.push(show());
+        none(); t.property("ADBE Opacity").selected = true; t.property("ADBE Position").selected = true; r.push(show());
+        r.push(l.selected);
+        r
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            "Puppet tip 2 Puppet Pin 3",
+            "Puppet tip 2/Position Puppet Pin 3/Position",
+            "Transform/Position Transform/Opacity",
+            true
+        ]))
+    );
+}
+
 /// Scripts select the layer they add, and only it (AE 26.2.1, each with A and
 /// B selected first): `addSolid`, `addNull`, `addText`, `addBoxText`,
 /// `addShape`, `addCamera`, `addLight`, `add` of a comp or a footage item, and

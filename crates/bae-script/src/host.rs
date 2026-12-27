@@ -1274,19 +1274,22 @@ impl RunState<'_, '_, '_> {
     }
 
     /// AE 26.2.1: with what is selected in it a layer is selected, too, and with a
-    /// value of an effect that effect.
+    /// value or a puppet pin of an effect that effect.
     fn select_around(&mut self, path: &PrimPath, value: bool) {
         let stage = self.tx.stage();
-        let effect = stage
-            .prim(path)
-            .is_some_and(|v| v.is_a(&PrimType::EFFECT) && value);
+        let is = |p: &PrimPath, ty: &PrimType| stage.prim(p).is_some_and(|v| v.is_a(ty));
+        let effect = match path.parent() {
+            _ if value && is(path, &PrimType::EFFECT) => Some(path.clone()),
+            parent if is(path, &PrimType::PUPPET_PIN) => parent,
+            _ => None,
+        };
         if let Some(layer) = query::owning_layer(stage, path)
             && !self.selected.contains(&layer)
         {
             self.selected.push(layer);
         }
-        if effect && !self.selected_groups.contains(path) {
-            self.selected_groups.push(path.clone());
+        if let Some(effect) = effect.filter(|e| !self.selected_groups.contains(e)) {
+            self.selected_groups.push(effect);
         }
     }
 
@@ -2286,6 +2289,30 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }))
         }
         "effect" => s.effect(&path(args, "path")?),
+        // A Puppet effect's engine and pins (`puppet.js`).
+        "puppet" => {
+            let (stage, effect) = (s.stage(), path(args, "path")?);
+            let pins = bae_motion::puppet::pins_of(stage, &effect);
+            let pins = pins.iter().filter_map(|p| {
+                let v = stage.prim(p)?;
+                let word = |attr: &str, unset: &str| {
+                    let word = query::static_value(&v, attr);
+                    let word = word.as_ref().and_then(Value::as_str);
+                    word.filter(|w| !w.is_empty()).unwrap_or(unset).to_owned()
+                };
+                Some(json!({
+                    "path": p,
+                    "name": query::display_name(&v),
+                    "kind": word("pin_type", "position"),
+                    "mesh": word("mesh", "Mesh 1"),
+                    "placed": v.value("rest").is_some(),
+                }))
+            });
+            Ok(json!({
+                "legacy": bae_motion::puppet::is_legacy(stage, &effect),
+                "pins": pins.collect::<Vec<_>>(),
+            }))
+        }
         "set" => s.set(args),
         // After several values at once (`setValuesAtTimes`), at the comp's time.
         "pluginHears" => {
