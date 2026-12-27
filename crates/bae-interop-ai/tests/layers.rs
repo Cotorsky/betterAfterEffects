@@ -407,6 +407,49 @@ fn footage_of_a_layer_shows_that_layer() {
     assert!(source.bounds().is_empty(), "{:?}", source.bounds());
 }
 
+/// A file that was read while it was being saved comes back by itself, though it has the same
+/// size and time once it is whole; what could be read before stays until then.
+#[test]
+fn a_file_read_half_way_comes_back() {
+    let whole = std::fs::read(illustrator()).unwrap();
+    let mut half = whole.clone();
+    half[whole.len() / 3..].fill(0);
+    let name = format!("bae-half-{}.ai", std::process::id());
+    let file = std::env::temp_dir().join(name);
+    let time = std::time::SystemTime::now();
+    let save = |bytes: &[u8], time| {
+        std::fs::write(&file, bytes).unwrap();
+        let open = std::fs::File::options().write(true).open(&file).unwrap();
+        open.set_modified(time).unwrap();
+    };
+    let layer = |name: &str| ArtLayer {
+        index: 3,
+        name: name.into(),
+        of: Some(16),
+        ..ArtLayer::default()
+    };
+    let provider = VectorFootageProvider::new();
+    // (Another number is another version of the item, as after Reload Footage.)
+    let one = |hash: u64| {
+        let content = content(file.clone(), [400, 300], Some(layer("Same")), hash);
+        provider.source(&content)
+    };
+    let all = || provider.source(&content(file.clone(), [400, 300], None, 100));
+    save(&half, time);
+    assert!(one(1).is_err_and(|e| e.is_warming_up()));
+    assert!(all().is_err_and(|e| e.is_warming_up()));
+    save(&whole, time);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    for source in [one(1).unwrap(), all().unwrap()] {
+        assert!(!source.unfinished() && !source.bounds().is_empty());
+    }
+
+    save(&half, time + std::time::Duration::from_millis(1500));
+    let before = one(2).unwrap();
+    assert!(before.unfinished() && !before.bounds().is_empty());
+    std::fs::remove_file(&file).unwrap();
+}
+
 /// Create Shapes from Vector Layer takes the paths of the one layer, from its corner on.
 #[test]
 fn the_artwork_of_one_layer() {

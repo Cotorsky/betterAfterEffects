@@ -38,6 +38,8 @@ mod native;
 mod paste;
 mod pdf;
 #[cfg(feature = "render")]
+mod reading;
+#[cfg(feature = "render")]
 pub mod render;
 mod unlike;
 
