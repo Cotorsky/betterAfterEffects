@@ -102,6 +102,11 @@ impl Workbench {
         id
     }
 
+    /// How large the place of the panels is, in points; zero before it was drawn.
+    pub fn panels_size(&self) -> egui::Vec2 {
+        self.panels_size
+    }
+
     /// Whether there is a panel `id`, of BAE or an extension or script.
     pub fn has_panel(&self, id: &str) -> bool {
         self.kinds.contains(id)

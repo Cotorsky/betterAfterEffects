@@ -307,7 +307,9 @@ BAE 自己的（AE 没有，导入不碰）：界面语言、皮肤、协作、�
 
 ## 工作区
 
-读法写在 `apps/bae/src/ui/ae_workspaces.rs` 开头。正在用哪个：主文件的 `Workspace Preference Section 4` ▸ `Current Workspace3`；`Shortcut A`、`B`、`C` 是分到 Shift+F10、F11、F12 的工作区。脚本面板在里面叫 `Adobe Scripting-<文件名>`。
+读法写在 `apps/bae/src/ae_import/workspaces.rs` 开头。正在用哪个：主文件的 `Workspace Preference Section 4` ▸ `Current Workspace3`；`Shortcut A`、`B`、`C` 是分到 Shift+F10、F11、F12 的工作区。脚本面板在里面叫 `Adobe Scripting-<文件名>`。
+
+`SzPos` 是存的时候窗口的位置和大小，单位和 BAE 一样（Windows 缩放 150% 时也是换算过的）。`Place` 是第一块占的比例。在另一种大小的窗口里打开时，AE 保持比例：在 1000 宽的窗口里存、右边占 15.8% 的，在 1920 宽的窗口里打开还是 15.8%（26.2.1 量的）。BAE 导入时按自己面板区的大小换算。
 
 ## 渲染设置和输出模块模板
 
