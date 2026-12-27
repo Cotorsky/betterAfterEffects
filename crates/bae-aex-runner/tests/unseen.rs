@@ -219,7 +219,7 @@ fn only_windows_the_user_asked_for_are_seen() {
     let (pid, seen, over) = (runner.pid(), its.clone(), front.over.clone());
     let watches = std::thread::spawn(move || {
         while !over.load(Ordering::Relaxed) {
-            seen.lock().unwrap().extend(window_of(pid, false));
+            seen.lock().unwrap().extend(window_of(pid, false, &[]));
             std::thread::sleep(Duration::from_millis(10));
         }
     });
@@ -255,7 +255,7 @@ fn only_windows_the_user_asked_for_are_seen() {
     let reads = read();
     wait("a question", || !windows::waiting().is_empty());
     let waiting = windows::waiting();
-    assert_eq!(waiting[0].plugin, plugin);
+    assert_eq!((&waiting[0].plugin, waiting[0].asks), (&plugin, true));
     assert!(waiting[0].says.contains("Is it all right?"), "{waiting:?}");
     std::thread::sleep(Duration::from_secs(1));
     assert!(!reads.is_finished());
@@ -293,4 +293,140 @@ fn only_windows_the_user_asked_for_are_seen() {
     watches.join().unwrap();
     drop(runner);
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Which of the plug-ins installed here open windows by themselves, and what each draws: a
+/// line for each effect, on a desktop nobody sees, or with `BAE_TEST_SEEN` on the user's. Both
+/// lists are to be the same. (`BAE_TEST_RUNNER` is the runner's path, on a computer where this
+/// was not built.)
+#[test]
+#[ignore = "a list; needs After Effects' plug-ins"]
+fn what_plugins_draw_and_open() {
+    let runner = std::env::var_os("BAE_TEST_RUNNER").map_or(RUNNER.into(), PathBuf::from);
+    let found = bae_aex_host::scan::scan(&bae_aex_host::scan::ae_folders()).effects;
+    let mut files: Vec<_> = found.iter().map(|e| &e.path).collect();
+    files.dedup();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let name = file.file_name().unwrap().to_string_lossy();
+                    let lines = drawn_and_opened(&runner, file);
+                    print!(
+                        "{}",
+                        lines
+                            .iter()
+                            .fold(String::new(), |all, l| format!("{all}{name}\t{l}\n"))
+                    );
+                }
+            });
+        }
+    });
+    println!("{} plug-in files", files.len());
+}
+
+fn drawn_and_opened(runner: &Path, plugin: &Path) -> Vec<String> {
+    let seen = std::env::var_os("BAE_TEST_SEEN").is_some();
+    let start = match seen {
+        true => Runner::start_for_user,
+        false => Runner::start_for,
+    };
+    let mut runner = match start(runner, plugin) {
+        Ok(runner) => runner,
+        Err(e) => return vec![e.to_string()],
+    };
+    let (pid, over, began) = (
+        runner.pid(),
+        Arc::new(AtomicBool::new(false)),
+        Instant::now(),
+    );
+    let end = over.clone();
+    let looks = std::thread::spawn(move || {
+        let mut said: Vec<(String, f64, f64)> = Vec::new();
+        while !end.load(Ordering::Relaxed) {
+            if let Some(window) = window_of(pid, !seen, &[]) {
+                let now = began.elapsed().as_secs_f64();
+                match said.iter_mut().find(|(says, ..)| *says == window.says) {
+                    Some((_, _, last)) => *last = now,
+                    None => said.push((window.says, now, now)),
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        said
+    });
+    let mut lines = Vec::new();
+    match runner.describe(plugin) {
+        Ok(effects) => {
+            for (i, effect) in effects.iter().enumerate() {
+                lines.push(match effect {
+                    Ok(effect) => {
+                        let drawn = drawn(&mut runner, plugin, i as u32, effect);
+                        format!("{}\t{drawn}", effect.name)
+                    }
+                    Err(e) => format!("effect {i}\t{e}"),
+                });
+            }
+        }
+        Err(e) => lines.push(e.to_string()),
+    }
+    over.store(true, Ordering::Relaxed);
+    drop(runner);
+    for (says, first, last) in looks.join().unwrap() {
+        lines.push(format!("WINDOW\t{first:.1} s to {last:.1} s\t{says}"));
+    }
+    lines
+}
+
+/// What effect `i` with its own values makes of a picture: the mean of each channel.
+fn drawn(
+    runner: &mut Runner,
+    plugin: &Path,
+    i: u32,
+    effect: &bae_aex_host::ipc::EffectInfo,
+) -> String {
+    if let Err(e) = runner.load(plugin, i) {
+        return format!("not loaded: {e}");
+    }
+    let side = 128;
+    let frame = Frame {
+        width: side,
+        height: side,
+        origin: [0, 0],
+        depth: Depth::Eight,
+        scale: 1.0,
+        output: Rect::sized(side, side),
+        asked: None,
+        layer: LayerInfo {
+            bounds: [0.0, 0.0, f64::from(side), f64::from(side)],
+            ..layer()
+        },
+        linear: false,
+    };
+    let default_of = bae_aex_runner::using::default_of;
+    let values: Vec<_> = effect.params.iter().map(default_of).collect();
+    // Alpha first; a ramp in each channel.
+    let ramp = |at: usize| match at % 4 {
+        0 => 255,
+        channel => ((at / 4 % 128) * channel / 2) as u8,
+    };
+    let input: Vec<u8> = (0..frame.input_len()).map(ramp).collect();
+    let context = FrameContext::default();
+    match runner.render(1, AT, &values, frame, &input, &[], &[], &context) {
+        Ok(pixels) => {
+            let mean = |channel: usize| {
+                let of = pixels.iter().skip(channel).step_by(4);
+                of.map(|v| f64::from(*v)).sum::<f64>() / (pixels.len() / 4) as f64
+            };
+            format!(
+                "{:.1} {:.1} {:.1} {:.1}",
+                mean(0),
+                mean(1),
+                mean(2),
+                mean(3)
+            )
+        }
+        Err(e) => format!("not drawn: {e}"),
+    }
 }

@@ -10,8 +10,9 @@ use crate::ui::NoticeAction;
 /// The link of the notice.
 pub const SHOW: &str = "plugins.show_window";
 
-pub const LINE: &str = "The plug-in {plugin} waits for you: {says}";
-pub const SILENT: &str = "The plug-in {plugin} waits for you in a window";
+pub const ASKS: &str = "The plug-in {plugin} waits for your answer: {says}";
+pub const IS_OPEN: &str = "The plug-in {plugin} has a window open: {says}";
+pub const SILENT: &str = "The plug-in {plugin} has a window open";
 pub const OPEN: &str = "Open Window";
 
 /// The line has so many characters of what is in the window.
@@ -20,9 +21,10 @@ const LONGEST: usize = 80;
 /// The line for `waiting`, and its link.
 pub fn notice(waiting: &Waiting) -> (String, NoticeAction) {
     let name = waiting.plugin.file_stem().unwrap_or_default();
-    let line = match waiting.says.is_empty() {
-        true => tr(SILENT),
-        false => tr(LINE),
+    let line = match (waiting.says.is_empty(), waiting.asks) {
+        (true, _) => tr(SILENT),
+        (_, true) => tr(ASKS),
+        _ => tr(IS_OPEN),
     };
     let mut says: String = waiting.says.chars().take(LONGEST).collect();
     if says.len() < waiting.says.len() {
@@ -47,12 +49,10 @@ mod tests {
         let mut waiting = Waiting {
             plugin: "folder/Some Glow.aex".into(),
             says: "Some Glow: Enter your licence".into(),
+            asks: true,
         };
         let (text, action) = notice(&waiting);
-        assert!(
-            text.contains("Some Glow waits") || text.contains("Some Glow "),
-            "{text}"
-        );
+        assert!(text.contains(" Some Glow "), "{text}");
         assert!(text.ends_with("Some Glow: Enter your licence"), "{text}");
         assert_eq!(action.invocation.id, SHOW);
         assert_eq!(action.invocation.params["plugin"], "folder/Some Glow.aex");
