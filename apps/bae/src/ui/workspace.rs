@@ -33,13 +33,19 @@ pub struct StatusInfo {
     pub notice_at: Option<std::time::Instant>,
     /// The notice's action, a link after its text ([`edit_notice_action`]).
     pub notice_action: Option<NoticeAction>,
+    /// The notice stays until another comes: it is true for as long as it is there.
+    pub notice_stays: bool,
 }
 
 impl StatusInfo {
     /// Whether no notice shows, or only one that is about to go.
     pub fn is_free(&self) -> bool {
-        let read = |at: std::time::Instant| at.elapsed().as_secs_f32() > NOTICE_WITH_ACTION_SECONDS;
-        self.notice.is_empty() || self.notice_at.is_none_or(read)
+        let limit = match self.notice_action {
+            Some(_) => NOTICE_WITH_ACTION_SECONDS,
+            None => NOTICE_SECONDS,
+        };
+        let read = |at: std::time::Instant| at.elapsed().as_secs_f32() > limit;
+        self.notice.is_empty() || self.notice_stays || self.notice_at.is_none_or(read)
     }
 
     /// Shows `notice` for its few seconds. False: it is what shows already (a key that
@@ -50,6 +56,7 @@ impl StatusInfo {
         self.notice_at = (!notice.is_empty()).then(std::time::Instant::now);
         self.notice = notice;
         self.notice_action = None;
+        self.notice_stays = false;
         new
     }
 }
@@ -152,7 +159,7 @@ pub fn edit_notice(stage: &bae_model::Stage, notes: &[bae_model::EditNote]) -> S
                     attr,
                     proposal,
                 } => Some((path, attr, proposal)),
-                EditNote::Hidden { .. } => None,
+                EditNote::Hidden { .. } | EditNote::Adjusted { .. } => None,
             })
             .collect();
         let (path, attr, proposal) = picked.first()?;
@@ -212,7 +219,8 @@ pub fn edit_notice_action(
 ) -> Option<NoticeAction> {
     use bae_model::EditNote;
     // The notice names a take-over or a kept value first; then this is not it.
-    if !writable || notes.iter().any(|n| !matches!(n, EditNote::Hidden { .. })) {
+    let other = |n: &EditNote| !matches!(n, EditNote::Hidden { .. } | EditNote::Adjusted { .. });
+    if !writable || notes.iter().any(other) {
         return None;
     }
     let moves: Vec<serde_json::Value> = notes
@@ -462,6 +470,8 @@ impl Workspace {
                     bae_ui::settings::IMPORT_SKIN,
                     bae_ui::settings::EXPORT_SKIN,
                     crate::updates::CHECK_NOW,
+                    super::downloads::BUTTONS[0],
+                    super::downloads::BUTTONS[1],
                     crate::folders::ADD,
                     crate::folders::AGAIN,
                 ])
@@ -549,6 +559,10 @@ impl Workspace {
             }
             if id == crate::updates::CHECK_NOW {
                 self.check_for_updates();
+                return false;
+            }
+            if let Some(page) = super::downloads::page_of(id) {
+                bae_platform::open(std::path::Path::new(&page));
                 return false;
             }
             if super::clear_cache::SETTINGS_BUTTONS.contains(&id.as_str())
@@ -982,9 +996,13 @@ impl Workspace {
         self.workbench
             .set_notice_clickable(status.notice_action.is_some());
         let mut clicked = None;
-        let mut out = self
-            .workbench
-            .ui(ui, &cx, |ui| clicked = status_bar(ui, status));
+        // Home covers the panels and what floats over them, not what somebody waits for.
+        let over_page = self.home && status.notice_stays;
+        let mut out = self.workbench.ui(ui, &cx, |ui| {
+            if !over_page {
+                clicked = status_bar(ui, status);
+            }
+        });
         out.extend(over_home);
         out.extend(clicked);
         if let Some(dialog) = &self.crash_repair {
@@ -1045,6 +1063,15 @@ impl Workspace {
                     Choice::Close => {}
                 }
                 self.dismiss_home();
+            }
+            if over_page {
+                let corner = screen.left_bottom() + egui::vec2(8.0, -28.0);
+                let notice = egui::Area::new(egui::Id::new("bae-notice-over-home"))
+                    .order(egui::Order::Tooltip)
+                    .pivot(egui::Align2::LEFT_BOTTOM)
+                    .fixed_pos(corner)
+                    .show(ui.ctx(), |ui| status_bar(ui, status));
+                out.extend(notice.inner);
             }
         }
         // Over Preferences when a button there opened it: drawn first, it
@@ -1274,11 +1301,13 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
         (at, _) => at,
     };
     let age = since.map_or(0.0, |at| at.elapsed().as_secs_f32());
-    if age > limit {
-        return None;
+    if !status.notice_stays {
+        if age > limit {
+            return None;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f32((limit - age).max(0.05)));
     }
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_secs_f32((limit - age).max(0.05)));
     let shown = egui::Frame::new()
         .fill(bae_ui::theme::color::FIELD)
         .stroke(egui::Stroke::new(1.0, bae_ui::theme::color::FIELD_BORDER))
@@ -1394,6 +1423,21 @@ mod notice_tests {
             }),
             ..Default::default()
         }
+    }
+
+    /// Something else can be said once a notice is gone.
+    #[test]
+    fn the_corner_is_free_once_the_notice_is_gone() {
+        for (age, linked, free) in [
+            (5, false, false),
+            (7, false, true),
+            (7, true, false),
+            (13, true, true),
+        ] {
+            let status = status(Duration::from_secs(age), linked);
+            assert_eq!(status.is_free(), free, "{age} s, link {linked}");
+        }
+        assert!(StatusInfo::default().is_free());
     }
 
     /// A notice with a link stays 12 s (others 6 s), and while the pointer

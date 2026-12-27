@@ -28,6 +28,8 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 | `panel_checks.py` | 扩展面板里的 Node：打开 `crates/bae-cep/tests/panel` 那个扩展，让它启动程序、读写文件、加密、收发 HTTP，结果和 AE 的（`expected.json`）逐项比。约半分钟 |
 | `covered_panel.py` | 两个扩展面板，一个浮动着盖住另一个的一角（#2273）：数屏幕上两种颜色各剩多少，点被盖住的地方算谁的；菜单、对话框盖上去也一样，开着对话框时页面不收点击 |
 | `test_plug_in.rs` | `own_folders.py` 用的 AE 插件：把图层涂成一种颜色 |
+| `plugin_windows.py` | 插件自己开的窗口：读取、画帧时不露面、不抢键盘；真在等人的（注册框、消息框）从左下角点出来，填字、点确定或关掉，插件和 BAE 都接着能用。要另给 `--plugin`（`crates/bae-aex-runner/examples/opens_windows.rs` 编出来的，改名 `.aex`），所以不在总入口里 |
+| `releases_page.py` | `update_itself.py` 用的假发布页，Mac 那边（`tools/mac/update_itself.py`）也用它 |
 | `bae_window.py` | 公用部分，不是测试 |
 | `run_all.py` | 总入口 |
 

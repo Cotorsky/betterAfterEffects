@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
 /// Kept by such a thread as long as it works.
-pub(crate) struct Working(());
+#[must_use = "it counts as long as it is kept"]
+pub struct Working(());
 
 impl Working {
     pub fn begin() -> Self {

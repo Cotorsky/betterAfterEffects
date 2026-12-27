@@ -20,6 +20,7 @@ pub const CHECK: &str = "app.check_updates";
 /// Preferences ▸ Updates ▸ Check Now.
 pub const CHECK_NOW: &str = "updates.check_now";
 pub const AUTOMATICALLY: &str = "updates.check_automatically";
+pub const IN_BACKGROUND: &str = "updates.download_in_background";
 pub const WITHOUT_ASKING: &str = "updates.install_automatically";
 /// Quit, and start again as the new version ([`bae_ui::action::ids::QUIT`]).
 pub const RESTART: &str = "update";
@@ -38,6 +39,11 @@ enum News {
     },
     /// Neither version is there as a whole.
     Incomplete,
+    /// It could not be put in place when BAE was closed the last time.
+    NotYet {
+        version: Version,
+        why: Problem,
+    },
 }
 
 pub struct Updates {
@@ -57,6 +63,8 @@ pub struct Updates {
     closed: Option<Status>,
     /// The box is up.
     open: bool,
+    /// How high it was the last time.
+    height: f32,
 }
 
 /// BAE ends at once: the old version is being put back and starts then.
@@ -82,7 +90,11 @@ impl Updates {
             Start::Nothing => {}
             Start::First => news = Some(News::Updated),
             // (It is put in place when BAE is closed, or now.)
-            Start::Waiting(version) => updater.set(Status::Ready(version)),
+            Start::Waiting { version, why } => {
+                updater.set(Status::Ready(version));
+                // (BAE was closed: nobody heard of it then.)
+                news = why.map(|why| News::NotYet { version, why });
+            }
             Start::Incomplete => news = Some(News::Incomplete),
             Start::WentBack { version, why } => {
                 // (What only could not be put in place is offered again.)
@@ -105,6 +117,7 @@ impl Updates {
             asked: false,
             closed: None,
             open: false,
+            height: 0.0,
         })
     }
 
@@ -141,8 +154,7 @@ impl Updates {
         }
         if self.by_itself() {
             self.asked = false;
-            let install = self.prefs.current().bool(WITHOUT_ASKING) && self.place.is_ok();
-            self.updater.look(false, install);
+            self.updater.look(false, self.downloads_first());
         }
         self.next_look = Some(now + BETWEEN_LOOKS);
         self.next_look
@@ -153,15 +165,34 @@ impl Updates {
         self.asked = true;
         self.closed = None;
         self.news = None;
-        self.updater.look(true, false);
+        self.updater.look(true, self.downloads_first());
+    }
+
+    /// A new version is downloaded, checked and unpacked before anybody hears of it: then it is
+    /// one click and a few seconds away.
+    fn downloads_first(&self) -> bool {
+        let prefs = self.prefs.current();
+        self.place.is_ok() && (prefs.bool(IN_BACKGROUND) || prefs.bool(WITHOUT_ASKING))
+    }
+
+    /// While `hold` nothing of that goes on: BAE plays, renders or saves.
+    pub fn hold(&self, hold: bool) {
+        self.updater.hold(hold);
     }
 
     /// Preferences ▸ Updates: what stands for `<Version>` and the others.
     pub fn infos(&self) -> [(&'static str, String); 3] {
-        let looked = self.updater.remembered().looked.map(|at| {
+        let last = self.updater.remembered();
+        let looked = last.looked.map(|at| {
             let at = SystemTime::UNIX_EPOCH + Duration::from_secs(at);
             let at = chrono::DateTime::<chrono::Local>::from(at);
-            at.format("%Y-%m-%d %H:%M").to_string()
+            let at = at.format("%Y-%m-%d %H:%M").to_string();
+            match last.from {
+                Some(from) => tr("{time}, from {place}")
+                    .replace("{time}", &at)
+                    .replace("{place}", &from),
+                None => at,
+            }
         });
         let status = match self.updater.status() {
             Status::Idle => String::new(),
@@ -249,7 +280,9 @@ impl Updates {
             Status::Idle => false,
             Status::Looking | Status::Newest => self.asked,
             // Without asking: it is there when BAE is closed.
-            _ => self.asked || !self.prefs.current().bool(WITHOUT_ASKING),
+            Status::Ready(_) => self.asked || !self.prefs.current().bool(WITHOUT_ASKING),
+            // (What goes wrong in the background is tried again with the next look.)
+            _ => self.asked || !self.downloads_first(),
         }
     }
 
@@ -275,7 +308,7 @@ impl Updates {
         let area = egui::Area::new(egui::Id::new("bae-updates"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -34.0));
-        area.show(ctx, |ui| {
+        let shown = area.show(ctx, |ui| {
             egui::Frame::new()
                 .fill(color::PANEL)
                 .stroke(egui::Stroke::new(1.0, color::FLOATING_EDGE))
@@ -295,16 +328,28 @@ impl Updates {
                     };
                 });
         });
+        // Its place comes of the height it had: another one hangs over the edge, and jumps away
+        // under the pointer with the next frame. That is now.
+        let height = shown.response.rect.height();
+        if self.height != height {
+            self.height = height;
+            ctx.request_repaint();
+        }
         answer
     }
 
     fn tell_news(&mut self, ui: &mut egui::Ui, news: &News) -> Option<Invocation> {
         let mine = self.updater.product.version;
-        let (title, text, page) = match news {
+        let (title, text, by_hand_version) = match news {
             News::Updated => (
                 tr("BAE was updated to {version}").replace("{version}", &mine.to_string()),
                 String::new(),
-                Some(mine),
+                None,
+            ),
+            News::NotYet { version, why } => (
+                tr("BAE {version} was not installed").replace("{version}", &version.to_string()),
+                why.sentence(),
+                None,
             ),
             News::Incomplete => (
                 tr("BAE was not updated completely").to_owned(),
@@ -328,19 +373,21 @@ impl Updates {
             if dialog::pill(ui, tr("OK"), true, true).clicked() {
                 self.news = None;
             }
-            ui.add_space(8.0);
-            let label = match news {
-                News::Updated => "What’s New",
-                News::WentBack { .. } | News::Incomplete => "Open Download Page",
-            };
-            self.link(ui, label, page);
+            if matches!(news, News::Updated) {
+                ui.add_space(8.0);
+                self.whats_new(ui, mine);
+            }
         });
+        if matches!(news, News::WentBack { .. } | News::Incomplete) {
+            by_hand(ui, by_hand_version);
+        }
         None
     }
 
-    fn link(&self, ui: &mut egui::Ui, label: &str, version: Option<Version>) {
-        if widgets::link(ui, tr(label)).clicked() {
-            bae_platform::open(std::path::Path::new(&self.updater.product.page_of(version)));
+    fn whats_new(&self, ui: &mut egui::Ui, version: Version) {
+        if widgets::link(ui, tr("What’s New")).clicked() {
+            let page = self.updater.product.page_of(Some(version));
+            bae_platform::open(std::path::Path::new(&page));
         }
     }
 
@@ -367,22 +414,16 @@ impl Updates {
                 }
             }
             Status::Found(version) => {
-                if self.place.is_ok() {
-                    if dialog::pill(ui, tr("Update"), true, true).clicked() {
-                        self.asked = true;
-                        self.updater.download(*version);
-                    }
-                } else if dialog::pill(ui, tr("Open Download Page"), true, true).clicked() {
-                    bae_platform::open(std::path::Path::new(
-                        &self.updater.product.page_of(Some(*version)),
-                    ));
-                    self.close(status);
+                let mine = self.place.is_ok();
+                if mine && dialog::pill(ui, tr("Update"), true, true).clicked() {
+                    self.asked = true;
+                    self.updater.download(*version);
                 }
                 if dialog::pill(ui, tr("Later"), false, true).clicked() {
                     self.close(status);
                 }
                 ui.add_space(4.0);
-                self.link(ui, "What’s New", Some(*version));
+                self.whats_new(ui, *version);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let more = widgets::menu_button(ui, "⋯", |ui| {
                         ui.button(tr("Skip This Version")).clicked()
@@ -397,7 +438,7 @@ impl Updates {
                     self.updater.stop();
                 }
             }
-            Status::Ready(_) => {
+            Status::Ready(version) => {
                 if dialog::pill(ui, tr("Restart and Update"), true, busy.is_none()).clicked() {
                     answer = Some(Invocation::with_params(
                         bae_ui::action::ids::QUIT,
@@ -407,8 +448,18 @@ impl Updates {
                 if dialog::pill(ui, tr("Later"), false, true).clicked() {
                     self.close(status);
                 }
+                ui.add_space(4.0);
+                self.whats_new(ui, *version);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let more = widgets::menu_button(ui, "⋯", |ui| {
+                        ui.button(tr("Skip This Version")).clicked()
+                    });
+                    if more.inner == Some(true) {
+                        self.updater.skip(*version);
+                    }
+                });
             }
-            Status::Failed { version, problem } => {
+            Status::Failed { version, .. } => {
                 if dialog::pill(ui, tr("Try Again"), true, true).clicked() {
                     match version {
                         Some(version) => self.updater.download(*version),
@@ -418,12 +469,15 @@ impl Updates {
                 if dialog::pill(ui, tr("Close"), false, true).clicked() {
                     self.close(status);
                 }
-                if problem.by_hand() || version.is_none() {
-                    ui.add_space(4.0);
-                    self.link(ui, "Open Download Page", *version);
-                }
             }
         });
+        match status {
+            Status::Found(version) | Status::Ready(version) => by_hand(ui, Some(*version)),
+            Status::Failed { version, problem } if problem.by_hand() || version.is_none() => {
+                by_hand(ui, *version);
+            }
+            _ => {}
+        }
         answer
     }
 
@@ -448,6 +502,12 @@ fn heading(ui: &mut egui::Ui, title: &str, text: &str) {
     }
 }
 
+/// Where `version`, or the newest one, is to be had with a browser.
+fn by_hand(ui: &mut egui::Ui, version: Option<Version>) {
+    ui.add_space(7.0);
+    crate::ui::downloads::links(ui, version.map(|v| v.to_string()).as_deref());
+}
+
 fn progress(ui: &mut egui::Ui, part: f32, name: &str) {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 4.0), egui::Sense::hover());
@@ -462,6 +522,7 @@ fn progress(ui: &mut egui::Ui, part: f32, name: &str) {
 }
 
 pub const ZH: &[(&str, &str)] = &[
+    ("{time}, from {place}", "{time}，来自 {place}"),
     ("Check for Updates...", "检查更新..."),
     ("Checking for updates…", "正在检查更新…"),
     ("BAE is up to date", "BAE 已经是最新版"),
@@ -491,7 +552,6 @@ pub const ZH: &[(&str, &str)] = &[
         "有些文件没能换成功。请下载 BAE，手动覆盖一次。",
     ),
     ("What’s New", "看看更新了什么"),
-    ("Open Download Page", "打开下载页"),
     ("Update", "更新"),
     ("Later", "稍后"),
     ("Skip This Version", "跳过这一版"),
@@ -535,7 +595,7 @@ mod tests {
     ) -> Harness<'static, Shown> {
         let mut product = Product::bae("0.2.6");
         // (Nobody is there: no test asks anything of the real page.)
-        product.releases = "http://127.0.0.1:9/releases".into();
+        product.releases = vec!["http://127.0.0.1:9/releases".into()];
         product.keys = vec![[1; 32]];
         let dirs = AppDirs::under_root(folder.path());
         dirs.create_all().unwrap();
@@ -550,6 +610,7 @@ mod tests {
             asked: false,
             closed: None,
             open: false,
+            height: 0.0,
         };
         let shown = Shown {
             updates,
@@ -594,13 +655,22 @@ mod tests {
         h.run_steps(4);
     }
 
-    /// From “there is one” to the restart, and what each button does.
+    fn choose(h: &Harness<'_, Shown>, key: &str, on: bool) {
+        let prefs = h.state().updates.prefs.clone();
+        let mut changed = (*prefs.current()).clone();
+        changed.set(key, on);
+        prefs.set(changed).unwrap();
+    }
+
+    /// From “there is one” to the restart, and what each button does, for those who want to be
+    /// asked before anything is downloaded.
     #[test]
     fn a_new_version_is_offered_downloaded_and_installed() {
         let folder = tempfile::tempdir().unwrap();
         let mut h = harness(place(&folder), &folder);
         h.run_steps(2);
         assert!(texts(&h).is_empty(), "nothing to say: {:?}", texts(&h));
+        choose(&h, IN_BACKGROUND, false);
         let set = |h: &mut Harness<'_, Shown>, status| {
             h.state().updates.updater.set(status);
             h.run_steps(3);
@@ -658,6 +728,40 @@ mod tests {
         assert!(h.state().updates.waits());
     }
 
+    /// Whatever it says next, its buttons are where they stay: drawn no more often than it asks
+    /// for, as in the window (nothing else moves, the pointer neither).
+    #[test]
+    fn the_box_stays_in_its_corner() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut h = harness(place(&folder), &folder);
+        choose(&h, IN_BACKGROUND, false);
+        h.run_steps(3);
+        let (version, done, size) = (NEW, 1_000_000, 28_000_000);
+        for status in [
+            Status::Found(NEW),
+            Status::Downloading {
+                version,
+                done,
+                size,
+            },
+            Status::Checking(NEW),
+            Status::Ready(NEW),
+            Status::Checking(NEW),
+        ] {
+            h.state().updates.updater.set(status.clone());
+            h.step();
+            for _ in 0..5 {
+                if !h.ctx.has_requested_repaint() {
+                    break;
+                }
+                h.step();
+            }
+            let area = h.ctx.memory(|m| m.area_rect("bae-updates"));
+            let bottom = area.unwrap().bottom();
+            assert!((bottom - 566.0).abs() < 1.0, "{status:?}: {bottom}");
+        }
+    }
+
     /// What nobody asked for is not told when it goes wrong before there was anything to see.
     #[test]
     fn only_who_asks_hears_that_there_is_nothing() {
@@ -683,6 +787,30 @@ mod tests {
         wait(&mut h);
         assert!(!h.state().updates.shows());
         assert!(texts(&h).is_empty(), "{:?}", texts(&h));
+        // Downloaded in the background: nobody hears of it before it is there, unless they
+        // want to be asked first.
+        let (done, size) = (1, 2);
+        let version = NEW;
+        for (status, tells) in [
+            (Status::Found(NEW), [false, true]),
+            (
+                Status::Downloading {
+                    version,
+                    done,
+                    size,
+                },
+                [false, true],
+            ),
+            (Status::Ready(NEW), [true, true]),
+        ] {
+            h.state().updates.updater.set(status.clone());
+            for (first, tells) in [true, false].into_iter().zip(tells) {
+                choose(&h, IN_BACKGROUND, first);
+                assert_eq!(h.state().updates.shows(), tells, "{status:?} {first}");
+            }
+        }
+        h.state().updates.updater.set(Status::Idle);
+        choose(&h, IN_BACKGROUND, true);
         // Asked for.
         h.state_mut().updates.check();
         wait(&mut h);
@@ -694,10 +822,7 @@ mod tests {
         click(&mut h, "Close");
         assert!(texts(&h).is_empty(), "{:?}", texts(&h));
         // Switched off: nothing is asked of anybody.
-        let prefs = h.state().updates.prefs.clone();
-        let mut off = (*prefs.current()).clone();
-        off.set(AUTOMATICALLY, false);
-        prefs.set(off).unwrap();
+        choose(&h, AUTOMATICALLY, false);
         h.state().updates.updater.set(Status::Idle);
         h.state_mut().updates.tick(next).unwrap();
         assert_eq!(h.state().updates.updater.status(), Status::Idle);
@@ -711,7 +836,9 @@ mod tests {
         h.run_steps(3);
         assert!(says(&h, &Problem::NotInstalled.sentence()));
         assert!(h.query_by_label(tr("Update")).is_none());
-        h.get_by_label(tr("Open Download Page"));
+        for place in ["GitHub Downloads", "rimlight.studio Downloads"] {
+            h.get_by_label(tr(place));
+        }
     }
 
     #[test]
@@ -745,9 +872,17 @@ mod tests {
             &h,
             &tr("BAE {version} was not installed").replace("{version}", "0.2.7")
         ));
+        let why = Problem::InUse("bae-aex-runner.exe".into());
+        let version = Version::parse("0.2.7").unwrap();
+        h.state_mut().updates.news = Some(News::NotYet { version, why });
+        h.run_steps(3);
+        assert!(says(&h, "0.2.7") && says(&h, "bae-aex-runner.exe"));
+        assert!(h.query_by_label(tr("GitHub Downloads")).is_none());
         h.state_mut().updates.news = Some(News::Incomplete);
         h.run_steps(3);
         assert!(says(&h, tr("BAE was not updated completely")));
-        h.get_by_label(tr("Open Download Page"));
+        for place in ["GitHub Downloads", "rimlight.studio Downloads"] {
+            h.get_by_label(tr(place));
+        }
     }
 }
