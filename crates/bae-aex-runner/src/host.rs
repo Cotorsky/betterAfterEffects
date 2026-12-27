@@ -43,8 +43,10 @@ pub(crate) mod dialog;
 pub(crate) mod events;
 mod kept;
 pub(crate) mod keys;
+mod lists;
 pub(crate) mod tree;
 pub use keys::receive_keys;
+pub use lists::receive_list;
 pub use tree::receive_effects;
 mod sound;
 mod times;
@@ -186,7 +188,11 @@ fn registered(library: PathBuf) -> Result<PluginFile, Error> {
         }
     };
     match err {
-        0 => Ok(PluginFile { library, effects }),
+        0 => Ok(PluginFile {
+            library,
+            effects,
+            by_adobe: false,
+        }),
         e => Err(load_error(format!(
             "{}: {first} failed ({e})",
             library.display()
