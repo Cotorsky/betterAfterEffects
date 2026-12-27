@@ -455,7 +455,9 @@ fn files_in(folders: &[PathBuf], installed: &[AfterEffects]) -> Walked {
 /// A plug-in file that was found and cannot be used, or a folder that cannot be looked into.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Skipped {
+    /// The file or the folder.
     pub path: PathBuf,
+    /// The reason, for the log: one of those below, or what the system or the reader says.
     pub why: String,
 }
 
