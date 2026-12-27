@@ -12,6 +12,7 @@ use crate::{Ask, call};
 pub unsafe fn ask(a: &Ask) {
     // SAFETY: as the caller says.
     unsafe {
+        display(a);
         lights(a);
         switches(a);
         qualities(a);
@@ -109,6 +110,50 @@ pub unsafe fn layers(a: &Ask) -> Vec<(String, ae::AEGP_LayerH)> {
         }
     }
     out
+}
+
+/// How the project shows time, and its depth.
+unsafe fn display(a: &Ask) {
+    const S: &str = "AEGP Proj Suite";
+    // SAFETY: the host's suite; out values are locals.
+    unsafe {
+        let suite: Option<&ae::AEGP_ProjSuite6> =
+            a.suite(ae::kAEGPProjSuite, ae::kAEGPProjSuiteVersion6 as u32);
+        let Some(s) = suite else { return };
+        let mut p = std::ptr::null_mut();
+        if call!(s, AEGP_GetProjectByIndex(0, &mut p)) != 0 {
+            return;
+        }
+        let is = |about: &str| {
+            let mut t: ae::AEGP_TimeDisplay3 = std::mem::zeroed();
+            let e = call!(s, AEGP_GetProjectTimeDisplay(p, &mut t));
+            let bytes = std::slice::from_raw_parts((&raw const t).cast::<u8>(), size_of_val(&t));
+            a.note(
+                S,
+                &format!("AEGP_GetProjectTimeDisplay {about}"),
+                e,
+                format!("{bytes:?}"),
+            );
+            let mut depth = -7;
+            let e = call!(s, AEGP_GetProjectBitDepth(p, &mut depth));
+            a.note(S, &format!("AEGP_GetProjectBitDepth {about}"), e, depth);
+            t
+        };
+        let was = is("");
+        if a.is("USER_CHANGED_PARAM 10") {
+            let mut t = was;
+            t.display_mode = ae::AEGP_TimeDisplay_FRAMES as _;
+            let e = call!(s, AEGP_SetProjectTimeDisplay(p, &t));
+            a.note(S, "AEGP_SetProjectTimeDisplay frames", e, "");
+            is("set to frames");
+            call!(s, AEGP_SetProjectTimeDisplay(p, &was));
+            for depth in [1, 2, 0, 7] {
+                let e = call!(s, AEGP_SetProjectBitDepth(p, depth));
+                a.note(S, &format!("AEGP_SetProjectBitDepth {depth}"), e, "");
+                is(&format!("set to depth {depth}"));
+            }
+        }
+    }
 }
 
 unsafe fn lights(a: &Ask) {

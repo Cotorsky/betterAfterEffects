@@ -51,6 +51,8 @@ macro_rules! missing {
 #[rustfmt::skip]
 mod ae_suites;
 mod aegp;
+#[cfg(target_os = "macos")]
+mod bundle;
 mod color;
 mod crash;
 mod drawbot;

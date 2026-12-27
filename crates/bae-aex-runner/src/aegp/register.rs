@@ -365,7 +365,7 @@ fn app_folder() -> Option<PathBuf> {
 }
 
 /// AEGP_GetPluginPlatformRef: the module of a general plug-in (null for an effect, as in
-/// AE); on macOS its bundle, which BAE does not load it as.
+/// AE); on macOS its bundle.
 pub(super) unsafe extern "C" fn platform_ref(
     id: ae::AEGP_PluginID,
     out: *mut *mut c_void,
@@ -373,7 +373,9 @@ pub(super) unsafe extern "C" fn platform_ref(
     let library = general::library_of(id);
     #[cfg(windows)]
     let module = library.map(|path| crate::host::module_of(&path));
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let module = library.and_then(|path| crate::bundle::folder_of(&path).map(crate::bundle::of));
+    #[cfg(not(any(windows, target_os = "macos")))]
     let module = library.map(|_| std::ptr::null_mut::<c_void>());
     // SAFETY: the plug-in's out value.
     match unsafe { fresh(out) } {

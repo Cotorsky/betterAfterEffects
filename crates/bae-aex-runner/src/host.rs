@@ -4979,6 +4979,16 @@ unsafe extern "C" fn get_platform_data(
             unsafe { data.cast::<*mut c_void>().write(instance) };
             return ae::PF_Err_NONE as ae::PF_Err;
         }
+        #[cfg(target_os = "macos")]
+        x if x == ae::PF_PlatData_BUNDLE_REF as u32 => {
+            let bundle = crate::bundle::folder_of(res).map(crate::bundle::of);
+            let Some(bundle) = bundle.filter(|b| !b.is_null()) else {
+                return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+            };
+            // SAFETY: the plug-in passes room for one CFBundleRef.
+            unsafe { data.cast::<*mut c_void>().write(bundle) };
+            return ae::PF_Err_NONE as ae::PF_Err;
+        }
         x if x == ae::PF_PlatData_EXE_FILE_PATH_W as u32 => (exe, true),
         x if x == ae::PF_PlatData_RES_FILE_PATH_W as u32 => (res, true),
         x if x == ae::PF_PlatData_EXE_FILE_PATH_DEPRECATED as u32 => (exe, false),
