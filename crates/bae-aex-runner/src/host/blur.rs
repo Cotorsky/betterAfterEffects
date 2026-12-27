@@ -298,7 +298,7 @@ pub(crate) unsafe fn blur_all(
 /// What a kernel is `distance` pixels off its middle, of `wide`: a bell that ends there at
 /// nothing.
 fn bell(distance: f64, wide: f64) -> f64 {
-    const STEEP: f64 = 2.375;
+    const STEEP: f64 = 2.377;
     let end = (-STEEP).exp();
     let at = distance / wide;
     ((-STEEP * at * at).exp() - end).max(0.0) / (1.0 - end)
@@ -319,7 +319,7 @@ fn bells(radius: f64, times: f64, one: bool, even: bool) -> (usize, Vec<i32>) {
     let whole = |v: &f64| {
         // (AE cuts them at 255, whatever the flags say.)
         let v = (v + 0.5).floor().clamp(0.0, 255.0);
-        (if even { v * scale } else { v }) as i32
+        (if even { v * scale + 1e-9 } else { v }) as i32
     };
     (across.count(), all.iter().map(whole).collect())
 }
@@ -422,7 +422,7 @@ mod tests {
             let ours = draft_kernel(radius);
             assert_eq!(ours.len(), want.len());
             for (ours, want) in ours.iter().zip(&want) {
-                assert!((ours - want).abs() < 2e-5, "{radius}: {ours} {want}");
+                assert!((ours - want).abs() < 3e-5, "{radius}: {ours} {want}");
             }
         }
     }

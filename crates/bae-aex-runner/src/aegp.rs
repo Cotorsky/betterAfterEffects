@@ -2329,12 +2329,23 @@ unsafe extern "C" fn application_blob3(blob: *mut ae::AEGP_PersistentBlobH) -> a
     }
 }
 
+/// (AE 26.2.1: its last two kinds are there without a blob, others are refused.)
 unsafe extern "C" fn application_blob4(
-    _: ae::AEGP_PersistentType,
+    kind: ae::AEGP_PersistentType,
     blob: *mut ae::AEGP_PersistentBlobH,
 ) -> ae::A_Err {
     // SAFETY: as in `application_blob3`.
-    unsafe { application_blob3(blob) }
+    let e = unsafe { application_blob3(blob) };
+    if e != ok() || (0..8).contains(&(kind as i32)) {
+        return e;
+    }
+    // SAFETY: not null, as it said.
+    unsafe { *blob = std::ptr::null_mut() };
+    if matches!(kind as i32, 8 | 9) {
+        ok()
+    } else {
+        bad()
+    }
 }
 
 unsafe extern "C" fn key_exists(
@@ -2377,6 +2388,8 @@ unsafe extern "C" fn get_data(
             set(section, value_key, default.clone());
             default
         }
+        // (AE's answer without one.)
+        (Some(_), None) => vec![0; n],
         _ => return bad(),
     };
     // SAFETY: `buf` holds `size` bytes.
@@ -2681,7 +2694,8 @@ unsafe extern "C" fn num_sections(_: Blob, count: *mut ae::A_long) -> ae::A_Err 
     }
 }
 
-/// AEGP_GetSectionKeyByIndex: the sections by name.
+/// AEGP_GetSectionKeyByIndex: the sections by name. As in AE one before the first is the
+/// first, and a name that does not fit is not given.
 unsafe extern "C" fn section_by_index(
     _: Blob,
     index: ae::A_long,
@@ -2689,15 +2703,18 @@ unsafe extern "C" fn section_by_index(
     name: *mut std::ffi::c_char,
 ) -> ae::A_Err {
     let all = preferences::sections();
-    match usize::try_from(index).ok().and_then(|i| all.get(i)) {
+    match all.get(index.max(0) as usize) {
         // SAFETY: the plug-in's buffer of `size` bytes.
-        Some(section) => unsafe { give_key(section, size, name) },
-        None => bad(),
+        Some(section) if section.len() < size.max(0) as usize => unsafe {
+            give_key(section, size, name)
+        },
+        // (AE's number for it has no name.)
+        _ => crate::gaps::refused(ae::A_Err_RESERVED_10 as ae::A_Err),
     }
 }
 
 /// AEGP_GetDataHandle: the bytes at `section`/`key` in a handle of their own; `default`'s are
-/// kept there first when there are none.
+/// kept there first when there are none, or as in AE nothing, which is no handle then.
 unsafe extern "C" fn get_data_handle(
     _: ae::AEGP_PluginID,
     _: Blob,
@@ -2710,12 +2727,12 @@ unsafe extern "C" fn get_data_handle(
     let (Some(out), default) = (unsafe { (fresh(out), script::bytes_of(default)) }) else {
         return bad();
     };
-    match value_or(section, value_key, default) {
-        Some(v) => {
+    match value_or(section, value_key, default.or_else(|| Some(Vec::new()))) {
+        Some(v) if !v.is_empty() => {
             *out = script::new_block(v);
             ok()
         }
-        None => bad(),
+        _ => bad(),
     }
 }
 
@@ -2738,8 +2755,8 @@ unsafe extern "C" fn preferences_folder(out: *mut ae::AEGP_MemHandle) -> ae::A_E
     // SAFETY: the plug-in's out value.
     match (preferences::folder(), unsafe { fresh(out) }) {
         (Some(folder), Some(out)) => {
-            let end = std::path::MAIN_SEPARATOR;
-            *out = script::utf16_handle(&format!("{}{end}", folder.display()));
+            // (No separator at its end, as in AE.)
+            *out = script::utf16_handle(&folder.display().to_string());
             ok()
         }
         _ => bad(),
