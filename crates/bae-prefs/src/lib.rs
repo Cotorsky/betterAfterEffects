@@ -161,6 +161,17 @@ impl Preferences {
         out
     }
 
+    /// These of this computer with the values `data`, as [`Self::to_json`] gives them.
+    pub fn with_values(&self, data: &Map<String, Value>) -> Self {
+        let (prefs, _) = Self::from_json(data);
+        Self {
+            ram_default: self.ram_default.clone(),
+            disk_default: self.disk_default.clone(),
+            ram_max: self.ram_max,
+            ..prefs
+        }
+    }
+
     /// Raw value of `key` (`None` for an unknown key).
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.values.get(key).or(match key {
