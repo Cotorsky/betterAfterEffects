@@ -49,6 +49,7 @@ mod color;
 mod ffx;
 mod font_records;
 mod footage_colors;
+mod found;
 mod legacy;
 mod liquify;
 pub(crate) mod lumetri;
@@ -70,11 +71,12 @@ pub use ffx::{
     Ffx, FfxContent, FfxEffect, FfxProperty, FfxStyle, PER_CHAR_3D, PRESET_LAYER, is_ffx, read_ffx,
 };
 pub use font_records::{FontRecord, FontRecords, plainly_named_texts, with_font_records};
+pub use found::FoundFootage;
 pub use lumetri::place_luts;
 pub use pard::is_pseudo;
 pub use update::{mended, patch, save_aep};
 pub use verify::{Missing, ReadBack, missing};
-pub use versions::{current, older};
+pub use versions::{Newer, NotThere, Older, current, for_older, older};
 
 /// AE's internal blend modes (the SDK's `PF_TransferMode`), as interchange tokens.
 const BLEND_MODES: &[(u8, &str)] = &[
@@ -4754,10 +4756,15 @@ fn key_header(item: &Fields<'_>) -> (Interpolation, Interpolation, KeyframeFlags
 }
 
 /// A temporal ease: the speed in the property's units, the influence a
-/// fraction (0 when never set, where AE reports 16.67 %).
+/// fraction (0 when never set, where AE reports 16.67 %). AE stores NaN as the
+/// speed into the first keyframe of a layer made 3D, and reports 0.
 fn ease(speed: f64, influence: f64, scale: f64) -> Ease {
     Ease {
-        speed: speed * scale,
+        speed: if speed.is_finite() {
+            speed * scale
+        } else {
+            0.0
+        },
         influence: if influence > 0.0 {
             influence * 100.0
         } else {
@@ -4802,6 +4809,14 @@ mod tests {
         );
         assert_eq!(param_key("ADBE Glo2-0000"), Some((0, "param:0000".into())));
         assert_eq!(param_key("ADBE Group End"), None);
+    }
+
+    /// The first keyframe of a layer made 3D: NaN in the file, 0 in AE.
+    #[test]
+    fn a_speed_that_is_no_number_is_none() {
+        let e = ease(f64::NAN, 0.25, 2.0);
+        assert_eq!((e.speed, e.influence), (0.0, 25.0));
+        assert_eq!(ease(3.0, 0.25, 2.0).speed, 6.0);
     }
 
     /// AE 26.2 projects (32 bpc, sRGB, linearized / 1.0-gamma blending).
