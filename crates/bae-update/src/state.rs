@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::Problem;
+use crate::patience::patiently;
 use crate::place::Place;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +42,9 @@ pub struct State {
     /// How often the new version was started since it is in place.
     #[serde(default)]
     pub starts: u32,
+    /// How often it was tried to put the old one back.
+    #[serde(default)]
+    pub returns: u32,
     /// Why the old one is back.
     #[serde(default)]
     pub why: Option<Problem>,
@@ -75,7 +79,7 @@ impl Place {
 
     pub(crate) fn set_state(&self, state: &State) -> io::Result<()> {
         let bytes = serde_json::to_vec_pretty(state)?;
-        bae_platform::settings::write_atomic(&self.state_file(), &bytes)
+        patiently(|| bae_platform::settings::write_atomic(&self.state_file(), &bytes))
     }
 
     /// Nothing is left of any update. What a program still runs from stays until the next

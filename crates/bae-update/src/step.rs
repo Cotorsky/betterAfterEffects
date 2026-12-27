@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::patience::patiently;
 use crate::place::{Kind, Place, program_in};
 use crate::state::{Phase, State};
 use crate::{Problem, Product, Version};
@@ -39,8 +40,6 @@ const OTHERS_END_WITHIN: Duration = Duration::from_secs(30);
 const OTHER_STEP_ENDS_WITHIN: Duration = Duration::from_secs(60);
 /// How long the new version is watched. One that is only slow is left alone.
 const WATCHED: Duration = Duration::from_secs(10 * 60);
-/// Somebody else looks at a new file now and then (a virus scanner), for a moment.
-const FREE_WITHIN: Duration = Duration::from_secs(20);
 
 /// Starts the step that puts the waiting version of `place` in place, or with `back` the old
 /// one. The caller ends right after.
@@ -52,7 +51,7 @@ pub(crate) fn begin(product: &Product, place: &Place, back: bool, then: &Then) -
             let folder = place.waiting.join(format!("step-{}", std::process::id()));
             fs::create_dir_all(&folder)?;
             let to = program_in(place.kind, &folder, &product.program);
-            fs::copy(program_in(place.kind, &from, &product.program), &to)?;
+            patiently(|| fs::copy(program_in(place.kind, &from, &product.program), &to))?;
             to
         }
         // (After the exchange the old one is where the new one waited.)
@@ -121,7 +120,7 @@ pub fn run(product: &Product, arguments: Vec<OsString>, log: &dyn Fn(&str)) -> E
         log,
     };
     let install = what == "install";
-    // (One at a time. The way back is gone once; to install, the user's BAE has ended and has
+    // (One at a time. The way back is gone once. To install, the user's BAE has ended and has
     // to come again, whatever the other one does.)
     let until = Instant::now() + OTHER_STEP_ENDS_WITHIN;
     let held = loop {
@@ -134,14 +133,16 @@ pub fn run(product: &Product, arguments: Vec<OsString>, log: &dyn Fn(&str)) -> E
     };
     let _held = match held {
         Ok(Some(held)) => held,
-        other => {
-            log(&match other {
-                Err(error) => format!("{}: {error}", place.waiting.display()),
-                _ => "another step goes on".to_owned(),
-            });
+        Ok(None) => {
+            log("another step goes on");
             if install {
                 step.start(&then);
             }
+            return ExitCode::FAILURE;
+        }
+        Err(error) => {
+            log(&format!("{}: {error}", place.waiting.display()));
+            step.start(&then);
             return ExitCode::FAILURE;
         }
     };
@@ -236,8 +237,15 @@ impl Step<'_> {
         Ok(())
     }
 
-    /// The old version again.
+    /// The old version again. BAE starts in any case: where that did not work it tries again,
+    /// and says so in the end ([`crate::at_start`]).
     fn back(&self, why: Option<Problem>, then: &Then) -> Result<(), Problem> {
+        let done = self.put_back(why);
+        self.start(then);
+        done
+    }
+
+    fn put_back(&self, why: Option<Problem>) -> Result<(), Problem> {
         let place = self.place;
         let mut state = place
             .state()
@@ -249,9 +257,7 @@ impl Step<'_> {
         place.set_state(&state).map_err(of)?;
         restore(place, &state).map_err(of)?;
         state.phase = Phase::Back;
-        place.set_state(&state).map_err(of)?;
-        self.start(then);
-        Ok(())
+        place.set_state(&state).map_err(of)
     }
 
     fn start(&self, then: &Then) -> Option<Child> {
@@ -285,9 +291,9 @@ fn exchange(place: &Place, state: &mut State) -> io::Result<()> {
             continue;
         }
         fs::create_dir_all(to.parent().unwrap_or(&old))?;
-        fs::copy(&from, &to)?;
+        patiently(|| fs::copy(&from, &to))?;
         // (Windows flushes only what is open for writing.)
-        fs::OpenOptions::new().write(true).open(&to)?.sync_all()?;
+        patiently(|| fs::OpenOptions::new().write(true).open(&to))?.sync_all()?;
     }
     state.phase = Phase::Swapping;
     place.set_state(state)?;
@@ -315,7 +321,7 @@ fn restore(place: &Place, state: &State) -> io::Result<()> {
         if kept.exists() {
             move_over(&kept, &to)?;
         } else if state.added.contains(file) && to.exists() {
-            fs::remove_file(&to)?;
+            patiently(|| fs::remove_file(&to))?;
         }
     }
     Ok(())
@@ -326,21 +332,7 @@ fn move_over(from: &Path, to: &Path) -> io::Result<()> {
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder)?;
     }
-    let until = Instant::now() + FREE_WITHIN;
-    loop {
-        match fs::rename(from, to) {
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy
-                ) && cfg!(windows)
-                    && Instant::now() < until =>
-            {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            done => return done,
-        }
-    }
+    patiently(|| fs::rename(from, to))
 }
 
 /// The two bundles change places, in one step.
