@@ -943,6 +943,7 @@ pub(crate) fn execute(
                     MixCoverage::Alpha(id) => (id, None),
                     MixCoverage::Weight(w) => (mix.base, Some(w)),
                 };
+                let alpha = mix.alpha.map(input).transpose()?;
                 let images = [input(mix.base)?, input(mix.over)?, input(cover)?];
                 let target =
                     pool.acquire_target(device, format, node_pixels(node), node.pixel_scale)?;
@@ -955,6 +956,7 @@ pub(crate) fn execute(
                     format,
                     &target,
                     [&images[0], &images[1], &images[2]],
+                    alpha.as_ref(),
                 );
                 ctx.passes += 1;
                 target
