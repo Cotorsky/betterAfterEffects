@@ -354,7 +354,9 @@ fn make_it(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
     let info = file.and_then(|file| match media {
         // (The library reads pictures: it would take any other file for a broken one, and the
         // panels say so.)
-        Some(Media::Video | Media::Picture | Media::Sequence) => {
+        Some(Media::Video | Media::Picture | Media::Sequence)
+            if crate::import::formats().find(file).is_ok() =>
+        {
             let source = job.library.source_info(file, &OpenOptions::default());
             source.ok().map(|source| source.info)
         }
@@ -573,10 +575,11 @@ fn sound(file: &Path, columns: u32, wanted: &dyn Fn() -> bool) -> Option<Vec<[f3
 mod tests {
     use super::*;
 
-    /// What is said of a sound comes from the sound, and nobody takes it or a 3D model for a
-    /// picture that cannot be read (their rows had colour bars once they were selected).
+    /// What is said of a sound comes from the sound, and nobody takes it, a 3D model or a
+    /// drawing for a picture that cannot be read (their rows had colour bars once they were
+    /// selected).
     #[test]
-    fn a_sound_and_a_model_are_not_broken_pictures() {
+    fn what_is_no_picture_is_not_a_broken_one() {
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
         let samples: Vec<u8> = (0..48_000_i32)
@@ -592,6 +595,7 @@ mod tests {
         wav.extend(samples);
         std::fs::write(at("Music.wav"), wav).unwrap();
         std::fs::write(at("Cube.glb"), b"glTF").unwrap();
+        std::fs::write(at("Art.ai"), b"%PDF-1.5").unwrap();
 
         let mut registry = bae_model::CommandRegistry::with_builtins();
         bae_motion::register_commands(&mut registry);
@@ -602,6 +606,7 @@ mod tests {
         let files = serde_json::json!({"files": [
             {"path": at("Music.wav"), "attrs": {"has_audio": is(true), "has_video": is(false)}},
             {"path": at("Cube.glb"), "attrs": {"kind": kind("model")}},
+            {"path": at("Art.ai"), "attrs": {"kind": kind("vector")}},
         ]});
         let made = registry
             .execute(&mut stage, &author, "item.import", files)
@@ -610,7 +615,7 @@ mod tests {
             bae_media::MediaFormats::builtin(),
             Arc::new(bae_media::FrameCache::new(1 << 20)),
         ));
-        for (i, name) in ["Music.wav", "Cube.glb"].into_iter().enumerate() {
+        for (i, name) in ["Music.wav", "Cube.glb", "Art.ai"].into_iter().enumerate() {
             let item = PrimPath::new(made["items"][i].as_str().unwrap()).unwrap();
             let job = Job {
                 item: item.clone(),
