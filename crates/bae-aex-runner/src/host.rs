@@ -46,6 +46,7 @@ pub(crate) mod events;
 mod kept;
 pub(crate) mod keys;
 mod lists;
+mod scene;
 pub(crate) mod tree;
 pub use keys::receive_keys;
 pub use lists::receive_list;
@@ -997,58 +998,13 @@ impl Call {
         f: impl FnOnce(&mut Call) -> T,
     ) -> T {
         let _one = ONE_CALL.lock().unwrap_or_else(|e| e.into_inner());
+        let slots = comp.iter().map(|l| comp_slot(&when, l)).collect();
+        let mut frame = FrameCall::bare(when, slots, comp);
+        frame.input = input.layer();
+        frame.renders = renders.iter_mut().map(|(r, w)| (*r, w.layer())).collect();
+        frame.rendering = rendering;
         let mut call = Call {
-            frame: Some(FrameCall {
-                module: std::ptr::null(),
-                when,
-                instance: 0,
-                animation: Animation::default(),
-                curves: std::sync::OnceLock::new(),
-                values: Vec::new(),
-                comp_info: None,
-                shutter: None,
-                ocio: None,
-                masks: Vec::new(),
-                defs: Vec::new(),
-                input: input.layer(),
-                // SAFETY: all-zero is a valid PF_EffectWorld.
-                output: unsafe { std::mem::zeroed() },
-                checkouts: Vec::new(),
-                parts: Vec::new(),
-                then: Vec::new(),
-                whole: None,
-                others: Vec::new(),
-                layer_ids: Vec::new(),
-                input_asked: None,
-                asks_whole: false,
-                wanted: Vec::new(),
-                asked_values: std::sync::Mutex::default(),
-                masks_move: false,
-                moments: Vec::new(),
-                moments_wanted: Vec::new(),
-                arbitrary: Vec::new(),
-                comp: comp.iter().map(|l| comp_slot(&when, l)).collect(),
-                default_camera: None,
-                renders: renders.iter_mut().map(|(r, w)| (*r, w.layer())).collect(),
-                renders_wanted: Vec::new(),
-                renders_read: Vec::new(),
-                mixed: None,
-                missed: 0,
-                place: None,
-                beside: Vec::new(),
-                called: Vec::new(),
-                layers: comp,
-                sounds: Vec::new(),
-                heard: Vec::new(),
-                handed: Vec::new(),
-                sounds_wanted: Vec::new(),
-                layers_wanted: None,
-                ahead: false,
-                told_old: false,
-                rendering,
-                read: Vec::new(),
-                late: false,
-            }),
+            frame: Some(frame),
             ..Call::default()
         };
         let outer = now_running(&raw mut call);
@@ -1360,6 +1316,8 @@ pub(crate) struct FrameCall {
     read: Vec<times::AtTime>,
     /// It asked for a layer at a time BAE did not send, too late to get it.
     late: bool,
+    /// Nothing is drawn: it is a comp of the project as it is ([`scene`]).
+    still: Option<scene::Still>,
 }
 
 /// How many times a frame is told of the comp at.
@@ -1723,6 +1681,12 @@ impl FrameCall {
         // (Times go through BAE's own unit.)
         let near = |at: f64| (at - t).abs() <= 1e-6;
         let there = self.moments.iter().position(|m| near(m.time));
+        if self.still.is_some() {
+            if there.is_none() {
+                self.moment_of_still(t)?;
+            }
+            return self.moments.iter().find(|m| near(m.time));
+        }
         if there.is_none() && !self.moments_wanted.iter().any(|at| near(*at)) {
             if self.moments_wanted.len() < MOST_MOMENTS {
                 self.moments_wanted.push(t);
@@ -6230,6 +6194,7 @@ impl Module {
                 rendering: false,
                 read: Vec::new(),
                 late: false,
+                still: None,
             }),
             ..Call::default()
         })
