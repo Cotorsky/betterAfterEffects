@@ -20,6 +20,7 @@ bae-anim.workspace = true
 bae-ipc.workspace = true
 bae-model.workspace = true
 libloading.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -35,6 +36,7 @@ windows-sys = { workspace = true, features = [
     "Win32_System_LibraryLoader",
     "Win32_System_StationsAndDesktops",
     "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
@@ -57,6 +59,7 @@ bae-app.workspace = true
 bae-gpu.workspace = true
 bae-plugin.workspace = true
 bae-render.workspace = true
+tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 bae-platform.workspace = true
@@ -93,6 +96,10 @@ crate-type = ["cdylib"]
 [[example]]
 name = "examiner"
 path = "examples/examiner/lib.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "stays"
 crate-type = ["cdylib"]
 
 [lints]

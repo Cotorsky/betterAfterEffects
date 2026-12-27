@@ -29,4 +29,3 @@ PF World Suite version 2	a table of its own
 AEGP Register Suite version 	a table of its own
 DRAWBOT Surface Suite version 2	two functions of it do the same
 in_data->utils get_platform_data 6 	only on a Mac
-AEGP (Footage|Item|Keyframe|Render Options) Suite .*\[USER_CHANGED_PARAM 2\d\]	what is outside of the frame: not there yet

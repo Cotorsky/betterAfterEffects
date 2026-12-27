@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 use after_effects_sys as ae;
 
-use super::script::{idle_comp, item_handle, item_of, source_handle, utf16_handle};
+use super::script::{item_handle, item_of, source_handle, utf16_handle};
 use super::{STUB_SLOTS, Stub, bad, by_name, draws, frame_now, fresh, idle, locked, ok};
 use crate::host::running;
 
@@ -289,15 +289,17 @@ unsafe extern "C" fn set_time_display8(
     }
 }
 
-/// The project's items in order, as AE walks them: its root folder first,
-/// then the effect's comp (the active one in idle time), then what the comp's
-/// layers show, each once.
+/// The project's items in order, as AE walks them: its root folder first, then all; while a
+/// frame is drawn those BAE sent, the effect's comp and what the comp's layers show, each
+/// once.
 fn items() -> Vec<ae::AEGP_ItemH> {
     let root = item_handle(super::items::ROOT);
+    let all = (!draws()).then(super::library::all).and_then(Result::ok);
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    let Some(frame) = (unsafe { running() }).and_then(|c| c.frame.as_ref()) else {
-        let active = idle_comp().map(|c| item_handle(c.id));
-        return std::iter::once(root).chain(active).collect();
+    let frame = unsafe { running() }.and_then(|c| c.frame.as_ref());
+    let (None, Some(frame)) = (&all, frame) else {
+        let all = all.unwrap_or_default().into_iter().map(item_handle);
+        return std::iter::once(root).chain(all).collect();
     };
     let own = frame.comp_info.as_ref().map_or(0, |c| c.id);
     let mut ids = vec![own];

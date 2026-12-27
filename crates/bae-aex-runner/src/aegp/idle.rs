@@ -553,5 +553,6 @@ pub(super) fn source_of(l: &IdleLayer) -> Result<Option<bae_aex_host::ipc::Sourc
         has_audio: f.get(9).and_then(Json::as_bool).unwrap_or(false),
         label: num(10) as i32,
         comment: text_at(11),
+        footage: None,
     }))
 }

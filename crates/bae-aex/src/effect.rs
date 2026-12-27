@@ -16,8 +16,8 @@ use bae_aex_host::caps::EffectCaps;
 use bae_aex_host::ipc::{
     Animation, CompInfo, CompLayer, Depth, Frame, FrameContext, FrameLayout, FrameMemory,
     FrameTime, IDENTITY, Kept, LayerDetail, LayerInfo, LayerKind, LayerRender, LayerTime, MaskPath,
-    NestedComp, OtherFrame, ParamCurve, ParamKey, ParamKeys, PreRendered, Rect, Runner,
-    RunnerError, Sound, SoundAsk,
+    NestedComp, OtherFrame, ParamCurve, ParamKey, ParamKeys, PluginScript, PreRendered, Rect,
+    Runner, RunnerError, Sound, SoundAsk,
 };
 use bae_aex_host::params::{ParamDescriptor, ParamKind, ParamValue};
 use bae_aex_host::turns::Turns;
@@ -4032,11 +4032,25 @@ fn layer_facts(
             has_audio: s.has_audio,
             label: s.label as i32,
             comment: s.comment.clone(),
+            footage: s.footage.as_ref().map(footage),
         }),
         light: f.light.as_ref().map(|(kind, source)| {
             let source = source.as_ref().map(|path| ae_layer_id(layers, path));
             (kind.clone(), source)
         }),
+    }
+}
+
+/// What footage is made of, for AE's Footage suite.
+fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
+    bae_aex_host::ipc::Footage {
+        file: f.file.clone(),
+        color: f.color,
+        rates: f.rates.map(|r| r.map_or(0.0, |r| r.as_f64())),
+        alpha: f.alpha.clone(),
+        inverted: f.inverted,
+        matte: f.matte.map(|v| (v * 255.0).round() as u8),
+        loops: f.loops.round() as i32,
     }
 }
 
