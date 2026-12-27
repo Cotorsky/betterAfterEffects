@@ -54,8 +54,8 @@ struct Found {
     contents: Contents,
     workspaces: Vec<Pick<usize>>,
     panels: bool,
-    /// How AE's preferences differ from BAE's, once compared; and how many are the same.
-    preferences: Option<(Vec<Pick<Offer>>, usize)>,
+    /// How AE's preferences differ from BAE's, once compared; and the names of the same.
+    preferences: Option<(Vec<Pick<Offer>>, Vec<String>)>,
     shortcuts: bool,
     /// The keyboard shortcuts as the page shows them, once it has: the command, its
     /// shortcuts now and then; without the last those that are left out, and why.
@@ -413,13 +413,11 @@ impl Window {
             0 => tr("None were open").to_owned(),
             n => tr("{n} open: {panels}")
                 .replace("{n}", &n.to_string())
-                .replace("{panels}", &panels.join(", ")),
+                .replace("{panels}", &panels.join(tr(", "))),
         };
         let here = self.after_effects().is_some_and(|ae| ae.here);
-        let (picks, _) = found
-            .preferences
-            .as_ref()
-            .map_or((&[][..], 0), |(p, n)| (&p[..], *n));
+        let picks = found.preferences.as_ref();
+        let picks = picks.map_or(&[][..], |(picks, _)| &picks[..]);
         let changed = picks.iter().filter(|p| p.of.doubt.is_none()).count();
         let preferences = match (changed, picks.len() - changed) {
             (0, 0) => tr("The same as BAE's").to_owned(),
@@ -625,7 +623,10 @@ impl Found {
                 on: of.doubt.is_none(),
                 of,
             });
-            (picks.collect(), found.same)
+            (
+                picks.collect(),
+                found.same.into_iter().map(name_of).collect(),
+            )
         });
     }
 }
@@ -735,7 +736,7 @@ fn workspaces_page(ui: &mut Ui, found: &mut Found, workbench: &Workbench) {
     if !missing.is_empty() {
         let text = tr("BAE does not have these panels, their places go to the others: {panels}.");
         let names: Vec<_> = missing.iter().map(|p| script_name(p)).collect();
-        note(ui, &text.replace("{panels}", &names.join(", ")));
+        note(ui, &text.replace("{panels}", &names.join(tr(", "))));
     }
 }
 
@@ -801,6 +802,14 @@ fn preferences_page(ui: &mut Ui, found: &mut Found, mine: &Preferences) {
             return;
         }
         dialog::group(ui, &tr(title).replace("{n}", &count.to_string()), |ui| {
+            dialog::line(ui, 20.0, |ui| {
+                let width = ui.available_width();
+                ui.add_space(22.0);
+                let dim = color::TEXT_DIM;
+                cell(ui, tr("Setting"), width * 0.54 - 28.0, dim);
+                cell(ui, tr("In BAE Now"), width * 0.23 - 6.0, dim);
+                cell(ui, tr("After the Import"), width * 0.23 - 6.0, dim);
+            });
             let mut page = "";
             for pick in picks.iter_mut().filter(|p| of(p.of.doubt)) {
                 let p = pick.of.pref;
@@ -859,14 +868,29 @@ fn preferences_page(ui: &mut Ui, found: &mut Found, mine: &Preferences) {
         Some("Folders that are not there, and what fits another computer's disk."),
         &|d| matches!(d, Some(Doubt::OtherComputer | Doubt::NoFolder)),
     );
-    let text = tr("{n} more are the same in both.");
-    note(ui, &text.replace("{n}", &same.to_string()));
-    note(
-        ui,
-        tr(
-            "Not taken over: what BAE does not have (Mercury Transmit, the sample rate and buffer of the sound hardware), and what plug-ins and scripts keep for themselves, as licenses can be in it.",
-        ),
+    if !same.is_empty() {
+        let title = tr("The Same in Both ({n})").replace("{n}", &same.len().to_string());
+        dialog::group(ui, &title, |ui| listed(ui, "same", &same.join(tr(", "))));
+        ui.add_space(8.0);
+    }
+    let without = tr(
+        "Mercury Transmit; buffer, sample rate and clock of the sound hardware; switching to the Advanced 3D renderer; what plug-ins and scripts keep for themselves, as licenses can be in it",
     );
+    dialog::group(ui, tr("In After Effects, Not in BAE"), |ui| {
+        listed(ui, "without", without);
+    });
+}
+
+/// A long list: a line of it, and all of it once it is opened.
+fn listed(ui: &mut Ui, id: &str, text: &str) {
+    let id = ui.id().with(id);
+    let mut open = ui.data(|d| d.get_temp(id).unwrap_or(false));
+    ui.horizontal_top(|ui| {
+        widgets::disclosure(ui, &mut open);
+        let label = egui::Label::new(RichText::new(text).color(color::TEXT_DIM));
+        ui.add(if open { label.wrap() } else { label.truncate() });
+    });
+    ui.data_mut(|d| d.insert_temp(id, open));
 }
 
 /// A preference's value in a column; a color with a swatch before it.
@@ -967,8 +991,8 @@ fn commands(
         let now = keymap.bindings.iter().filter(|b| b.invocation() == runs);
         let mut now: Vec<_> = now.map(|b| b.chord.display()).collect();
         now.dedup();
-        let then = none(ae_shortcuts::shown(change).join(", "));
-        rows.push((command, none(now.join(", ")), Ok(then)));
+        let then = none(ae_shortcuts::shown(change).join(tr(", ")));
+        rows.push((command, none(now.join(tr(", "))), Ok(then)));
     }
     let (_, _, left) = super::shortcut_changes(changed, workbench);
     for not_moved in &left {
