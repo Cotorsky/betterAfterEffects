@@ -103,7 +103,7 @@ fn the_examiner_is_answered_while_the_user_works() {
         let Some((effect, n)) = change.split_once(", ") else {
             break;
         };
-        let path = scene_now.script("scene", &format!("{effect}._p"));
+        let path = scene_now.script("scene", &format!("{effect}._path"));
         let path = path.unwrap().as_str().unwrap().to_owned();
         scene_now.change(&path, n.parse().unwrap());
         changes += 1;
