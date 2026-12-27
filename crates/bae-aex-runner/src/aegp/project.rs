@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 use after_effects_sys as ae;
 
-use super::script::{item_handle, item_of, source_handle, utf16_handle};
+use super::script::{idle_comp, item_handle, item_of, source_handle, utf16_handle};
 use super::{STUB_SLOTS, Stub, bad, by_name, draws, frame_now, fresh, idle, locked, ok};
 use crate::host::running;
 
