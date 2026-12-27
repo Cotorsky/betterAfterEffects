@@ -710,6 +710,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-catalog"
+version = "0.2.5"
+dependencies = [
+ "flate2",
+ "serde_json",
+]
+
+[[package]]
 name = "bae-cep"
 version = "0.2.5"
 dependencies = [
@@ -1226,6 +1234,7 @@ dependencies = [
  "bae-aex",
  "bae-anim",
  "bae-app",
+ "bae-catalog",
  "bae-color",
  "bae-effects",
  "bae-gpu",
