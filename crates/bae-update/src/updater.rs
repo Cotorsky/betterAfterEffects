@@ -167,7 +167,7 @@ pub fn install_now(product: &Product, exe: &Path, then: &Then) -> Result<(), Pro
         let problem = Problem::in_use(&running, &place);
         // (Nobody sees it now: BAE is being closed.)
         if *then == Then::Nothing
-            && let Some(mut state) = place.state()
+            && let Ok(Some(mut state)) = place.state()
         {
             state.why = Some(problem.clone());
             let _ = place.set_state(&state);

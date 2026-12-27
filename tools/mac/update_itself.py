@@ -75,9 +75,8 @@ class Test:
         subprocess.run(["screencapture", "-x", os.path.join(self.out, f"{self.shots:02}_{name}.png")])
 
     def open(self, *files):
-        environment = {"BAE_HOME": self.home, "PROBE_LOG": os.path.join(self.out, "probe.txt")}
-        given = [part for name, value in environment.items() for part in ("--env", f"{name}={value}")]
-        done = subprocess.run(["open", *given, "-a", APP, *files], capture_output=True, text=True)
+        given = ["--env", f"BAE_HOME={self.home}", "-a", APP]
+        done = subprocess.run(["open", *given, *files], capture_output=True, text=True)
         self.add(done.returncode == 0, f"macOS opens it {done.stderr.strip()}")
 
     def ask_to_quit(self):
@@ -163,9 +162,12 @@ def main():
     test.add(running(), "with unsaved changes it asks first")
     subprocess.run(["pkill", "-9", "-f", ITSELF])
     log = os.path.join(test.home, "logs", "update.log")
+    test.add(os.path.isfile(log), "there is a log")
     if os.path.isfile(log):
         shutil.copy(log, out)
-        print(open(log).read())
+        said = open(log).read()
+        print(said)
+        test.add(f"{second} becomes {third}" in said and f"back to {second}" in said, "BAE's log says what was done")
     print("RESULT failed:", test.failed, flush=True)
     sys.exit(1 if test.failed else 0)
 

@@ -187,6 +187,10 @@ def main():
     logs = os.path.join(bae.home, "logs", "update.log")
     if os.path.isfile(logs):
         shutil.copy(logs, os.path.join(out, "update.log"))
+        with open(logs, encoding="utf-8") as file:
+            said = file.read()
+        print(said)
+        results.add(f"{second} becomes {third}" in said and f"back to {second}" in said, "BAE's log says what was done")
     subprocess.run(["taskkill", "/F", "/IM", "bae.exe"], capture_output=True)
     print("RESULT failed:", results.failed, flush=True)
     sys.exit(1 if results.failed else 0)
