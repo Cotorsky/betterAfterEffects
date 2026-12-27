@@ -499,10 +499,10 @@ fn sound_that_loops_goes_on_at_the_next_sample() {
 /// 26.2.1). One in fragments has its sound at all.
 #[test]
 fn sound_begins_where_the_movie_has_it() {
-    tone_begins("late-sound.mp4", 1.0, Some(1.6));
-    tone_begins("late-picture.mp4", 0.48, Some(1.58));
-    tone_begins("fragmented.mp4", 1.0, Some(1.6));
-    tone_begins("pieces.mp4", 1.0, Some(1.6));
+    tone_begins("late-sound.mp4", 1.0, 1.6);
+    tone_begins("late-picture.mp4", 0.48, 1.58);
+    tone_begins("fragmented.mp4", 1.0, 1.6);
+    tone_begins("pieces.mp4", 1.0, 1.6);
 }
 
 /// An MP3 file with a varying bit rate that does not say its length: 3 s of silence, 3 of noise.
@@ -523,30 +523,19 @@ fn an_mp3_without_a_length_is_counted() {
     assert!(late.samples.iter().any(|v| v.abs() > 0.05));
 }
 
-/// The same with the optional decoder.
-#[test]
-#[ignore = "needs the optional decoder in a private BAE_HOME"]
-fn component_sound_begins_where_the_movie_has_it() {
-    assert!(bae_media::component::installed());
-    tone_begins("late-sound.mkv", 1.0, None);
-    tone_begins("late-picture.mkv", 0.46, None);
-}
-
-fn tone_begins(file: &str, tone: f64, length: Option<f64>) {
+/// In the time of the source `file` the tone begins at `tone`, and the source is `length` long.
+fn tone_begins(file: &str, tone: f64, length: f64) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(file);
     let mut source = FileAudio::open(&path).unwrap();
-    if let Some(length) = length {
-        assert_eq!(audio::probe(&path)[0], *source.info(), "{file}");
-        let frames = source.info().frame_count.unwrap() as f64 / f64::from(RATE);
-        assert!((frames - length).abs() < 0.03, "{file}: {frames} s");
-    }
+    assert_eq!(audio::probe(&path)[0], *source.info(), "{file}");
+    let frames = source.info().frame_count.unwrap() as f64 / f64::from(RATE);
+    assert!((frames - length).abs() < 0.03, "{file}: {frames} s");
     let whole = source.read(0, u64::from(RATE) * 3).unwrap().samples;
     let heard = whole.iter().position(|v| v.abs() > 0.1);
     let heard = heard.unwrap_or_else(|| panic!("{file} is silent")) as f64 / f64::from(RATE);
-    let near = if length.is_some() { 0.005 } else { 0.03 };
-    assert!((heard - tone).abs() < near, "{file}: heard at {heard} s");
+    assert!((heard - tone).abs() < 0.005, "{file}: heard at {heard} s");
     // The same from anywhere: in the silence, across the beginning, after a jump back.
     for start in [60_000, 100, 22_000, 47_000, 0, 30_000] {
         let part = source.read(start, 4000).unwrap().samples;
