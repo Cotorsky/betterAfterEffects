@@ -1,8 +1,7 @@
-//! What a plug-in sets up for later when it starts: hooks and panels (the Register and
-//! Workspace Panel suites), and what it asks about itself then. AE takes all of it from
-//! general plug-ins and effects alike. BAE does too, so that they start; of the hooks it runs
-//! the idle ones ([`super::script`]), those for menus ([`super::menus`]) and, when the runner
-//! ends, those for the end. Panels are shown nowhere yet: the log says so once.
+//! What a plug-in sets up for later when it starts: its hooks (the Register suite), and what it
+//! asks about itself then. AE takes all of it from general plug-ins and effects alike. BAE
+//! does too, so that they start; of the hooks it runs the idle ones ([`super::script`]), those
+//! for menus ([`super::menus`]) and, when the runner ends, those for the end.
 
 use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
@@ -190,68 +189,6 @@ pub(super) static REGISTER_SUITE7: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(
     all[7] = super::STUB_TABLES[stubs_of(ae::kAEGPRegisterSuite)][7];
     all
 });
-
-/// "AEGP Workspace Panel Suite" 1, as Adobe's guide for plug-ins documents it.
-#[repr(C)]
-pub(super) struct PanelSuite1 {
-    register: unsafe extern "C" fn(
-        ae::AEGP_PluginID,
-        *const c_char,
-        *const c_void,
-        *mut c_void,
-        ae::A_Boolean,
-    ) -> ae::A_Err,
-    unregister: unsafe extern "C" fn(*const c_char) -> ae::A_Err,
-    set_title: unsafe extern "C" fn(*mut c_void, *const c_char) -> ae::A_Err,
-    toggle: unsafe extern "C" fn(*const c_char) -> ae::A_Err,
-    is_shown:
-        unsafe extern "C" fn(*const c_char, *mut ae::A_Boolean, *mut ae::A_Boolean) -> ae::A_Err,
-}
-
-pub(super) static PANEL_SUITE1: PanelSuite1 = PanelSuite1 {
-    register: register_panel,
-    unregister: panel,
-    set_title: title_panel,
-    toggle: panel,
-    is_shown: panel_shown,
-};
-
-unsafe extern "C" fn register_panel(
-    _: ae::AEGP_PluginID,
-    _: *const c_char,
-    create: *const c_void,
-    _: *mut c_void,
-    _: ae::A_Boolean,
-) -> ae::A_Err {
-    if create.is_null() {
-        return bad();
-    }
-    not_yet("panels");
-    ok()
-}
-
-unsafe extern "C" fn panel(_: *const c_char) -> ae::A_Err {
-    ok()
-}
-
-unsafe extern "C" fn title_panel(_: *mut c_void, _: *const c_char) -> ae::A_Err {
-    ok()
-}
-
-/// A panel nobody opened.
-unsafe extern "C" fn panel_shown(
-    _: *const c_char,
-    shown: *mut ae::A_Boolean,
-    in_front: *mut ae::A_Boolean,
-) -> ae::A_Err {
-    for out in [shown, in_front] {
-        if !out.is_null() {
-            // SAFETY: the plug-in's out value.
-            unsafe { *out = 0 };
-        }
-    }
-    ok()
-}
 
 /// AEGP_GetPluginPaths: where AE keeps plug-ins, and where it is itself (asked of AE 26.2.1;
 /// for the plug-in's own path it stops with an error).
