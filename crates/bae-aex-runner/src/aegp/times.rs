@@ -81,7 +81,7 @@ fn write(
     let rate = comp.frame_rate;
     // (A length does not begin where the comp's display does.)
     let first = match lasts {
-        true => 0,
+        true => 0.0,
         false => (comp.display_start * f64::from(rate[0]) / f64::from(rate[1].max(1))).round(),
     };
     let frame = frame_at(i64::from(value), scale as u32, rate) + first as i64;

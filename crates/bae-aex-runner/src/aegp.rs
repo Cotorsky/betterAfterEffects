@@ -1148,7 +1148,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         n if n == ae::kAEGPCameraSuite => camera::suite(version)?,
         n if n == ae::kAEGPLightSuite => lights::suite(version)?,
         n if n == ae::kAEGPMarkerSuite => markers::suite(version)?,
-        n if n == ae::kAEGPSoundDataSuite && v(ae::kAEGPSoundDataSuiteVersion1) => {
+        n if n == ae::kAEGPSoundDataSuite && v(ae::kAEGPSoundDataVersion1) => {
             (&raw const sounds::SUITE1).cast()
         }
         n if n == ae::kAEGPDynamicStreamSuite => dynamic::suite(version)?,

@@ -131,7 +131,7 @@ impl Plugin {
         match done {
             Ok(after) => {
                 *self.idles.again.lock() = again.then(Instant::now);
-                let had = Some((comp, after)).filter(|_| !again);
+                let had = (!again).then_some((comp, after));
                 (state.idled, state.idle_failures) = (had, 0);
             }
             // The user wants to see what it asks: it starts again where they are, and asks in its

@@ -97,7 +97,7 @@ unsafe extern "C" fn new_outlines(
             let id = when.layer.id;
             let nested = frame.nested_around(id);
             let layers = nested.map_or(&frame.comp[..], |n| &n.layers);
-            let now = outlines(s, layers);
+            let now = contours(s, layers);
             let changes = || s.entries().iter().any(|e| e.animated) || super::may_move(frame, id);
             let then = (!is_now(&s.when, layer_time, t) && t.scale > 0 && changes())
                 .then(|| f64::from(t.value) / f64::from(t.scale));
@@ -110,7 +110,7 @@ unsafe extern "C" fn new_outlines(
                 (Some(seconds), false) => {
                     let comp = s.when.layer.to_comp(seconds);
                     let then = frame.then_at(comp, WHAT);
-                    let then = then.and_then(|m| Some(outlines(m.slot(id)?, m.layers_around(id))));
+                    let then = then.and_then(|m| Some(contours(m.slot(id)?, m.layers_around(id))));
                     Found::Outlines(then.unwrap_or(now))
                 }
             }
@@ -132,7 +132,7 @@ unsafe extern "C" fn new_outlines(
 const WHAT: &str = "a text's outlines";
 
 /// The contours of text layer `s`, one of `layers`, where AE has them.
-fn outlines(s: &crate::host::CompSlot, layers: &[crate::host::CompSlot]) -> Vec<MaskPath> {
+fn contours(s: &crate::host::CompSlot, layers: &[crate::host::CompSlot]) -> Vec<MaskPath> {
     let place = match s.when.layer.three_d {
         true => super::places::flat(layers, s.when.layer.id),
         false => None,
