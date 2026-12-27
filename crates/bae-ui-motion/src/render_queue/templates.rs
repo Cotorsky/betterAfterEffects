@@ -223,12 +223,17 @@ pub(crate) struct Output {
     straight: bool,
     #[serde(default)]
     compression: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    color_space: String,
     /// Resize and Crop.
     #[serde(default)]
     geometry: OutputGeometry,
     /// Sound; older templates: the format's default.
     #[serde(default)]
     audio: Option<QueueAudio>,
+    /// Bitrate Encoding ▸ CBR; older templates: VBR, 1 pass.
+    #[serde(default)]
+    constant_bit_rate: bool,
 }
 
 fn pcm_by_default() -> bool {
@@ -246,8 +251,10 @@ impl Output {
             bits: Some(module.bits),
             straight: module.straight,
             compression: module.compression.clone(),
+            color_space: module.color_space.clone(),
             geometry: module.geometry.clone(),
             audio: Some(module.audio),
+            constant_bit_rate: module.constant_bit_rate,
         }
     }
 
@@ -269,6 +276,7 @@ impl Output {
         module.set_format(format);
         module.channels = channels;
         module.bit_rate_mbps = rate;
+        module.constant_bit_rate = self.constant_bit_rate;
         module.pcm_audio = self.pcm_audio;
         module.bits = self
             .bits
@@ -276,6 +284,7 @@ impl Output {
             .unwrap_or_else(|| default_bits(format));
         module.straight = self.straight;
         module.compression = self.compression.clone();
+        module.color_space.clone_from(&self.color_space);
         module.geometry = self.geometry.clone();
         module.audio = self
             .audio
@@ -291,10 +300,12 @@ impl Output {
             && copy.channels == module.channels
             && (!has_bit_rate(module.format)
                 || (copy.bit_rate_mbps - module.bit_rate_mbps).abs() < 1e-6)
+            && copy.holds_bit_rate() == module.holds_bit_rate()
             && (!module.format.is_quicktime() || copy.pcm_audio == module.pcm_audio)
             && copy.bits == module.bits
             && copy.straight == module.straight
             && copy.compression == module.compression
+            && copy.color_space == module.color_space
             && copy.geometry == module.geometry
             && (module.format.is_image() || copy.audio == module.audio)
     }
@@ -674,9 +685,11 @@ pub(crate) fn apply_output(
     module.set_format(format);
     module.channels = channels;
     module.bit_rate_mbps = rate;
+    module.constant_bit_rate = false;
     module.pcm_audio = true;
     module.straight = false;
     module.start_number = None;
+    module.color_space.clear();
     module.geometry = OutputGeometry::default();
     module.audio = QueueAudio::for_format(format);
     module.template = None;
