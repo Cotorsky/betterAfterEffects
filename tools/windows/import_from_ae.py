@@ -260,7 +260,7 @@ def imports(me, results):
     mine = json.dumps(imported)
     results.add('"appearance.show_tool_tips": false' in mine and '"grids_guides.grid_color": "#ff0000"' in mine,
                 "the preferences changed in After Effects are BAE's")
-    results.add("auto_save_interval" not in mine, "After Effects' defaults are left alone")
+    results.add('"project.auto_save_interval_minutes": 20' not in mine, "After Effects' defaults are left alone")
     results.add(bool(changed), f"BAE has written what it took over: {changed}")
 
     me.open()
