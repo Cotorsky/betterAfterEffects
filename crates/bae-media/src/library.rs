@@ -1293,8 +1293,8 @@ impl MediaLibrary {
         self.failed.lock().get(path).is_some_and(|f| f.held)
     }
 
-    /// Whether the decoder component is what `path` needs. A movie that nobody tried yet
-    /// is opened for that, and closed again.
+    /// Whether the decoder component is what `path` needs. A movie or a sound that nobody
+    /// tried yet is opened for that, and closed again.
     pub fn needs_component(&self, path: &Path) -> bool {
         if let Some(failure) = self.failed.lock().get(path) {
             return failure.component;
@@ -1302,6 +1302,14 @@ impl MediaLibrary {
         let open = |sources: &Sources| sources.slots.keys().any(|key| key.path == path);
         if !crate::component::supports(path) || open(&self.sources.lock()) {
             return false;
+        }
+        if crate::audio::is_audio_file(path) {
+            // (Not as a movie: it would be one that cannot be read, for it has no picture.)
+            if crate::component::installed() || crate::audio::file_info(path).is_some() {
+                return false;
+            }
+            self.failed(path, &MediaError::DecoderComponentRequired);
+            return true;
         }
         match self.formats.open(path, &OpenOptions::default()) {
             Ok(_) => false,
