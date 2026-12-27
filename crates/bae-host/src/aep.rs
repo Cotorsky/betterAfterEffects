@@ -1870,7 +1870,8 @@ mod tests {
                     .map(|c| bae_motion::query::comp_layers(stage, &c).len())
                     .sum::<usize>()
             };
-            assert_eq!(layers(&again.project.stage), layers(stage));
+            let opened = &opened.project.stage;
+            assert_eq!(layers(&again.project.stage), layers(opened));
         }
     }
 
