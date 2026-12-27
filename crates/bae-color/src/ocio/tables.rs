@@ -14,17 +14,24 @@ use std::sync::Arc;
 
 /// The table called `file`, forwards.
 pub(super) fn stand_in(file: &str, interpolation: Interpolation) -> Option<ColorTransform> {
+    let exact = transform(file)?;
+    if !file.ends_with(".spi3d") {
+        return Some(exact);
+    }
+    // As coarse as the file: between its points a very saturated colour is up to a tenth off the
+    // transform, and AE shows it so.
+    let table = Lut3d {
+        interpolation,
+        ..sampled(65, &exact)
+    };
+    Some(ColorTransform::from_ops([ColorOp::Lut3d(Arc::new(table))]))
+}
+
+/// What the table called `file` was made from.
+pub(super) fn transform(file: &str) -> Option<ColorTransform> {
     let ops = match file.strip_suffix(".spi1d") {
         Some(name) => curve(name)?,
-        // As coarse as the file: between its points a very saturated colour is up to a tenth
-        // off the transform, and AE shows it so.
-        None => {
-            let exact = ColorTransform::from_ops(shown(file.strip_suffix(".spi3d")?)?);
-            vec![ColorOp::Lut3d(Arc::new(Lut3d {
-                interpolation,
-                ..sampled(65, &exact)
-            }))]
-        }
+        None => shown(file.strip_suffix(".spi3d")?)?,
     };
     Some(ColorTransform::from_ops(ops))
 }

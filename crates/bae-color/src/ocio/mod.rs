@@ -718,6 +718,22 @@ impl Config {
         Some(hashed(self.display_view(src, display, view).ok()?))
     }
 
+    /// Whether a project can have the colour space `name` as its own: whether BAE knows the way
+    /// there and back. (No table is made for the answer.)
+    pub fn can_work_in(&self, name: &str) -> bool {
+        let Ok(space) = self.space(name) else {
+            return false;
+        };
+        let both = || Ok((self.to_reference(space)?, self.from_reference(space)?));
+        space.is_data || trial(both)
+    }
+
+    /// Whether BAE can show `src` through `display/view`.
+    pub fn can_show(&self, src: &str, view: &str) -> bool {
+        let named = self.view_called(view);
+        named.is_some_and(|(display, view)| trial(|| self.display_view(src, display, view)))
+    }
+
     fn reference_to_aces(&self, reference: Reference) -> Result<ColorTransform, ColorError> {
         let role = |r: &str| {
             self.roles
@@ -961,6 +977,14 @@ impl Config {
                     _ => Interpolation::Linear,
                 };
                 let path = self.find_file(&src);
+                if TRIAL.get() && !(inv && path.is_ok()) {
+                    let t = match path {
+                        Ok(_) => ColorTransform::identity(),
+                        Err(e) => tables::transform(&src).ok_or(e)?,
+                    };
+                    *out = out.then(&if inv { t.inverse()? } else { t });
+                    return Ok(());
+                }
                 let key = match &path {
                     Ok(path) => (path.clone(), interp as u8),
                     Err(_) => (PathBuf::from(&src), interp as u8),
@@ -1032,6 +1056,18 @@ fn glob(pattern: &str, text: &str) -> bool {
         pi += 1;
     }
     pi == p.len()
+}
+
+thread_local! {
+    /// Only whether a transform can be built is asked: files of tables stay unread.
+    static TRIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn trial<T>(build: impl FnOnce() -> Result<T, ColorError>) -> bool {
+    TRIAL.set(true);
+    let built = build().is_ok();
+    TRIAL.set(false);
+    built
 }
 
 /// `t` with its hash made: every copy has it.

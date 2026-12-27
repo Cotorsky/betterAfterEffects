@@ -126,14 +126,19 @@ pub fn top_lines(items: &[Item]) -> Vec<MenuLine> {
 }
 
 /// A list dropdown's lines: `items` (`None`: a separator), the `selected` one
-/// checked; each line's tag is its index.
-pub fn list<S: AsRef<str>>(items: &[Option<S>], selected: Option<usize>) -> Vec<Item> {
+/// checked, those not `enabled` greyed; each line's tag is its index.
+pub fn list<S: AsRef<str>>(
+    items: &[Option<S>],
+    selected: Option<usize>,
+    enabled: impl Fn(usize) -> bool,
+) -> Vec<Item> {
     items
         .iter()
         .enumerate()
         .map(|(i, item)| match item {
             Some(label) => {
-                Item::tagged(label.as_ref(), true, i.to_string()).checked(selected == Some(i))
+                let item = Item::tagged(label.as_ref(), enabled(i), i.to_string());
+                item.checked(selected == Some(i))
             }
             None => Item::Separator,
         })
