@@ -327,8 +327,8 @@ unsafe extern "C" fn interpolation(
     if let Some(s) = unsafe { keys_idle::here(h) } {
         return match keys_idle::interpolation(s, at) {
             Ok([before, after]) => {
-                // SAFETY: the plug-in's out values, or null.
                 for (to, v) in [(into, before), (out, after)] {
+                    // SAFETY: the plug-in's out values, or null.
                     if let Some(to) = unsafe { fresh(to) } {
                         *to = v;
                     }
