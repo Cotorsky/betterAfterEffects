@@ -400,7 +400,7 @@ fn the_layers_around_one_are_told_of_without_pictures() {
     b.set(
         &other,
         "blend_mode",
-        Value::String("dancing_dissolve".into()),
+        Value::Token("dancing_dissolve".into()),
     )
     .unwrap();
     b.set(&other, "in_point", Value::Time(t(0.5))).unwrap();
