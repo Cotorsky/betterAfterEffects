@@ -327,15 +327,17 @@
     return Math.round(most);
   }
   function lines(text, width) {
-    return String(text).split("\n").reduce(function (n, line) {
+    var n = 0;
+    String(text).split("\n").forEach(function (line) {
       var at = 0;
-      (line.match(/[^ ]+ */g) || []).forEach(function (word) {
-        var w = textWidth(word);
+      n++;
+      line.split(" ").forEach(function (word) {
+        var w = textWidth(word + " ");
         if (at && at + w > width) { n++; at = 0; }
         at += w;
       });
-      return n + 1;
-    }, 0);
+    });
+    return n;
   }
   // [width, height] of a control by itself.
   function natural(c) {
