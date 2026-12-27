@@ -163,7 +163,7 @@ pub(crate) struct IndexedPreset {
     /// The folder it is in, below the one listed.
     pub folder: String,
     pub name: String,
-    pub path: PathBuf,
+    pub path: Arc<Path>,
     /// The one effect it holds (a preset for that effect's own menu); not
     /// looked up for After Effects' presets.
     pub effect: Option<String>,
@@ -178,7 +178,7 @@ impl IndexedPreset {
     }
 
     pub(crate) fn source(&self) -> PresetSource {
-        PresetSource::File(self.path.clone())
+        PresetSource::File(self.path.to_path_buf())
     }
 
     /// What applying it adds.
@@ -273,7 +273,7 @@ impl PresetIndex {
                             find: IndexedPreset::found_by(&folder, &name),
                             folder,
                             name,
-                            path,
+                            path: path.into(),
                             effect: None,
                             stamp: None,
                         })
@@ -289,8 +289,9 @@ impl PresetIndex {
                         .ok()
                         .and_then(|m| Some((m.modified().ok()?, m.len())));
                     if stamp.is_some()
-                        && let Some(entry) =
-                            previous.iter().find(|e| e.path == path && e.stamp == stamp)
+                        && let Some(entry) = previous
+                            .iter()
+                            .find(|e| *e.path == *path && e.stamp == stamp)
                     {
                         return Some(entry.clone());
                     }
@@ -302,7 +303,7 @@ impl PresetIndex {
                         find: IndexedPreset::found_by(&folder, &name),
                         folder,
                         name,
-                        path,
+                        path: path.into(),
                         effect,
                         stamp,
                     })

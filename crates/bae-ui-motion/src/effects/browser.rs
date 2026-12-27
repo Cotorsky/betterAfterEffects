@@ -9,12 +9,12 @@ use crate::presets::{IndexedPreset, PresetIndex, PresetSource};
 use bae_model::ColdSort as _;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use bae_ui::theme::color;
 use bae_ui::widgets;
 use bae_ui::{Invocation, Panel, PanelContext, TabInfo, tr};
-use egui::{Rect, Sense, Ui, vec2};
+use egui::{Sense, Ui, vec2};
 
 use super::EffectDrag;
 use crate::actions;
@@ -44,7 +44,7 @@ type Rows = Vec<(Selection, Option<String>)>;
 #[derive(Clone, PartialEq, Eq)]
 enum Selection {
     Effect(String),
-    Preset(PathBuf),
+    Preset(Arc<std::path::Path>),
     Builtin(&'static str),
 }
 
@@ -235,17 +235,35 @@ impl EffectsPanel {
                 });
             }
         }
-        for entry in files.iter().filter(|e| preset_matches(e, query)) {
-            let selected =
-                matches!(&self.selection, Some(Selection::Preset(p)) if *p == entry.path);
-            // Rows out of sight only take their room: there can be thousands.
-            let room = vec2(1.0, ui.spacing().interact_size.y);
-            let here = Rect::from_min_size(ui.cursor().min, room);
-            if !ui.is_rect_visible(here) && !(selected && self.reveal) {
-                ui.allocate_space(room);
+        let files: Vec<_> = files.iter().filter(|e| preset_matches(e, query)).collect();
+        // Rows out of sight only take their room: there can be thousands.
+        let (height, gap) = (ui.spacing().interact_size.y, ui.spacing().item_spacing.y);
+        let (top, seen) = (ui.cursor().top(), ui.clip_rect());
+        let at = |y: f32| (((y - top) / (height + gap)).max(0.0) as usize).min(files.len());
+        let shown = match self.reveal {
+            true => 0..files.len(),
+            false => at(seen.top())..(at(seen.bottom()) + 1).min(files.len()),
+        };
+        let room = |ui: &mut Ui, rows: usize| {
+            if rows > 0 {
+                ui.allocate_space(vec2(1.0, (height + gap) * rows as f32 - gap));
+                // (The rows in sight are the same ones wherever the list is.)
+                ui.skip_ahead_auto_ids(rows - 1);
+            }
+        };
+        for (i, entry) in files.iter().enumerate() {
+            if i == 0 {
+                room(ui, shown.start);
+            }
+            if i == shown.end {
+                room(ui, files.len() - shown.end);
+            }
+            if !shown.contains(&i) {
                 rows.push((Selection::Preset(entry.path.clone()), None));
                 continue;
             }
+            let selected =
+                matches!(&self.selection, Some(Selection::Preset(p)) if *p == entry.path);
             let resp = ui
                 .selectable_label(selected, &entry.name)
                 .interact(egui::Sense::drag());
