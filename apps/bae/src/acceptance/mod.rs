@@ -64,6 +64,7 @@ mod media_panels;
 mod memory_preferences;
 #[cfg(any(target_os = "macos", windows))]
 mod menus;
+mod menus_over_panels;
 mod modal_text_edit;
 mod monkey;
 mod panel_parity;
