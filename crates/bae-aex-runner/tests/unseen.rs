@@ -168,7 +168,10 @@ fn draw(runner: &mut Runner) {
         &[],
         &context,
     );
-    assert_eq!(drawn.unwrap(), input);
+    // The negative. (All of it was brighter than its alpha.)
+    let negative = |(is, was): (&[u8], &[u8])| is == [was[0], 0, 0, 0];
+    let pixels = drawn.unwrap().chunks(4).zip(input.chunks(4));
+    assert_eq!(pixels.filter(|p| negative(*p)).count(), 64);
 }
 
 fn ask(
@@ -244,7 +247,7 @@ fn only_windows_the_user_asked_for_are_seen() {
     assert_eq!(*its.lock().unwrap(), []);
 
     // One that asks something waits for the user, and says what.
-    std::fs::write(&asks, "").unwrap();
+    std::fs::write(&asks, "box").unwrap();
     let read = || {
         let (runner, plugin) = (start(), plugin.clone());
         std::thread::spawn(move || {
@@ -284,8 +287,28 @@ fn only_windows_the_user_asked_for_are_seen() {
     assert!(start().is_unseen(), "that once only");
 
     // What the user clicked on is seen.
+    let fills = std::thread::spawn(|| {
+        let title = windows_sys::core::w!("BAE answers");
+        let mut window = std::ptr::null_mut();
+        wait("a form", || {
+            // SAFETY: strings that end with 0.
+            window = unsafe { win::FindWindowW(std::ptr::null(), title) };
+            !window.is_null()
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        // SAFETY: the form's own controls; the button's number is 0.
+        unsafe {
+            let (none, any) = (std::ptr::null_mut(), std::ptr::null());
+            let edit = win::FindWindowExW(window, none, windows_sys::core::w!("EDIT"), any);
+            let button = win::FindWindowExW(window, none, windows_sys::core::w!("BUTTON"), any);
+            let text = windows_sys::core::w!("A name");
+            win::SendMessageW(edit, win::WM_SETTEXT, 0, text as isize);
+            win::SendMessageW(window, win::WM_COMMAND, 0, button as isize);
+        }
+    });
     let mut runner = Runner::start_for_user(Path::new(RUNNER), &plugin).unwrap();
     ask(&mut runner, &plugin, DialogAction::Button(0)).unwrap();
+    fills.join().unwrap();
     assert!(
         front.seen().iter().any(|t| t == "BAE answers"),
         "{:?}",
