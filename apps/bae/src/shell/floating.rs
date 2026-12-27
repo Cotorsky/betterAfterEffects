@@ -394,16 +394,28 @@ impl Floats {
         }
     }
 
-    /// The white of each follows the display it is on; when to look again.
-    pub fn look_at_displays(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
-        let mut next = None;
+    /// The white and the format of each follow the display it is on; whether any changed,
+    /// and when to look again.
+    pub fn look_at_displays(
+        &mut self,
+        now: std::time::Instant,
+    ) -> (bool, Option<std::time::Instant>) {
+        let (mut changed, mut next) = (false, None);
         for f in self.windows.values_mut() {
             if f.surface.look_at_display(now) {
                 f.window.request_redraw();
+                changed = true;
             }
             next = f.surface.look_again_at().into_iter().chain(next).min();
         }
-        next
+        (changed, next)
+    }
+
+    /// The format and colour space each is drawn in.
+    pub fn outputs(
+        &self,
+    ) -> impl Iterator<Item = (wgpu::TextureFormat, wgpu::SurfaceColorSpace)> + '_ {
+        (self.windows.values()).map(|f| (f.surface.format(), f.surface.color_space()))
     }
 
     pub fn window(&self, id: ViewportId) -> Option<&Arc<Window>> {

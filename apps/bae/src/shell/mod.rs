@@ -2226,8 +2226,9 @@ impl Shell {
         shared.set_solo(solo);
     }
 
-    /// The white of the windows follows their displays: "SDR content brightness" in Windows'
-    /// settings, HDR switched on or off, a window on another display. When to look again.
+    /// The white and the format of the windows follow their displays: "SDR content brightness"
+    /// in Windows' settings, HDR switched on or off, a window on another display. When to
+    /// look again.
     fn look_at_displays(&mut self, now: Instant) -> Option<Instant> {
         if !cfg!(windows) {
             return None;
@@ -2237,11 +2238,15 @@ impl Shell {
         if view.window.is_minimized() == Some(true) {
             return None;
         }
-        if view.surface.look_at_display(now) {
+        let changed = view.surface.look_at_display(now);
+        if changed {
             tracing::info!("white of the display is now {}", view.surface.white());
             view.window.request_redraw();
         }
-        let floats = self.floats.borrow_mut().look_at_displays(now);
+        let (float_changed, floats) = self.floats.borrow_mut().look_at_displays(now);
+        if changed || float_changed {
+            follow_displays(view, &self.floats.borrow());
+        }
         view.surface.look_again_at().into_iter().chain(floats).min()
     }
 
@@ -2264,9 +2269,7 @@ impl Shell {
         if let Some(view) = &mut self.view {
             view.surface.set_color(surface_color(&prefs));
             self.floats.borrow_mut().set_color(surface_color(&prefs));
-            view.renderer
-                .set_output(&view.gpu, view.surface.format(), view.surface.color_space());
-            bae_ui_motion::set_extended_display(extended_display(view.surface.color_space()));
+            follow_displays(view, &self.floats.borrow());
         }
         self.document.set_undo_limit(prefs.levels_of_undo());
         // Show Collaborators' Pointers may have changed.
@@ -3713,12 +3716,8 @@ impl Shell {
             let Some(f) = floats.get_mut(id) else {
                 continue;
             };
-            if f.surface.format() != view.surface.format() {
-                tracing::warn!(
-                    "floating window surface is {:?}, the UI draws {:?}",
-                    f.surface.format(),
-                    view.surface.format()
-                );
+            if !view.renderer.draws(f.surface.format()) {
+                tracing::warn!("a floating window's surface is {:?}", f.surface.format());
                 continue;
             }
             match f.surface.acquire() {
@@ -4011,6 +4010,8 @@ impl Shell {
             );
         }
 
+        // (A new one may be on another display.)
+        follow_displays(view, &self.floats.borrow());
         if let Some(registry) = registry.as_deref() {
             view.renderer.sync_viewports(&view.gpu, registry);
         }
@@ -4106,9 +4107,6 @@ impl Shell {
             }
         }
         if native_floating {
-            if let Some(view) = self.view.as_mut() {
-                view.renderer.set_windows(1 + float_frames.len());
-            }
             if !device_lost {
                 device_lost = self.present_floats(float_frames, background);
                 // Nothing presented to a hidden main window paces the frames:
@@ -5306,6 +5304,24 @@ fn surface_color(prefs: &bae_prefs::Preferences) -> SurfaceColorPreference {
         SurfaceColorPreference::Hdr
     } else {
         SurfaceColorPreference::Sdr
+    }
+}
+
+/// One renderer draws all windows, each as the display it is on wants it, and the viewers'
+/// frames are the same in all: in floats as soon as one of the windows can show more than
+/// white. The others show of them what they can.
+fn follow_displays(view: &mut WindowView, floats: &floating::Floats) {
+    let main = (view.surface.format(), view.surface.color_space());
+    let mut extended = std::iter::once(main)
+        .chain(floats.outputs())
+        .filter(|(_, space)| extended_display(*space).is_some());
+    let first = extended.next();
+    let windows = usize::from(first.is_some()) + extended.count();
+    let (format, space) = first.unwrap_or(main);
+    view.renderer.set_output(&view.gpu, format, space);
+    view.renderer.set_windows(windows);
+    if bae_ui_motion::set_extended_display(extended_display(space)) {
+        view.window.request_redraw();
     }
 }
 
