@@ -24,6 +24,7 @@ TESTS = [
     ("quiet_scripts", "eyes", 10, []),
     ("own_folders", "eyes", 15, []),
     ("panel_checks", "eyes", 5, []),
+    ("covered_panel", "eyes", 10, []),
 ]
 
 
