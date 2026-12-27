@@ -1930,15 +1930,36 @@ fn presets_out_of_sight_are_not_laid_out() {
     let session = fx.resources.get::<SharedSession>().unwrap().clone();
     session.lock().browse_presets = true;
     let mut panel = browser::EffectsPanel::default();
-    let mut shown = |events: Vec<egui::Event>| -> Vec<String> {
+    let mut frames = |events: Vec<egui::Event>| -> Vec<(String, Pos2)> {
         let (_, mut out) = fx.frame_with_input("effects", &mut panel, events);
         for _ in 0..60 {
             (_, out) = fx.frame_with_input("effects", &mut panel, Vec::new());
         }
         let texts = out.shapes.iter().filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_owned(),
+                t.visual_bounding_rect().center(),
+            )),
             _ => None,
         });
+        texts.collect()
+    };
+    // The group they are in is closed at first.
+    let group = frames(Vec::new());
+    let pos = group.iter().find(|(t, _)| t == "User Presets").unwrap().1;
+    for pressed in [true, false] {
+        frames(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            },
+        ]);
+    }
+    let mut shown = |events| -> Vec<String> {
+        let texts = frames(events).into_iter().map(|(t, _)| t);
         texts.filter(|t| t.starts_with("Preset ")).collect()
     };
     let top = shown(Vec::new());
