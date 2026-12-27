@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 const FREE_WITHIN: Duration = Duration::from_secs(20);
 
 /// Does `what`, and again as long as somebody else has the file.
-pub(crate) fn patiently<T>(mut what: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+pub fn patiently<T>(mut what: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let until = Instant::now() + FREE_WITHIN;
     loop {
         match what() {

@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,7 @@ use bae_platform::process::without_console;
 use crate::patience::patiently;
 use crate::place::{Kind, Place};
 use crate::state::{Phase, State};
+use crate::unpack;
 use crate::{Problem, Product, Version};
 
 /// A new program may be looked at by the system for a while when it starts the first time.
@@ -35,7 +36,9 @@ pub(crate) fn unpack(
     let _ = fs::remove_file(place.state_file());
     patiently(|| fs::create_dir(place.fresh())).map_err(of)?;
     match package.extension().and_then(|e| e.to_str()) {
-        Some("zip") => unzip(package, &place.fresh(), product.inside.as_deref()).map_err(of)?,
+        Some("zip") => {
+            unpack::zip(package, &place.fresh(), product.inside.as_deref(), u64::MAX).map_err(of)?
+        }
         Some("dmg") => from_image(package, place).map_err(of)?,
         _ => return Err(Problem::NoPackage),
     }
@@ -123,45 +126,6 @@ pub(crate) fn starts(program: &Path, version: Version) -> Result<(), Problem> {
     }
 }
 
-fn unzip(package: &Path, to: &Path, inside: Option<&str>) -> io::Result<()> {
-    let mut archive =
-        bae_model::project::open_zip(fs::File::open(package)?).map_err(io::Error::other)?;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(io::Error::other)?;
-        let name = entry.name().map_err(io::Error::other)?.replace('\\', "/");
-        let name = match inside {
-            Some(folder) => match name.strip_prefix(folder).and_then(|n| n.strip_prefix('/')) {
-                Some(name) => name.to_owned(),
-                None => continue,
-            },
-            None => name,
-        };
-        if name.is_empty() || name.ends_with('/') {
-            continue;
-        }
-        let path = plain(&name).ok_or_else(|| io::Error::other(format!("a file named {name}")))?;
-        let path = to.join(path);
-        fs::create_dir_all(path.parent().unwrap_or(to))?;
-        let mut file = fs::File::create_new(&path)?;
-        io::copy(&mut entry, &mut file)?;
-        #[cfg(unix)]
-        if let Some(mode) = entry.unix_mode() {
-            use std::os::unix::fs::PermissionsExt as _;
-            file.set_permissions(fs::Permissions::from_mode(mode & 0o777 | 0o200))?;
-        }
-        // (A power cut later must not find it empty.)
-        file.sync_all()?;
-    }
-    Ok(())
-}
-
-/// A file of a package: names only, nothing that leads out of the folder.
-fn plain(name: &str) -> Option<PathBuf> {
-    let path = Path::new(name);
-    let fine = !name.contains(':') && path.components().all(|c| matches!(c, Component::Normal(_)));
-    (fine && path.is_relative()).then(|| path.to_owned())
-}
-
 /// The bundle in a disk image. (What macOS's own tools copy has no mark of a download: BAE
 /// opens as the old one does.)
 fn from_image(package: &Path, place: &Place) -> io::Result<()> {
@@ -229,30 +193,4 @@ fn files_in(root: &Path) -> io::Result<Vec<String>> {
         }
     }
     Ok(found)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::plain;
-
-    #[test]
-    fn a_package_stays_in_its_folder() {
-        for good in [
-            "bae.exe",
-            "shaders/fxc/v1/a.dxbc",
-            "ThirdPartyNotices/ufbx.txt",
-        ] {
-            assert!(plain(good).is_some(), "{good}");
-        }
-        for bad in [
-            "../bae.exe",
-            "/etc/passwd",
-            "a/../../b",
-            "C:/Windows/x",
-            "C:x",
-            "./a/..",
-        ] {
-            assert!(plain(bad).is_none(), "{bad}");
-        }
-    }
 }

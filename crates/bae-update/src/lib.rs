@@ -9,13 +9,17 @@
 //!   what the user put into the folder stays.
 //! - A new version that ends before it has shown its window makes room for the old one again.
 //!
+//! The parts are there for others, too, that bring something signed onto the computer:
+//! [`fetch`] (text and files, going on where they stopped), [`signature`] (what a file has to
+//! be, said by who has the key), [`unpack`] and [`patience`] (files somebody else has open).
+//!
 //! What is asked of the user, and when, is the interface's matter ([`Updater`]) or the
 //! command's (`bae update`). Each product has its own [`Product`].
 
 mod command;
+pub mod fetch;
 mod keys;
-mod net;
-mod patience;
+pub mod patience;
 mod place;
 mod problem;
 mod product;
@@ -23,6 +27,7 @@ pub mod signature;
 mod stage;
 mod state;
 pub mod step;
+pub mod unpack;
 mod updater;
 mod version;
 

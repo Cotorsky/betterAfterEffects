@@ -1,5 +1,6 @@
 //! Fetching with the system's curl, as the decoder component is: nothing is linked for it. Only
-//! https, and nothing of the user or the computer is in what is asked.
+//! https, and nothing of the user or the computer is in what is asked. The proxy of the system
+//! counts. For updates, and for whoever else fetches something signed ([`crate::signature`]).
 
 use std::io;
 use std::path::Path;
@@ -14,15 +15,15 @@ use crate::{Problem, Version};
 /// Without any data for this long there is no connection.
 const SILENCE: &str = "30";
 
-fn curl(releases: &str) -> Command {
+fn curl(url: &str) -> Command {
     let mut command = if cfg!(windows) {
         let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
         Command::new(Path::new(&system).join(r"System32\curl.exe"))
     } else {
         Command::new("/usr/bin/curl")
     };
-    // (The tests' releases are on this computer.)
-    let only = match releases.starts_with("http://127.0.0.1:") {
+    // (The tests' pages are on this computer.)
+    let only = match url.starts_with("http://127.0.0.1:") {
         true => "=http,https",
         false => "=https",
     };
@@ -143,10 +144,11 @@ pub(crate) fn latest(releases: &str) -> Result<Version, Problem> {
         .ok_or(Problem::NoRelease)
 }
 
-/// A small file as text.
-pub(crate) fn text(releases: &str, url: &str) -> Result<String, Problem> {
-    let answer = curl(releases)
-        .args(["--location", "--max-time", "60", "--max-filesize", "65536"])
+/// The file at `url` as text, of at most `limit` bytes. For something small: it has a minute.
+pub fn text(url: &str, limit: u64) -> Result<String, Problem> {
+    let answer = curl(url)
+        .args(["--location", "--max-time", "60"])
+        .args(["--max-filesize", &limit.to_string()])
         .arg(url)
         .output()
         .map_err(|e| Problem::NoConnection(e.to_string()))?;
@@ -166,9 +168,11 @@ impl Drop for Running {
     }
 }
 
-/// `url` as the file `to`, going on where an earlier try stopped. `at` hears how much is there.
-pub(crate) fn download(
-    releases: &str,
+/// `url` as the file `to`, which has to become `size` bytes, going on where an earlier try
+/// stopped. Without data for half a minute it gives up; `stop` ends it at once, and what is there
+/// stays for the next time. `at` hears ten times a second how much is there. What came is not
+/// looked at: that is [`crate::signature::measure`]'s.
+pub fn file(
     url: &str,
     to: &Path,
     size: u64,
@@ -183,7 +187,7 @@ pub(crate) fn download(
     if there() == size {
         return Ok(());
     }
-    let mut command = curl(releases);
+    let mut command = curl(url);
     command
         .args([
             "--location",
