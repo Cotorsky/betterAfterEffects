@@ -383,6 +383,28 @@ impl Records {
     }
 }
 
+/// What is said before the last import is put back, if that takes away something the user has
+/// made since: the workspaces imported and changed after it.
+pub fn lost_by_put_back(workbench: &Workbench, records: &Records) -> Option<String> {
+    let made = records.last()?.workspaces?.made;
+    let there = workbench.workspaces();
+    let there: Vec<_> = there
+        .filter(|(id, _)| made.iter().any(|m| m == id))
+        .collect();
+    let changed = there
+        .iter()
+        .filter(|(id, _)| workbench.is_workspace_changed(id));
+    let changed: Vec<_> = changed.map(|(_, w)| &*w.title).collect();
+    if changed.is_empty() {
+        return None;
+    }
+    let said = tr(
+        "Put Back deletes the {n} workspaces that were imported, also what you changed in them since: {names}.",
+    );
+    let said = said.replace("{n}", &there.len().to_string());
+    Some(said.replace("{names}", &changed.join(tr(", "))))
+}
+
 /// Takes the workspaces made away again and goes back to the one that was in front.
 pub fn put_back_workspaces(workbench: &mut Workbench, import: &Import) {
     let Some(workspaces) = &import.workspaces else {
