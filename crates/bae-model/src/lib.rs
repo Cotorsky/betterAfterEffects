@@ -30,6 +30,7 @@ mod ids;
 mod json;
 mod kept;
 pub mod layer_styles;
+pub mod limits;
 mod op;
 mod parts;
 mod path;
@@ -81,7 +82,7 @@ pub use text::{
     TextStyle,
 };
 pub use time::{FrameRate, Time, TimeRange};
-pub use value::{BezierPath, FeatherPoint, Value, ValueType, base64_bytes, drawable};
+pub use value::{BezierPath, Bytes, FeatherPoint, Value, ValueType, base64_bytes, drawable};
 
 /// Re-exported for `bae-sync` (version vectors, export modes).
 pub use loro;

@@ -3494,7 +3494,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             };
             if let Some(path) = SharedFilePicker::open(cx.resources, &request).first() {
                 match bae_effects::embed_color_file(path,cdl){
-                    Ok(bytes)=>cx.invoke_with("attr.set_at",json!({"path":inv.params["path"],"attr":bae_model::effect::param_attr(if cdl{6}else{5}),"time":inv.params["time"],"value":bae_model::Value::Bytes(bytes)})),
+                    Ok(bytes)=>cx.invoke_with("attr.set_at",json!({"path":inv.params["path"],"attr":bae_model::effect::param_attr(if cdl{6}else{5}),"time":inv.params["time"],"value":bae_model::Value::Bytes(bytes.into())})),
                     Err(error)=>crate::dialogs::alert(cx,"OCIO",error.to_string()),
                 }
             }
@@ -5807,7 +5807,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Time-Reverse Layer", "时间反向图层"),
     ("Freeze Frame", "冻结帧"),
     ("Freeze On Last Frame", "在最后一帧上冻结"),
-    ("Guide Layer", "参考图层"),
+    ("Guide Layer", "参考线图层"),
     ("Time Stretch...", "时间伸缩..."),
     ("Auto-Orient...", "自动定向..."),
     ("Go to Time...", "转到时间..."),
