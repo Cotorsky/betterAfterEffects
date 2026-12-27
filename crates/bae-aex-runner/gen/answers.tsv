@@ -1,7 +1,7 @@
 # What reading the code says of an answer that is there but not whole: owner (or group), name (`*`: all of the owner's), kind, what it is.
 # pretends: says that it is done, and is not. nothing: the same, and nothing is lost by it. part: some of it. other: not what AE says. none: not there.
-AEGP Register Suite	AEGP_RegisterCommandHook	pretends	收下，但菜单里没有这条命令，回调永远不会被叫
-AEGP Register Suite	AEGP_RegisterUpdateMenuHook	pretends	收下，但菜单里没有这条命令，回调永远不会被叫
+AEGP Register Suite	AEGP_RegisterCommandHook	pretends	收下，但菜单里没有这条命令，回调永远不会被叫（日志说一次 BAE 还没有）
+AEGP Register Suite	AEGP_RegisterUpdateMenuHook	pretends	收下，但菜单里没有这条命令，回调永远不会被叫（日志说一次 BAE 还没有）
 AEGP Register Suite	AEGP_RegisterArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
 AEGP Register Suite	AEGP_RegisterInteractiveArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
 AEGP Register Suite	AEGP_RegisterIO	pretends	收下，它认识的文件格式导入不了、导不出（日志写一句）
@@ -11,44 +11,51 @@ AEGP Register Suite	AEGP_RegisterAboutStringHook	nothing	收下不用；只影�
 AEGP Register Suite	AEGP_RegisterAboutHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterPresetLocalizationString	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的会跑；只为借接口而启动的通用插件不跑。aex/stay（未合）让常驻的通用插件也跑
-AEGP Command Suite	AEGP_InsertMenuCommand	pretends	收下，BAE 的菜单里什么都不出现
-AEGP Command Suite	AEGP_RemoveMenuCommand	pretends	收下，BAE 的菜单里什么都不出现
-AEGP Command Suite	AEGP_SetMenuCommandName	pretends	收下，BAE 的菜单里什么都不出现
-AEGP Command Suite	AEGP_EnableCommand	pretends	收下，BAE 的菜单里什么都不出现
-AEGP Command Suite	AEGP_DisableCommand	pretends	收下，BAE 的菜单里什么都不出现
-AEGP Command Suite	AEGP_CheckMarkMenuCommand	pretends	收下，BAE 的菜单里什么都不出现
-AEGP Workspace Panel Suite	AEGP_RegisterCreatePanelHook	pretends	收下，面板不出现
-AEGP Workspace Panel Suite	AEGP_UnRegisterCreatePanelHook	pretends	收下，面板不出现
-AEGP Workspace Panel Suite	AEGP_SetTitle	pretends	收下，面板不出现
-AEGP Workspace Panel Suite	AEGP_ToggleVisibility	pretends	收下，面板不出现
+AEGP Command Suite	AEGP_InsertMenuCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
+AEGP Command Suite	AEGP_RemoveMenuCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
+AEGP Command Suite	AEGP_SetMenuCommandName	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
+AEGP Command Suite	AEGP_EnableCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
+AEGP Command Suite	AEGP_DisableCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
+AEGP Command Suite	AEGP_CheckMarkMenuCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
+AEGP Workspace Panel Suite	AEGP_RegisterCreatePanelHook	pretends	收下，面板不出现（日志说一次 BAE 还没有）
+AEGP Workspace Panel Suite	AEGP_UnRegisterCreatePanelHook	pretends	收下，面板不出现（日志说一次 BAE 还没有）
+AEGP Workspace Panel Suite	AEGP_SetTitle	pretends	收下，面板不出现（日志说一次 BAE 还没有）
+AEGP Workspace Panel Suite	AEGP_ToggleVisibility	pretends	收下，面板不出现（日志说一次 BAE 还没有）
 AEGP Workspace Panel Suite	AEGP_IsShown	other	永远答“没显示”
 AEGP Utility Suite	AEGP_StartUndoGroup	pretends	返回成功但没有合成一步撤销；aex/stay（未合）里做了
 AEGP Utility Suite	AEGP_EndUndoGroup	pretends	返回成功但没有合成一步撤销；aex/stay（未合）里做了
-AEGP Utility Suite	AEGP_ReportInfo	pretends	只写进日志，用户看不到；AE 弹一个框
 AEGP Utility Suite	AEGP_StartQuietErrors	nothing	插件进程本来就不弹错误框
 AEGP Utility Suite	AEGP_EndQuietErrors	nothing	插件进程本来就不弹错误框
+AEGP Utility Suite	AEGP_PaintPalSetForeColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
+AEGP Utility Suite	AEGP_PaintPalSetBackColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
+AEGP Utility Suite	AEGP_CharPalSetFillColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
+AEGP Utility Suite	AEGP_CharPalSetStrokeColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
+AEGP Utility Suite	AEGP_ShowHideAllFloaters	pretends	面板不隐藏（日志说一次 BAE 还没有）
+AEGP Utility Suite	AEGP_UpdateFontList	nothing	BAE 自己会看到新装的字体
 AEGP Memory Suite	AEGP_SetMemReportingOn	nothing	不统计，数量答 0；只给调试用
 AEGP Memory Suite	AEGP_GetMemStats	nothing	不统计，数量答 0；只给调试用
-PF AE Adv App Suite	PF_InfoDrawText	pretends	信息面板里不显示（拖自绘控件时的读数看不到）
-PF AE Adv App Suite	PF_InfoDrawColor	pretends	信息面板里不显示（拖自绘控件时的读数看不到）
-PF AE Adv App Suite	PF_InfoDrawText3	pretends	信息面板里不显示（拖自绘控件时的读数看不到）
-PF AE Adv App Suite	PF_InfoDrawText3Plus	pretends	信息面板里不显示（拖自绘控件时的读数看不到）
-PF AE Adv App Suite	PF_AppendInfoText	pretends	信息面板里不显示（拖自绘控件时的读数看不到）
+PF AE Adv App Suite	PF_InfoDrawText	pretends	信息面板里不显示（拖自绘控件时的读数看不到）（日志说一次 BAE 还没有）
+PF AE Adv App Suite	PF_InfoDrawColor	pretends	信息面板里不显示（拖自绘控件时的读数看不到）（日志说一次 BAE 还没有）
+PF AE Adv App Suite	PF_InfoDrawText3	pretends	信息面板里不显示（拖自绘控件时的读数看不到）（日志说一次 BAE 还没有）
+PF AE Adv App Suite	PF_InfoDrawText3Plus	pretends	信息面板里不显示（拖自绘控件时的读数看不到）（日志说一次 BAE 还没有）
+PF AE Adv App Suite	PF_AppendInfoText	pretends	信息面板里不显示（拖自绘控件时的读数看不到）（日志说一次 BAE 还没有）
 PF AE Adv App Suite	PF_SetProjectDirty	nothing	BAE 自己知道工程变没变、窗口要不要重画
 PF AE Adv App Suite	PF_RefreshAllWindows	nothing	BAE 自己知道工程变没变、窗口要不要重画
-PF AE Adv App Suite	PF_SaveBackgroundState	pretends	不把 BAE 带到前面
-PF AE Adv App Suite	PF_ForceForeground	pretends	不把 BAE 带到前面
-PF AE Adv App Suite	PF_RestoreBackgroundState	pretends	不把 BAE 带到前面
+PF AE Adv App Suite	PF_SaveBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
+PF AE Adv App Suite	PF_ForceForeground	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
+PF AE Adv App Suite	PF_RestoreBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
 PF AE Adv App Suite	PF_SaveProject	part	报错；AE 存盘
-PF AE Adv Item Suite	PF_MoveTimeStep	pretends	当前时间不动
-PF AE Adv Item Suite	PF_MoveTimeStepActiveItem	pretends	当前时间不动
-PF AE Adv Item Suite	PF_ForceRerender	pretends	不重画；插件在自己窗口里改了授权、外部文件之后画面不更新
+PF AE Adv Item Suite	PF_MoveTimeStep	pretends	当前时间不动（日志说一次 BAE 还没有）
+PF AE Adv Item Suite	PF_MoveTimeStepActiveItem	pretends	当前时间不动（日志说一次 BAE 还没有）
+PF AE Adv Item Suite	PF_ForceRerender	pretends	不重画；插件在自己窗口里改了授权、外部文件之后画面不更新（日志说一次 BAE 还没有）
 PF AE Adv Item Suite	PF_TouchActiveItem	nothing	
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	other	永远答“开着”
-PF AE App Suite	PF_SetCursor	pretends	光标不变
+PF AE App Suite	PF_SetCursor	pretends	光标不变（日志说一次 BAE 还没有）
+PF AE App Suite	PF_CreateNewAppProgressDialog	pretends	进度窗口不出现，插件照样往下做（日志说一次 BAE 还没有）
+PF AE App Suite	PF_AppProgressDialogUpdate	pretends	进度窗口不出现，永远答“没有取消”
 AE Plugin Helper Suite	PF_GetCurrentTool	other	永远答“选取工具”
 AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	other	永远答“选取工具”
-AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	pretends	工具不变
+AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	pretends	工具不变（日志说一次 BAE 还没有）
 AE Plugin Helper Suite2	PF_ParseClipboard	nothing	
 PF AE Channel Suite	PF_GetLayerChannelCount	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
 PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
@@ -66,9 +73,6 @@ AEGP Text Document Suite	*	part	画帧时有；空闲时、菜单命令和常驻
 AEGP Layer Render Options Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有
 AEGP Render Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有；只画效果所在合成里的图层，分辨率要和这一帧一样
 AEGP Stream Suite	*	part	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay
-AEGP Layer Suite	AEGP_GetLayerQuality	part	空闲时没有
-AEGP Layer Suite	AEGP_GetLayerSamplingQuality	part	空闲时没有
-AEGP Layer Suite	AEGP_IsLayerAudioReallyOn	part	空闲时没有
 AEGP Layer Suite	AEGP_GetLayerMaskedBounds	part	空闲时没有
 AEGP Layer Suite	AEGP_GetLayerToWorldXform	part	空闲时没有
 AEGP Layer Suite	AEGP_GetLayerToWorldXformFromView	part	空闲时没有
@@ -78,8 +82,7 @@ AEGP Item Suite	AEGP_GetFirstProjItem	part	空闲时只列出当前合成，别�
 AEGP Item Suite	AEGP_GetNextProjItem	part	空闲时只列出当前合成，别的都没有
 AEGP Item Suite	AEGP_GetItemParentFolder	other	永远答最外层的文件夹
 AEGP Item Suite	AEGP_GetItemFlags	part	少“丢失”“有代理”“正在用代理”“声音开着”
-AEGP Proj Suite	AEGP_GetProjectBitDepth	part	空闲时没有
-PF Color Settings Suite	AEGP_GetNewWorkingSpaceColorProfile	part	空闲时没有
+PF Color Settings Suite	AEGP_GetNewWorkingSpaceColorProfile	part	OCIO 的工程一律答 Rec. 709（AE 也这样）
 AEGP PF Interface Suite	AEGP_GetEffectCameraMatrix	other	带表达式的镜头，别的时间也给这一帧的
 PF Path Query Suite	PF_CheckoutPath	other	会动的蒙版，别的时间也给这一帧的
 AEGP Text Layer Suite	AEGP_GetNewTextOutlines	other	会动的文字，别的时间也给这一帧的；空闲时没有
@@ -143,10 +146,8 @@ change flag	PF_ChangeFlag_SET_TO_CONSTANT	nothing	手册写明没做
 get_callback_addr	PF_Callback_OBSOLETE0	nothing	
 get_platform_data	PF_PlatData_RES_REFNUM	none	报“没有”；老 Mac 才用
 get_platform_data	PF_PlatData_SP_PLUG_REF	none	报“没有”；老 Mac 才用
-get_platform_data	PF_PlatData_BUNDLE_REF	none	Mac 上报“没有”：靠它找自己资源的插件拿不到
 callback	abort	other	永远答“继续”：用户取消时插件不会停（BAE 直接不要这一帧）
 callback	progress	nothing	BAE 没有单帧的进度条
-callback	gaussian_kernel	none	报错并写日志
 callback	app	none	报错并写日志
 callback	get_batch_func_is_deprecated	nothing	手册写明停用
 callback	info_draw_color	pretends	信息面板里不显示

@@ -96,6 +96,7 @@ unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF
 }
 
 unsafe extern "C" fn set_tool(_: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
+    crate::gaps::not_yet("tools chosen by themselves");
     ae::PF_Err_NONE as ae::PF_Err
 }
 
