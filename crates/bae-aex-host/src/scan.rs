@@ -55,6 +55,28 @@ pub fn ae_folders() -> Vec<PathBuf> {
     own.filter(|f| f.is_dir()).chain(common_folders()).collect()
 }
 
+/// Where the program, its plug-ins, scripts and presets are in `folder`, if that is an After
+/// Effects' (one that was copied here, which no installer wrote down): its name does not matter.
+pub fn ae_in_folder(folder: &Path) -> Option<PathBuf> {
+    let at = |inner: &str| AfterEffects {
+        year: 0,
+        app: folder.join(inner),
+    };
+    // (On Windows the user may have chosen `Support Files` itself.)
+    let itself = cfg!(windows) && folder.join("AfterFX.exe").is_file();
+    match itself {
+        true => Some(folder.to_owned()),
+        false => at("").is_there().then(|| folder.join(INNER)),
+    }
+}
+
+/// How many plug-in files are in `folder`, as [`scan`] looks for them.
+pub fn count(folder: &Path) -> usize {
+    let mut files = Vec::new();
+    walk(folder, 0, &mut files);
+    files.len()
+}
+
 /// Where After Effects finds scripts, the newest first: with the program, then the user's own
 /// (tried with AE 26.2.1 on macOS: next to its preferences, by version).
 pub fn ae_script_folders() -> Vec<PathBuf> {
@@ -355,8 +377,13 @@ impl From<Vec<Installed>> for Found {
 pub fn scan(folders: &[PathBuf]) -> Found {
     let installed = installed_ae();
     let files = files_in(folders, &installed);
+    // (One that was copied here has its plug-ins in a folder like the installed ones.)
+    let copied: Vec<PathBuf> = (folders.iter())
+        .filter_map(|f| ae_in_folder(f.parent()?))
+        .collect();
     let adobe = |path: &Path| {
         (installed.iter()).any(|ae| path.starts_with(&ae.app))
+            || copied.iter().any(|ae| path.starts_with(ae))
             || path.components().any(|c| {
                 c.as_os_str()
                     .to_string_lossy()

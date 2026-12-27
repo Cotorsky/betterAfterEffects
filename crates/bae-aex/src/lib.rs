@@ -27,35 +27,95 @@ pub const PLUGIN_PATH_ENV: &str = "BAE_AEX_PLUGIN_PATH";
 /// Set to 1: only in those (tests on a computer with many plug-ins).
 pub const ONLY_PLUGIN_PATH_ENV: &str = "BAE_AEX_ONLY_PLUGIN_PATH";
 
+/// The folders the user added in the preferences.
+static ADDED: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
+
+/// Folders of the user's to look for plug-ins, scripts and presets in, from now on
+/// ([`Again::search`] looks). Each is a folder of such, or an After Effects' own.
+pub fn set_added_folders(folders: Vec<PathBuf>) {
+    *ADDED.lock() = folders;
+}
+
+pub fn added_folders() -> Vec<PathBuf> {
+    ADDED.lock().clone()
+}
+
+/// Whose a folder of plug-ins or scripts is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    /// BAE's own: beside the program, the user's, everybody's.
+    Bae,
+    /// After Effects': what is there is used where it is.
+    AfterEffects,
+    /// One the user added in the preferences.
+    Added,
+    /// Named in [`PLUGIN_PATH_ENV`].
+    Environment,
+}
+
+/// What of each folder in `added` to look in: `inside` it, where it is an After Effects' own,
+/// else the folder itself.
+fn inside(added: &[PathBuf], inside: &str) -> Vec<(Whose, PathBuf)> {
+    let folders = added.iter().map(|folder| {
+        let ae = bae_aex_host::scan::ae_in_folder(folder);
+        ae.map_or_else(|| folder.clone(), |ae| ae.join(inside))
+    });
+    folders.map(|folder| (Whose::Added, folder)).collect()
+}
+
+/// How many plug-in files are in `folder`.
+pub fn count_plugins(folder: &std::path::Path) -> usize {
+    bae_aex_host::scan::count(folder)
+}
+
 /// The folders AE plug-ins are found in: BAE's own (which it shares with BAE's plug-ins, each
-/// passing over the other's), AE's, then [`PLUGIN_PATH_ENV`]. An effect found twice in the
-/// same version is that of the earlier folder.
-pub fn plugin_folders(dirs: &bae_platform::AppDirs) -> Vec<PathBuf> {
-    let only = std::env::var_os(ONLY_PLUGIN_PATH_ENV).is_some_and(|v| v == "1");
-    let mut folders = match only {
-        true => Vec::new(),
-        false => {
-            let own = dirs.own_folders(bae_platform::OwnFolder::PlugIns);
-            own.into_iter()
-                .chain(bae_aex_host::scan::ae_folders())
-                .collect()
-        }
-    };
+/// passing over the other's), AE's, those `added` in the preferences, then
+/// [`PLUGIN_PATH_ENV`]. An effect found twice in the same version is that of the earlier
+/// folder.
+pub fn plugin_folders(dirs: &bae_platform::AppDirs, added: &[PathBuf]) -> Vec<(Whose, PathBuf)> {
+    let mut folders = Vec::new();
+    if std::env::var_os(ONLY_PLUGIN_PATH_ENV).is_none_or(|v| v != "1") {
+        let own = dirs.own_folders(bae_platform::OwnFolder::PlugIns);
+        let ae = bae_aex_host::scan::ae_folders();
+        folders.extend(own.into_iter().map(|f| (Whose::Bae, f)));
+        folders.extend(ae.into_iter().map(|f| (Whose::AfterEffects, f)));
+        folders.extend(inside(added, "Plug-ins"));
+    }
     if let Some(extra) = std::env::var_os(PLUGIN_PATH_ENV) {
-        folders.extend(std::env::split_paths(&extra).filter(|p| !p.as_os_str().is_empty()));
+        let extra = std::env::split_paths(&extra).filter(|p| !p.as_os_str().is_empty());
+        folders.extend(extra.map(|f| (Whose::Environment, f)));
     }
     folders
+}
+
+/// The folders scripts are found in, the first first: BAE's own, After Effects', those
+/// `added` in the preferences.
+pub fn script_folders(dirs: &bae_platform::AppDirs, added: &[PathBuf]) -> Vec<(Whose, PathBuf)> {
+    let own = dirs.own_folders(bae_platform::OwnFolder::Scripts);
+    let ae = bae_aex_host::scan::ae_script_folders();
+    let own = own.into_iter().map(|f| (Whose::Bae, f));
+    let ae = ae.into_iter().map(|f| (Whose::AfterEffects, f));
+    own.chain(ae).chain(inside(added, "Scripts")).collect()
+}
+
+/// The paths of [`plugin_folders`] with the folders added as they are now.
+fn searched(dirs: &bae_platform::AppDirs) -> Vec<PathBuf> {
+    let folders = plugin_folders(dirs, &added_folders());
+    folders.into_iter().map(|(_, folder)| folder).collect()
 }
 
 /// The animation presets that come with the After Effects installed here: its
 /// name and its Presets folder.
 pub fn ae_presets() -> Option<(String, PathBuf)> {
-    bae_aex_host::scan::ae_presets()
-}
-
-/// Where After Effects finds scripts on this computer.
-pub fn ae_script_folders() -> Vec<PathBuf> {
-    bae_aex_host::scan::ae_script_folders()
+    bae_aex_host::scan::ae_presets().or_else(|| {
+        let ae = |f: &PathBuf| bae_aex_host::scan::ae_in_folder(f);
+        let mut presets = added_folders().into_iter().filter_map(|folder| {
+            let presets = ae(&folder)?.join("Presets");
+            let name = folder.file_name()?.to_string_lossy().into_owned();
+            presets.is_dir().then_some((name, presets))
+        });
+        presets.next()
+    })
 }
 
 /// The `bae-aex-runner` executable: [`RUNNER_ENV`], or the one next to BAE.
@@ -66,6 +126,43 @@ pub fn runner_exe() -> Option<PathBuf> {
     let name = format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX);
     let path = std::env::current_exe().ok()?.parent()?.join(name);
     path.is_file().then_some(path)
+}
+
+/// Looks for plug-ins again while the app runs (Preferences).
+#[derive(Clone)]
+pub struct Again {
+    /// BAE's own plug-ins.
+    packages: bae_plugin::PluginRuntime,
+    registries: bae_plugin::AppEffectRegistries,
+    notices: bae_plugin::Notices,
+    runner: PathBuf,
+    dirs: bae_platform::AppDirs,
+    known: catalog::Known,
+    /// One search at a time; the first one is that of the start.
+    turn: Arc<parking_lot::Mutex<()>>,
+}
+
+impl Again {
+    /// Registers what is new or another version and takes away what is gone; the rest is left as
+    /// it is, the open project goes on with it. Reads new plug-ins: off the UI thread.
+    pub fn search(&self) -> catalog::Changes {
+        let _turn = self.turn.lock();
+        let (found, gone) = (self.packages).search_again(&bae_plugin::plugin_dirs(&self.dirs));
+        let cache = catalog::CacheFile::new(self.dirs.cache.join("aex-plugins.json"));
+        let folders = searched(&self.dirs);
+        let changes = catalog::search_again(
+            &self.registries,
+            &self.notices,
+            &self.runner,
+            &cache,
+            &folders,
+            &self.known,
+        );
+        catalog::Changes {
+            found: found + changes.found,
+            gone: gone + changes.gone,
+        }
+    }
 }
 
 /// Registers the installed AE effects: in the background for the app
@@ -94,13 +191,24 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
     let notices = runtime.with_host(|h| h.notices().clone());
     let cache = Arc::new(catalog::CacheFile::new(dirs.cache.join("aex-plugins.json")));
     let dirs = dirs.clone();
+    let again = Again {
+        packages: runtime.clone(),
+        registries: registries.clone(),
+        notices: notices.clone(),
+        runner: runner.clone(),
+        dirs: dirs.clone(),
+        known: catalog::Known::default(),
+        turn: Arc::default(),
+    };
+    app.insert_resource(again.clone());
     if !wait {
         app.insert_resource(catalog::SaveOnExit(cache.clone()));
     }
     let (pending, registering) = bae_app::PendingRegistrations::start();
     let register = move || {
-        let folders = plugin_folders(&dirs);
-        let done = catalog::register_installed(
+        let _turn = again.turn.lock();
+        let folders = searched(&dirs);
+        let done = catalog::register_first(
             &registries,
             &notices,
             &runner,
@@ -108,6 +216,7 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
             &folders,
             registering,
             !wait,
+            &again.known,
         );
         for p in &done.problems {
             tracing::info!("AE plug-in not loaded: {p}");
