@@ -142,7 +142,8 @@ type Stamps = HashMap<(String, Option<(i64, i64)>), Arc<SequenceStamp>>;
 
 fn read_photoshop(path: &Path) -> Result<(Arc<PsdFile>, Document), String> {
     let file = bae_media::psd::prepare(path, true).map_err(|e| e.to_string())?;
-    let document = bae_interop_psd::import::describe(&file).map_err(|e| e.to_string())?;
+    let mut document = bae_interop_psd::import::describe(&file).map_err(|e| e.to_string())?;
+    document.before = bae_media::psd::before(path);
     Ok((file, document))
 }
 
@@ -490,11 +491,13 @@ fn reload_photoshop(cx: &mut PanelContext<'_>, files: Vec<Layered>, by_itself: b
             }
         };
         let mut layers = Vec::new();
+        let items: Vec<_> = file.sources.iter().map(|s| s.item.clone()).collect();
+        let in_place = bae_motion::photoshop::in_place(&document, cx.stage, &items);
         for item in &file.sources {
             let Some(view) = cx.stage.prim(&item.item) else {
                 continue;
             };
-            if bae_motion::photoshop::shown(&document, &view).is_none() {
+            if bae_motion::photoshop::shown(&document, &view, in_place).is_none() {
                 let name = view.value("psd:layer_name").and_then(|v| v.as_str());
                 let name = name.unwrap_or(bae_ui::tr("Merged Layers")).to_owned();
                 if !layers.contains(&name) {
@@ -508,7 +511,6 @@ fn reload_photoshop(cx: &mut PanelContext<'_>, files: Vec<Layered>, by_itself: b
         }
         invalidate(cx.resources, &file.path.to_string_lossy());
         bae_media::psd::keep_for_open(source);
-        let items: Vec<_> = file.sources.into_iter().map(|s| s.item).collect();
         let mut params =
             serde_json::json!({ "file": file.path, "document": document, "items": items });
         if by_itself {
@@ -610,6 +612,13 @@ mod tests {
         }
     }
 
+    /// The name a layer of [`psd`] gets, and Photoshop's id if it has one (`"b#7"`).
+    fn name_and_id(name: &str) -> (&str, Option<u32>) {
+        let name = name.split(' ').next().unwrap();
+        name.split_once('#')
+            .map_or((name, None), |(name, id)| (name, Some(id.parse().unwrap())))
+    }
+
     /// A Photoshop file 8 × 6 with a layer for each of `names`: 2 × 1, or as wide
     /// as its name says (`"b 5"`).
     fn psd(names: &[&str]) -> Vec<u8> {
@@ -631,11 +640,16 @@ mod tests {
                 pixels.extend(vec![255; width as usize]);
             }
             records.extend(b"8BIMnorm\xff\0\0\0");
-            let name = name.split(' ').next().unwrap().as_bytes();
+            let (name, id) = name_and_id(name);
+            let name = name.as_bytes();
             let mut extra = vec![0; 8];
             extra.push(name.len() as u8);
             extra.extend(name);
             extra.resize(extra.len().next_multiple_of(4), 0);
+            if let Some(id) = id {
+                extra.extend(b"8BIMlyid");
+                long(&mut extra, &id.to_be_bytes());
+            }
             long(&mut records, &extra);
         }
         let mut layers = (names.len() as u16).to_be_bytes().to_vec();
@@ -678,7 +692,7 @@ mod tests {
             let mut items = Vec::new();
             for canvas in [false, true] {
                 for (i, name) in names.iter().enumerate() {
-                    let name = name.split(' ').next().unwrap();
+                    let (name, _) = name_and_id(name);
                     let attrs = json!({
                         "width": Value::Int(2), "height": Value::Int(1),
                         "psd:layer": Value::Int(!(i as i64)), "psd:canvas": Value::Bool(canvas),
@@ -833,6 +847,47 @@ mod tests {
         assert_eq!(p.value(0, "psd:layer"), Some(Value::Int(!2)));
     }
 
+    /// Layers of one name in a file from an AE project, which has only their places: each is
+    /// the one it was once the file has another time (a copy has), another order, or one of
+    /// them no more.
+    #[test]
+    fn layers_of_one_name_are_told_apart() {
+        let place = |i: i64| Some(Value::Int(!i));
+        let id = |i: i64| Some(Value::Int(i));
+        let places = |p: &Layers| [0, 1, 2, 3].map(|i| p.value(i, "psd:layer"));
+        // Without ids, too.
+        let all = ["same", "same", "b", "same"];
+        let mut p = Layers::new(&all);
+        p.change(&psd(&all));
+        scan_now(&p.resources);
+        assert_eq!(p.look().len(), 1);
+        assert_eq!((places(&p), p.alert()), ([0, 1, 2, 3].map(place), None));
+
+        let all = ["same#11", "same#12", "b#13", "same#14"];
+        let mut p = Layers::new(&all);
+        p.change(&psd(&all));
+        check_opened(&p.resources, p.items.clone());
+        assert_eq!(p.look().len(), 1);
+        assert_eq!((places(&p), p.alert()), ([11, 12, 13, 14].map(id), None));
+
+        for (now, found) in [
+            (
+                vec!["same#14", "b#13", "same#11", "same#12"],
+                [11, 12, 13, 14],
+            ),
+            (vec!["same#11", "b#13", "same#14"], [11, !9999, 13, 14]),
+        ] {
+            let mut p = Layers::new(&all);
+            // Shown as it was before Photoshop saved it.
+            bae_media::psd::prepare(&p.file, false).unwrap();
+            p.change(&psd(&now));
+            scan_now(&p.resources);
+            assert_eq!(p.look().len(), 1);
+            assert_eq!(places(&p), found.map(id), "{now:?}");
+            assert_eq!(p.alert().is_some(), found.contains(&!9999));
+        }
+    }
+
     /// A file that is no Photoshop file any more (half written) is said once.
     #[test]
     fn a_photoshop_file_that_cannot_be_read_is_said_once() {
@@ -845,6 +900,66 @@ mod tests {
         check_opened(&p.resources, p.items.clone());
         assert_eq!(p.look(), []);
         assert_eq!(p.alert(), None);
+    }
+
+    /// Painted on while BAE was not running, which never saw the file as it was: a layer that is
+    /// larger than it was is still the one at its place.
+    #[test]
+    fn a_layer_painted_on_while_bae_was_closed_is_still_that_one() {
+        for all in [
+            vec!["arm#11", "arm#12"],
+            vec!["arm#11", "arm#12", "arm#13"],
+            vec!["arm", "arm"],
+        ] {
+            for painted in 0..all.len() {
+                let mut p = Layers::new(&all);
+                let mut now: Vec<String> = all.iter().map(|name| (*name).to_owned()).collect();
+                now[painted] += " 5";
+                let now: Vec<&str> = now.iter().map(String::as_str).collect();
+                p.change(&psd(&now));
+                check_opened(&p.resources, p.items.clone());
+                assert_eq!(p.look().len(), 1, "{now:?}");
+                let layers: Vec<_> = (0..all.len()).map(|i| p.value(i, "psd:layer")).collect();
+                let own = |(i, name): (usize, &&str)| {
+                    let (_, id) = name_and_id(name);
+                    Some(Value::Int(id.map_or(!(i as i64), i64::from)))
+                };
+                let own: Vec<_> = all.iter().enumerate().map(own).collect();
+                assert_eq!(layers, own, "{now:?}");
+                assert_eq!(p.alert(), None);
+            }
+        }
+    }
+
+    /// Of two layers of one name one is deleted: it is gone, and not the other one. Known by
+    /// their places (from an AE project) and by their ids.
+    #[test]
+    fn of_two_of_a_name_the_deleted_one_is_gone() {
+        for by_id in [false, true] {
+            for (deleted, left) in [(0, "arm#12"), (1, "arm#11")] {
+                let mut p = Layers::new(&["arm#11", "arm#12", "b#13"]);
+                if by_id {
+                    for (i, id) in [11, 12, 13, 11, 12, 13].into_iter().enumerate() {
+                        let set = json!({"path": p.items[i], "attr": "psd:layer", "value": Value::Int(id)});
+                        p.reg
+                            .execute(&mut p.stage, &p.author, "attr.set", set)
+                            .unwrap();
+                    }
+                }
+                bae_media::psd::prepare(&p.file, false).unwrap();
+                p.change(&psd(&[left, "b#13"]));
+                scan_now(&p.resources);
+                assert_eq!(p.look().len(), 1);
+                let layers = [0, 1, 2].map(|i| p.value(i, "psd:layer"));
+                let mut own = [11, 12, 13];
+                // (An id is of no other layer: it stays, and nothing is found by it.)
+                if !by_id {
+                    own[deleted] = !9999;
+                }
+                assert_eq!(layers, own.map(|id| Some(Value::Int(id))), "{by_id} {left}");
+                assert!(p.alert().is_some());
+            }
+        }
     }
 
     /// BAE comes to the front while Photoshop is still saving (#2643): half of the file is there,
@@ -873,5 +988,66 @@ mod tests {
         assert_eq!(asked.len(), 1, "{asked:?}");
         assert_eq!(p.alert(), None);
         assert_eq!(p.value(0, "psd:layer"), Some(Value::Int(!1)));
+    }
+
+    /// Issue 2643, step by step: a project with a layered file, layers of one name in it; in
+    /// Photoshop something is changed, it is saved, and BAE comes to the front before the file
+    /// is whole. Every item is the layer it was, but for one that was deleted.
+    #[test]
+    fn the_layers_are_the_same_ones_after_photoshop_saved() {
+        const GONE: i64 = !9999;
+        let all = ["arm#11", "arm#12", "b#13", "arm#14", "c#15"];
+        for (what, now, found) in [
+            // Only painted on, which makes two of them larger.
+            (
+                "painted",
+                vec!["arm#11 5", "arm#12", "b#13 7", "arm#14", "c#15"],
+                [11, 12, 13, 14, 15],
+            ),
+            (
+                "another order",
+                vec!["arm#14", "c#15", "arm#12", "b#13", "arm#11"],
+                [11, 12, 13, 14, 15],
+            ),
+            (
+                "one more, of that name",
+                vec!["arm#16", "arm#11", "arm#12", "b#13", "arm#14", "c#15"],
+                [11, 12, 13, 14, 15],
+            ),
+            (
+                "one deleted",
+                vec!["arm#11", "b#13", "arm#14", "c#15"],
+                [11, GONE, 13, 14, 15],
+            ),
+            (
+                "all at once",
+                vec!["c#15", "arm#14 6", "arm#16", "renamed#13", "arm#11"],
+                [11, GONE, 13, 14, 15],
+            ),
+        ] {
+            let mut p = Layers::new(&all);
+            // It is shown.
+            bae_media::psd::prepare(&p.file, false).unwrap();
+            let whole = psd(&now);
+            let mut half = whole.clone();
+            half[26..].fill(0xff);
+            let time = SystemTime::now() + Duration::from_secs(5);
+            let path = p.file.clone();
+            let save = |bytes: &[u8]| {
+                std::fs::write(&path, bytes).unwrap();
+                let file = std::fs::File::options().write(true).open(&path);
+                file.unwrap().set_modified(time).unwrap();
+            };
+            save(&half);
+            scan_now(&p.resources);
+            assert_eq!(p.look(), [], "{what}");
+            assert_eq!(p.alert(), None, "{what}");
+            save(&whole);
+            p.patience = 2000;
+            assert_eq!(p.look().len(), 1, "{what}");
+            let layers = [0, 1, 2, 3, 4].map(|i| p.value(i, "psd:layer"));
+            assert_eq!(layers, found.map(|id| Some(Value::Int(id))), "{what}");
+            assert_eq!(p.alert().is_some(), found.contains(&GONE), "{what}");
+        }
     }
 }

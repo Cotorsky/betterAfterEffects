@@ -45,6 +45,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+use bae_model::psd::LayerKey;
 use bae_platform::memory::Pressure;
 use parking_lot::Mutex;
 
@@ -1232,8 +1233,9 @@ pub struct MediaLibrary {
     created: Instant,
     /// When idle decoders were last closed ([`Self::now`]).
     swept: AtomicU64,
-    /// Files that failed to open, with why ([`Self::open_error`]).
-    failed: Mutex<HashMap<PathBuf, Failure>>,
+    /// Files that failed to open, and layers of Photoshop files, with why
+    /// ([`Self::open_error`]).
+    failed: Mutex<HashMap<(PathBuf, Option<LayerKey>), Failure>>,
 }
 
 /// Why a file did not open.
@@ -1283,9 +1285,11 @@ impl MediaLibrary {
 
     /// Why `path` could not be opened or a frame of it decoded the last time
     /// it was tried (a codec the system lacks, a damaged file); `None` once
-    /// it opens, or after [`Self::invalidate`].
-    pub fn open_error(&self, path: &Path) -> Option<String> {
-        Some(self.failed.lock().get(path)?.why.clone())
+    /// it opens, or after [`Self::invalidate`]. `layer`: of a Photoshop file that one alone:
+    /// one the file does not have says nothing about the others.
+    pub fn open_error(&self, path: &Path, layer: Option<LayerKey>) -> Option<String> {
+        let of = (path.to_owned(), layer);
+        Some(self.failed.lock().get(&of)?.why.clone())
     }
 
     /// Whether `path` did not open because another program had it then.
@@ -1296,40 +1300,42 @@ impl MediaLibrary {
     /// Whether the decoder component is what `path` needs. A movie or a sound that nobody
     /// tried yet is opened for that, and closed again.
     pub fn needs_component(&self, path: &Path) -> bool {
-        if let Some(failure) = self.failed.lock().get(path) {
+        if let Some(failure) = self.failed.lock().get(&(path.to_owned(), None)) {
             return failure.component;
         }
         let open = |sources: &Sources| sources.slots.keys().any(|key| key.path == path);
         if !crate::component::supports(path) || open(&self.sources.lock()) {
             return false;
         }
+        let whole = OpenOptions::default();
         if crate::audio::is_audio_file(path) {
             // (Not as a movie: it would be one that cannot be read, for it has no picture.)
             if crate::component::installed() || crate::audio::file_info(path).is_some() {
                 return false;
             }
-            self.failed(path, &MediaError::DecoderComponentRequired);
+            self.failed(path, &whole, &MediaError::DecoderComponentRequired);
             return true;
         }
-        match self.formats.open(path, &OpenOptions::default()) {
+        match self.formats.open(path, &whole) {
             Ok(_) => false,
             Err(error) => {
-                self.failed(path, &error);
+                self.failed(path, &whole, &error);
                 error.needs_component()
             }
         }
     }
 
-    fn failed(&self, path: &Path, error: &MediaError) {
+    fn failed(&self, path: &Path, options: &OpenOptions, error: &MediaError) {
         if matches!(error, MediaError::Canceled) {
             return;
         }
+        let layer = options.psd_layer.map(|layer| layer.key);
         let failure = Failure {
             why: error.to_string(),
             component: error.needs_component(),
             held: error.is_held(),
         };
-        self.failed.lock().insert(path.to_owned(), failure);
+        self.failed.lock().insert((path.to_owned(), layer), failure);
     }
 
     /// Extracts embedded media under `dir` (e.g. the project's `cache/`
@@ -1528,7 +1534,7 @@ impl MediaLibrary {
             Ok(source) => source,
             Err(error) => {
                 if self.generation.load(Ordering::Acquire) == generation {
-                    self.failed(path, &error);
+                    self.failed(path, options, &error);
                 }
                 return Err(error);
             }
@@ -1536,7 +1542,7 @@ impl MediaLibrary {
         {
             let mut failed = self.failed.lock();
             if !failed.is_empty() {
-                failed.remove(path);
+                failed.remove(&(path.to_owned(), options.psd_layer.map(|layer| layer.key)));
             }
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1742,7 +1748,7 @@ impl MediaLibrary {
                     info: slot.file.info.clone(),
                 }));
             }
-            if let Some(why) = self.open_error(path) {
+            if let Some(why) = self.open_error(path, options.psd_layer.map(|layer| layer.key)) {
                 return Err(why);
             }
             if sources.pending.len() >= self.opening.len() || !sources.pending.insert(key.clone()) {
@@ -1885,7 +1891,8 @@ impl MediaLibrary {
         let (session, _) = self
             .session(&file, path, options, index, Pick::Open)?
             .expect("opens a decoder");
-        decode(&session, &self.cache, key, &request, gpu).inspect_err(|e| self.failed(path, e))
+        decode(&session, &self.cache, key, &request, gpu)
+            .inspect_err(|e| self.failed(path, options, e))
     }
 
     /// Submit all visible sources of the same render before drawing the
@@ -2148,7 +2155,7 @@ impl MediaLibrary {
         let key = FrameKey::new(file.id, &request);
         let started = Instant::now();
         if !self.cache.contains(&key)
-            && self.queue.wait(key).inspect_err(|e| self.failed(path, e))?
+            && (self.queue.wait(key)).inspect_err(|e| self.failed(path, options, e))?
         {
             crate::timing::waited(started.elapsed());
         }
@@ -2188,7 +2195,7 @@ impl MediaLibrary {
             None => {
                 let started = Instant::now();
                 let frame = decode(&session, &self.cache, key, &request, gpu)
-                    .inspect_err(|e| self.failed(path, e))?;
+                    .inspect_err(|e| self.failed(path, options, e))?;
                 crate::timing::waited(started.elapsed());
                 frame
             }
@@ -2438,7 +2445,7 @@ impl MediaLibrary {
     /// their cached frames. The next request reopens them with new content
     /// hashes.
     pub fn invalidate(&self, path: &Path) {
-        self.failed.lock().remove(path);
+        self.failed.lock().retain(|(of, _), _| of != path);
         self.generation
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let removed: Vec<Slot> = {
@@ -3399,7 +3406,7 @@ mod tests {
             let grey = gpu.read_back(&frame).unwrap().pixel_f32(0, 0)[0];
             assert!((grey - 200. / 255.).abs() < 0.02, "{ext}: {grey}");
             assert!(calls.load(Ordering::Relaxed) > 2, "{ext}: never given up");
-            assert_eq!(library.open_error(&first), None);
+            assert_eq!(library.open_error(&first, None), None);
             let state = library.queue.state.lock();
             assert!(state.failures.is_empty(), "{ext}: {:?}", state.failures);
         }
@@ -3527,7 +3534,7 @@ mod tests {
                 };
                 result.unwrap_or_else(|e| panic!("{name}, {interrupts} interrupts: {e}"));
                 assert_eq!(calls.load(Ordering::Relaxed), interrupts + 1, "{name}");
-                assert_eq!(library.open_error(&path), None);
+                assert_eq!(library.open_error(&path, None), None);
             }
             let (library, calls) = library(0, true);
             let Some(result) = read(&library, &path, &open, &request, &gpu) else {
@@ -3590,7 +3597,7 @@ mod tests {
         somebody.join().unwrap();
         println!("{interrupted} of {} reads interrupted", 20 * frames.len());
         assert!(interrupted > 0);
-        assert_eq!(library.open_error(&path), None);
+        assert_eq!(library.open_error(&path, None), None);
     }
 
     #[test]
