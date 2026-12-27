@@ -95,6 +95,13 @@ impl Staged {
         {
             return Err(Problem::NotAPackage);
         }
+        // (A copy on a Mac is as old as its original. The host sees by the time that the same
+        // version is another one now.)
+        let manifest = folder.0.join(bae_plugin::manifest::MANIFEST_FILE);
+        let now = fs::File::options().append(true).open(&manifest);
+        if let Err(error) = now.and_then(|f| f.set_modified(std::time::SystemTime::now())) {
+            tracing::info!("{}: {error}", manifest.display());
+        }
         let package = Package::load(&source).map_err(Problem::Invalid)?;
         let (fingerprint, size) = files::fingerprint(&files)?;
         Ok(Self {
