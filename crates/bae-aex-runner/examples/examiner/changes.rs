@@ -543,7 +543,7 @@ unsafe fn masks(a: &Ask, s: &Suites, layer: ae::AEGP_LayerH) {
             return;
         }
         let about = |when: &str| {
-            let (mut inverted, mut mode, mut blur, mut locked) = (9, -7, -7, 9);
+            let (mut inverted, mut mode, mut blur, mut locked) = (9, -7, 99, 9);
             call!(s.mask, AEGP_GetMaskInvert(mask, &mut inverted));
             call!(s.mask, AEGP_GetMaskMode(mask, &mut mode));
             call!(s.mask, AEGP_GetMaskMotionBlurState(mask, &mut blur));
