@@ -5,6 +5,8 @@
 //! - `dist`:  release build and packaging (`BAE.app` + DMG on macOS, zip on Windows).
 //! - `bench`: workspace benchmarks (entry point for workstream 04).
 //! - `icons`: render the application icon into `assets/icons/app/`.
+//! - `schemas`: write what agents read about the commands' parameters into
+//!   `crates/bae-model/command-schemas.txt`.
 //!
 //! Kept deliberately small: no CLI framework, arguments are parsed by hand.
 
@@ -35,6 +37,8 @@ Tasks:
   bench   Run the workspace benchmarks (criterion)
             cargo xtask bench [<cargo bench options>] [-- <criterion args>]
   icons   Render the application icon into assets/icons/app/ (icns, ico, res, svg)
+  schemas Write the commands' parameters into crates/bae-model/command-schemas.txt
+            (after a command was added or its parameters changed)
   help    Show this message
 
 Sizes are reported in MiB (1 MiB = 1024 * 1024 bytes). When GITHUB_STEP_SUMMARY is set,
@@ -54,6 +58,7 @@ fn main() -> ExitCode {
         Some("dist") => dist::run(rest),
         Some("bench") => bench::run(rest),
         Some("icons") => icon::run(rest),
+        Some("schemas") => schemas(),
         Some(other) => Err(anyhow::anyhow!(
             "unknown task `{other}` (run `cargo xtask help`)"
         )),
@@ -65,4 +70,13 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The test that compares the file with the commands writes it if it is told to.
+fn schemas() -> anyhow::Result<()> {
+    let ws = util::Workspace::load()?;
+    let mut cmd = ws.cargo();
+    cmd.args(["test", "-p", "bae-agent", "--test", "command_schemas"])
+        .env("BAE_WRITE_SCHEMAS", "1");
+    util::run(&mut cmd)
 }
