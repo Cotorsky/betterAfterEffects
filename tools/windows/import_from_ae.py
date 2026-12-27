@@ -97,9 +97,9 @@ def put(name, text):
 def settings(out):
     """The settings of an AE that somebody has worked with."""
     main = '["Workspace Preference Section 4"]\r\t"Current Workspace3" = ' + written(WORKSPACE) + "\r"
-    put("Adobe After Effects 26.2 Prefs.txt", "# Text File Version 1.1\r# After Effects Preferences\r\r" + main)
     for n, name in enumerate((WORKSPACE, OTHER)):
         put(f"ModifiedWorkspaces/UserWorkspace_{n}.xml", workspace(name))
+    put("Adobe After Effects 26.2 Prefs.txt", "# Text File Version 1.1\r# After Effects Preferences\r\r" + main)
 
 
 def files(folder):
