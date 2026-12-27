@@ -63,6 +63,8 @@ pub struct Updates {
     closed: Option<Status>,
     /// The box is up.
     open: bool,
+    /// How high it was the last time.
+    height: f32,
 }
 
 /// BAE ends at once: the old version is being put back and starts then.
@@ -115,6 +117,7 @@ impl Updates {
             asked: false,
             closed: None,
             open: false,
+            height: 0.0,
         })
     }
 
@@ -305,7 +308,7 @@ impl Updates {
         let area = egui::Area::new(egui::Id::new("bae-updates"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -34.0));
-        area.show(ctx, |ui| {
+        let shown = area.show(ctx, |ui| {
             egui::Frame::new()
                 .fill(color::PANEL)
                 .stroke(egui::Stroke::new(1.0, color::FLOATING_EDGE))
@@ -325,6 +328,13 @@ impl Updates {
                     };
                 });
         });
+        // Its place comes of the height it had: another one hangs over the edge, and jumps away
+        // under the pointer with the next frame. That is now.
+        let height = shown.response.rect.height();
+        if self.height != height {
+            self.height = height;
+            ctx.request_repaint();
+        }
         answer
     }
 
@@ -601,6 +611,7 @@ mod tests {
             asked: false,
             closed: None,
             open: false,
+            height: 0.0,
         };
         let shown = Shown {
             updates,
@@ -716,6 +727,40 @@ mod tests {
         assert_eq!(quit.id, bae_ui::action::ids::QUIT);
         assert_eq!(quit.params, serde_json::json!({ "update": true }));
         assert!(h.state().updates.waits());
+    }
+
+    /// Whatever it says next, its buttons are where they stay: drawn no more often than it asks
+    /// for, as in the window (nothing else moves, the pointer neither).
+    #[test]
+    fn the_box_stays_in_its_corner() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut h = harness(place(&folder), &folder);
+        choose(&h, IN_BACKGROUND, false);
+        h.run_steps(3);
+        let (version, done, size) = (NEW, 1_000_000, 28_000_000);
+        for status in [
+            Status::Found(NEW),
+            Status::Downloading {
+                version,
+                done,
+                size,
+            },
+            Status::Checking(NEW),
+            Status::Ready(NEW),
+            Status::Checking(NEW),
+        ] {
+            h.state().updates.updater.set(status.clone());
+            h.step();
+            for _ in 0..5 {
+                if !h.ctx.has_requested_repaint() {
+                    break;
+                }
+                h.step();
+            }
+            let area = h.ctx.memory(|m| m.area_rect("bae-updates"));
+            let bottom = area.unwrap().bottom();
+            assert!((bottom - 566.0).abs() < 1.0, "{status:?}: {bottom}");
+        }
     }
 
     /// What nobody asked for is not told when it goes wrong before there was anything to see.
