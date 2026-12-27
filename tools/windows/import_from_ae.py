@@ -124,11 +124,14 @@ class Person:
         self.mouse.settle()
 
     def shot(self, name):
+        # (A screen reader is told of a window before a machine without a graphics card has drawn it.)
+        time.sleep(3)
         self.mouse.settle()
         self.bae.shot(name)
 
     def open(self):
-        self.mouse.menu(said("File"), said("Import from After Effects"))
+        # (In Chinese the letter to press is in its name.)
+        self.mouse.menu(said("File") + r"(\(.\))?", said("Import from After Effects"))
         return self.sees(said("Choose Folder..."))
 
     def tabs(self):
