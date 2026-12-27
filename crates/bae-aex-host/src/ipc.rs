@@ -989,6 +989,30 @@ pub struct SourceItem {
     /// Its comment in the Project panel.
     #[serde(default)]
     pub comment: String,
+    /// What footage and solids are made of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footage: Option<Footage>,
+}
+
+/// What footage is made of, and how it is read (AE's Footage suite).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Footage {
+    /// Its file; empty: a solid or a placeholder.
+    pub file: String,
+    /// A solid's colour.
+    pub color: Option<[f64; 3]>,
+    /// Frames a second in the file, and those assumed instead (0: the file's). A still and
+    /// sound have none.
+    pub rates: [f64; 2],
+    /// `straight`, `premultiplied`, `ignore`; empty: it has no alpha.
+    pub alpha: String,
+    /// What is opaque is transparent.
+    pub inverted: bool,
+    /// The colour it is multiplied with.
+    pub matte: [u8; 3],
+    /// How often it plays.
+    pub loops: i32,
 }
 
 /// A layer stream's value (AEGP_LayerStream `which`), its components in

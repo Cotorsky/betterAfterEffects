@@ -19,7 +19,9 @@ use bae_aex_host::ipc::{LayerDetail, LayerInfo, LayerKind, LayerStream, Marker, 
 use super::dynamic;
 use super::masks::{free_outline, mask, new_outline};
 use super::script::utf16_handle;
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, is_now, layer_seconds, locked, ok, own_effect};
+use super::{
+    STUB_SLOTS, Stub, bad, by_name, draws, fresh, is_now, layer_seconds, locked, ok, own_effect,
+};
 use crate::host::tree::TreeEntry;
 use crate::host::{FrameCall, When, running};
 
@@ -1718,9 +1720,8 @@ unsafe extern "C" fn get_expression(
 /// # Safety
 /// Called while the plug-in runs a command or an idle hook.
 unsafe fn change(s: Option<StreamRef>, body: &str) -> ae::A_Err {
-    // SAFETY: as the caller accepts.
-    if unsafe { frame() }.is_some() {
-        return no_change();
+    if draws() {
+        return locked();
     }
     match s.map(|s| on_stream(s, body)) {
         Some(Ok(_)) => ok(),

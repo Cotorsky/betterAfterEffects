@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use after_effects_sys as ae;
 
 use super::script::{idle_comp, item_handle, item_of, source_handle, utf16_handle};
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, idle, locked, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, draws, fresh, idle, locked, ok};
 use crate::host::running;
 
 /// The project's handle: the address of this, the one project there is.
@@ -161,8 +161,7 @@ fn change(p: ae::AEGP_ProjectH, set: &str) -> ae::A_Err {
     if !is_project(p) {
         return bad();
     }
-    // SAFETY: called while the plug-in runs a command or an idle hook.
-    if unsafe { running() }.is_some() {
+    if draws() {
         return locked();
     }
     idle::run(&format!("(function () {{ {set} }})()")).map_or_else(|e| e, |_| ok())
@@ -284,8 +283,9 @@ fn items() -> Vec<ae::AEGP_ItemH> {
     let root = item_handle(super::items::ROOT);
     // SAFETY: called while the plug-in runs a command or an idle hook.
     let Some(frame) = (unsafe { running() }).and_then(|c| c.frame.as_ref()) else {
-        let active = idle_comp().map(|c| item_handle(c.id));
-        return std::iter::once(root).chain(active).collect();
+        let all = super::library::all().unwrap_or_default();
+        let all = all.into_iter().map(item_handle);
+        return std::iter::once(root).chain(all).collect();
     };
     let own = frame.comp_info.as_ref().map_or(0, |c| c.id);
     let mut ids = vec![own];

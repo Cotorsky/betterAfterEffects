@@ -21,7 +21,7 @@ use bae_aex_host::ipc::{CompInfo, LayerDetail};
 use super::collections::{layer_item, layers, new_collection};
 use super::idle::{self, give, quoted};
 use super::script::{idle_comp, item_handle, item_id};
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, locked, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, draws, fresh, locked, ok};
 use crate::host::{When, running, unsupported};
 
 /// What `comp` is, or `None` for no comp handle this call knows.
@@ -364,6 +364,20 @@ unsafe extern "C" fn drop_frame(comp: ae::AEGP_CompH, on: *mut ae::A_Boolean) ->
     unsafe { answer(comp, on, |c| c.display.drop_frame.into()) }
 }
 
+/// The item id of comp `comp`: one of idle time, or that of the frame that is open while
+/// the user works with the plug-in.
+fn changed(comp: ae::AEGP_CompH) -> Option<u32> {
+    let of_frame = || {
+        // SAFETY: called while the plug-in runs a command.
+        let frame = unsafe { running() }?.frame.as_ref()?;
+        match std::ptr::eq(comp.cast::<When>(), &raw const frame.when) {
+            true => frame.comp_info.as_ref().map(|c| c.id),
+            false => frame.nested(comp).map(|n| n.info.id),
+        }
+    };
+    item_id(comp.cast()).or_else(of_frame)
+}
+
 /// Changes comp `comp` with the ExtendScript statements `set` (on `c`, the
 /// comp): in idle time, through BAE's scripting; AE refuses changes to the
 /// project while it renders.
@@ -371,11 +385,10 @@ unsafe extern "C" fn drop_frame(comp: ae::AEGP_CompH, on: *mut ae::A_Boolean) ->
 /// # Safety
 /// `comp` is null or a comp handle the runner gave out.
 unsafe fn change(comp: ae::AEGP_CompH, set: &str) -> ae::A_Err {
-    // SAFETY: called in a command or idle hook.
-    if unsafe { running() }.is_some() {
+    if draws() {
         return locked();
     }
-    match item_id(comp.cast()).map(|id| idle::on_comp(id, &format!("{set};"))) {
+    match changed(comp).map(|id| idle::on_comp(id, &format!("{set};"))) {
         Some(Ok(_)) => ok(),
         Some(Err(e)) => e,
         None => bad(),
@@ -526,11 +539,10 @@ unsafe extern "C" fn set_drop_frame(comp: ae::AEGP_CompH, on: ae::A_Boolean) -> 
 /// `comp` is null or a comp handle the runner gave out; `out` null or the
 /// plug-in's out value.
 unsafe fn create(comp: ae::AEGP_CompH, make: &str, out: *mut ae::AEGP_LayerH) -> ae::A_Err {
-    // SAFETY: called in a command or idle hook.
-    if unsafe { running() }.is_some() {
+    if draws() {
         return locked();
     }
-    match item_id(comp.cast()) {
+    match changed(comp) {
         // SAFETY: as the caller accepts.
         Some(id) => unsafe { give(idle::layer_handle(Some(id), make), out) },
         None => bad(),
@@ -745,8 +757,7 @@ unsafe extern "C" fn create_comp<const WIDE: bool>(
     rate: *const ae::A_Ratio,
     out: *mut ae::AEGP_CompH,
 ) -> ae::A_Err {
-    // SAFETY: called in a command or idle hook.
-    if unsafe { running() }.is_some() {
+    if draws() {
         return locked();
     }
     // SAFETY: the plug-in's name, ratios, duration and out value.
@@ -777,7 +788,7 @@ unsafe extern "C" fn create_comp<const WIDE: bool>(
 
 /// AEGP_DuplicateComp: the copy in the same folder, as in AE.
 unsafe extern "C" fn duplicate_comp(comp: ae::AEGP_CompH, out: *mut ae::AEGP_CompH) -> ae::A_Err {
-    let Some(id) = item_id(comp.cast()) else {
+    let Some(id) = changed(comp) else {
         // SAFETY: called in a command or idle hook.
         return match unsafe { running() } {
             Some(_) => locked(),
@@ -797,7 +808,7 @@ unsafe extern "C" fn selection(
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(out) };
-    let Some(id) = item_id(comp.cast()) else {
+    let Some(id) = changed(comp) else {
         // SAFETY: called in a command or idle hook.
         return match unsafe { running() } {
             Some(call) => unsupported(call, "the selection while rendering"),
@@ -835,7 +846,7 @@ unsafe extern "C" fn set_selection(
     collection: ae::AEGP_Collection2H,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's collection.
-    let (Some(id), Some(chosen)) = (item_id(comp.cast()), unsafe { layers(collection) }) else {
+    let (Some(id), Some(chosen)) = (changed(comp), unsafe { layers(collection) }) else {
         return bad();
     };
     let mut ids = Vec::with_capacity(chosen.len());
@@ -858,7 +869,7 @@ unsafe extern "C" fn set_selection(
 /// AEGP_ReorderCompSelection: the selected layers, in their order, moved
 /// together to start at index `index` (0 the top).
 unsafe extern "C" fn reorder_selection(comp: ae::AEGP_CompH, index: ae::A_long) -> ae::A_Err {
-    let Some(id) = item_id(comp.cast()) else {
+    let Some(id) = changed(comp) else {
         return bad();
     };
     let body = format!(

@@ -996,6 +996,7 @@ mod comp;
 mod composite;
 mod dialogs;
 mod dynamic;
+mod footage;
 mod hash;
 mod idle;
 mod idle_effects;
@@ -1003,6 +1004,7 @@ mod items;
 mod iterate;
 mod keyframes;
 mod layers;
+mod library;
 mod lights;
 mod markers;
 mod masks;
@@ -1141,6 +1143,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             (&raw const *script::MEMORY_SUITE1).cast()
         }
         n if n == ae::kAEGPItemSuite => items::suite(version)?,
+        n if n == ae::kAEGPFootageSuite => footage::suite(version)?,
         n if n == ae::kAEGPProjSuite => project::suite(version)?,
         n if n == ae::kAEGPTextLayerSuite && v(ae::kAEGPTextLayerSuiteVersion1) => {
             (&raw const text::TEXT_LAYER_SUITE1).cast()
@@ -1168,6 +1171,12 @@ pub(crate) fn ok() -> ae::A_Err {
 #[track_caller]
 pub(crate) fn bad() -> ae::A_Err {
     crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err)
+}
+
+/// A frame is drawn, or the plug-in asked about one: not while the user works with it.
+fn draws() -> bool {
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    unsafe { running() }.is_some_and(|c| c.dialog.is_none())
 }
 
 /// Changes to the project: AE (26.2.1) refuses them with this while a frame is drawn.

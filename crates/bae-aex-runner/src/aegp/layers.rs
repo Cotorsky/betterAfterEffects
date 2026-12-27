@@ -17,7 +17,7 @@ use bae_aex_host::ipc::{LayerDetail, LayerFacts, SourceItem};
 
 use super::idle::{self, IdleLayer, give, layer_handle, quoted};
 use super::script::{item_id, source_handle, utf16_handle};
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, locked, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, draws, fresh, locked, ok};
 use crate::host::{CompSlot, FrameCall, When, running, unsupported};
 
 /// What a frame's layer handle cannot answer (BAE sends a frame's layers'
@@ -515,8 +515,7 @@ unsafe extern "C" fn delete(layer: ae::AEGP_LayerH) -> ae::A_Err {
 unsafe extern "C" fn duplicate(layer: ae::AEGP_LayerH, out: *mut ae::AEGP_LayerH) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(out) };
-    // SAFETY: called in a command or idle hook.
-    if unsafe { running() }.is_some() {
+    if draws() {
         return locked();
     }
     // SAFETY: the plug-in's out value.
@@ -591,8 +590,7 @@ unsafe extern "C" fn add_layer(
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(out) };
-    // SAFETY: called in a command or idle hook.
-    if unsafe { running() }.is_some() {
+    if draws() {
         return locked();
     }
     let (Some(item), Some(comp)) = (item_id(item), comp_id(comp)) else {

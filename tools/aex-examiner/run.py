@@ -159,8 +159,8 @@ def bae(library, program, runner):
 
     call("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "examiner", "version": "1"}})
     call("notifications/initialized", {}, wait=False)
-    source = "var SAID = []; function say(t) { SAID.push(t); }\n" + scene(False, False) + "\nSAID.join('; ');"
-    print(json.dumps(call("tools/call", {"name": "script_run", "arguments": {"source": source}}), ensure_ascii=False)[:2500])
+    source = "var SAID = []; function say(t) { SAID.push(t); }\ntry {\n" + scene(False, False) + "\n} catch (e) { say('line ' + e.line + ': ' + e.message); }\nSAID.join('; ');"
+    print(json.dumps(call("tools/call", {"name": "script_run", "arguments": {"source": source}})["structuredContent"]["output"], ensure_ascii=False)[:4000])
     p.stdin.close()
     p.wait(60)
     for comp, times in (("first", (0, 1)), ("drop", (0.5,)), ("moving", (1,))):
