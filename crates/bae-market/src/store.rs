@@ -1,0 +1,324 @@
+//! What is installed: `<user plug-ins>/<id>/<version>/`, and beside the versions
+//! `installed.json`, which says where it came from and what was approved. What a user puts
+//! into the folder by hand has no such file and is never touched.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use bae_platform::AppDirs;
+use bae_platform::settings::{SettingsFile, write_atomic};
+use bae_plugin::manifest::MANIFEST_FILE;
+use bae_plugin::{DirSource, PluginManifest, PluginSettings, locale::Locale};
+use bae_update::patience::patiently;
+use serde::{Deserialize, Serialize};
+
+use crate::files;
+use crate::staged::{COMING, GOING, passing};
+use crate::{Problem, Staged};
+
+const RECORD: &str = "installed.json";
+/// Two BAEs do not install at the same time.
+const LOCK: &str = ".lock";
+const TURN_WITHIN: Duration = Duration::from_secs(20);
+/// What was on its way that long ago was left by a BAE that ended.
+const FORGOTTEN: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Where an installed plug-in came from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    /// A file or a folder the user gave.
+    File,
+    /// The catalog at this address.
+    Catalog(String),
+}
+
+/// What is known of an installed plug-in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    pub version: semver::Version,
+    /// What was installed ([`Staged::fingerprint`]).
+    pub fingerprint: String,
+    pub origin: Origin,
+    /// What the user approved ([`crate::Ask::approval`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<String>,
+    /// Seconds since 1970.
+    #[serde(default)]
+    pub at: u64,
+}
+
+/// An installed plug-in.
+#[derive(Clone, Debug)]
+pub struct Installed {
+    pub manifest: PluginManifest,
+    pub locale: Locale,
+    pub record: Record,
+    pub path: PathBuf,
+    /// The user has it loaded.
+    pub enabled: bool,
+}
+
+impl Installed {
+    pub fn id(&self) -> &str {
+        &self.manifest.plugin.id
+    }
+
+    /// Whether its files are not those any more that were installed. Reads them all.
+    pub fn changed(&self) -> bool {
+        let now = files::list(&self.path).and_then(|files| Ok(files::fingerprint(&files)?.0));
+        now.as_ref() != Ok(&self.record.fingerprint)
+    }
+}
+
+/// What [`Store::install`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Done {
+    Installed,
+    /// It takes the place of this version.
+    Instead(semver::Version),
+    /// The very same is installed.
+    AlreadyThere,
+}
+
+/// The plug-ins installed for this user.
+#[derive(Clone, Debug)]
+pub struct Store {
+    root: PathBuf,
+    settings: SettingsFile<PluginSettings>,
+}
+
+/// Held while something is changed.
+struct Turn(#[allow(dead_code)] fs::File);
+
+impl Store {
+    pub fn new(dirs: &AppDirs) -> Self {
+        Self {
+            root: dirs.user_plugins.clone(),
+            settings: PluginSettings::file(&dirs.config),
+        }
+    }
+
+    /// Unpacks a `.baeplugin` or a folder to be looked at ([`Staged`]).
+    pub fn stage(&self, from: &Path) -> Result<Staged, Problem> {
+        Staged::new(from, &self.root)
+    }
+
+    /// Installs what was looked at. What carries code needs its `approval`.
+    pub fn install(
+        &self,
+        staged: Staged,
+        origin: Origin,
+        approval: Option<&str>,
+    ) -> Result<Done, Problem> {
+        staged.fits()?;
+        let ask = staged.ask();
+        if let Some(ask) = &ask
+            && approval != Some(ask.approval.as_str())
+        {
+            return Err(Problem::Approval(Box::new(ask.clone())));
+        }
+        self.put(staged, origin, ask.map(|a| a.approval))
+            .map_err(|p| p.at(&self.root))
+    }
+
+    fn put(
+        &self,
+        staged: Staged,
+        origin: Origin,
+        approval: Option<String>,
+    ) -> Result<Done, Problem> {
+        let _turn = self.turn()?;
+        let version = staged.package.version().clone();
+        let home = self.root.join(staged.id());
+        let before = self.record(&home);
+        let place = home.join(version.to_string());
+        let record = Record {
+            version: version.clone(),
+            fingerprint: staged.fingerprint.clone(),
+            origin,
+            approval,
+            at: (SystemTime::now().duration_since(UNIX_EPOCH)).map_or(0, |t| t.as_secs()),
+        };
+        let there = before.filter(|b| {
+            home.join(b.version.to_string())
+                .join(MANIFEST_FILE)
+                .is_file()
+        });
+        let same = there
+            .as_ref()
+            .is_some_and(|b| b.version == version && b.fingerprint == record.fingerprint);
+        // (Unless somebody changed it since.)
+        if same && self.get(staged.id()).is_ok_and(|i| !i.changed()) {
+            self.write(&home, &record)?;
+            return Ok(Done::AlreadyThere);
+        }
+        fs::create_dir_all(&home)?;
+        if place.exists() {
+            self.discard(&place)?;
+        }
+        patiently(|| fs::rename(staged.folder(), &place))?;
+        self.write(&home, &record)?;
+        for old in versions(&home)? {
+            if old != place {
+                self.discard(&old)?;
+            }
+        }
+        Ok(match there {
+            Some(before) => Done::Instead(before.version),
+            None => Done::Installed,
+        })
+    }
+
+    /// Removes an installed plug-in. What projects have of it stays in them.
+    pub fn remove(&self, id: &str) -> Result<Installed, Problem> {
+        let installed = self.get(id)?;
+        let done = self.turn().and_then(|_turn| {
+            self.discard(&self.root.join(id))?;
+            // (Whoever installs it again wants it.)
+            self.set(id, true)
+        });
+        done.map(|_| installed).map_err(|p| p.at(&self.root))
+    }
+
+    /// Whether BAE loads the plug-in `id`, one put there by hand, too. `false`: it was so.
+    pub fn enable(&self, id: &str, enabled: bool) -> Result<bool, Problem> {
+        let _turn = self.turn()?;
+        self.set(id, enabled)
+    }
+
+    fn set(&self, id: &str, enabled: bool) -> Result<bool, Problem> {
+        let mut settings = self.settings.load().value;
+        let changed = match enabled {
+            true => settings.disabled.remove(id),
+            false => settings.disabled.insert(id.to_owned()),
+        };
+        if changed {
+            self.settings.save(&settings)?;
+        }
+        Ok(changed)
+    }
+
+    /// The plug-ins that are not loaded because the user does not want them.
+    pub fn disabled(&self) -> BTreeSet<String> {
+        self.settings.load().value.disabled
+    }
+
+    /// Everything that is installed, by id.
+    pub fn all(&self) -> Vec<Installed> {
+        let disabled = self.disabled();
+        let mut all: Vec<_> = (fs::read_dir(&self.root).into_iter().flatten().flatten())
+            .filter_map(|e| self.read(&e.path(), &disabled))
+            .collect();
+        all.sort_by(|a: &Installed, b| a.id().cmp(b.id()));
+        all
+    }
+
+    /// The installed plug-in `id`.
+    pub fn get(&self, id: &str) -> Result<Installed, Problem> {
+        // (It becomes the name of a folder.)
+        if bae_plugin::id::check_plugin_id(id).is_err() {
+            return Err(Problem::NotInstalled(id.to_owned()));
+        }
+        if let Some(installed) = self.read(&self.root.join(id), &self.disabled()) {
+            return Ok(installed);
+        }
+        let dirs = [bae_plugin::PluginDir::new(
+            &self.root,
+            bae_plugin::Scope::User,
+        )];
+        let found = bae_plugin::PluginHost::scan(&dirs);
+        let by_hand = (found.candidates.into_iter()).find(|c| c.manifest.plugin.id == id);
+        Err(match by_hand {
+            Some(there) => Problem::ByHand(there.path),
+            None => Problem::NotInstalled(id.to_owned()),
+        })
+    }
+
+    fn read(&self, home: &Path, disabled: &BTreeSet<String>) -> Option<Installed> {
+        let record = self.record(home)?;
+        let path = home.join(record.version.to_string());
+        let text = fs::read_to_string(path.join(MANIFEST_FILE)).ok()?;
+        let manifest = PluginManifest::parse(&text).ok()?;
+        // (A folder somebody copied under another name is not what was installed.)
+        if home.file_name()? != manifest.plugin.id.as_str() {
+            return None;
+        }
+        Some(Installed {
+            enabled: !disabled.contains(&manifest.plugin.id),
+            locale: Locale::read(&DirSource::new(&path)).unwrap_or_default(),
+            manifest,
+            record,
+            path,
+        })
+    }
+
+    fn record(&self, home: &Path) -> Option<Record> {
+        serde_json::from_slice(&fs::read(home.join(RECORD)).ok()?).ok()
+    }
+
+    fn write(&self, home: &Path, record: &Record) -> Result<(), Problem> {
+        let text = serde_json::to_vec_pretty(record).map_err(io::Error::other)?;
+        Ok(patiently(|| write_atomic(&home.join(RECORD), &text))?)
+    }
+
+    /// Takes a folder away in one step, and then deletes it.
+    fn discard(&self, folder: &Path) -> Result<(), Problem> {
+        let going = passing(&self.root, GOING);
+        patiently(|| fs::rename(folder, &going))?;
+        // (Else it is deleted some other time: nobody looks there.)
+        if let Err(error) = fs::remove_dir_all(&going) {
+            tracing::info!("{}: {error}", going.display());
+        }
+        Ok(())
+    }
+
+    fn turn(&self) -> Result<Turn, Problem> {
+        fs::create_dir_all(&self.root)?;
+        let file = (fs::File::options().create(true).truncate(false).write(true))
+            .open(self.root.join(LOCK))?;
+        let until = Instant::now() + TURN_WITHIN;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(fs::TryLockError::WouldBlock) => return Err(Problem::Busy),
+                // (A folder on a server that knows no locks.)
+                Err(fs::TryLockError::Error(_)) => break,
+            }
+        }
+        self.sweep();
+        Ok(Turn(file))
+    }
+
+    /// Deletes what a BAE left that ended in the middle.
+    fn sweep(&self) {
+        for entry in fs::read_dir(&self.root).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let old = |t: SystemTime| t.elapsed().is_ok_and(|t| t > FORGOTTEN);
+            if (name.starts_with(COMING) || name.starts_with(GOING))
+                && entry.metadata().and_then(|m| m.modified()).is_ok_and(old)
+            {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
+
+/// The folders of the versions in `home`.
+fn versions(home: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(home)? {
+        let path = entry?.path();
+        if path.join(MANIFEST_FILE).is_file() {
+            found.push(path);
+        }
+    }
+    Ok(found)
+}
