@@ -113,6 +113,27 @@ pub(super) unsafe extern "C" fn working(
     ok()
 }
 
+/// AEGPD_GetWorkingColorSpaceId: 16 bytes, all 0 where the project has no working space (AE
+/// 26.2.1), else others for each.
+pub(super) unsafe extern "C" fn space_id(_: ae::AEGP_PluginID, out: ae::AEGP_GuidP) -> ae::A_Err {
+    if out.is_null() {
+        return bad();
+    }
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let frame = unsafe { running() }.and_then(|c| c.frame.as_ref());
+    let colors = match frame {
+        Some(frame) => frame.comp_info.as_ref().and_then(|c| c.colors.clone()),
+        None => idle_comp().and_then(|c| c.colors),
+    };
+    let id = colors.map(|colors| super::hash::mix([0; 4], &written(&colors)));
+    let id = ae::AEGP_GUID {
+        bytes: id.unwrap_or_default(),
+    };
+    // SAFETY: the plug-in's room for one.
+    unsafe { out.cast::<ae::AEGP_GUID>().write_unaligned(id) };
+    ok()
+}
+
 /// AEGP_DisposeColorProfile.
 pub(super) unsafe extern "C" fn dispose(profile: ae::AEGP_ColorProfileP) -> ae::A_Err {
     let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);

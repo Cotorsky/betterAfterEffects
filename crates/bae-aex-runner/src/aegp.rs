@@ -792,6 +792,7 @@ fn color_settings_suite(version: i32) -> Option<*const c_void> {
         f!("AEGPD_IsColorSpaceAwareEffectsEnabled", ocio_aware, Id, Is),
         f!("AEGPD_GetLUTInterpolationMethod", lut_method, Id, N),
         f!("AEGPD_GetGraphicsWhiteLuminance", graphics_white, Id, N),
+        f!("AEGPD_GetWorkingColorSpaceId", profiles::space_id, Id, ae::AEGP_GuidP),
     ];
     by_name(ae::kAEGPColorSettingsSuite, version, &given, &COLOR_TABLES)
 }

@@ -19,6 +19,7 @@ PF AE Adv Time Suite PF_GetTimeDisplayPref .*\[USER_CHANGED_PARAM \d+\]	the same
 AEGP Proj Suite AEGP_GetProjectTimeDisplay .*\[	BAE counts frames from 0, and not in feet
 PF Color Settings Suite AEGP_GetNewColorProfileDescription .*\[USER_CHANGED_PARAM (8|9|10|11)\]	AE's translated names, and a profile it had lost
 PF Color Settings Suite AEGP_Get\w+ .*\[USER_CHANGED_PARAM 11\]	AE had lost the profile it was asked for
+PF Color Settings Suite AEGPD_GetWorkingColorSpaceId .*\[USER_CHANGED_PARAM (8|9|10|12)\]	another number for the same space
 PF Color Settings Suite version 	tables of its own, longer than they say
 PF World Suite version 2	a table of its own
 AEGP Register Suite version 	a table of its own
