@@ -36,8 +36,10 @@ fn texts(shapes: &[egui::epaint::ClippedShape], with: &str) -> Vec<(String, Rect
     shapes.iter().filter_map(text).collect()
 }
 
-/// Folders 60 deep: each goes on as far as the one before, and nothing of a name's column is
-/// over the next one (it was over Type). The column is dragged wider, and stays so.
+/// Folders 60 deep: each goes on as far as the one before, until there is just room for some
+/// letters; nothing of a name's column is over the next one (it was over Type), and no row is
+/// without its name. What is not there is said beside the pointer. The column is dragged wider,
+/// and stays so.
 #[test]
 fn names_deep_in_folders_stay_in_their_column() {
     let mut h = Harness::new();
@@ -51,20 +53,33 @@ fn names_deep_in_folders_stay_in_their_column() {
     let shapes = drawn(&h, &mut panel, Vec::new());
     let of_type = texts(&shapes, "Type")[0].1.left();
     let names = texts(&shapes, "Level");
-    assert!(names.len() > 3, "{}", names.len());
-    for pair in names.windows(2) {
-        assert!(
-            (pair[1].1.left() - pair[0].1.left() - 19.0).abs() < 0.1,
-            "{pair:?}"
-        );
+    let kinds = texts(&shapes, "Folder").len();
+    assert!(names.len() > 20 && names.len() == kinds, "{}", names.len());
+    let steps: Vec<f32> = (names.windows(2).map(|p| p[1].1.left() - p[0].1.left())).collect();
+    let far = steps
+        .iter()
+        .take_while(|s| (**s - 19.0).abs() < 0.1)
+        .count();
+    assert!(far > 0, "{steps:?}");
+    assert!(steps[far] > 0.0 && steps[far] < 19.0, "{steps:?}");
+    assert!(steps[far + 1..].iter().all(|s| s.abs() < 0.1), "{steps:?}");
+    for (name, place, cut) in &names {
+        assert!(cut.right() < of_type && place.right() < of_type, "{name}");
+        assert!(place.width() > 20.0, "{name} has {}", place.width());
     }
-    for (name, _, cut) in &names {
-        assert!(
-            cut.right() < of_type,
-            "{name} up to {}, Type is at {of_type}",
-            cut.right()
-        );
+
+    // Beside the pointer.
+    let deep = names[14].1.center();
+    let whole = "Level 1 ▸ Level 2 ▸ Level 3 ▸ ";
+    drawn(&h, &mut panel, vec![Event::PointerMoved(deep)]);
+    let mut said = Vec::new();
+    for _ in 0..120 {
+        said = texts(&drawn(&h, &mut panel, Vec::new()), whole);
+        if !said.is_empty() {
+            break;
+        }
     }
+    assert!(said[0].0.ends_with("▸ Level 15"), "{said:?}");
 
     // By the edge of the header, 200 points.
     let label = texts(&shapes, "Name")[0].1;
@@ -89,7 +104,11 @@ fn names_deep_in_folders_stay_in_their_column() {
     let shapes = drawn(&h, &mut panel, Vec::new());
     let moved = texts(&shapes, "Type")[0].1.left() - of_type;
     assert!((moved - 200.0).abs() < 1.0, "{moved}");
-    assert!(texts(&shapes, "Level").len() > names.len() + 5);
+    // There is room for more folders now.
+    let names = texts(&shapes, "Level");
+    let steps = names.windows(2).map(|p| p[1].1.left() - p[0].1.left());
+    let now = steps.take_while(|s| (s - 19.0).abs() < 0.1).count();
+    assert!(now > far + 8, "{far}, then {now}");
     let width = panel.save_state().unwrap()["widths"]["Name"]
         .as_f64()
         .unwrap();

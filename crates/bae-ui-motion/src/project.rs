@@ -329,7 +329,7 @@ fn paint_kind(p: &egui::Painter, rect: Rect, stage: &Stage, item: &PrimPath, kin
 }
 
 /// An item's name in its row, clipped with an ellipsis; italic for footage
-/// that cannot be shown (AE).
+/// that cannot be shown (AE). Whether all of it is there.
 fn name_text(
     p: &egui::Painter,
     pos: egui::Pos2,
@@ -337,30 +337,46 @@ fn name_text(
     color: egui::Color32,
     max_w: f32,
     italic: bool,
-) {
-    // (Not even its first letter.)
-    if max_w < 8.0 {
-        return;
-    }
-    if !italic {
-        widgets::clipped_text(p, pos, name, theme::body(), color, max_w);
-        return;
-    }
-    let mut job = egui::text::LayoutJob::single_section(
-        name.to_owned(),
-        egui::TextFormat {
-            italics: true,
-            ..egui::TextFormat::simple(theme::body(), color)
-        },
-    );
+) -> bool {
+    let format = egui::TextFormat {
+        italics: italic,
+        ..egui::TextFormat::simple(theme::body(), color)
+    };
+    let mut job = egui::text::LayoutJob::single_section(name.to_owned(), format);
     job.wrap.max_width = max_w;
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     job.wrap.overflow_character = Some('…');
     let galley = p.layout_job(job);
+    let whole = !galley.elided;
     p.galley(pos - vec2(0.0, galley.size().y / 2.0), galley, color);
+    whole
 }
 
+/// How far in a row is that is `depth` folders deep, where names end at `right` and there are
+/// `icon` points for its icon. 19 points for each folder (AE 26.2.1), but no farther than leaves
+/// room for the arrow, the icon and some letters: AE goes on, and has nothing in a row then.
+fn indent(depth: usize, right: f32, icon: f32) -> f32 {
+    const ARROW: f32 = 16.0;
+    const LETTERS: f32 = 36.0;
+    let most = (right - ARROW - icon - LETTERS).max(0.0);
+    (depth as f32 * 19.0).min(most)
+}
+
+/// The folders `item` is in, from the outermost one on, and its name.
+fn place_of(stage: &Stage, item: &PrimPath) -> String {
+    let mut names = vec![query::display_name_of(stage, item)];
+    let mut at = item.parent();
+    while let Some(folder) = at.filter(|p| !p.is_root() && !is_container(p)) {
+        names.push(query::display_name_of(stage, &folder));
+        at = folder.parent();
+    }
+    names.reverse();
+    names.join(" ▸ ")
+}
+
+/// For the icon before a name, and the space after it.
+const ICON_ROOM: f32 = 21.0;
 /// AE 26: 18 pt rows, each above a 1 pt line.
 const ROW_H: f32 = 19.0;
 
@@ -1091,14 +1107,15 @@ impl Panel for ProjectPanel {
                     if let Some(&(_, x, width)) = cells.iter().find(|(c, ..)| c.title == "Label") {
                         icons::swatch(p, pos2(rect.left() + x + width / 2.0 + 1.0, rect.center().y - 0.5), 10.0, theme::label_color(label));
                     }
-                    // Name with icon and twirl, inside their column: AE 26.2.1 goes on 19 pt
-                    // for each folder however deep it gets, and cuts off what is beyond.
+                    // Name with icon and twirl, inside their column ([`indent`]).
                     let column = Rect::from_min_max(rect.min, pos2(rect.left() + name_right - 1.0, rect.bottom()));
                     let p = &widgets::in_column(p, column);
                     let clicked = ui.input(|i| i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten())
                         .filter(|pos| column.contains(*pos));
-                    let indent = row.depth as f32 * 19.0;
-                    let mut x = rect.left() + 2.0 + indent;
+                    // (Wider with pictures, the same for every row: the names begin at one line.)
+                    let room = if small { crate::thumbnails::ROOM.x + 6.0 } else { ICON_ROOM };
+                    let deep = indent(row.depth, name_right, room);
+                    let mut x = rect.left() + 2.0 + deep;
                     if row.kind == ItemKind::Folder {
                         let open = !self.collapsed.contains(&row.path);
                         let tw = Rect::from_center_size(pos2(x + 5.0, rect.center().y), vec2(12.0, 12.0));
@@ -1135,9 +1152,7 @@ impl Panel for ProjectPanel {
                         }
                     }
                     x += 14.0;
-                    // (Wider with pictures, the same for every row: the names begin at one line.)
-                    let room = if small { crate::thumbnails::ROOM.x + 4.0 } else { 19.0 };
-                    let mut icon_rect = Rect::from_center_size(pos2(x + room / 2.0, rect.center().y), vec2(15.0, 15.0));
+                    let mut icon_rect = Rect::from_center_size(pos2(x + room / 2.0 - 1.0, rect.center().y), vec2(15.0, 15.0));
                     // AE: footage that cannot be shown has the colour-bars
                     // icon and an italic name.
                     let unavailable = unavailable.get(&row.path);
@@ -1151,7 +1166,7 @@ impl Panel for ProjectPanel {
                             None => paint_kind(p, icon_rect, stage, &row.path, row.kind),
                         }
                     }
-                    x += room + 2.0;
+                    x += room;
                     // The outline a drag carries (AE): the icon and the name column.
                     let name_rect = Rect::from_min_max(
                         pos2(x - 2.0, rect.top() + 2.0),
@@ -1159,6 +1174,7 @@ impl Panel for ProjectPanel {
                     );
                     let name = query::display_name_of(stage, &row.path);
                     let renaming = self.rename.as_ref().is_some_and(|(r, _)| r == &row.path);
+                    let mut whole = true;
                     if renaming {
                         // (With room to write in, too deep a folder's as well.)
                         let right = rect.left() + name_right - 4.0;
@@ -1182,9 +1198,9 @@ impl Panel for ProjectPanel {
                     } else if selected {
                         let field = Rect::from_min_max(pos2(x - 2.0, rect.top()), pos2(rect.left() + name_right - 2.0, rect.bottom() - 1.0));
                         p.rect_filled(field, 0.0, color::NAME_FIELD);
-                        name_text(p, pos2(x, rect.center().y), &name, color::NAME_TEXT, rect.left() + name_right - x - 4.0, unavailable.is_some());
+                        whole = name_text(p, pos2(x, rect.center().y), &name, color::NAME_TEXT, rect.left() + name_right - x - 4.0, unavailable.is_some());
                     } else {
-                        name_text(p, pos2(x, rect.center().y), &name, color::TEXT, rect.left() + name_right - x - 4.0, unavailable.is_some());
+                        whole = name_text(p, pos2(x, rect.center().y), &name, color::TEXT, rect.left() + name_right - x - 4.0, unavailable.is_some());
                     }
                     crate::presence::dots(
                         ui.painter(),
@@ -1192,10 +1208,15 @@ impl Panel for ProjectPanel {
                         &people,
                         &row.path,
                     );
-                    if let Some(why) = unavailable
-                        && resp.hovered()
-                    {
-                        resp.clone().on_hover_text(why.describe());
+                    // What a row has no room for is said beside the pointer: the whole name, and
+                    // which folders it is in where they are deeper than the row shows.
+                    let shown = whole && deep >= row.depth as f32 * 19.0;
+                    let on_name = || ui.ctx().pointer_latest_pos().is_some_and(|at| column.contains(at));
+                    if resp.hovered() && (unavailable.is_some() || !shown && on_name()) {
+                        let place = (!shown).then(|| place_of(stage, &row.path));
+                        let why = unavailable.map(crate::footage_status::Unavailable::describe);
+                        let lines: Vec<String> = place.into_iter().chain(why).collect();
+                        resp.clone().on_hover_text(lines.join("\n"));
                     }
                     for &(col, x, width) in &cells {
                         if col.title == "Name" || col.title == "Label" { continue; }
