@@ -41,7 +41,9 @@ fn look(nodes: &[&Json], defs: &Map<String, Json>, value: &Json, at: &str) -> Re
             if nodes.iter().any(takes_any) {
                 return Ok(());
             }
-            let known = nodes.iter().filter_map(|n| n.get("properties")?.as_object());
+            let known = nodes
+                .iter()
+                .filter_map(|n| n.get("properties")?.as_object());
             let known: Vec<&Map<String, Json>> = known.collect();
             // A map's values, whatever their keys.
             let more = nodes.iter().filter_map(|n| n.get("additionalProperties"));
