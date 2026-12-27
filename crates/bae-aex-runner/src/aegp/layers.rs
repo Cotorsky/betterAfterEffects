@@ -1503,6 +1503,16 @@ mod tests {
                 let (mut w, mut hgt) = (0, 0);
                 assert_eq!(size(item, &mut w, &mut hgt), ok());
                 assert_eq!((w, hgt), (100, 50));
+                // The comp the frame is of is the active item.
+                type Active = unsafe extern "C" fn(*mut ae::AEGP_ItemH) -> ae::A_Err;
+                let name = "AEGP_GetActiveItem";
+                let active = crate::aegp::function(ae::kAEGPItemSuite, version, name);
+                let active: Active = std::mem::transmute(active);
+                assert_eq!(active(&mut item), ok());
+                assert_eq!(kind(item, &mut ty), ok());
+                assert_eq!(ty, ae::AEGP_ItemType_COMP as ae::AEGP_ItemType);
+                assert_eq!(size(item, &mut w, &mut hgt), ok());
+                assert!(w > 0 && hgt > 0);
             }
         });
     }
