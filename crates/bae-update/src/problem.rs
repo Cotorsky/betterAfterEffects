@@ -31,6 +31,8 @@ pub enum Problem {
     DoesNotStart(String),
     /// The new version ended before its window was there.
     Ended(String),
+    /// The computer or BAE was ended while the files were exchanged.
+    Interrupted,
     /// The user stopped it.
     Stopped,
     Other(String),
@@ -45,6 +47,12 @@ impl Problem {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Problem::NoSpace,
             _ => Problem::Other(error.to_string()),
         }
+    }
+
+    /// Whether it is the new version that does not work here; everything else may go well the
+    /// next time.
+    pub fn of_the_version(&self) -> bool {
+        matches!(self, Problem::DoesNotStart(_) | Problem::Ended(_))
     }
 
     /// Whether the user can still do it by hand (download the package, unpack it).
@@ -79,6 +87,7 @@ impl Problem {
                 tr("The new version ended before its window was there ({how}).")
                     .replace("{how}", how)
             }
+            Problem::Interrupted => tr("The update was interrupted.").into(),
             Problem::Stopped => tr("The update was stopped.").into(),
             Problem::Other(why) => tr("The update failed: {why}").replace("{why}", why),
         }
@@ -134,6 +143,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "The new version ended before its window was there ({how}).",
         "新版还没有显示窗口就退出了（{how}）。",
     ),
+    ("The update was interrupted.", "更新到一半中断了。"),
     ("The update was stopped.", "更新已停止。"),
     ("The update failed: {why}", "更新失败：{why}"),
 ];
