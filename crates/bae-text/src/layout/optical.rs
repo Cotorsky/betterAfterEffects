@@ -11,7 +11,7 @@
 //! * Straight sides are set farther apart than round ones: by what the gap of most rows (55 %)
 //!   is more than the least between those two letters, and is not here.
 //!
-//! The strings of the test end up about a pixel from AE's at a size of 80, where the widths of
+//! The strings of the test end up one to three pixels from AE's at size 80, where the widths of
 //! the characters alone leave them 10 to 45 pixels wide.
 use super::*;
 
