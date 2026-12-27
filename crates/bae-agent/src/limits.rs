@@ -31,6 +31,7 @@ fn look(stage: &Stage, at: &mut Json, effects: &EffectLookup, notes: &mut Vec<Ed
         }
         Json::Object(edit) => {
             // `{path, attr, value}`, `{path, attr, time, keyframe: {value}}`,
+            // `{path, attr, time, keys: [{offset, keyframe: {value}}]}`,
             // `{key: {path, attr, time}, value}`.
             let key = edit.get("key").and_then(Json::as_object);
             let of = key.unwrap_or(&*edit);
@@ -49,14 +50,16 @@ fn look(stage: &Stage, at: &mut Json, effects: &EffectLookup, notes: &mut Vec<Ed
             let (Some((limits, path)), attr) = (found, attr.to_owned()) else {
                 return;
             };
-            let value = match edit.contains_key("keyframe") {
-                true => edit
-                    .get_mut("keyframe")
-                    .and_then(|key| key.get_mut("value")),
-                false => edit.get_mut("value"),
+            let mut one = |value: Option<&mut Json>| {
+                notes.extend(value.and_then(|v| within(v, &limits, &path, &attr)));
             };
-            if let Some(value) = value {
-                notes.extend(within(value, limits, path, attr));
+            one(edit.get_mut("value"));
+            one(edit
+                .get_mut("keyframe")
+                .and_then(|key| key.get_mut("value")));
+            let keys = edit.get_mut("keys").and_then(Json::as_array_mut);
+            for key in keys.into_iter().flatten() {
+                one(key.pointer_mut("/keyframe/value"));
             }
         }
         _ => {}
@@ -91,7 +94,7 @@ fn limits(stage: &Stage, effect: &PrimPath, id: u32, effects: &EffectLookup) -> 
 }
 
 /// `value` is `{"type": "float", "value": 3}`; switches and colors are left as they are.
-fn within(value: &mut Json, limits: Limits, path: PrimPath, attr: String) -> Option<EditNote> {
+fn within(value: &mut Json, limits: &Limits, path: &PrimPath, attr: &str) -> Option<EditNote> {
     let kind = value.get("type")?.as_str()?;
     if !matches!(kind, "float" | "int") {
         return None;
@@ -111,7 +114,7 @@ fn within(value: &mut Json, limits: Limits, path: PrimPath, attr: String) -> Opt
     };
     let beyond = inside != given;
     Some(EditNote::Adjusted {
-        path,
+        path: path.clone(),
         what: format!("{attr} ({})", limits.name),
         given,
         used,
@@ -213,6 +216,8 @@ mod tests {
         );
         for given in [
             json!({"path": EFFECT, "attr": "param:0001", "time": 0, "keyframe": {"value": number(-5.0)}}),
+            json!({"path": EFFECT, "attr": "param:0001", "time": 0,
+                   "keys": [{"offset": 0, "keyframe": {"value": number(-5.0)}}]}),
             json!({"edits": [set(-5.0)]}),
             json!({"edits": [{"key": {"path": EFFECT, "attr": "param:0001", "time": 0},
                               "value": number(-5.0)}]}),
