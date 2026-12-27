@@ -72,6 +72,38 @@ fn the_rows_that_are_seen_have_their_pictures() {
     assert_eq!(panel.row_pictures.bytes(), 0);
 }
 
+/// Files that are saved again while their pictures are on the way: what comes is of the files as
+/// they were, and is asked for once more, also when nobody touches the list.
+#[test]
+fn files_that_change_meanwhile_have_their_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = pictures(dir.path(), 5, [320, 180]);
+    let mut panel = ProjectPanel::default();
+    let mut patience = Patience::new(0);
+    while !panel.row_pictures.is_asked() {
+        h.frame("project", &mut panel, Vec::new());
+        patience.check(0, "the rows");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(panel.row_pictures.count(), 0);
+    for i in 0..5 {
+        let file = dir.path().join(format!("picture {i} of them.png"));
+        let mut bytes = std::fs::read(&file).unwrap();
+        bytes.push(0);
+        std::fs::write(&file, bytes).unwrap();
+    }
+    let status = crate::footage_status::FootageStatus::shared(&h.ctx);
+    let before = status.latest().generation;
+    status.look_again();
+    while status.latest().generation == before {
+        status.snapshot(&h.stage, &h.resources, &h.ctx);
+        patience.check(1, "the files as they are now");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    settle(&h, &mut panel);
+    assert_eq!(panel.row_pictures.count(), 5);
+}
+
 fn scroll(h: &Harness, panel: &mut ProjectPanel, by: f32) {
     let wheel = Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,

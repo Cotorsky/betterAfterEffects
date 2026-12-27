@@ -100,6 +100,8 @@ pub(crate) struct RowPictures {
     since: Option<Instant>,
     /// They are on their way.
     asked: bool,
+    /// The [`Snapshot::generation`] they were asked for in.
+    asked_in: u64,
 }
 
 impl RowPictures {
@@ -193,7 +195,9 @@ impl RowPictures {
         }
         let busy = crate::common::session(cx.resources).lock().is_playing()
             || crate::render_queue::rendering(cx.resources);
-        if busy || !(same || fewer && self.asked) {
+        // (Of a file that was another one then, the picture that comes is not taken.)
+        let old = self.asked && self.asked_in != files.generation;
+        if busy || old || !(same || fewer && self.asked) {
             if self.asked {
                 forget();
             }
@@ -226,7 +230,7 @@ impl RowPictures {
             })
         });
         *thumbnails.rows.wanted.lock().unwrap() = jobs.collect();
-        self.asked = true;
+        (self.asked, self.asked_in) = (true, files.generation);
         if let Some(worker) = thumbnails.worker() {
             // (No room: it looks for them after what it is at.)
             let _ = worker.try_send(super::Request::Wanted);
@@ -296,6 +300,11 @@ impl RowPictures {
     #[cfg(test)]
     pub(crate) fn is_waiting(&self) -> bool {
         !self.before.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_asked(&self) -> bool {
+        self.asked
     }
 }
 
