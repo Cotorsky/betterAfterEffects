@@ -29,7 +29,7 @@
 //!   curve's 0.7354).
 
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -296,16 +296,27 @@ impl WorkingSpace {
         .unwrap_or_else(|_| Self::unmanaged().blend_gamma_1(blend_colors_using_gamma_1))
     }
 
-    /// What effects are told of a project OCIO manages the colours of.
-    pub fn ocio_project(&self) -> Option<Arc<OcioProject>> {
-        Some(Arc::new(OcioProject {
-            configuration: self.ocio.clone()?,
-            working: self
-                .space
-                .as_ref()
-                .map_or_else(String::new, |s| s.name.to_string()),
-            read: crate::ocio::times_read(),
-        }))
+    /// What effects are told of a project OCIO manages the colours of. (Kept for good: a frame's
+    /// steps pass it on by the hundred, and there is one for each configuration and working
+    /// space that was ever open.)
+    pub fn ocio_project(&self) -> Option<&'static OcioProject> {
+        static ALL: Mutex<Vec<&'static OcioProject>> = Mutex::new(Vec::new());
+        let working = self.space.as_ref().map_or("", |s| s.name.as_ref());
+        let (configuration, read) = (self.ocio.as_deref()?, crate::ocio::times_read());
+        let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+        let is = |p: &&&OcioProject| {
+            p.configuration == configuration && p.working == working && p.read == read
+        };
+        if let Some(project) = all.iter().find(is) {
+            return Some(project);
+        }
+        let project: &'static OcioProject = Box::leak(Box::new(OcioProject {
+            configuration: configuration.to_owned(),
+            working: working.to_owned(),
+            read,
+        }));
+        all.push(project);
+        Some(project)
     }
 
     /// `true` when colour management is on.

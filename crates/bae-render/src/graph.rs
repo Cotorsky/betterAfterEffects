@@ -828,7 +828,7 @@ pub struct EffectFrame {
     /// [`crate::EffectParams::gamma_22`].
     pub gamma_22: bool,
     /// [`crate::EffectParams::ocio`].
-    pub ocio: Option<Arc<bae_color::OcioProject>>,
+    pub ocio: Option<&'static bae_color::OcioProject>,
     /// Preview or final.
     pub purpose: crate::request::RenderPurpose,
     /// 32-bpc float semantics (no clamping between effects).
@@ -1153,7 +1153,7 @@ impl EffectFrame {
         (
             self.frame_rate,
             self.time_step,
-            (self.linear, self.gamma_22, &self.ocio),
+            (self.linear, self.gamma_22, self.ocio),
             self.purpose,
             (self.float, self.input, self.whole),
             self.sixteen_bpc,
@@ -1228,7 +1228,7 @@ impl EffectFrame {
             time_step: self.time_step,
             linear: self.linear,
             gamma_22: self.gamma_22,
-            ocio: self.ocio.as_deref(),
+            ocio: self.ocio,
             purpose: self.purpose,
             float: self.float,
             input: self.input,
@@ -2111,7 +2111,7 @@ struct Builder<'a, 'f> {
     /// [`crate::EffectParams::gamma_22`].
     gamma_22: bool,
     /// [`crate::EffectParams::ocio`].
-    ocio: Option<Arc<bae_color::OcioProject>>,
+    ocio: Option<&'static bae_color::OcioProject>,
     blend_gamma: Option<f32>,
     purpose: crate::request::RenderPurpose,
     /// [`RenderRequest::whole_layers`].
@@ -4214,7 +4214,7 @@ impl Builder<'_, '_> {
             time_step: comp.frame_rate.frame_duration(),
             linear: self.linear,
             gamma_22: self.gamma_22,
-            ocio: self.ocio.clone(),
+            ocio: self.ocio,
             purpose: self.purpose,
             float: !self.clamp,
             input: crate::Store::Cut,
@@ -5621,7 +5621,7 @@ impl Builder<'_, '_> {
             time_step: comp.frame_rate.frame_duration(),
             linear: self.linear,
             gamma_22: self.gamma_22,
-            ocio: self.ocio.clone(),
+            ocio: self.ocio,
             purpose: self.purpose,
             float: !self.clamp,
             input: crate::Store::Cut,
@@ -5909,7 +5909,7 @@ impl Builder<'_, '_> {
             time_step: comp.frame_rate.frame_duration(),
             linear: self.linear,
             gamma_22: self.gamma_22,
-            ocio: self.ocio.clone(),
+            ocio: self.ocio,
             purpose: self.purpose,
             float: !self.clamp,
             input: crate::Store::Cut,
