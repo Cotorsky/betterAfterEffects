@@ -719,7 +719,13 @@ fn it_makes_room_while_bae_is_busy() {
         keys: vec![public_key(SEED)],
     };
     let dirs = bae_platform::AppDirs::under_root(computer.at("home"));
-    let updater = Updater::new(product, exe, &dirs, || {});
+    let updater = Updater::new(product, exe.clone(), &dirs, || {});
+    // `bae update`, meanwhile.
+    let (key, downloads) = (to_hex(&public_key(SEED)), dirs.cache.join("updates"));
+    let other = || {
+        let downloads = downloads.to_str().unwrap();
+        computer.run(&exe, &["update", &releases.url, &key, downloads, "wait"])
+    };
     let asked = || releases.asked.lock().unwrap().join("\n");
     let until = |there: &dyn Fn(&Status) -> bool| {
         let began = Instant::now();
@@ -736,10 +742,14 @@ fn it_makes_room_while_bae_is_busy() {
     updater.look(false, true);
     until(&|status| matches!(status, Status::Downloading { .. }));
     std::thread::sleep(Duration::from_millis(500));
-    assert!(!asked().contains("GET /releases/download/v0.2.7/BAE-0.2.7.zip "));
+    let package = "GET /releases/download/v0.2.7/BAE-0.2.7.zip ";
+    assert!(!asked().contains(package));
+    assert!(other().contains("problem Elsewhere"));
     updater.hold(false);
     until(&|status| *status == Status::Ready(new));
-    assert!(asked().contains("GET /releases/download/v0.2.7/BAE-0.2.7.zip "));
+    // It is there for the other one, too.
+    assert_eq!(other(), "");
+    assert_eq!(asked().matches(package).count(), 1);
     updater.skip(new);
     assert_eq!(updater.status(), Status::Idle);
     assert!(updater.install(&Then::Nothing).is_err());

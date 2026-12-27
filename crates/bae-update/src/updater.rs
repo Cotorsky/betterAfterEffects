@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::patience::patiently;
 use crate::signature::Statement;
-use crate::state::Phase;
+use crate::state::{Phase, State, locked};
 use crate::step::{self, Then};
 use crate::{Go, Place, Problem, Product, Version, fetch, stage};
 
@@ -65,6 +65,9 @@ pub fn newest(product: &Product) -> Result<Option<Version>, Problem> {
     Ok((version > product.version).then_some(version))
 }
 
+/// Beside the downloads: whoever gets one holds it.
+const LOCK: &str = "lock";
+
 /// Where a file of `version` is among `releases`.
 fn url_of(releases: &str, version: Version, file: &str) -> String {
     format!("{releases}/download/v{version}/{file}")
@@ -81,6 +84,15 @@ pub fn ready(
     at: &dyn Fn(Status),
 ) -> Result<(), Problem> {
     let place = Place::of(product, exe)?;
+    // It is there already: another BAE of this folder got it (`bae update`, or the one with the
+    // window in the background).
+    let there = |state: State| {
+        let (from, to) = (product.version.to_string(), version.to_string());
+        state.phase == Phase::Ready && (state.from, state.to) == (from, to)
+    };
+    if place.read_state().is_ok_and(|s| s.is_some_and(there)) {
+        return Ok(());
+    }
     // (Before anything is downloaded that could not be installed.)
     place.prepare()?;
     at(Status::Downloading {
@@ -90,11 +102,16 @@ pub fn ready(
     });
     let names = [product.delta_to(version), product.package_of(version)];
     std::fs::create_dir_all(downloads).map_err(|e| Problem::of(&e, downloads))?;
+    let _one_at_a_time = match locked(&downloads.join(LOCK)) {
+        Ok(Some(held)) => held,
+        Ok(None) => return Err(Problem::Elsewhere),
+        Err(error) => return Err(Problem::of(&error, downloads)),
+    };
     // Of other versions nothing is needed any more.
     let left = std::fs::read_dir(downloads).map_err(|e| Problem::of(&e, downloads))?;
     for old in left.flatten() {
         let name = old.file_name().to_string_lossy().into_owned();
-        if !names.iter().any(|ours| name.starts_with(ours)) {
+        if name != LOCK && !names.iter().any(|ours| name.starts_with(ours)) {
             let _ = std::fs::remove_file(old.path());
         }
     }

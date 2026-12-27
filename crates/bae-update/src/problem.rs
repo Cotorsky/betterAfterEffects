@@ -27,6 +27,8 @@ pub enum Problem {
     NotAPackage,
     /// These programs of its folder run: another BAE, one that an agent uses, a plug-in's.
     InUse(String),
+    /// Another BAE of this user gets it at the moment.
+    Elsewhere,
     /// The new version does not start on this computer.
     DoesNotStart(String),
     /// The new version ended before its window was there.
@@ -71,7 +73,11 @@ impl Problem {
     pub fn by_hand(&self) -> bool {
         !matches!(
             self,
-            Problem::NoConnection(_) | Problem::NoRelease | Problem::Stopped | Problem::InUse(_)
+            Problem::NoConnection(_)
+                | Problem::NoRelease
+                | Problem::Stopped
+                | Problem::InUse(_)
+                | Problem::Elsewhere
         )
     }
 
@@ -95,6 +101,7 @@ impl Problem {
                 tr("{programs} is still running and uses BAE’s files. The update is installed when BAE is closed and that has ended.")
                     .replace("{programs}", programs)
             }
+            Problem::Elsewhere => tr("Another BAE is downloading this version right now.").into(),
             Problem::DoesNotStart(why) => {
                 tr("The new version does not start on this computer: {why}").replace("{why}", why)
             }
@@ -110,6 +117,10 @@ impl Problem {
 }
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "Another BAE is downloading this version right now.",
+        "另一个 BAE 正在下载这一版。",
+    ),
     (
         "Could not reach the download page: {why}",
         "连不上下载页：{why}",
