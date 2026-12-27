@@ -110,6 +110,11 @@ pub unsafe fn ask(a: &Ask) {
 unsafe fn place(a: &Ask, s: &Suites, layer: ae::AEGP_LayerH, name: &str) {
     // SAFETY: the host's suites and handles; out values are locals.
     unsafe {
+        let mut kind = -7;
+        call!(s.layer, AEGP_GetLayerObjectType(layer, &mut kind));
+        // (After Effects does not live through the bounds of a camera or a light.)
+        let drawn = kind != ae::AEGP_ObjectType_CAMERA as ae::AEGP_ObjectType
+            && kind != ae::AEGP_ObjectType_LIGHT as ae::AEGP_ObjectType;
         for seconds in [0, 1] {
             let t = ae::A_Time {
                 value: seconds,
@@ -124,6 +129,9 @@ unsafe fn place(a: &Ask, s: &Suites, layer: ae::AEGP_LayerH, name: &str) {
                 e,
                 rows.join(" / "),
             );
+            if !drawn {
+                continue;
+            }
             let mode = ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode;
             let mut b: ae::A_FloatRect = zeroed();
             let e = call!(s.layer, AEGP_GetLayerMaskedBounds(layer, mode, &t, &mut b));

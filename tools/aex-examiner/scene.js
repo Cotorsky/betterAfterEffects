@@ -160,7 +160,11 @@ TRY("words", function () {
 });
 var masked = solid(trees, "masked", [1, 0, 1]);
 TRY("masks", function () {
-    var masks = masked.property("ADBE Mask Parade"), one = masks.addProperty("ADBE Mask Atom"), two = masks.addProperty("ADBE Mask Atom");
+    var masks = masked.property("ADBE Mask Parade");
+    masks.addProperty("ADBE Mask Atom");
+    masks.addProperty("ADBE Mask Atom");
+    // (What there was before the second one is another object then.)
+    var one = masks.property(1), two = masks.property(2);
     one.name = "a path that moves";
     one.property("ADBE Mask Shape").setValueAtTime(0, box(10));
     one.property("ADBE Mask Shape").setValueAtTime(2, box(110));
