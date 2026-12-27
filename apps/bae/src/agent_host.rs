@@ -103,6 +103,12 @@ struct State {
     enabled: bool,
 }
 
+/// An effect as scripts find it. One of a plug-in that is still to be read is not
+/// waited for: this is asked on the UI thread.
+fn effect(name: &str) -> Option<Arc<bae_model::EffectDef>> {
+    bae_script::find_effect(&bae_effects::registries::global()?.defs, name)
+}
+
 impl AgentService {
     pub fn new(audit: Arc<AuditLog>) -> Self {
         AgentService {
@@ -151,7 +157,8 @@ impl AgentService {
         let analyses = lock(&self.analyses).clone();
         let started = Endpoint::start(0, http::new_token(), move || {
             let mut server = BaeMcpServer::with_host(mailbox.clone(), app_options())
-                .with_audit_log(audit.clone());
+                .with_audit_log(audit.clone())
+                .with_effects(Arc::new(effect));
             if let Some(analyses) = &analyses {
                 server = server.with_analyses(analyses.clone());
             }

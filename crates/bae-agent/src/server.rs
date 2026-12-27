@@ -113,6 +113,7 @@ pub struct BaeMcpServer {
     renderer: Arc<dyn FrameRenderer>,
     save_error_text: Option<SaveErrorText>,
     scripts: Option<Arc<dyn ScriptHost>>,
+    effects: Option<crate::EffectLookup>,
     analyses: Option<Arc<dyn Analyses>>,
 }
 
@@ -392,6 +393,7 @@ impl BaeMcpServer {
             renderer: Arc::new(PlaceholderRenderer),
             save_error_text: None,
             scripts: None,
+            effects: None,
             analyses: None,
         }
     }
@@ -405,6 +407,13 @@ impl BaeMcpServer {
     /// Scripts can open and save projects: `scripts` does it.
     pub fn with_script_host(mut self, scripts: Arc<dyn ScriptHost>) -> Self {
         self.scripts = Some(scripts);
+        self
+    }
+
+    /// The effects there are: what is set of their parameters is within the limits
+    /// these say.
+    pub fn with_effects(mut self, effects: crate::EffectLookup) -> Self {
+        self.effects = Some(effects);
         self
     }
 
@@ -451,7 +460,8 @@ impl BaeMcpServer {
         );
         *slot = Some(
             AgentSession::new(identity.clone(), self.options.permission)
-                .with_as_user(self.options.as_user),
+                .with_as_user(self.options.as_user)
+                .with_effects(self.effects.clone()),
         );
         Ok(identity)
     }
