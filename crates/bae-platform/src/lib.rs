@@ -11,11 +11,13 @@
 //!   emergency-save callbacks so the user's project survives a crash.
 //! * [`single_instance`] — one GUI instance per user.
 //! * [`settings`] — versioned JSON settings files with migration and atomic writes.
+//! * [`background`] — whether work goes on that would be lost if the program ended now.
 //! * [`cli`] — the `bae` command line with an extensible subcommand registry.
 //! * [`clipboard`] — vector artwork other programs copied.
 //! * [`console`] — Windows console attachment for the GUI-subsystem binary.
 
 mod awake;
+pub mod background;
 pub mod cli;
 pub mod clipboard;
 #[cfg(windows)]
@@ -24,14 +26,18 @@ pub mod console;
 pub mod crash;
 pub mod dirs;
 pub mod disk;
+pub mod links;
 pub mod logging;
 pub mod memory;
 pub mod process;
 pub mod registry;
 pub mod settings;
 pub mod single_instance;
+pub mod sound;
 mod stack;
 mod time;
+#[cfg(windows)]
+pub mod unseen;
 pub use awake::KeepAwake;
 
 pub use cli::{CliSubcommand, GlobalOptions, Invocation};
@@ -152,27 +158,33 @@ pub fn reveal(path: &std::path::Path) {
 /// Plays the system's alert sound (Export ▸ Play Sound When Render
 /// Finishes).
 pub fn alert_sound() {
-    if recorded(Launch::Sound) {
-        return;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        #[link(name = "AppKit", kind = "framework")]
-        unsafe extern "C" {
-            fn NSBeep();
-        }
-        // SAFETY: AppKit's NSBeep takes no arguments and may be called from
-        // any thread.
-        unsafe { NSBeep() };
-    }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
-        use windows_sys::Win32::UI::WindowsAndMessaging::MB_OK;
-        // SAFETY: MessageBeep only queues the sound.
-        unsafe { MessageBeep(MB_OK) };
+    if !recorded(Launch::Sound) {
+        beep();
     }
 }
+
+#[cfg(target_os = "macos")]
+fn beep() {
+    #[link(name = "AppKit", kind = "framework")]
+    unsafe extern "C" {
+        fn NSBeep();
+    }
+    // SAFETY: AppKit's NSBeep takes no arguments and may be called from
+    // any thread.
+    unsafe { NSBeep() };
+}
+
+#[cfg(windows)]
+fn beep() {
+    use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
+    use windows_sys::Win32::UI::WindowsAndMessaging::MB_OK;
+    // SAFETY: MessageBeep only queues the sound.
+    unsafe { MessageBeep(MB_OK) };
+}
+
+/// Other systems have none.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn beep() {}
 
 /// explorer.exe's argument selecting `path`: `/select,"<path>"`.
 #[cfg_attr(not(windows), allow(dead_code))]
