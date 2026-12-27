@@ -1,6 +1,7 @@
 //! How far an update is: `state.json` where the new version waits. It outlives crashes and
 //! power cuts; whoever starts next reads how to go on.
 
+use std::fs::{File, TryLockError};
 use std::io;
 use std::path::PathBuf;
 
@@ -48,6 +49,21 @@ pub struct State {
 impl Place {
     pub(crate) fn state_file(&self) -> PathBuf {
         self.waiting.join("state.json")
+    }
+
+    /// Held by the step between two versions as long as it goes on ([`crate::step`]); let go of
+    /// by the system however it ends. `None`: another one holds it.
+    pub(crate) fn hold(&self) -> io::Result<Option<File>> {
+        let mut open = File::options();
+        let file = open
+            .create(true)
+            .append(true)
+            .open(self.waiting.join("lock"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(error),
+        }
     }
 
     pub fn state(&self) -> Option<State> {
