@@ -389,6 +389,8 @@ pub struct MixNode {
     pub base: NodeId,
     /// The backdrop after the adjustment layer's effects.
     pub over: NodeId,
+    /// The image whose alpha `over` gets, its colours as they are.
+    pub alpha: Option<NodeId>,
     pub coverage: MixCoverage,
 }
 
@@ -421,6 +423,7 @@ impl NodeKind {
             NodeKind::Mix(m) => {
                 f(m.base);
                 f(m.over);
+                m.alpha.into_iter().for_each(&mut f);
                 if let MixCoverage::Alpha(id) = m.coverage {
                     f(id);
                 }
@@ -5724,12 +5727,16 @@ impl Builder<'_, '_> {
         if effects.is_empty() || canvas.is_empty() || layer.opacity <= 0.0 {
             return Ok(below);
         }
-        if layer.blend_mode != BlendMode::Normal {
-            self.warn(format!(
-                "{}: adjustment layers blend in Normal mode for now (`{}`)",
-                layer.path, layer.blend_mode
-            ));
-        }
+        // Stencils and silhouettes do nothing on an adjustment layer; one that dissolves is
+        // there or not in each pixel (AE 26.2.1).
+        let (mode, dissolves) = match layer.blend_mode {
+            BlendMode::StencilAlpha
+            | BlendMode::StencilLuma
+            | BlendMode::SilhouetteAlpha
+            | BlendMode::SilhouetteLuma => return Ok(below),
+            BlendMode::Dissolve | BlendMode::DancingDissolve => (BlendMode::Normal, true),
+            mode => (mode, false),
+        };
         // Coverage: the layer's own pixels through its transform, masks,
         // matte and opacity, without its effects.
         self.skip_effects_of = Some(layer.path.clone());
@@ -5743,7 +5750,9 @@ impl Builder<'_, '_> {
             None => return Ok(below),
             Some(op) if covers(&op, canvas, scale) => None,
             Some(mut op) => {
-                op.blend = BlendMode::Normal;
+                if !dissolves {
+                    op.blend = BlendMode::Normal;
+                }
                 op.preserve_transparency = false;
                 Some(op)
             }
@@ -5862,8 +5871,16 @@ impl Builder<'_, '_> {
             )?;
             self.cut_from(over, whole[i + 1]);
         }
-        let out = match coverage {
-            None => over,
+        // In another mode than Normal: what it makes of the backdrop, over the backdrop, where
+        // it has something itself (AE 26.2.1).
+        let mut alpha = None;
+        if mode != BlendMode::Normal {
+            alpha = (!opaque).then_some(over);
+            over = self.blended(layer, [base, over], mode, left, scale);
+        }
+        let coverage = match coverage {
+            None if alpha.is_none() => None,
+            None => Some(MixCoverage::Weight(1.0)),
             Some(op) => {
                 let mut h = FxHasher::default();
                 "adjustment coverage".hash(&mut h);
@@ -5871,7 +5888,7 @@ impl Builder<'_, '_> {
                 index.hash(&mut h);
                 left.hash(&mut h);
                 scale.to_bits().hash(&mut h);
-                let cover = self.push(Node {
+                Some(MixCoverage::Alpha(self.push(Node {
                     kind: NodeKind::Composite(CompositeNode {
                         prim: layer.path.clone(),
                         time: comp.time,
@@ -5882,20 +5899,33 @@ impl Builder<'_, '_> {
                     pixel_scale: scale,
                     key: h.finish(),
                     cacheable: false,
-                });
-                let key = hash_of(&(
+                })))
+            }
+        };
+        let out = match coverage {
+            None => over,
+            Some(coverage) => {
+                let of = |id: NodeId| self.nodes[id.index()].key;
+                let cover = match coverage {
+                    MixCoverage::Alpha(id) => Some(of(id)),
+                    MixCoverage::Weight(_) => None,
+                };
+                let key = (
                     "adjustment mix",
-                    self.nodes[base.index()].key,
-                    self.nodes[over.index()].key,
-                    self.nodes[cover.index()].key,
+                    of(base),
+                    of(over),
+                    alpha.map(of),
+                    cover,
                     left,
-                ));
+                );
+                let key = hash_of(&key);
                 self.push(Node {
                     kind: NodeKind::Mix(MixNode {
                         layer: layer.path.clone(),
                         base,
                         over,
-                        coverage: MixCoverage::Alpha(cover),
+                        alpha,
+                        coverage,
                     }),
                     rect: left,
                     pixel_scale: scale,
@@ -5905,6 +5935,37 @@ impl Builder<'_, '_> {
             }
         };
         Ok(vec![LayerOp::canvas(layer.path.clone(), out, left, scale)])
+    }
+
+    /// `over` over `base` in `mode`, as an image of `rect`.
+    fn blended(
+        &mut self,
+        layer: &RenderLayer,
+        [base, over]: [NodeId; 2],
+        mode: BlendMode,
+        rect: IRect,
+        scale: f64,
+    ) -> NodeId {
+        let draw = |id: NodeId, blend| {
+            let bounds = self.nodes[id.index()].rect.intersect(&rect);
+            let op = LayerOp::canvas(layer.path.clone(), id, bounds, scale);
+            LayerOp { blend, ..op }
+        };
+        let ops = vec![draw(base, BlendMode::Normal), draw(over, mode)];
+        let key = |id: NodeId| self.nodes[id.index()].key;
+        let key = hash_of(&("adjustment blend", key(base), key(over), mode, rect));
+        self.push(Node {
+            kind: NodeKind::Composite(CompositeNode {
+                prim: layer.path.clone(),
+                time: layer.time,
+                ops,
+                clamp: self.clamp,
+            }),
+            rect,
+            pixel_scale: scale,
+            key,
+            cacheable: false,
+        })
     }
 
     /// What of `image` is in `rect`, as an image of its own.
@@ -6554,6 +6615,7 @@ impl Builder<'_, '_> {
                 layer: layer.path.clone(),
                 base: input,
                 over: node,
+                alpha: None,
                 coverage: MixCoverage::Alpha(coverage),
             }),
             rect: mix_rect,
