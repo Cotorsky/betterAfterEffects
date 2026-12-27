@@ -419,8 +419,10 @@ mod tests {
             return;
         };
         let dir = tempfile::tempdir().unwrap();
+        // (A project is a folder or a file; where footage is, is counted from it.)
         let there = dir.path().join("there");
-        std::fs::create_dir(&there).unwrap();
+        let film = there.join("Film.bae");
+        std::fs::create_dir_all(&film).unwrap();
         let plate = there.join("plate.png");
         let blue = bae_gpu::transfer::ImageData {
             width: 16,
@@ -436,7 +438,7 @@ mod tests {
             .comp("film", 16, 16, rate, Time::from_seconds(1.0))
             .unwrap();
         let asset = scene
-            .footage_asset("plate", &plate, Some(&there), Some([16, 16]))
+            .footage_asset("plate", &plate, Some(&film), Some([16, 16]))
             .unwrap();
         let layer = scene
             .layer(&comp, "plate", "footage", Some(&asset))
