@@ -414,11 +414,10 @@ impl Updates {
                 }
             }
             Status::Found(version) => {
-                if self.place.is_ok() {
-                    if dialog::pill(ui, tr("Update"), true, true).clicked() {
-                        self.asked = true;
-                        self.updater.download(*version);
-                    }
+                let mine = self.place.is_ok();
+                if mine && dialog::pill(ui, tr("Update"), true, true).clicked() {
+                    self.asked = true;
+                    self.updater.download(*version);
                 }
                 if dialog::pill(ui, tr("Later"), false, true).clicked() {
                     self.close(status);
