@@ -4,7 +4,7 @@
 use super::*;
 use bae_aex_host::ipc::{Dialog, DialogResult, KeptData};
 pub use bae_aex_host::ipc::{DialogAction, ParamControls};
-use bae_aex_host::ui::{UiAnswer, UiEventKind};
+use bae_aex_host::ui::UiAnswer;
 use bae_model::{PrimType, Stage, effect::param_attr};
 use bae_render::{AnimEvaluator, CompEvaluator, graph::CompFrames};
 use serde_json::json;
@@ -300,17 +300,49 @@ fn ask_quietly(
         all[i].runner.clone()
     };
     let mut runner = runner.lock();
+    let ask = |runner: &mut Runner, mut dialog: Dialog| {
+        if runner.is_unseen() {
+            dialog.owner = bae_aex_host::windows::unseen_owner();
+        }
+        let (path, pick) = (plugin.path.clone(), &mut super::drawn::pick);
+        let script = &mut |source: &str| super::scripts::run(&plugin.name, source);
+        runner.dialog(path, plugin.effect, dialog, |_, _| None, pick, script)
+    };
+    let clicked = dialog.action.may_take_long();
     let runner = match &mut *runner {
         Some(runner) if runner.alive() => runner,
-        gone => gone.insert(plugin.start_runner()?),
+        gone => {
+            let runner = gone.insert(plugin.start_runner()?);
+            if clicked && runner.is_unseen() {
+                // What it opens when it starts is not for the click.
+                let first = Dialog {
+                    action: DialogAction::Update,
+                    ..dialog.clone()
+                };
+                let _ = ask(runner, first);
+            }
+            runner
+        }
     };
-    if matches!(dialog.action, DialogAction::Event(e) if e.kind == UiEventKind::Click) {
-        // It may open a window (a number to type).
-        foreground(runner.pid());
+    let mut foreground = Some(foreground);
+    if clicked && !runner.is_unseen() {
+        foreground.take().into_iter().for_each(|f| f(runner.pid()));
     }
-    let (path, pick) = (plugin.path.clone(), &mut super::drawn::pick);
-    let script = &mut |source: &str| super::scripts::run(&plugin.name, source);
-    let answer = runner.dialog(path, plugin.effect, dialog, |_, _| None, pick, script);
+    let again = runner.is_unseen().then(|| dialog.clone());
+    runner.set_clicked(clicked);
+    let mut answer = ask(runner, dialog);
+    if matches!(answer, Err(RunnerError::Unseen))
+        && let Some(dialog) = again
+    {
+        // It opened a window (a number to type, its presets), or asks something and the user
+        // wants to see that: once more where they do.
+        *runner = match clicked {
+            true => plugin.start_runner_for_user()?,
+            false => plugin.start_runner()?,
+        };
+        foreground.take().into_iter().for_each(|f| f(runner.pid()));
+        answer = ask(runner, dialog);
+    }
     if let Err(RunnerError::TooMuchMemory(bytes)) = &answer {
         plugin.excess.controls.store(true, Ordering::Relaxed);
         plugin.say_excess(&bae_aex_host::memory::gigabytes(*bytes));
@@ -437,10 +469,15 @@ pub fn new_state(name: &str) -> Option<Vec<u8>> {
     let (path, pick) = (fx.plugin.path.clone(), &mut super::drawn::pick);
     let script = &mut |source: &str| super::scripts::run(&fx.plugin.name, source);
     let effect = fx.plugin.effect;
-    let asked = fx
-        .plugin
-        .start_runner()
-        .and_then(|mut runner| runner.dialog(path, effect, dialog, |_, _| None, pick, script));
+    let mut ask = || {
+        let mut runner = fx.plugin.start_runner()?;
+        let (path, dialog) = (path.clone(), dialog.clone());
+        runner.dialog(path, effect, dialog, |_, _| None, pick, script)
+    };
+    let mut asked = ask();
+    if matches!(asked, Err(RunnerError::Unseen)) {
+        asked = ask();
+    }
     match asked {
         Ok(result) => {
             let state = result.kept.map(|KeptData(data)| data);
@@ -594,7 +631,7 @@ pub fn run(
         let changes = fx.changes(stage, effect, own, at, &previous, result, true)?;
         return Ok(Changes { ui, ..changes });
     }
-    let mut runner = fx.plugin.start_runner().map_err(|e| e.to_string())?;
+    let mut runner = (fx.plugin.start_runner_for_user()).map_err(|e| e.to_string())?;
     foreground(runner.pid());
     let mut renderer = std::cell::LazyCell::new(make_renderer);
     let mut preview_error = None;

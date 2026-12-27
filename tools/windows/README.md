@@ -22,6 +22,7 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 | `use_mouse.py` | 鼠标做的事：拖素材、图层条、关键帧、图层次序、工作区、数值、效果、画面里的图层，双击文字改字，点色块，右键菜单，滚轮，按住空格和中键平移，菜单里新建。看工程或界面对不对，Ctrl+Z 一次能不能退回。总入口只做最常用的 23 件（`--often`，约 5 分钟）；全部 49 件约 10 分钟，直接运行这个文件，不加 `--often` |
 | `fetch_ahead.py` | Illustrator 现算数据要很久时：窗口到前面就先取好，取到一半按 Ctrl+V 接着等同一份，路过不取 |
 | `quiet_scripts.py` | 脚本向系统查东西时桌面上不冒出黑窗口（BAE 开着、最小化各一遍），浮动面板四边有线 |
+| `plugin_windows.py` | 插件自己开的窗口：读取、画帧时不露面、不抢键盘；真在等人的（注册框、消息框）从左下角点出来，填字、点确定或关掉，插件和 BAE 都接着能用。要另给 `--plugin`（`crates/bae-aex-runner/examples/opens_windows.rs` 编出来的，改名 `.aex`），所以不在总入口里 |
 | `bae_window.py` | 公用部分，不是测试 |
 | `run_all.py` | 总入口 |
 
