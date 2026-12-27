@@ -99,6 +99,8 @@ impl AudioMix {
         let threads = wanted.len().min(AT_ONCE).min(cores).max(1);
         let next = std::sync::atomic::AtomicUsize::new(0);
         let work = || {
+            // (Playback waits for it: before the threads that draw.)
+            bae_platform::sound::raise_priority();
             while let Some(one) =
                 wanted.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
             {
@@ -141,6 +143,7 @@ impl Opener {
     }
 
     fn run(jobs: &Receiver<Job>) {
+        bae_platform::sound::raise_priority();
         for Job(wanted, cache, opened) in jobs {
             for one in &wanted {
                 // Another mix plays: nobody takes these any more.
@@ -255,13 +258,19 @@ mod tests {
             item
         }
 
-        fn mix(&self) -> AudioMix {
+        /// As it is written into a file.
+        fn written(&self) -> AudioMix {
             let main = PrimPath::new("/main").unwrap();
             let folder = self.folder.path().to_owned();
             let file = move |item: &bae_model::PrimView<'_>| {
                 Some(folder.join(format!("{}.wav", item.path().name())))
             };
-            let mut mix = AudioMix::with_files(&self.stage, &main, &file);
+            AudioMix::with_files(&self.stage, &main, &file)
+        }
+
+        /// As it plays.
+        fn mix(&self) -> AudioMix {
+            let mut mix = self.written();
             mix.prepare(RATE);
             mix
         }
@@ -335,7 +344,8 @@ mod tests {
     }
 
     /// Whatever its layers do to time, nothing is heard that was not opened for it, and it
-    /// sounds as if every file had been open from the start.
+    /// sounds as if every file had been open from the start. (Decoded ahead by threads too:
+    /// that is how it plays.)
     #[test]
     fn what_is_opened_ahead_is_all_that_is_heard() {
         type Change = fn(&mut Scene);
@@ -366,7 +376,7 @@ mod tests {
         for (i, change) in changes.iter().enumerate() {
             let mut scene = Scene::new();
             change(&mut scene);
-            let whole = sound(&mut scene.mix(), 0.0, 9.0);
+            let whole = sound(&mut scene.written(), 0.0, 9.0);
             assert!(whole.iter().any(|s| s[0].abs() > 0.3), "{i}: silent");
             let mut mix = scene.mix();
             mix.open_now(at(0.0), at(9.0));
@@ -375,6 +385,26 @@ mod tests {
             }
             assert!(sound(&mut mix, 0.0, 9.0) == whole, "{i}: sounds other");
         }
+    }
+
+    /// One that cannot be read is silent, the others are heard: playing ended for all of
+    /// them. Written into a file, that is an error as before.
+    #[test]
+    fn one_broken_file_takes_no_other_with_it() {
+        let scene = Scene::new();
+        let whole = sound(&mut scene.written(), 0.0, 1.0);
+        std::fs::write(scene.folder.path().join("hidden.wav"), b"no sound at all").unwrap();
+        let mut mix = scene.mix();
+        let left = sound(&mut mix, 0.0, 1.0);
+        assert!(left != whole && left.iter().any(|s| s[0].abs() > 0.15));
+        let mut block = [[0.0; 2]; 480];
+        assert!(scene.written().render(0, RATE, &mut block).is_err());
+        // It is back: heard from the next start on.
+        let wav = scene.folder.path().join("now.wav");
+        std::fs::copy(wav, scene.folder.path().join("hidden.wav")).unwrap();
+        assert!(sound(&mut mix, 0.0, 1.0) == left);
+        mix.try_again();
+        assert!(sound(&mut mix, 0.0, 1.0) != left);
     }
 
     /// What playback waits for before its first sound, with four hidden pre-comps of six clips

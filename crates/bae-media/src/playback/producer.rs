@@ -22,8 +22,13 @@ pub(super) enum Command {
 /// What is heard within this long after a start has to be there for it.
 const AT_FIRST: f64 = 0.1;
 
+/// So many blocks are there before the sound begins: the first ones take the longest.
+const AT_START: usize = 4;
+
 struct Cursor {
     epoch: u64,
+    /// Rendered so far.
+    blocks: usize,
     /// When to look again for what is heard next.
     look: i64,
     next: i64,
@@ -40,6 +45,7 @@ pub(super) fn run(
     let mut mix = AudioMix::default();
     let mut cursor: Option<Cursor> = None;
     let mut opener = Opener::default();
+    bae_platform::sound::raise_priority();
     loop {
         let message = if cursor.is_none() {
             match messages.recv() {
@@ -72,9 +78,11 @@ pub(super) fn run(
                     let next = time_to_sample(at, rate).clamp(first, end);
                     let at = sample_to_time(next, rate);
                     let until = at + Time::from_seconds(AT_FIRST);
+                    mix.try_again();
                     mix.open_now(at, until.min(sample_to_time(end, rate)));
                     cursor = Some(Cursor {
                         epoch,
+                        blocks: 0,
                         look: next,
                         first,
                         end,
@@ -116,11 +124,15 @@ pub(super) fn run(
         }
         play.next += block.len as i64;
         // A zero-length block marks the precise end for the consumer.
-        if block.len == 0 {
+        let ended = block.len == 0;
+        play.blocks += 1;
+        let ready = (ended || play.blocks >= AT_START).then_some(play.epoch);
+        if ended {
             cursor = None;
         }
-        let epoch = block.epoch;
         chunk.commit_all();
-        monitor.ready_epoch.store(epoch, Ordering::Release);
+        if let Some(epoch) = ready {
+            monitor.ready_epoch.store(epoch, Ordering::Release);
+        }
     }
 }
