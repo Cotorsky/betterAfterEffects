@@ -518,4 +518,81 @@ mod tests {
         assert_eq!(result, [0.4, 0.3, 0.4]);
         assert_eq!(cdl(data, 2, true).unwrap().apply_f64(result), input);
     }
+
+    fn aces_12() -> OcioProject {
+        OcioProject {
+            configuration: "ACES 1.2".into(),
+            working: "ACES - ACEScg".into(),
+            read: 0,
+        }
+    }
+
+    /// The menus in a project of ACES 1.2 that works in ACEScg, as After Effects 26.2.1 has them.
+    #[test]
+    fn menus_are_the_projects_configuration() {
+        let project = aces_12();
+        let menu = |effect: &str, param, n| {
+            let name = format!("ADBE OCIO {effect} Transform");
+            ocio_menu(&name, param, &project, (n, 1)).unwrap()
+        };
+        let (items, at) = menu("Color Space", 1, 0);
+        assert_eq!((items.len(), at), (365, 17));
+        assert_eq!(items[0], "color_picking: Output - sRGB");
+        assert_eq!(items[11], "(-");
+        assert_eq!(items[16], "ACES/ACES - ACEScg");
+        assert_eq!(menu("Color Space", 2, 13).1, 13);
+        let (displays, views) = (menu("Display", 2, 1).0, menu("Display", 3, 22));
+        assert_eq!(displays, ["ACES"]);
+        assert_eq!((views.0.len(), views.1), (26, 22));
+        assert_eq!(views.0[21], "Rec.709");
+        assert!(ocio_menu("ADBE OCIO CDL Transform", 2, &project, (1, 1)).is_none());
+    }
+
+    /// 0.18, 0.5, 0.9 through them, by the numbers in those menus, as After Effects 26.2.1 draws
+    /// it (`sampleImage`, 32 bits per channel).
+    #[test]
+    fn projects_of_ocio_are_after_effects() {
+        let project = aces_12();
+        let measured: [(Operation, [i64; 4], [f64; 3]); 9] = [
+            (
+                Operation::Space,
+                [1, 17, 0, 0],
+                [0.194178, 0.295198, 1.51362],
+            ),
+            (
+                Operation::Space,
+                [2, 17, 0, 0],
+                [0.0105516, 0.514061, 66.1648],
+            ),
+            (
+                Operation::Space,
+                [4, 17, 0, 0],
+                [0.0281644, 0.315378, 2.52013],
+            ),
+            (Operation::Space, [12, 17, 0, 0], [0.18, 0.5, 0.9]),
+            (Operation::Space, [0, 0, 0, 0], [0.18, 0.5, 0.9]),
+            (
+                Operation::Space,
+                [17, 13, 0, 0],
+                [0.343003, 0.523879, 0.902368],
+            ),
+            (
+                Operation::Space,
+                [17, 16, 0, 0],
+                [0.417412, 0.488889, 0.530744],
+            ),
+            (Operation::Display, [0, 1, 22, 0], [0.0, 0.683100, 0.813331]),
+            (Operation::Look, [0, 1, 0, 0], [0.18, 0.5, 0.9]),
+        ];
+        for (operation, chosen, ae) in measured {
+            let mut selection = [0; 9];
+            selection[..4].copy_from_slice(&chosen);
+            let to = operation.transform(&[], selection, Some(&project)).unwrap();
+            let got = to.apply_f64([0.18, 0.5, 0.9]);
+            for (got, ae) in got.iter().zip(ae) {
+                let near = (got - ae).abs() < 0.0005 * ae.abs().max(1.0);
+                assert!(near, "{operation:?} {chosen:?}: {got}, AE {ae}");
+            }
+        }
+    }
 }
