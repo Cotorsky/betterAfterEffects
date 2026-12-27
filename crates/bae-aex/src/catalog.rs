@@ -229,10 +229,9 @@ impl<'a> NotLoaded<'a> {
             (NO_EFFECT, NotLoaded::NoEffect),
             (CLOSED, NotLoaded::Closed),
         ];
-        let known = known.into_iter();
         known
-            .filter_map(|(text, cause)| detail.contains(text).then_some(cause))
-            .next()
+            .into_iter()
+            .find_map(|(text, cause)| detail.contains(text).then_some(cause))
             .or_else(|| Self::of_the_system(detail))
             .or_else(|| {
                 // ("GLOBAL_SETUP failed (513): what it says")

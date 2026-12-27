@@ -138,8 +138,9 @@ pub fn common_folders() -> Vec<PathBuf> {
 impl AfterEffects {
     /// The one in the folder `app`, whose name may say of which year it is.
     fn at(app: PathBuf) -> Self {
-        let name = app.file_name().unwrap_or_default().to_string_lossy();
-        let year = year_in(&name).unwrap_or(0);
+        let name = app.file_name().map(|n| n.to_string_lossy().into_owned());
+        let year = name.and_then(|name| year_in(&name));
+        let year = year.unwrap_or(0);
         Self { year, app }
     }
 
@@ -263,9 +264,9 @@ const NAMED: &str = "Adobe After Effects ";
 /// The year in the name of an After Effects' application folder: 2019 of "Adobe After
 /// Effects CC 2019", none (0, before all others) of "Adobe After Effects (Beta)".
 fn year_in(name: &str) -> Option<u32> {
-    let words = name.strip_prefix(NAMED)?.split(' ');
-    let year = |word: &str| word.get(..4)?.parse().ok();
-    Some(words.filter_map(year).next().unwrap_or(0))
+    let mut words = name.strip_prefix(NAMED)?.split(' ');
+    let year = words.find_map(|word| word.get(..4)?.parse().ok());
+    Some(year.unwrap_or(0))
 }
 
 /// What After Effects' installer wrote down on Windows.
@@ -915,7 +916,7 @@ mod tests {
         let others: Vec<_> = others.iter().map(|o| o.path.file_stem()).collect();
         assert_eq!(
             others,
-            [Some("Glow".as_ref())],
+            [Some(std::ffi::OsStr::new("Glow"))],
             "for when the newer one fails"
         );
         let names: Vec<_> = found
