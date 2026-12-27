@@ -9,8 +9,10 @@ pub struct Product {
     pub name: String,
     /// The version that runs.
     pub version: Version,
-    /// `https://github.com/<owner>/<repository>/releases`.
-    pub releases: String,
+    /// Where its releases are, asked in turn until one answers ([`crate::fetch::first`]):
+    /// `https://github.com/<owner>/<repository>/releases`, and others that have the same files
+    /// in the same places. What they have is signed, so it does not matter whose they are.
+    pub releases: Vec<String>,
     /// The package's file name for this system, with `{version}` in it.
     pub package: String,
     /// The folder in the package that the program is in, where it is in one.
@@ -22,10 +24,10 @@ pub struct Product {
 }
 
 /// (Another only in a program that was compiled to try it, see `keys.rs`.)
-const RELEASES: &str = match option_env!("BAE_UPDATE_RELEASES") {
+const RELEASES: &[&str] = &[match option_env!("BAE_UPDATE_RELEASES") {
     Some(other) => other,
     None => "https://github.com/FELIXDAD/betterAfterEffects/releases",
-};
+}];
 
 impl Product {
     /// BAE with its window, as `version`.
@@ -37,7 +39,7 @@ impl Product {
         Product {
             name: "BAE".into(),
             version: Version::parse(version).unwrap_or(Version(0, 0, 0)),
-            releases: RELEASES.into(),
+            releases: RELEASES.iter().map(|at| (*at).to_owned()).collect(),
             package,
             inside: None,
             program: "bae".into(),
@@ -49,15 +51,12 @@ impl Product {
         self.package.replace("{version}", &version.to_string())
     }
 
-    pub(crate) fn url_of(&self, version: Version, file: &str) -> String {
-        format!("{}/download/v{version}/{file}", self.releases)
-    }
-
     /// The page of a release, to read what is new and to download it by hand.
     pub fn page_of(&self, version: Option<Version>) -> String {
+        let releases = self.releases.first().map_or("", String::as_str);
         match version {
-            Some(version) => format!("{}/tag/v{version}", self.releases),
-            None => format!("{}/latest", self.releases),
+            Some(version) => format!("{releases}/tag/v{version}"),
+            None => format!("{releases}/latest"),
         }
     }
 }

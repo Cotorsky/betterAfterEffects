@@ -116,6 +116,30 @@ fn failed(code: Option<i32>, said: &[u8]) -> Problem {
     }
 }
 
+/// What `ask` gets from the first of `places` that has it. For what is signed: the places need
+/// not be trusted, one that has something else or nothing is passed over. Where none has it, the
+/// problem is the first one's.
+pub fn first<T>(
+    places: &[String],
+    mut ask: impl FnMut(&str) -> Result<T, Problem>,
+) -> Result<T, Problem> {
+    let mut why = None;
+    for place in places {
+        match ask(place) {
+            Ok(there) => return Ok(there),
+            // (Those are the same whoever is asked.)
+            Err(problem @ (Problem::Stopped | Problem::NoSpace | Problem::NoPermission(_))) => {
+                return Err(problem);
+            }
+            Err(problem) => {
+                tracing::debug!("{place}: {problem:?}");
+                why.get_or_insert(problem);
+            }
+        }
+    }
+    Err(why.unwrap_or(Problem::NoRelease))
+}
+
 /// The newest release. GitHub sends `…/releases/latest` on to its page: drafts and versions for
 /// trying are never that one, and unlike its API it may be asked at any time.
 pub(crate) fn latest(releases: &str) -> Result<Version, Problem> {

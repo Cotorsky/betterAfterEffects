@@ -24,7 +24,7 @@ fn product(exe: &Path, releases: &str, key: &str) -> Product {
     Product {
         name: "BAE".into(),
         version: version.unwrap_or(Version(0, 0, 0)),
-        releases: releases.into(),
+        releases: releases.split(' ').map(str::to_owned).collect(),
         package: if mac {
             "BAE-{version}.dmg"
         } else {
@@ -75,7 +75,7 @@ fn main() -> ExitCode {
             println!("bae {}", product(&exe, "", "").version);
             ExitCode::SUCCESS
         }
-        // update <releases> <key> <downloads> <start|nothing|wait>: the old BAE from the look for a
+        // update <releases>… <key> <downloads> <start|nothing|wait>: the old BAE from the look for a
         // new version to its end.
         "update" => {
             let product = product(&exe, &text(1), &text(2));
