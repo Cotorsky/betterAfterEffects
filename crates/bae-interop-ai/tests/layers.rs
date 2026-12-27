@@ -183,6 +183,24 @@ fn states_go_on_through_other_layers() {
     assert_eq!([bounds(0), bounds(1)], [[10, 50, 30, 70], [50, 50, 70, 70]]);
 }
 
+/// What is beyond the page is there for a layer of its own size, but for what the file itself
+/// clips to the page (AE 26.2.1).
+#[test]
+fn what_is_beyond_the_page() {
+    let content = of(0, "1 0 0 rg 80 -20 50 50 re f")
+        + &of(1, "q 0 0 100 80 re W n 0 1 0 rg 80 -20 50 50 re f Q");
+    let file = file(&["A", "B"], "11 0 R 10 0 R", &[([100, 80], content)]);
+    let layers = read(&file, 0);
+    let bounds = |i: usize| {
+        let r = layers.layers[i].scene.bounds(false).unwrap();
+        [r.x0, r.y0, r.x1, r.y1].map(|v| v.round() as i32)
+    };
+    assert_eq!(
+        [bounds(0), bounds(1)],
+        [[80, 50, 130, 100], [80, 50, 100, 80]]
+    );
+}
+
 /// The size AE gives a layer of its own size, side by side with its numbers.
 #[test]
 fn own_sizes_are_those_of_after_effects() {

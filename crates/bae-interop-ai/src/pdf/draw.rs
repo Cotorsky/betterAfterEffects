@@ -75,6 +75,8 @@ pub enum Lack {
 
 /// As many times one form is in another.
 const MAX_DEPTH: usize = 24;
+/// Further from the page than anything in a file.
+const BEYOND: f64 = 16_384.0;
 /// The points of all the pieces of a pattern in one place together.
 const MAX_TILED: usize = 2_000_000;
 
@@ -140,6 +142,8 @@ pub(crate) fn layers(bytes: &[u8], number: usize) -> Result<Layers, Error> {
     let on = entries.iter().map(|e| On::Only(e.groups.clone()));
     let mut painter = Painter::new(&pdf, size, on.collect(), &mut warnings);
     painter.areas = vec![None; entries.len()];
+    // One of its own size shows what is beyond the page, unless the file clips it (AE).
+    painter.seen = painter.board.inflate(BEYOND, BEYOND);
     let content = super::page_content(&pdf, &sheet.page, painter.read.warnings);
     let mut out = Lists::default();
     painter.run(&content, &sheet.resources, State::new(ctm), &mut out, 0);
@@ -455,6 +459,8 @@ struct Painter<'a, 'f> {
     /// For colours, shadings and resources.
     read: Interp<'a, 'f>,
     board: Rect,
+    /// What can show: the board, or all there is, as of layers of their own size.
+    seen: Rect,
     /// The drawings that are made at once: which layers each has.
     on: Vec<On>,
     /// Those that have what is drawn now.
@@ -481,6 +487,7 @@ impl<'a, 'f> Painter<'a, 'f> {
         Self {
             read: Interp::new(pdf, Affine::IDENTITY, board, warnings),
             board,
+            seen: board,
             showing: (0..on.len()).collect(),
             on,
             areas: Vec::new(),
@@ -959,6 +966,7 @@ impl<'a, 'f> Painter<'a, 'f> {
             let [r, g, b] = space.to_rgb(&color).map(|v| v as f32);
             if color.len() == space.components() && r + g + b > 0.0 {
                 let all = self.board.inflate(self.board.width(), self.board.height());
+                let all = all.union(self.seen);
                 items.insert(
                     0,
                     filled(all.to_path(0.1), FillRule::NonZero, [r, g, b, 1.0]),
@@ -970,8 +978,7 @@ impl<'a, 'f> Painter<'a, 'f> {
 
     /// The clips that cut something within `bounds`.
     fn cuts(&self, cuts: &Cuts, bounds: Rect) -> Cuts {
-        // (Nothing beyond the board shows.)
-        let seen = bounds.intersect(self.board);
+        let seen = bounds.intersect(self.seen);
         let cuts_it = |c: &&Rc<Cut>| {
             let r = c.bounds.inflate(1e-3, 1e-3);
             !c.whole || !(r.contains_rect(bounds) || r.contains_rect(seen))
@@ -1163,7 +1170,7 @@ impl<'a, 'f> Painter<'a, 'f> {
         for item in &mut items {
             within(item, piece, to_board);
         }
-        let seen = shape.bounding_box().intersect(self.board.inflate(1.0, 1.0));
+        let seen = shape.bounding_box().intersect(self.seen.inflate(1.0, 1.0));
         if items.is_empty() || seen.is_zero_area() {
             return;
         }
@@ -1216,8 +1223,13 @@ impl<'a, 'f> Painter<'a, 'f> {
     fn shade(&mut self, shading: &Obj, gs: &State, out: &mut Lists) {
         let mut gs = gs.clone();
         let seen = |cuts: &Cuts| {
-            let all = self.board.inflate(1.0, 1.0);
-            cuts.iter().fold(all, |r, c| r.intersect(c.bounds))
+            let all = if cuts.is_empty() {
+                self.board
+            } else {
+                self.seen
+            };
+            cuts.iter()
+                .fold(all.inflate(1.0, 1.0), |r, c| r.intersect(c.bounds))
         };
         let area = seen(&gs.cuts);
         if area.is_zero_area() {
