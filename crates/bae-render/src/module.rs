@@ -371,6 +371,11 @@ pub const ZH: &[(&str, &str)] = &[
     // One composition of a list, and the list joined one item at a time.
     ("\"{name}\" ({path})", "“{name}”（{path}）"),
     ("{list}, {item}", "{list}、{item}"),
+    // `--bitrate-mode cbr` on an encoder without it.
+    (
+        crate::NO_CONSTANT_BIT_RATE,
+        "这台电脑的编码器没有固定码率，已按 VBR 导出",
+    ),
 ];
 
 /// `template` with each `{placeholder}` replaced by its value, left to right in
@@ -751,7 +756,10 @@ fn run(
                     "compression": compression,
                     "bits": settings.bits,
                     "bit_rate": settings.bit_rate,
-                    "constant_bit_rate": settings.constant_bit_rate,
+                    // What was written (the warnings say when it is not what
+                    // was asked for).
+                    "constant_bit_rate": settings.constant_bit_rate
+                        && !report.no_constant_bit_rate,
                     "pattern": out_pattern.to_string_lossy(),
                     "files": s.files,
                     "bytes": s.bytes,
@@ -808,7 +816,7 @@ fn run(
         );
     } else {
         for w in &report.warnings {
-            eprintln!("warning: {w}");
+            eprintln!("warning: {}", wording.translate.tr(w));
         }
         if sequence {
             println!(
@@ -906,6 +914,14 @@ mod tests {
         assert_eq!(
             lookup_error(&stage, "{list} {name}", &chinese()),
             "找不到合成“{list} {name}”。项目中的合成：“v”（/comps/v）、“片头 ✨”（/comps/Opening）"
+        );
+    }
+
+    #[test]
+    fn a_movie_that_is_not_cbr_is_said_in_chinese() {
+        assert_eq!(
+            chinese().tr(crate::NO_CONSTANT_BIT_RATE),
+            "这台电脑的编码器没有固定码率，已按 VBR 导出"
         );
     }
 

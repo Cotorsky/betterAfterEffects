@@ -541,8 +541,9 @@ pub enum ItemStatus {
         /// Wall time.
         seconds: f64,
         /// What some frames lack: effects left out of them, footage drawn
-        /// as colour bars because it could not be read (shown under the
-        /// item, "Done (with Warnings)").
+        /// as colour bars because it could not be read; and a movie that
+        /// is VBR where CBR was asked for (shown under the item, "Done
+        /// (with Warnings)").
         warnings: Vec<String>,
     },
     /// Failed with this message.
@@ -2052,20 +2053,7 @@ pub(crate) fn render_job(
                 }
                 done += report.frames.len();
                 files += report.stats.files;
-                // Frames that lack an effect or show colour bars for footage
-                // that could not be read: not a clean render.
-                for w in report
-                    .failed_effects
-                    .iter()
-                    .map(|f| failed_effect(stage, f))
-                    .chain(
-                        report
-                            .failed_footage
-                            .iter()
-                            .map(|f| failed_footage(stage, f)),
-                    )
-                    .chain(report.short_effects.iter().map(|e| short_effect(stage, e)))
-                {
+                for w in report_warnings(stage, &report) {
                     if !warnings.contains(&w) {
                         warnings.push(w);
                     }
@@ -2084,6 +2072,28 @@ pub(crate) fn render_job(
         warnings,
     })
 }
+
+/// What an export says under its item when it is done: frames that lack an
+/// effect or show colour bars for footage that could not be read (not a
+/// clean render), and a movie that is VBR where CBR was asked for.
+fn report_warnings(stage: &Stage, report: &bae_render::ExportReport) -> Vec<String> {
+    let effects = report.failed_effects.iter();
+    let footage = report.failed_footage.iter();
+    let short = report.short_effects.iter();
+    effects
+        .map(|f| failed_effect(stage, f))
+        .chain(footage.map(|f| failed_footage(stage, f)))
+        .chain(short.map(|e| short_effect(stage, e)))
+        .chain(
+            report
+                .no_constant_bit_rate
+                .then(|| tr(NO_CONSTANT_BIT_RATE).to_owned()),
+        )
+        .collect()
+}
+
+const NO_CONSTANT_BIT_RATE: &str =
+    "This computer's encoder has no constant bit rate: the movie was exported as VBR";
 
 /// The warning for footage that was drawn as colour bars.
 pub(crate) fn failed_footage(stage: &Stage, failed: &bae_render::FailedFootage) -> String {
@@ -3786,6 +3796,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         BARS_UNREADABLE,
         "“{file}”读不出来，渲染成了彩条（图层 {layers}，第 {frames} 帧）：{why}",
     ),
+    (
+        NO_CONSTANT_BIT_RATE,
+        "这台电脑的编码器没有固定码率，已按 VBR 导出",
+    ),
     ("Duplicate (Render Item)", "复制"),
     ("Duplicate With File Name", "与文件名一起复制"),
     ("Remove Output Module", "移除输出模块"),
@@ -4158,6 +4172,27 @@ mod tests {
         assert_eq!(render.span, Span::Custom(Time(0), Time(352_800_000)));
         assert_eq!(render.resolution, QueueResolution::Full);
         assert!(loaded.value.outputs["Mov"].pcm_audio);
+    }
+
+    /// CBR on an encoder without a constant bit rate: the item says under
+    /// "Done (with Warnings)" that the movie is VBR, in the UI language.
+    #[test]
+    fn an_encoder_without_cbr_is_told_under_the_item() {
+        let stage = Project::new().stage;
+        let report = |no_constant_bit_rate| bae_render::ExportReport {
+            no_constant_bit_rate,
+            ..Default::default()
+        };
+        assert!(report_warnings(&stage, &report(false)).is_empty());
+        assert_eq!(
+            report_warnings(&stage, &report(true)),
+            [tr(NO_CONSTANT_BIT_RATE)]
+        );
+        let chinese = ZH.iter().find(|(en, _)| *en == NO_CONSTANT_BIT_RATE);
+        assert_eq!(
+            chinese.map(|(_, zh)| *zh),
+            Some("这台电脑的编码器没有固定码率，已按 VBR 导出")
+        );
     }
 
     /// Bitrate Encoding is part of an output module template; templates
