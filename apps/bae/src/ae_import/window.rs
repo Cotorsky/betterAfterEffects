@@ -54,6 +54,8 @@ struct Found {
     contents: Contents,
     workspaces: Vec<Pick<usize>>,
     panels: bool,
+    templates: bool,
+    recent: bool,
     /// How AE's preferences differ from BAE's, once compared; and how many are the same.
     preferences: Option<(Vec<Pick<Offer>>, usize)>,
     shortcuts: bool,
@@ -134,6 +136,9 @@ impl Window {
         self.found = Some(Found {
             workspaces: picks.collect(),
             panels: !contents.panels.is_empty(),
+            templates: !contents.templates.is_empty(),
+            // (Not from the start: the list is of what is done in BAE.)
+            recent: false,
             preferences: None,
             shortcuts: contents.shortcuts.is_some(),
             commands: None,
@@ -187,6 +192,8 @@ impl Window {
             (Some(f), Kind::Workspaces) => f.workspaces.iter().any(|p| p.on),
             (Some(f), Kind::ScriptPanels) => f.panels,
             (Some(f), Kind::Shortcuts) => f.shortcuts,
+            (Some(f), Kind::Templates) => f.templates,
+            (Some(f), Kind::Recent) => f.recent,
             _ => false,
         }
     }
@@ -248,9 +255,10 @@ impl Window {
             Kind::Shortcuts,
             Kind::Workspaces,
             Kind::ScriptPanels,
-        ]
-        .iter()
-        .any(|kind| self.is_chosen(*kind));
+            Kind::Templates,
+            Kind::Recent,
+        ];
+        let can_import = can_import.iter().any(|kind| self.is_chosen(*kind));
         let (ok, cancel, ready) = match self.done {
             Some(_) => (tr("Done"), None, true),
             None => (tr("Import"), Some(tr("Cancel")), can_import),
@@ -397,6 +405,11 @@ impl Window {
             0 => tr("None were open").to_owned(),
             _ => panels.join(", "),
         };
+        let templates = match contents.templates.names().concat() {
+            none if none.is_empty() => tr("Only After Effects' own").to_owned(),
+            names => names.join(", "),
+        };
+        let recent = contents.recent.len().to_string();
         let here = self.after_effects().is_some_and(|ae| ae.here);
         let counts = [contents.plug_ins, contents.scripts].map(|n| n.to_string());
         let (picks, _) = found
@@ -424,12 +437,16 @@ impl Window {
             Mark::check(contents.shortcuts.is_none(), found.shortcuts),
             Mark::check(found.workspaces.is_empty(), on > 0),
             Mark::check(contents.panels.is_empty(), found.panels),
+            Mark::check(contents.templates.is_empty(), found.templates),
+            Mark::check(contents.recent.is_empty(), found.recent),
         ];
         section(ui, tr("To Import"));
         self.row(ui, Kind::Preferences, &preferences, marks[0]);
         self.row(ui, Kind::Shortcuts, &shortcuts, marks[1]);
         self.row(ui, Kind::Workspaces, &workspaces, marks[2]);
         self.row(ui, Kind::ScriptPanels, &panels, marks[3]);
+        self.row(ui, Kind::Templates, &templates, marks[4]);
+        self.row(ui, Kind::Recent, &recent, marks[5]);
         if here {
             section(ui, tr("In Use Already"));
             self.row(ui, Kind::PlugIns, &counts[0], Mark::Done);
@@ -502,6 +519,8 @@ impl Window {
                 }
             }
             Kind::ScriptPanels => found.panels = on,
+            Kind::Templates => found.templates = on,
+            Kind::Recent => found.recent = on,
             Kind::Preferences => {
                 let picks = found.preferences.iter_mut();
                 let picks = picks.flat_map(|(picks, _)| picks.iter_mut());
@@ -565,6 +584,26 @@ impl Window {
             Kind::Shortcuts => shortcuts_page(ui, found, workbench),
             Kind::Workspaces => workspaces_page(ui, found, workbench),
             Kind::ScriptPanels => panels_page(ui, &found.contents, workbench),
+            Kind::Templates => templates_page(ui, &found.contents),
+            Kind::Recent => {
+                note(
+                    ui,
+                    tr(
+                        "These After Effects projects are added to the recent projects on the Home screen and in File ▸ Open Recent. The files stay where they are.",
+                    ),
+                );
+                dialog::group(ui, tr("Recent Projects"), |ui| {
+                    for (path, _) in &found.contents.recent {
+                        dialog::line(ui, 20.0, |ui| {
+                            let name = path.file_name().unwrap_or_default().to_string_lossy();
+                            let folder = path.parent().unwrap_or(path).display().to_string();
+                            let width = ui.available_width();
+                            cell(ui, &name, width * 0.4, color::TEXT);
+                            cell(ui, &folder, width * 0.58, color::TEXT_DIM);
+                        });
+                    }
+                });
+            }
             Kind::PlugIns | Kind::Scripts => {
                 note(
                     ui,
@@ -624,6 +663,8 @@ impl Kind {
             Kind::Shortcuts => "Keyboard Shortcuts",
             Kind::Workspaces => "Workspaces",
             Kind::ScriptPanels => "Where Script Panels Are",
+            Kind::Templates => "Render Templates",
+            Kind::Recent => "Recent Projects",
             Kind::PlugIns => "Plug-ins",
             Kind::Scripts => "Scripts",
         })
@@ -980,4 +1021,37 @@ fn panels_page(ui: &mut Ui, contents: &Contents, workbench: &Workbench) {
         ui,
         tr("They open beside the same panels as in After Effects."),
     );
+}
+
+fn templates_page(ui: &mut Ui, contents: &Contents) {
+    let templates = &contents.templates;
+    if templates.is_empty() && templates.left.is_empty() {
+        note(
+            ui,
+            tr("You have made no Render Settings or Output Module templates in After Effects."),
+        );
+        return;
+    }
+    let titles = ["Render Settings", "Output Module"];
+    for (title, names) in titles.into_iter().zip(templates.names()) {
+        if !names.is_empty() {
+            dialog::group(ui, tr(title), |ui| {
+                for name in names {
+                    ui.label(name);
+                }
+            });
+            ui.add_space(8.0);
+        }
+    }
+    if !templates.left.is_empty() {
+        dialog::group(ui, tr("Not Imported"), |ui| {
+            for (name, why) in &templates.left {
+                dialog::line(ui, 20.0, |ui| {
+                    let half = ui.available_width() * 0.5;
+                    cell(ui, name, half, color::TEXT);
+                    cell(ui, tr(why), half, color::TEXT_DIM);
+                });
+            }
+        });
+    }
 }

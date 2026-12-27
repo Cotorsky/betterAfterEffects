@@ -309,6 +309,29 @@ BAE 自己的（AE 没有，导入不碰）：界面语言、皮肤、协作、�
 
 读法写在 `apps/bae/src/ui/ae_workspaces.rs` 开头。正在用哪个：主文件的 `Workspace Preference Section 4` ▸ `Current Workspace3`；`Shortcut A`、`B`、`C` 是分到 Shift+F10、F11、F12 的工作区。脚本面板在里面叫 `Adobe Scripting-<文件名>`。
 
+## 渲染设置和输出模块模板
+
+两张二进制的表，数都是高位在前。开头 52 字节：第 8 字节起是模板个数，第 16 字节起是每个模板多长；后面一个挨一个，最后多一个空的。用脚本在 AE 里造只差一项的模板、逐个比出来的；长度对不上（别的版本的表）就不读。
+
+渲染设置：`-indep-render` 文件的 `Render Settings Preference Section v70 ` ▸ `Render Settings List`，每个 2182 字节：
+
+| 位置 | 内容 |
+| --- | --- |
+| 0、4；8、12 | 自定义时间范围的开始、长度，都是分子和分母 |
+| 24 | 指定的帧率，16.16 定点；2125 不是 0 才用 |
+| 36 | 品质：-1 当前设置，0 线框，1 草图，2 最佳 |
+| 38、40 | 分辨率：横竖每几个像素取一个；0 当前设置 |
+| 45 | 效果：0 全部关闭，1 全部开启，2 当前设置 |
+| 49 | 代理：0 不用，1 全部用，2 当前设置，3 只用合成的 |
+| 53、57 | 运动模糊、帧混合：0 关，1 对选中图层打开，2 当前设置 |
+| 65 | 跳过现有文件 |
+| 70 | 名字，到 0 为止 |
+| 2129 | 时间范围：0 合成长度，1 工作区域，2 自定义 |
+| 2145、2153 | 独奏开关、引导层：0 全部关闭，2 当前设置 |
+| 2158 | 颜色深度（BAE 的渲染设置里没有，不搬） |
+
+输出模块：`-indep-output` 文件的 `Output Module Preference Section v28` ▸ `Output Module List v28`，每个 128 字节，第 15 字节是通道（0 RGB，1 RGB + Alpha，2 Alpha）。名字、格式在同一个文件的另外几个区里，按序号对应：`Output Module Spec Strings Name 0`；`Output File Info ID # 0` 的第 26 字节起四个字母是格式，第 71 字节是每像素位数，第 77 字节 0 是直接（无遮罩）；`Output File Options ID # 0` 是格式选项，QuickTime 的第 26 字节起四个字母是编码，H.264 的目标比特率在里面的 XML 里（`ADBEVideoTargetBitrate`）。调整大小、裁剪、音频选项不搬。
+
 ## 最近的项目、收藏的字体
 
 - 最近的项目：主文件的 `Most Recently Used (MRU) Search v2` ▸ `MRU Project Path ID # 0, File Path` 到 `# 9`，时间在 `…, Last Opened`（`20261227T162952`）。

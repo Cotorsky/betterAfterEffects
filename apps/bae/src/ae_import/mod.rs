@@ -9,6 +9,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bae_app::Resources;
 use bae_host::ae_prefs::AfterEffects;
 use bae_platform::{AppDirs, SettingsFile, VersionedSettings};
 use bae_prefs::PrefsStore;
@@ -17,6 +18,7 @@ use bae_ui::keymap::KeymapOverrides;
 use bae_ui::presets::AE_KEYMAP;
 use bae_ui::workbench::{ShortcutsInUse, Workbench};
 use bae_ui_motion::catalog::shortcuts as ae_shortcuts;
+use bae_ui_motion::render_queue::ae_templates::{self, AeTemplates};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -36,6 +38,10 @@ pub struct Contents {
     /// The name of its keyboard shortcuts and what the user changed in them; `None`: they
     /// are AE's own.
     pub shortcuts: Option<(String, Vec<Shortcut>)>,
+    /// The user's Render Settings and Output Module templates.
+    pub templates: AeTemplates,
+    /// The projects opened last that are still there, and when that was.
+    pub recent: Vec<(PathBuf, u64)>,
     /// Files that could not be read, and why.
     pub unread: Vec<(PathBuf, String)>,
     /// How many plug-ins and scripts BAE finds in After Effects' own folders.
@@ -91,6 +97,8 @@ pub enum Kind {
     Shortcuts,
     Workspaces,
     ScriptPanels,
+    Templates,
+    Recent,
     PlugIns,
     Scripts,
 }
@@ -100,6 +108,7 @@ pub fn run(
     window: &Window,
     workbench: &mut Workbench,
     store: &PrefsStore,
+    resources: &Resources,
     records: Option<&Records>,
 ) -> Done {
     let mut done = Done::default();
@@ -214,6 +223,28 @@ fn take_workspaces(
         done.left.push((what, why.to_owned()));
     }
     import.workspaces = Some(Workspaces { before, made });
+}
+
+/// Adds AE's templates to the user's.
+fn take_templates(
+    templates: &AeTemplates,
+    resources: &Resources,
+    import: &mut Import,
+    done: &mut Done,
+) {
+    match templates.add(resources) {
+        Ok(added) => {
+            let names = added.render.iter().chain(&added.outputs);
+            let names: Vec<_> = names.map(String::as_str).collect();
+            done.moved.push((Kind::Templates, names.join(", ")));
+            import.templates = added;
+        }
+        Err(error) => done.left.push((tr("Render Templates").to_owned(), error)),
+    }
+    for (name, why) in &templates.left {
+        let what = tr("The render template “{name}”").replace("{name}", name);
+        done.left.push((what, tr(why).to_owned()));
+    }
 }
 
 /// AE's shortcuts `changed` as changes of BAE's, and what is left out.
@@ -331,6 +362,7 @@ fn take_script_panels(
 pub fn put_back(
     workbench: &mut Workbench,
     store: &PrefsStore,
+    resources: &Resources,
     records: &Records,
 ) -> io::Result<Vec<String>> {
     let mut stays = Vec::new();
@@ -343,6 +375,14 @@ pub fn put_back(
     }
     if !put_back_shortcuts(workbench, &import)? {
         stays.push(tr("Keyboard Shortcuts").to_owned());
+    }
+    if !import.templates.is_empty() {
+        ae_templates::take_away(&import.templates, resources).map_err(io::Error::other)?;
+    }
+    if !import.recent.is_empty()
+        && let Some(dirs) = resources.get::<AppDirs>()
+    {
+        crate::recent::remove(dirs, &import.recent)?;
     }
     let now = workbench.active_workspace().to_owned();
     if !import.panels.is_empty() && workbench.switch_workspace(&import.panels_in) {
@@ -369,6 +409,11 @@ pub struct Import {
     pub shortcuts: Option<Shortcuts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspaces: Option<Workspaces>,
+    #[serde(default, skip_serializing_if = "ae_templates::Added::is_empty")]
+    pub templates: ae_templates::Added,
+    /// Projects added to the recent ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<PathBuf>,
     /// Panels that were opened, and the workspace they were opened in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panels: Vec<String>,

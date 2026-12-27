@@ -184,9 +184,206 @@ fn chords(keys: &[u8]) -> Vec<String> {
     keys
 }
 
+/// A Render Settings template of AE's; choices by AE's numbers (`getSettings` of a render
+/// queue item: 2 is Current Settings where there is one).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderTemplate {
+    pub name: String,
+    pub span: TemplateSpan,
+    /// Every which pixel, across and down; 0: Current Settings.
+    pub resolution: [u16; 2],
+    /// -1 Current Settings, 0 Wireframe, 1 Draft, 2 Best.
+    pub quality: i16,
+    /// 0 All Off, 1 All On.
+    pub effects: u8,
+    /// 0 none, 1 all, 3 the comps' only.
+    pub proxies: u8,
+    /// 0 Off for All Layers, 1 On for Checked Layers.
+    pub motion_blur: u8,
+    pub frame_blending: u8,
+    /// 0 All Off.
+    pub solo: u8,
+    pub guides: u8,
+    /// Use this frame rate.
+    pub frame_rate: Option<f64>,
+    pub skip_existing: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TemplateSpan {
+    Composition,
+    WorkArea,
+    /// Start and duration in seconds.
+    Custom(f64, f64),
+}
+
+/// An Output Module template of AE's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutputTemplate {
+    pub name: String,
+    /// Four letters: `MooV`, `H264`, `png!`, `TIF `.
+    pub format: String,
+    /// Of a QuickTime movie, four letters too: `apcn`, `rle `.
+    pub codec: Option<String>,
+    /// 0 RGB, 1 RGB + Alpha, 2 Alpha.
+    pub channels: u8,
+    /// Bits a pixel: 24, 32, 48, 64, 96, 128.
+    pub depth: u8,
+    pub straight: bool,
+    /// Kilobits a second, of H.264.
+    pub bit_rate: Option<u32>,
+}
+
+/// The start of a list AE keeps, before its records.
+const LIST: usize = 52;
+
+impl Values {
+    /// The projects opened last, the last one first: where they are and when that was
+    /// (seconds since 1970).
+    pub fn recent_projects(&self) -> Vec<(String, u64)> {
+        let of = |n: usize, what: &str| {
+            let key = format!("MRU Project Path ID # {n}, {what}");
+            self.text("Most Recently Used (MRU) Search v2", &key)
+        };
+        let paths = (0..100).map_while(|n| Some((of(n, "File Path")?, of(n, "Last Opened"))));
+        let paths = paths.filter(|(path, _)| !path.is_empty());
+        let time = |at: Option<&str>| at.and_then(seconds_since_1970).unwrap_or(0);
+        paths
+            .map(|(path, at)| (path.to_owned(), time(at)))
+            .collect()
+    }
+
+    /// The Render Settings templates, AE's own among them. `None`: they are kept in a way
+    /// that is not known (another version of the list).
+    pub fn render_templates(&self) -> Option<Vec<RenderTemplate>> {
+        const SIZE: usize = 2182;
+        let list = self.bytes(
+            "Render Settings Preference Section v70 ",
+            "Render Settings List",
+        )?;
+        let mut found = Vec::new();
+        for r in records(list, SIZE)? {
+            let name = r[70..].split(|b| *b == 0).next()?;
+            let (long, short) = (|at| be(&r[at..at + 4]), |at| be(&r[at..at + 2]) as u16);
+            let time = |at| match (long(at), long(at + 4)) {
+                (_, 0) => 0.0,
+                (n, of) => f64::from(n) / f64::from(of),
+            };
+            found.push(RenderTemplate {
+                name: String::from_utf8_lossy(name).into_owned(),
+                span: match long(2126) {
+                    0 => TemplateSpan::Composition,
+                    1 => TemplateSpan::WorkArea,
+                    _ => TemplateSpan::Custom(time(0), time(8)),
+                },
+                resolution: [short(38), short(40)],
+                quality: short(36) as i16,
+                effects: r[45],
+                proxies: r[49],
+                motion_blur: r[53],
+                frame_blending: r[57],
+                solo: r[2145],
+                guides: r[2153],
+                frame_rate: (r[2125] != 0).then(|| f64::from(long(24)) / 65536.0),
+                skip_existing: r[65] != 0,
+            });
+        }
+        found.retain(|t| !t.name.is_empty());
+        Some(found)
+    }
+
+    /// The Output Module templates, AE's own among them; `None` as with
+    /// [`Self::render_templates`].
+    pub fn output_templates(&self) -> Option<Vec<OutputTemplate>> {
+        let list = self.bytes(
+            "Output Module Preference Section v28",
+            "Output Module List v28",
+        )?;
+        let mut found = Vec::new();
+        for (at, r) in records(list, 128)?.enumerate() {
+            let of = |section: &str, key: &str| {
+                self.bytes(
+                    &format!("Output {section} Section v28"),
+                    &format!("{key} {at}"),
+                )
+            };
+            let name = of("Module Spec Strings", "Output Module Spec Strings Name");
+            let info = of("File Info Preference", "Output File Info ID #");
+            let (Some(name), Some(info)) = (name, info.filter(|i| i.len() > 77)) else {
+                continue;
+            };
+            let options = of("File Options Preference", "Output File Options ID #");
+            let options = options.unwrap_or_default();
+            let letters = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            let codec = options.get(26..30).filter(|_| options.starts_with(b"MooV"));
+            found.push(OutputTemplate {
+                name: letters(name),
+                format: letters(&info[26..30]),
+                codec: codec.map(letters),
+                channels: r[15],
+                depth: info[71],
+                straight: info[77] == 0,
+                bit_rate: bit_rate(options),
+            });
+        }
+        Some(found)
+    }
+}
+
+/// Of `20261227T162952`, which is in UTC.
+fn seconds_since_1970(time: &str) -> Option<u64> {
+    let (day, time) = time.split_once('T')?;
+    if day.len() != 8 || time.len() != 6 {
+        return None;
+    }
+    let number = |text: &str, at: usize, digits: usize| -> Option<u64> {
+        text.get(at..at + digits)?.parse().ok()
+    };
+    let (year, month, date) = (number(day, 0, 4)?, number(day, 4, 2)?, number(day, 6, 2)?);
+    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&date) {
+        return None;
+    }
+    // (Years that begin in March have the leap day last.)
+    let (year, month) = match month {
+        1 | 2 => (year - 1, month + 9),
+        _ => (year, month - 3),
+    };
+    let days = 365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + date;
+    let days = days.checked_sub(719_469)?;
+    let of_day = number(time, 0, 2)? * 3600 + number(time, 2, 2)? * 60 + number(time, 4, 2)?;
+    Some(days * 86_400 + of_day)
+}
+
+fn be(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0, |n, b| n << 8 | u32::from(*b))
+}
+
+/// The records of a list, `size` bytes each: how many there are is written before them.
+fn records(list: &[u8], size: usize) -> Option<impl Iterator<Item = &[u8]>> {
+    let (head, records) = list.split_at_checked(LIST)?;
+    let count = be(&head[8..12]) as usize;
+    let right = be(&head[16..20]) as usize == size && records.len() >= count * size;
+    right.then(|| records.chunks_exact(size).take(count))
+}
+
+/// The target bit rate in the settings of an H.264 file, an exporter's preset in XML.
+fn bit_rate(options: &[u8]) -> Option<u32> {
+    let xml = String::from_utf8_lossy(options);
+    let at = xml.find("<ParamIdentifier>ADBEVideoTargetBitrate<")?;
+    // (The value stands before the name.)
+    let value = xml[..at].rsplit("<ParamValue>").next()?;
+    let megabits: f64 = value.split('<').next()?.trim().parse().ok()?;
+    (megabits > 0.0 && megabits < 10_000.0).then_some((megabits * 1000.0) as u32)
+}
+
 /// Whether a section has something for BAE.
 fn is_ours(section: &str) -> bool {
     let more = [
+        "Output File Info Preference Section v28",
+        "Output File Options Preference Section v28",
+        "Output Module Preference Section v28",
+        "Output Module Spec Strings Section v28",
+        "Render Settings Preference Section v70 ",
         "Workspace Preference Section 4",
         "Most Recently Used (MRU) Search v2",
     ];
@@ -890,6 +1087,177 @@ mod tests {
             let (found, _) = offers(&v, &mine, HERE);
             assert_eq!(found, [("disk.disk_cache_folder", path.into(), doubt)]);
         }
+    }
+
+    #[test]
+    fn recent_projects_are_read() {
+        assert_eq!(seconds_since_1970("19700101T000000"), Some(0));
+        assert_eq!(seconds_since_1970("20000229T120001"), Some(951_825_601));
+        assert_eq!(seconds_since_1970("20261227T162952"), Some(1_798_388_992));
+        assert_eq!(seconds_since_1970("yesterday"), None);
+        let v = values(&[(
+            "Most Recently Used (MRU) Search v2",
+            &[
+                ("MRU Project Path ID # 0, File Path", "\"/a/one.aep\""),
+                (
+                    "MRU Project Path ID # 0, Last Opened",
+                    "\"20261227T162952\"",
+                ),
+                ("MRU Project Path ID # 1, File Path", "\"/a/two.aep\""),
+                ("MRU Project Path ID # 2, File Path", "\"\""),
+            ],
+        )]);
+        let two = [("/a/one.aep", 1_798_388_992), ("/a/two.aep", 0)];
+        assert_eq!(v.recent_projects(), two.map(|(p, t)| (p.to_owned(), t)));
+    }
+
+    #[test]
+    fn templates_are_read() {
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02X}")).collect::<String>();
+        let list = |size: usize, records: &[Vec<u8>]| {
+            let mut out = vec![0x00, 0xd0, 0x0b, 0xee, 0, 0, 0, 0];
+            for n in [
+                records.len(),
+                records.len(),
+                size,
+                1,
+                records.len(),
+                records.len(),
+            ] {
+                out.extend((n as u32).to_be_bytes());
+            }
+            out.resize(LIST, 0);
+            out.extend(records.concat());
+            // (One more that is empty.)
+            out.resize(out.len() + size, 0);
+            hex(&out)
+        };
+        let record = |name: &str, set: &[(usize, &[u8])]| {
+            let mut r = vec![0_u8; 2182];
+            r[70..70 + name.len()].copy_from_slice(name.as_bytes());
+            for (at, bytes) in set {
+                r[*at..at + bytes.len()].copy_from_slice(bytes);
+            }
+            r
+        };
+        let best: [(usize, &[u8]); 8] = [
+            (24, &[0, 30, 0, 0]),
+            (37, &[2, 0, 1, 0, 1]),
+            (45, &[2]),
+            (53, &[1]),
+            (57, &[1]),
+            (2129, &[1]),
+            (2145, &[2]),
+            (2158, &[255; 4]),
+        ];
+        let mut own = best.to_vec();
+        own.extend([
+            (
+                0,
+                &[0, 0, 0x1e, 0, 0, 0, 0x78, 0, 0, 0, 0xb4, 0, 0, 0, 0x78, 0][..],
+            ),
+            (24, &[0, 12, 128, 0]),
+            (36, &[255, 255, 0, 5, 0, 3]),
+            (49, &[3]),
+            (65, &[1]),
+            (2125, &[1]),
+            (2129, &[2]),
+            (2153, &[2]),
+        ]);
+        let render = list(2182, &[record("最佳设置", &best), record("审片", &own)]);
+        let section = "Render Settings Preference Section v70 ";
+        let v = values(&[(section, &[("Render Settings List", &render)])]);
+        let all = v.render_templates().unwrap();
+        let standard = RenderTemplate {
+            name: "最佳设置".into(),
+            span: TemplateSpan::WorkArea,
+            resolution: [1, 1],
+            quality: 2,
+            effects: 2,
+            proxies: 0,
+            motion_blur: 1,
+            frame_blending: 1,
+            solo: 2,
+            guides: 0,
+            frame_rate: None,
+            skip_existing: false,
+        };
+        let own = RenderTemplate {
+            name: "审片".into(),
+            span: TemplateSpan::Custom(0.25, 1.5),
+            resolution: [5, 3],
+            quality: -1,
+            proxies: 3,
+            guides: 2,
+            frame_rate: Some(12.5),
+            skip_existing: true,
+            ..standard.clone()
+        };
+        assert_eq!(all, [standard, own]);
+        // A list of another version is left alone.
+        let other = list(2246, &[vec![0; 2246]]);
+        let v = values(&[(section, &[("Render Settings List", &other)])]);
+        assert_eq!(v.render_templates(), None);
+
+        let mut module = vec![0_u8; 128];
+        module[15] = 1;
+        let mut info = vec![0_u8; 154];
+        info[26..30].copy_from_slice(b"MooV");
+        (info[71], info[77]) = (32, 1);
+        let mut movie = b"MooV".to_vec();
+        movie.resize(26, 0);
+        movie.extend(b"ap4h");
+        let mut h264 = info.clone();
+        h264[26..30].copy_from_slice(b"H264");
+        let xml = "<ParamValue>7</ParamValue><ParamValue>12.5</ParamValue>\n\
+             <ParamIdentifier>ADBEVideoTargetBitrate</ParamIdentifier>";
+        let modules = list(128, &[module, vec![0; 128]]);
+        let (info, h264, movie) = (hex(&info), hex(&h264), hex(&movie));
+        let v = values(&[
+            (
+                "Output Module Preference Section v28",
+                &[("Output Module List v28", &modules)],
+            ),
+            (
+                "Output Module Spec Strings Section v28",
+                &[
+                    ("Output Module Spec Strings Name 0", "\"Master\""),
+                    ("Output Module Spec Strings Name 1", "\"Web\""),
+                ],
+            ),
+            (
+                "Output File Info Preference Section v28",
+                &[
+                    ("Output File Info ID # 0", &info),
+                    ("Output File Info ID # 1", &h264),
+                ],
+            ),
+            (
+                "Output File Options Preference Section v28",
+                &[
+                    ("Output File Options ID # 0", &movie),
+                    ("Output File Options ID # 1", &hex(xml.as_bytes())),
+                ],
+            ),
+        ]);
+        let master = OutputTemplate {
+            name: "Master".into(),
+            format: "MooV".into(),
+            codec: Some("ap4h".into()),
+            channels: 1,
+            depth: 32,
+            straight: false,
+            bit_rate: None,
+        };
+        let web = OutputTemplate {
+            name: "Web".into(),
+            format: "H264".into(),
+            codec: None,
+            channels: 0,
+            bit_rate: Some(12_500),
+            ..master.clone()
+        };
+        assert_eq!(v.output_templates(), Some(vec![master, web]));
     }
 
     #[test]

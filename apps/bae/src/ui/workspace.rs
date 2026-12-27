@@ -709,7 +709,7 @@ impl Workspace {
             Answer::ChooseFolder => self.host_requests.push(ae_import::CHOOSE_FOLDER.to_owned()),
             Answer::Import => {
                 let (workbench, prefs) = (&mut self.workbench, &self.prefs);
-                let done = ae_import::run(window, workbench, prefs, records.as_ref());
+                let done = ae_import::run(window, workbench, prefs, resources, records.as_ref());
                 window.finish(done, last());
                 self.no_ae_offer();
             }
@@ -717,7 +717,8 @@ impl Workspace {
                 let Some(records) = &records else {
                     return;
                 };
-                let put_back = ae_import::put_back(&mut self.workbench, &self.prefs, records);
+                let put_back =
+                    ae_import::put_back(&mut self.workbench, &self.prefs, resources, records);
                 window.was_put_back(last());
                 use bae_ui::dialog::{Alert, AlertKind};
                 self.alert(PendingAlert::new(match put_back {
