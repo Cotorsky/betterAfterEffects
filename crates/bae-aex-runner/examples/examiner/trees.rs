@@ -356,7 +356,8 @@ unsafe fn leaf(a: &Ask, s: &Suites, h: ae::AEGP_StreamRefH, about: &str) {
     }
 }
 
-/// The property of `root` that `names` lead to; null if there is none.
+/// The property of `root` that `names` lead to; null if there is none. (After Effects gives
+/// something for a member that is not there, and does not live through a question to it.)
 unsafe fn find(
     a: &Ask,
     s: &Suites,
@@ -366,17 +367,21 @@ unsafe fn find(
     let mut at = root;
     for name in names {
         let mut next = std::ptr::null_mut();
-        // SAFETY: as in `place`. (Members of a group that counts are found by the first name.)
+        // SAFETY: as in `place`. (The first member of a group that counts, whatever its name.)
         unsafe {
-            call!(
-                s.tree,
-                AEGP_GetNewStreamRefByMatchname(a.id(), at, name.as_ptr(), &mut next)
-            );
-            if next.is_null() {
+            let mut n = 0;
+            call!(s.tree, AEGP_GetNumStreamsInGroup(at, &mut n));
+            for i in 0..n {
+                let mut member = std::ptr::null_mut();
                 call!(
                     s.tree,
-                    AEGP_GetNewStreamRefByIndex(a.id(), at, 0, &mut next)
+                    AEGP_GetNewStreamRefByIndex(a.id(), at, i, &mut member)
                 );
+                if match_name(s, member) == name.to_string_lossy() {
+                    next = member;
+                    break;
+                }
+                call!(s.stream, AEGP_DisposeStream(member));
             }
         }
         if next.is_null() {
@@ -416,10 +421,14 @@ unsafe fn change(a: &Ask, s: &Suites, root: ae::AEGP_StreamRefH, layer: &str) {
         if !mask.is_null() {
             let mut second = std::ptr::null_mut();
             let parade = find(a, s, root, &[c"ADBE Mask Parade"]);
-            call!(
-                s.tree,
-                AEGP_GetNewStreamRefByIndex(a.id(), parade, 1, &mut second)
-            );
+            let mut n = 0;
+            call!(s.tree, AEGP_GetNumStreamsInGroup(parade, &mut n));
+            if n > 1 {
+                call!(
+                    s.tree,
+                    AEGP_GetNewStreamRefByIndex(a.id(), parade, 1, &mut second)
+                );
+            }
             if !second.is_null() {
                 let shape = find(a, s, second, &[c"ADBE Mask Shape"]);
                 set("the path of its second mask", shape, &|v| {
@@ -465,7 +474,7 @@ unsafe fn change(a: &Ask, s: &Suites, root: ae::AEGP_StreamRefH, layer: &str) {
             root,
             &[c"ADBE Text Properties", c"ADBE Text Document"],
         );
-        if match_name(s, text) == "ADBE Text Document" {
+        if !text.is_null() {
             set("its text", text, &|v| {
                 let new: Vec<ae::A_u_short> = "Neu 新".encode_utf16().map(|u| u as _).collect();
                 let e = call!(
@@ -502,7 +511,7 @@ unsafe fn change(a: &Ask, s: &Suites, root: ae::AEGP_StreamRefH, layer: &str) {
             }
         }
         let contents = find(a, s, root, &[c"ADBE Root Vectors Group"]);
-        if match_name(s, contents) == "ADBE Root Vectors Group" {
+        if !contents.is_null() {
             let mut n = -7;
             for name in [
                 c"ADBE Vector Shape - Ellipse",
