@@ -25,6 +25,8 @@ from releases_page import Page, publish, serve  # noqa: E402
 
 APP = "/Applications/BAE.app"
 PROGRAM = APP + "/Contents/MacOS/bae"
+# (Not the helper for plug-ins, whose name begins like it.)
+ITSELF = f"^{PROGRAM}( |$)"
 STATE = "/Applications/.BAE-update/state.json"
 
 
@@ -39,7 +41,7 @@ def until(there, seconds):
 
 
 def running():
-    return subprocess.run(["pgrep", "-f", f"^{PROGRAM}"], capture_output=True, text=True).stdout.split()
+    return subprocess.run(["pgrep", "-f", ITSELF], capture_output=True, text=True).stdout.split()
 
 
 def phase():
@@ -159,7 +161,7 @@ def main():
     time.sleep(8)
     test.shot("unsaved")
     test.add(running(), "with unsaved changes it asks first")
-    subprocess.run(["pkill", "-9", "-f", f"^{PROGRAM}"])
+    subprocess.run(["pkill", "-9", "-f", ITSELF])
     log = os.path.join(test.home, "logs", "update.log")
     if os.path.isfile(log):
         shutil.copy(log, out)
