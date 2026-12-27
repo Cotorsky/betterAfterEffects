@@ -384,9 +384,11 @@ pub fn put_back_workspaces(workbench: &mut Workbench, import: &Import) {
     };
     let made = |id: &str| workspaces.made.iter().any(|m| m == id);
     if made(workbench.active_workspace()) && !workbench.switch_workspace(&workspaces.before) {
-        let mut all = workbench.workspaces().map(|(id, _)| id.to_owned());
-        let other = all.find(|id| !made(id));
-        if let Some(other) = other {
+        let all: Vec<_> = workbench
+            .workspaces()
+            .map(|(id, _)| id.to_owned())
+            .collect();
+        if let Some(other) = all.into_iter().find(|id| !made(id)) {
             workbench.switch_workspace(&other);
         }
     }
