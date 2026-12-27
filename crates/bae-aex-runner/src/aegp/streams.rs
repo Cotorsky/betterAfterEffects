@@ -820,16 +820,6 @@ fn not_given(what: &str) -> ae::A_Err {
     }
 }
 
-/// Changes to streams: AE refuses them while a frame renders, and BAE has
-/// no streams outside renders.
-fn no_change() -> ae::A_Err {
-    // SAFETY: called in a command or idle hook.
-    match unsafe { running() } {
-        Some(_) => locked(),
-        None => bad(),
-    }
-}
-
 // ---------------------------------------------------------------- functions
 
 /// AEGP_IsStreamLegal: the layer has that stream.

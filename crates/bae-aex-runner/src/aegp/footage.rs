@@ -69,7 +69,6 @@ fn of(h: Handle) -> Option<Kept> {
 /// What is known of an item's footage.
 struct Facts {
     footage: Footage,
-    size: [f64; 2],
     seconds: f64,
     has_audio: bool,
     missing: bool,
@@ -87,7 +86,6 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
         let footage = s.footage.filter(|_| !proxy).ok_or_else(bad)?;
         return Ok(Facts {
             footage,
-            size: s.size.map(f64::from),
             seconds: s.duration,
             has_audio: s.has_audio,
             missing: false,
@@ -140,7 +138,6 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
             matte: (color(6).unwrap_or_default()).map(|v| (v * 255.0).round() as u8),
             loops: number(7) as i32,
         },
-        size: [number(8), number(9)],
         seconds: number(10),
         has_audio: on(11),
         missing: on(12),
@@ -149,25 +146,24 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
 
 /// [`facts`] of what a handle is.
 fn known(h: Handle) -> Result<Facts, E> {
-    let new = |file: &str, color, size: [i32; 2], seconds| Facts {
+    let new = |file: &str, color, seconds| Facts {
         footage: Footage {
             file: file.to_owned(),
             color,
             loops: 1,
             ..Footage::default()
         },
-        size: size.map(f64::from),
         seconds,
         has_audio: false,
         missing: false,
     };
     match of(h).ok_or_else(bad)? {
         Kept::Of { item, proxy } => facts(item, proxy),
-        Kept::File { path, .. } => Ok(new(&path, None, [0; 2], 0.0)),
-        Kept::Solid { size, color, .. } => Ok(new("", Some(color), size, 0.0)),
-        Kept::Placeholder { size, seconds, .. } => Ok(Facts {
+        Kept::File { path, .. } => Ok(new(&path, None, 0.0)),
+        Kept::Solid { color, .. } => Ok(new("", Some(color), 0.0)),
+        Kept::Placeholder { seconds, .. } => Ok(Facts {
             missing: true,
-            ..new("", None, size, seconds)
+            ..new("", None, seconds)
         }),
     }
 }
