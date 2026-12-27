@@ -79,10 +79,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sizes: Vec<usize> = (std::env::args().skip(1))
         .map(|a| a.parse())
         .collect::<Result<_, _>>()?;
+    println!("Milliseconds: the best and the middle one of {FRAMES}.");
     println!(
-        "layers  expressions  pre-comps   first    frame of playback    after an edit       MiB"
+        "layers expressions pre-comps   first   a frame played      after an edit       what is heard      MiB"
     );
-    println!("                                   ms     best / middle, ms    best / middle, ms");
     for layers in if sizes.is_empty() {
         vec![150, 1000]
     } else {
@@ -126,11 +126,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     std::hint::black_box(anim.convert(b.stage(), &ec, 0)?);
                     edit.push(ms(began));
                 }
+                // (Playback starts with it, on the window's thread.)
+                #[cfg(feature = "media")]
+                let heard = (0..10).map(|_| {
+                    let began = Instant::now();
+                    std::hint::black_box(bae_media::mix::AudioMix::from_stage(b.stage(), &main));
+                    ms(began)
+                });
+                #[cfg(not(feature = "media"))]
+                let heard = [f64::NAN];
+                let expressions = if chained { "others" } else { "own" };
                 println!(
-                    "{layers:6}  {:11}  {kind:9} {first:7.1}   {}    {}   {:5}",
-                    if chained { "read others" } else { "own" },
+                    "{layers:6} {expressions:11} {kind:9} {first:7.1}   {}   {}   {}   {:5}",
                     said(play),
                     said(edit),
+                    said(heard.into_iter().collect()),
                     memory().saturating_sub(before),
                 );
             }
