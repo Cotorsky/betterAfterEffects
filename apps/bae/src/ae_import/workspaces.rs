@@ -242,20 +242,26 @@ impl AeWorkspace {
     /// The names of the panels in it that BAE does not have (`known`).
     pub fn left_out(&self, known: &dyn Fn(&str) -> bool) -> Vec<String> {
         let mut left_out = Vec::new();
-        self.layout(known, &mut left_out);
+        self.layout(known, &mut left_out, None);
         left_out
     }
 
     /// It as BAE's. A panel that is not there (`known`) is left out, and its
-    /// name goes to `left_out`.
-    pub fn layout(&self, known: &dyn Fn(&str) -> bool, left_out: &mut Vec<String>) -> Layout {
+    /// name goes to `left_out`. `size`: the place BAE's panels have. AE keeps the shares of
+    /// the panels when a workspace comes from a window of another size (26.2.1).
+    pub fn layout(
+        &self,
+        known: &dyn Fn(&str) -> bool,
+        left_out: &mut Vec<String>,
+        size: Option<[f32; 2]>,
+    ) -> Layout {
         let mut made = Made {
             known,
             left_out,
             there: Vec::new(),
         };
         let [x, y, width, height] = self.main.place;
-        let root = made.node(&self.main.area, [width, height]);
+        let root = made.node(&self.main.area, size.unwrap_or([width, height]));
         let mut layout = Layout {
             root: root.unwrap_or_else(|| Node::tabs(&["composition"])),
             floating: Vec::new(),
@@ -534,7 +540,8 @@ pub(crate) mod tests {
         let read = read(&file("剪辑")).unwrap();
         assert_eq!(read.name, "剪辑");
         let mut left_out = Vec::new();
-        let layout = read.layout(&|id| !id.starts_with("cep."), &mut left_out);
+        let known = |id: &str| !id.starts_with("cep.");
+        let layout = read.layout(&known, &mut left_out, None);
         assert_eq!(left_out, ["com.example.none"]);
         // (Parts of a part: a hundredth of a point does not matter.)
         let whole = |sizes: &[f32]| -> Vec<f32> {
@@ -583,6 +590,12 @@ pub(crate) mod tests {
         assert_eq!(layout.floating.len(), 1);
         assert_eq!(layout.floating[0].pos, Some([700., 100.]));
         assert_eq!(tabs(4), ["preview"]);
+        // In a larger window the shares are the same.
+        let larger = read.layout(&known, &mut left_out, Some([2000., 500.]));
+        let Node::Split { sizes, .. } = &larger.root else {
+            panic!("{:?}", larger.root)
+        };
+        assert_eq!(whole(sizes), [1600., 400.]);
     }
 
     #[test]

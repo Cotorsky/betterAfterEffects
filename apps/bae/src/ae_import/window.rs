@@ -315,7 +315,7 @@ impl Window {
             return false;
         }
         let mut at = self.at;
-        ui.horizontal(|ui| {
+        dialog::line(ui, 24.0, |ui| {
             ui.label(tr("Settings of:"));
             if !self.all.is_empty() {
                 let names: Vec<_> = self.all.iter().map(|ae| Choice::Item(&ae.name)).collect();

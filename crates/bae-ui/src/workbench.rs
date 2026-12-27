@@ -132,6 +132,8 @@ const AE_TOOLS: [(Icon, &str); 18] = [
 
 pub struct Workbench {
     dock: Dock,
+    /// The size of the panels' place when it was last drawn.
+    panels_size: egui::Vec2,
     panels: HashMap<PanelId, Box<dyn Panel>>,
     kinds: Arc<Registry<PanelKind>>,
     presets: Arc<Registry<WorkspacePreset>>,
@@ -338,6 +340,7 @@ impl Workbench {
     ) -> Self {
         let mut wb = Workbench {
             dock: Dock::new(crate::dock::Node::tabs(&[])),
+            panels_size: egui::Vec2::ZERO,
             panels: HashMap::new(),
             kinds,
             presets,
@@ -830,6 +833,7 @@ impl Workbench {
             // AE leaves a 1 pt black edge under the panels.
             pos2(full.right() - 1.0, status_rect.top() - 1.0),
         );
+        self.panels_size = dock_rect.size();
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(dock_rect));
         let kinds = self.kinds.snapshot();
         let focused = self.dock.focused_panel().cloned();
