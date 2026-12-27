@@ -317,7 +317,7 @@
 接口函数	AEGP Item Suite	11 13 14	AEGP_GetItemMRUView	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Item View Suite	1	AEGP_GetItemViewPlaybackTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Iterate Suite	1 2	AEGP_GetNumThreads	做了		aegp/iterate.rs:8	有	
-接口函数	AEGP Iterate Suite	1 2	AEGP_IterateGeneric	做了		host.rs:4487	有	
+接口函数	AEGP Iterate Suite	1 2	AEGP_IterateGeneric	做了		host.rs:4493	有	
 接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetStreamNumKFs	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:38		量过
 接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetKeyframeTime	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:153		量过
 接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_InsertKeyframe	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
@@ -742,11 +742,11 @@
 接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:55		
 接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3Plus	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:65		
 接口函数	PF AE Adv App Suite	2	PF_AppendInfoText	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:86		
-接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStep	假装成功	当前时间不动（日志说一次 BAE 还没有）	host.rs:622		
-接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStepActiveItem	假装成功	当前时间不动（日志说一次 BAE 还没有）	host.rs:632		
-接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	做了		host.rs:645		
-接口函数	PF AE Adv Item Suite	1	PF_ForceRerender	做了		host.rs:649		
-接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	和 AE 不同	永远答“开着”	host.rs:658	有	
+接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStep	假装成功	当前时间不动（日志说一次 BAE 还没有）	host.rs:628		
+接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStepActiveItem	假装成功	当前时间不动（日志说一次 BAE 还没有）	host.rs:638		
+接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	做了		host.rs:651		
+接口函数	PF AE Adv Item Suite	1	PF_ForceRerender	做了		host.rs:655		
+接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	和 AE 不同	永远答“开着”	host.rs:664	有	
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimeActiveItem	做了		aegp/times.rs:114	有	量过
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTime	做了		aegp/times.rs:131	有	量过
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimePlus	做了		aegp/times.rs:144	有	量过
@@ -778,14 +778,14 @@
 接口函数	PF Color Settings Suite	1 3 4 5 6 7	AEGP_GetBlendingTables	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_DoesViewHaveColorSpaceXform	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_XformWorkingToViewColorSpace	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewWorkingSpaceColorProfile	一半	OCIO 的工程一律答 Rec. 709（AE 也这样）	aegp/profiles.rs:77	有	量过
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewColorProfileFromICCProfile	做了		aegp/profiles.rs:214	有	量过
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewICCProfileFromColorProfile	做了		aegp/profiles.rs:195	有	量过
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewColorProfileDescription	做了		aegp/profiles.rs:179	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewWorkingSpaceColorProfile	一半	OCIO 的工程一律答 Rec. 709（AE 也这样）	aegp/profiles.rs:79	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewColorProfileFromICCProfile	做了		aegp/profiles.rs:216	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewICCProfileFromColorProfile	做了		aegp/profiles.rs:197	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewColorProfileDescription	做了		aegp/profiles.rs:181	有	量过
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_DisposeColorProfile	做了		aegp/collections.rs:71	有	量过
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetColorProfileApproximateGamma	做了		aegp/profiles.rs:149	有	量过
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_IsRGBColorProfile	做了		aegp/profiles.rs:164	有	量过
-接口函数	PF Color Settings Suite	4 5 6 7	AEGP_SetWorkingColorSpace	做了		aegp/profiles.rs:240	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetColorProfileApproximateGamma	做了		aegp/profiles.rs:151	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_IsRGBColorProfile	做了		aegp/profiles.rs:166	有	量过
+接口函数	PF Color Settings Suite	4 5 6 7	AEGP_SetWorkingColorSpace	做了		aegp/profiles.rs:242	有	量过
 接口函数	PF Color Settings Suite	5 6 7	AEGP_IsOCIOColorManagementUsed	做了		aegp.rs:669	有	
 接口函数	PF Color Settings Suite	5 6 7	AEGP_GetOCIOConfigurationFile	做了		aegp.rs:683	有	
 接口函数	PF Color Settings Suite	6 7	AEGP_GetOCIOConfigurationFilePath	做了		aegp.rs:693	有	
@@ -794,7 +794,7 @@
 接口函数	PF Color Settings Suite	7	AEGPD_IsColorSpaceAwareEffectsEnabled	做了		aegp.rs:744	有	
 接口函数	PF Color Settings Suite	7	AEGPD_GetLUTInterpolationMethod	做了		aegp.rs:750	有	量过
 接口函数	PF Color Settings Suite	7	AEGPD_GetGraphicsWhiteLuminance	做了		aegp.rs:756	有	量过
-接口函数	PF Color Settings Suite	7	AEGPD_GetWorkingColorSpaceId	做了		aegp/profiles.rs:118	有	量过
+接口函数	PF Color Settings Suite	7	AEGPD_GetWorkingColorSpaceId	做了		aegp/profiles.rs:120	有	量过
 接口函数	PF Color Suite	1	RGBtoHLS	做了		color.rs:216	有	量过
 接口函数	PF Color Suite	1	HLStoRGB	做了		color.rs:233	有	量过
 接口函数	PF Color Suite	1	RGBtoYIQ	做了		color.rs:250	有	量过
@@ -814,15 +814,15 @@
 接口函数	PF ColorParamSuite	1	PF_GetFloatingPointColorFromColorDef	做了		param_utils.rs:513	有	量过
 接口函数	PF Effect Custom UI Suite	1 2	PF_GetDrawingReference	做了		drawbot.rs:175	有	
 接口函数	PF Effect Custom UI Suite	2	PF_GetContextAsyncManager	做了				
-接口函数	PF Effect Sequence Data Suite	1	PF_GetConstSequenceData	做了		host.rs:2880		量过
-接口函数	PF Effect UI Suite	1	PF_SetOptionsButtonName	做了		host.rs:600		
-接口函数	PF Fill Matte Suite	2	fill	做了		host.rs:3420	有	量过
-接口函数	PF Fill Matte Suite	2	fill16	做了		host.rs:3443		量过
-接口函数	PF Fill Matte Suite	2	fill_float	做了		host.rs:3466		量过
-接口函数	PF Fill Matte Suite	2	premultiply	做了		host.rs:4665	有	
-接口函数	PF Fill Matte Suite	2	premultiply_color	做了		host.rs:4717		
-接口函数	PF Fill Matte Suite	2	premultiply_color16	做了		host.rs:4742		
-接口函数	PF Fill Matte Suite	2	premultiply_color_float	做了		host.rs:4767	有	
+接口函数	PF Effect Sequence Data Suite	1	PF_GetConstSequenceData	做了		host.rs:2886		量过
+接口函数	PF Effect UI Suite	1	PF_SetOptionsButtonName	做了		host.rs:606		
+接口函数	PF Fill Matte Suite	2	fill	做了		host.rs:3426	有	量过
+接口函数	PF Fill Matte Suite	2	fill16	做了		host.rs:3449		量过
+接口函数	PF Fill Matte Suite	2	fill_float	做了		host.rs:3472		量过
+接口函数	PF Fill Matte Suite	2	premultiply	做了		host.rs:4671	有	
+接口函数	PF Fill Matte Suite	2	premultiply_color	做了		host.rs:4723		
+接口函数	PF Fill Matte Suite	2	premultiply_color16	做了		host.rs:4748		
+接口函数	PF Fill Matte Suite	2	premultiply_color_float	做了		host.rs:4773	有	
 接口函数	PF GPU Device Suite	1	GetDeviceCount	做了		gpu.rs:201		
 接口函数	PF GPU Device Suite	1	GetDeviceInfo	做了		gpu.rs:214		
 接口函数	PF GPU Device Suite	1	AcquireExclusiveDeviceAccess	做了	不用做事：没有要清、要锁的	gpu.rs:232		
@@ -838,12 +838,12 @@
 接口函数	PF GPU Device Suite	1	GetGPUWorldData	做了		gpu.rs:378		
 接口函数	PF GPU Device Suite	1	GetGPUWorldSize	做了		gpu.rs:395	有	
 接口函数	PF GPU Device Suite	1	GetGPUWorldDeviceIndex	做了		gpu.rs:412		
-接口函数	PF Handle Suite	2	host_new_handle	做了		host.rs:370	有	
-接口函数	PF Handle Suite	2	host_lock_handle	做了		host.rs:374	有	
-接口函数	PF Handle Suite	2	host_unlock_handle	做了		host.rs:379		
-接口函数	PF Handle Suite	2	host_dispose_handle	做了		host.rs:381	有	
-接口函数	PF Handle Suite	2	host_get_handle_size	做了		host.rs:386	有	
-接口函数	PF Handle Suite	2	host_resize_handle	做了		host.rs:391	有	
+接口函数	PF Handle Suite	2	host_new_handle	做了		host.rs:376	有	
+接口函数	PF Handle Suite	2	host_lock_handle	做了		host.rs:380	有	
+接口函数	PF Handle Suite	2	host_unlock_handle	做了		host.rs:385		
+接口函数	PF Handle Suite	2	host_dispose_handle	做了		host.rs:387	有	
+接口函数	PF Handle Suite	2	host_get_handle_size	做了		host.rs:392	有	
+接口函数	PF Handle Suite	2	host_resize_handle	做了		host.rs:397	有	
 接口函数	PF Param Utils Suite	2 3	PF_UpdateParamUI	做了		param_utils.rs:133	有	
 接口函数	PF Param Utils Suite	2	PF_GetCurrentStateObsolete	做了		param_utils.rs:224		
 接口函数	PF Param Utils Suite	2	PF_HasParamChangedObsolete	做了		param_utils.rs:241		
@@ -871,9 +871,9 @@
 接口函数	PF Path Query Suite	1	PF_PathInfo	做了		paths.rs:70		
 接口函数	PF Path Query Suite	1	PF_CheckoutPath	做了		paths.rs:89	有	量过
 接口函数	PF Path Query Suite	1	PF_CheckinPath	做了		paths.rs:126	有	
-接口函数	PF Pixel Data Suite	1 2	get_pixel_data8	做了		host.rs:4858	有	量过
-接口函数	PF Pixel Data Suite	1 2	get_pixel_data16	做了		host.rs:4867	有	量过
-接口函数	PF Pixel Data Suite	1 2	get_pixel_data_float	做了		host.rs:4876	有	
+接口函数	PF Pixel Data Suite	1 2	get_pixel_data8	做了		host.rs:4864	有	量过
+接口函数	PF Pixel Data Suite	1 2	get_pixel_data16	做了		host.rs:4873	有	量过
+接口函数	PF Pixel Data Suite	1 2	get_pixel_data_float	做了		host.rs:4882	有	
 接口函数	PF Pixel Data Suite	2	get_pixel_data_float_gpu	做了				
 接口函数	PF Pixel Format Suite		AddSupportedPixelFormat	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
 接口函数	PF Pixel Format Suite		ClearSupportedPixelFormats	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
@@ -940,49 +940,49 @@
 接口函数	PF Utility Suite		IsMediaTrimmed	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
 接口函数	PF Utility Suite		IsTrackEmpty	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
 接口函数	PF Utility Suite		IsTrackItemEffectAppliedToSynthetic	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF World Suite	1	new_world	做了		host.rs:686	有	量过
-接口函数	PF World Suite	1	dispose_world	做了		host.rs:702	有	量过
-接口函数	PF World Suite	2	PF_NewWorld	做了		host.rs:559	有	量过
-接口函数	PF World Suite	2	PF_DisposeWorld	做了		host.rs:574	有	量过
-接口函数	PF World Suite	2	PF_GetPixelFormat	做了		host.rs:582		量过
-接口函数	PF World Transform Suite	1	composite_rect	做了		host.rs:4265		
-接口函数	PF World Transform Suite	1	blend	做了		host.rs:4010	有	量过
-接口函数	PF World Transform Suite	1	convolve	做了		host.rs:4103	有	
-接口函数	PF World Transform Suite	1	copy	做了		host.rs:3348	有	量过
-接口函数	PF World Transform Suite	1	copy_hq	做了		host.rs:3366	有	量过
-接口函数	PF World Transform Suite	1	transfer_rect	做了		host.rs:4222	有	量过
-接口函数	PF World Transform Suite	1	transform_world	做了		host.rs:3914	有	
-接口函数	SP Basic Suite	4	AcquireSuite	做了		host.rs:823	有	
-接口函数	SP Basic Suite	4	ReleaseSuite	做了		host.rs:862	有	
-接口函数	SP Basic Suite	4	IsEqual	做了		host.rs:871		
-接口函数	SP Basic Suite	4	AllocateBlock	做了		host.rs:876		
-接口函数	SP Basic Suite	4	FreeBlock	做了		host.rs:882		
-接口函数	SP Basic Suite	4	ReallocateBlock	做了		host.rs:888		
-接口函数	SP Basic Suite	4	Undefined	做了		host.rs:898		
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4308		
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4324		
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4324		
+接口函数	PF World Suite	1	new_world	做了		host.rs:692	有	量过
+接口函数	PF World Suite	1	dispose_world	做了		host.rs:708	有	量过
+接口函数	PF World Suite	2	PF_NewWorld	做了		host.rs:565	有	量过
+接口函数	PF World Suite	2	PF_DisposeWorld	做了		host.rs:580	有	量过
+接口函数	PF World Suite	2	PF_GetPixelFormat	做了		host.rs:588		量过
+接口函数	PF World Transform Suite	1	composite_rect	做了		host.rs:4271		
+接口函数	PF World Transform Suite	1	blend	做了		host.rs:4016	有	量过
+接口函数	PF World Transform Suite	1	convolve	做了		host.rs:4109	有	
+接口函数	PF World Transform Suite	1	copy	做了		host.rs:3354	有	量过
+接口函数	PF World Transform Suite	1	copy_hq	做了		host.rs:3372	有	量过
+接口函数	PF World Transform Suite	1	transfer_rect	做了		host.rs:4228	有	量过
+接口函数	PF World Transform Suite	1	transform_world	做了		host.rs:3920	有	
+接口函数	SP Basic Suite	4	AcquireSuite	做了		host.rs:829	有	
+接口函数	SP Basic Suite	4	ReleaseSuite	做了		host.rs:868	有	
+接口函数	SP Basic Suite	4	IsEqual	做了		host.rs:877		
+接口函数	SP Basic Suite	4	AllocateBlock	做了		host.rs:882		
+接口函数	SP Basic Suite	4	FreeBlock	做了		host.rs:888		
+接口函数	SP Basic Suite	4	ReallocateBlock	做了		host.rs:894		
+接口函数	SP Basic Suite	4	Undefined	做了		host.rs:904		
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4314		
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4330		
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4330		
 接口函数	PF AE Channel Suite	1	PF_CheckoutLayerChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	PF AE Channel Suite	1	PF_CheckinLayerChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF ANSI Suite	1	atan	做了		host.rs:5171		
-接口函数	PF ANSI Suite	1	atan2	做了		host.rs:5172		
-接口函数	PF ANSI Suite	1	ceil	做了		host.rs:5173	有	
-接口函数	PF ANSI Suite	1	cos	做了		host.rs:5174	有	
-接口函数	PF ANSI Suite	1	exp	做了		host.rs:5175		
-接口函数	PF ANSI Suite	1	fabs	做了		host.rs:5176		
-接口函数	PF ANSI Suite	1	floor	做了		host.rs:5177		
-接口函数	PF ANSI Suite	1	fmod	做了		host.rs:5178		
-接口函数	PF ANSI Suite	1	hypot	做了		host.rs:5179	有	
-接口函数	PF ANSI Suite	1	log	做了		host.rs:5180	有	
-接口函数	PF ANSI Suite	1	log10	做了		host.rs:5181		
-接口函数	PF ANSI Suite	1	pow	做了		host.rs:5182		
-接口函数	PF ANSI Suite	1	sin	做了		host.rs:5183	有	
-接口函数	PF ANSI Suite	1	sqrt	做了		host.rs:5184		
-接口函数	PF ANSI Suite	1	tan	做了		host.rs:5185	有	
-接口函数	PF ANSI Suite	1	sprintf	做了		host.rs:5188		
-接口函数	PF ANSI Suite	1	strcpy	做了		host.rs:5189		
-接口函数	PF ANSI Suite	1	asin	做了		host.rs:5186		
-接口函数	PF ANSI Suite	1	acos	做了		host.rs:5187		
+接口函数	PF ANSI Suite	1	atan	做了		host.rs:5177		
+接口函数	PF ANSI Suite	1	atan2	做了		host.rs:5178		
+接口函数	PF ANSI Suite	1	ceil	做了		host.rs:5179	有	
+接口函数	PF ANSI Suite	1	cos	做了		host.rs:5180	有	
+接口函数	PF ANSI Suite	1	exp	做了		host.rs:5181		
+接口函数	PF ANSI Suite	1	fabs	做了		host.rs:5182		
+接口函数	PF ANSI Suite	1	floor	做了		host.rs:5183		
+接口函数	PF ANSI Suite	1	fmod	做了		host.rs:5184		
+接口函数	PF ANSI Suite	1	hypot	做了		host.rs:5185	有	
+接口函数	PF ANSI Suite	1	log	做了		host.rs:5186	有	
+接口函数	PF ANSI Suite	1	log10	做了		host.rs:5187		
+接口函数	PF ANSI Suite	1	pow	做了		host.rs:5188		
+接口函数	PF ANSI Suite	1	sin	做了		host.rs:5189	有	
+接口函数	PF ANSI Suite	1	sqrt	做了		host.rs:5190		
+接口函数	PF ANSI Suite	1	tan	做了		host.rs:5191	有	
+接口函数	PF ANSI Suite	1	sprintf	做了		host.rs:5194		
+接口函数	PF ANSI Suite	1	strcpy	做了		host.rs:5195		
+接口函数	PF ANSI Suite	1	asin	做了		host.rs:5192		
+接口函数	PF ANSI Suite	1	acos	做了		host.rs:5193		
 接口函数	PF Color16 Suite	1	RGBtoHLS	做了		color.rs:216	有	量过
 接口函数	PF Color16 Suite	1	HLStoRGB	做了		color.rs:233	有	量过
 接口函数	PF Color16 Suite	1	RGBtoYIQ	做了		color.rs:250	有	量过
@@ -997,15 +997,15 @@
 接口函数	PF Sampling16 Suite	1	nn_sample16	做了		host.rs	有	量过
 接口函数	PF Sampling16 Suite	1	subpixel_sample16	做了		host.rs		量过
 接口函数	PF Sampling16 Suite	1	area_sample16	做了		host.rs	有	量过
-接口函数	PF Iterate8 Suite	1 2	iterate	做了		host.rs:3019	有	量过
+接口函数	PF Iterate8 Suite	1 2	iterate	做了		host.rs:3025	有	量过
 接口函数	PF Iterate8 Suite	1 2	iterate_origin	做了		host.rs	有	量过
-接口函数	PF Iterate8 Suite	1 2	iterate_lut	做了		host.rs:4430		量过
+接口函数	PF Iterate8 Suite	1 2	iterate_lut	做了		host.rs:4436		量过
 接口函数	PF Iterate8 Suite	1 2	iterate_origin_non_clip_src	做了		host.rs	有	量过
-接口函数	PF Iterate8 Suite	1 2	iterate_generic	做了		host.rs:4487		量过
-接口函数	PF iterate16 Suite	1 2	iterate	做了		host.rs:3019	有	量过
+接口函数	PF Iterate8 Suite	1 2	iterate_generic	做了		host.rs:4493		量过
+接口函数	PF iterate16 Suite	1 2	iterate	做了		host.rs:3025	有	量过
 接口函数	PF iterate16 Suite	1 2	iterate_origin	做了		host.rs	有	量过
 接口函数	PF iterate16 Suite	1 2	iterate_origin_non_clip_src	做了		host.rs	有	量过
-接口函数	PF iterateFloat Suite	1 2	iterate	做了		host.rs:3019	有	量过
+接口函数	PF iterateFloat Suite	1 2	iterate	做了		host.rs:3025	有	量过
 接口函数	PF iterateFloat Suite	1 2	iterate_origin	做了		host.rs	有	量过
 接口函数	PF iterateFloat Suite	1 2	iterate_origin_non_clip_src	做了		host.rs	有	量过
 接口函数	AE Plugin Helper Suite2		PF_ParseClipboard	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
@@ -1282,62 +1282,62 @@
 回调	in_data->utils		area_sample	做了		host.rs	有	量过
 回调	in_data->utils		get_batch_func_is_deprecated	做了	手册写明停用			
 回调	in_data->utils		end_sampling	做了	不用准备	paths.rs:505		
-回调	in_data->utils		composite_rect	做了		host.rs:4265		
-回调	in_data->utils		blend	做了		host.rs:4010	有	量过
-回调	in_data->utils		convolve	做了		host.rs:4103	有	
-回调	in_data->utils		copy	做了		host.rs:3348	有	量过
-回调	in_data->utils		fill	做了		host.rs:3420	有	量过
+回调	in_data->utils		composite_rect	做了		host.rs:4271		
+回调	in_data->utils		blend	做了		host.rs:4016	有	量过
+回调	in_data->utils		convolve	做了		host.rs:4109	有	
+回调	in_data->utils		copy	做了		host.rs:3354	有	量过
+回调	in_data->utils		fill	做了		host.rs:3426	有	量过
 回调	in_data->utils		gaussian_kernel	做了			有	量过
-回调	in_data->utils		iterate	做了		host.rs:3019	有	量过
-回调	in_data->utils		premultiply	做了		host.rs:4665	有	
-回调	in_data->utils		premultiply_color	做了		host.rs:4717		
-回调	in_data->utils		new_world	做了		host.rs:686	有	量过
-回调	in_data->utils		dispose_world	做了		host.rs:702	有	量过
+回调	in_data->utils		iterate	做了		host.rs:3025	有	量过
+回调	in_data->utils		premultiply	做了		host.rs:4671	有	
+回调	in_data->utils		premultiply_color	做了		host.rs:4723		
+回调	in_data->utils		new_world	做了		host.rs:692	有	量过
+回调	in_data->utils		dispose_world	做了		host.rs:708	有	量过
 回调	in_data->utils		iterate_origin	做了		host.rs	有	量过
-回调	in_data->utils		iterate_lut	做了		host.rs:4430		量过
-回调	in_data->utils		transfer_rect	做了		host.rs:4222	有	量过
-回调	in_data->utils		transform_world	做了		host.rs:3914	有	
-回调	in_data->utils		host_new_handle	做了		host.rs:370	有	
-回调	in_data->utils		host_lock_handle	做了		host.rs:374	有	
-回调	in_data->utils		host_unlock_handle	做了		host.rs:379		
-回调	in_data->utils		host_dispose_handle	做了		host.rs:381	有	
+回调	in_data->utils		iterate_lut	做了		host.rs:4436		量过
+回调	in_data->utils		transfer_rect	做了		host.rs:4228	有	量过
+回调	in_data->utils		transform_world	做了		host.rs:3920	有	
+回调	in_data->utils		host_new_handle	做了		host.rs:376	有	
+回调	in_data->utils		host_lock_handle	做了		host.rs:380	有	
+回调	in_data->utils		host_unlock_handle	做了		host.rs:385		
+回调	in_data->utils		host_dispose_handle	做了		host.rs:387	有	
 回调	in_data->utils		get_callback_addr	做了			有	量过
 回调	in_data->utils		app	没做	报错并写日志			
 回调	in_data->utils		ansi	做了				
 回调	in_data->utils		colorCB	做了				
 回调	in_data->utils		get_platform_data	做了			有	量过
-回调	in_data->utils		host_get_handle_size	做了		host.rs:386	有	
+回调	in_data->utils		host_get_handle_size	做了		host.rs:392	有	
 回调	in_data->utils		iterate_origin_non_clip_src	做了		host.rs	有	量过
-回调	in_data->utils		iterate_generic	做了		host.rs:4487		量过
-回调	in_data->utils		host_resize_handle	做了		host.rs:391	有	
+回调	in_data->utils		iterate_generic	做了		host.rs:4493		量过
+回调	in_data->utils		host_resize_handle	做了		host.rs:397	有	
 回调	in_data->utils		subpixel_sample16	做了		host.rs		量过
 回调	in_data->utils		area_sample16	做了		host.rs	有	量过
-回调	in_data->utils		fill16	做了		host.rs:3443		量过
-回调	in_data->utils		premultiply_color16	做了		host.rs:4742		
+回调	in_data->utils		fill16	做了		host.rs:3449		量过
+回调	in_data->utils		premultiply_color16	做了		host.rs:4748		
 回调	in_data->utils		iterate16	做了			有	量过
 回调	in_data->utils		iterate_origin16	做了				量过
 回调	in_data->utils		iterate_origin_non_clip_src16	做了				量过
-回调	in_data->utils		get_pixel_data8	做了		host.rs:4858	有	量过
-回调	in_data->utils		get_pixel_data16	做了		host.rs:4867	有	量过
-回调	in_data->utils->ansi		atan	做了		host.rs:5171		
-回调	in_data->utils->ansi		atan2	做了		host.rs:5172		
-回调	in_data->utils->ansi		ceil	做了		host.rs:5173	有	
-回调	in_data->utils->ansi		cos	做了		host.rs:5174	有	
-回调	in_data->utils->ansi		exp	做了		host.rs:5175		
-回调	in_data->utils->ansi		fabs	做了		host.rs:5176		
-回调	in_data->utils->ansi		floor	做了		host.rs:5177		
-回调	in_data->utils->ansi		fmod	做了		host.rs:5178		
-回调	in_data->utils->ansi		hypot	做了		host.rs:5179	有	
-回调	in_data->utils->ansi		log	做了		host.rs:5180	有	
-回调	in_data->utils->ansi		log10	做了		host.rs:5181		
-回调	in_data->utils->ansi		pow	做了		host.rs:5182		
-回调	in_data->utils->ansi		sin	做了		host.rs:5183	有	
-回调	in_data->utils->ansi		sqrt	做了		host.rs:5184		
-回调	in_data->utils->ansi		tan	做了		host.rs:5185	有	
-回调	in_data->utils->ansi		sprintf	做了		host.rs:5188		
-回调	in_data->utils->ansi		strcpy	做了		host.rs:5189		
-回调	in_data->utils->ansi		asin	做了		host.rs:5186		
-回调	in_data->utils->ansi		acos	做了		host.rs:5187		
+回调	in_data->utils		get_pixel_data8	做了		host.rs:4864	有	量过
+回调	in_data->utils		get_pixel_data16	做了		host.rs:4873	有	量过
+回调	in_data->utils->ansi		atan	做了		host.rs:5177		
+回调	in_data->utils->ansi		atan2	做了		host.rs:5178		
+回调	in_data->utils->ansi		ceil	做了		host.rs:5179	有	
+回调	in_data->utils->ansi		cos	做了		host.rs:5180	有	
+回调	in_data->utils->ansi		exp	做了		host.rs:5181		
+回调	in_data->utils->ansi		fabs	做了		host.rs:5182		
+回调	in_data->utils->ansi		floor	做了		host.rs:5183		
+回调	in_data->utils->ansi		fmod	做了		host.rs:5184		
+回调	in_data->utils->ansi		hypot	做了		host.rs:5185	有	
+回调	in_data->utils->ansi		log	做了		host.rs:5186	有	
+回调	in_data->utils->ansi		log10	做了		host.rs:5187		
+回调	in_data->utils->ansi		pow	做了		host.rs:5188		
+回调	in_data->utils->ansi		sin	做了		host.rs:5189	有	
+回调	in_data->utils->ansi		sqrt	做了		host.rs:5190		
+回调	in_data->utils->ansi		tan	做了		host.rs:5191	有	
+回调	in_data->utils->ansi		sprintf	做了		host.rs:5194		
+回调	in_data->utils->ansi		strcpy	做了		host.rs:5195		
+回调	in_data->utils->ansi		asin	做了		host.rs:5192		
+回调	in_data->utils->ansi		acos	做了		host.rs:5193		
 回调	in_data->utils->colorCB		RGBtoHLS	做了		color.rs:216	有	量过
 回调	in_data->utils->colorCB		HLStoRGB	做了		color.rs:233	有	量过
 回调	in_data->utils->colorCB		RGBtoYIQ	做了		color.rs:250	有	量过
@@ -1346,11 +1346,11 @@
 回调	in_data->utils->colorCB		Hue	做了		color.rs:304	有	量过
 回调	in_data->utils->colorCB		Lightness	做了		color.rs:308	有	量过
 回调	in_data->utils->colorCB		Saturation	做了		color.rs:316	有	量过
-回调	PF_PreRenderExtra->cb		checkout_layer	做了		host.rs:2669	有	量过
+回调	PF_PreRenderExtra->cb		checkout_layer	做了		host.rs:2675	有	量过
 回调	PF_PreRenderExtra->cb		GuidMixInPtr	做了			有	
-回调	PF_SmartRenderExtra->cb		checkout_layer_pixels	做了		host.rs:2816	有	量过
-回调	PF_SmartRenderExtra->cb		checkin_layer_pixels	做了		host.rs:2858		
-回调	PF_SmartRenderExtra->cb		checkout_output	做了		host.rs:2862	有	
+回调	PF_SmartRenderExtra->cb		checkout_layer_pixels	做了		host.rs:2822	有	量过
+回调	PF_SmartRenderExtra->cb		checkin_layer_pixels	做了		host.rs:2864		
+回调	PF_SmartRenderExtra->cb		checkout_output	做了		host.rs:2868	有	
 回调	PF_EventExtra->cbs		refcon	做了		general.rs	有	
 回调	PF_EventExtra->cbs		layer_to_comp	做了		host/events.rs:476	有	
 回调	PF_EventExtra->cbs		comp_to_layer	做了		host/events.rs:486	有	
