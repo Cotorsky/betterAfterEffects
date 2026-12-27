@@ -717,19 +717,6 @@ pub(crate) const COLUMNS: &[Column] = &[
     Column::new("Video Info", 130.0, true, false),
 ];
 
-/// A footage file's size, read once per path (the list redraws every frame).
-fn file_size(path: &str) -> Option<u64> {
-    thread_local! {
-        static SIZES: std::cell::RefCell<std::collections::HashMap<String, Option<u64>>> =
-            std::cell::RefCell::default();
-    }
-    SIZES.with(|m| {
-        *m.borrow_mut()
-            .entry(path.to_owned())
-            .or_insert_with(|| std::fs::metadata(path).ok().map(|m| m.len()))
-    })
-}
-
 /// "834 KB", "2.3 MB" (AE's Size column).
 pub(crate) fn format_bytes(n: u64) -> String {
     const KB: f64 = 1024.0;
@@ -745,7 +732,12 @@ pub(crate) fn format_bytes(n: u64) -> String {
     }
 }
 
-fn column_value(stage: &Stage, row: &Row, title: &str) -> String {
+fn column_value(
+    stage: &Stage,
+    files: &crate::footage_status::Snapshot,
+    row: &Row,
+    title: &str,
+) -> String {
     let Some(v) = stage.prim(&row.path) else {
         return String::new();
     };
@@ -786,9 +778,9 @@ fn column_value(stage: &Stage, row: &Row, title: &str) -> String {
     match title {
         "Type" => describe(stage, &row.path, row.kind).0,
         // AE's Size is the file's size (empty for comps, solids, folders).
-        "Size" if row.kind == ItemKind::Footage => bae_model::asset::AssetFile::from_prim(&v)
-            .and_then(|f| file_size(&f.original))
-            .map(format_bytes)
+        "Size" if row.kind == ItemKind::Footage => (files.files.get(&row.path))
+            .and_then(|file| files.stamps.get(file))
+            .map(|stamp| format_bytes(stamp.0))
             .unwrap_or_default(),
         "Size" => String::new(),
         // "30", "29.97" (AE drops trailing zeros).
@@ -1200,7 +1192,7 @@ impl Panel for ProjectPanel {
                         if col.title == "Name" || col.title == "Label" { continue; }
                         let r = Rect::from_min_size(pos2(rect.left()+x, rect.top()), vec2(width, rect.height()));
                         if ui.is_rect_visible(r) {
-                            widgets::clipped_text(ui.painter(), r.left_center()+vec2(4.0,0.0), &column_value(stage, row, col.title), theme::small(), color::TEXT, width-8.0);
+                            widgets::clipped_text(ui.painter(), r.left_center()+vec2(4.0,0.0), &column_value(stage, &files, row, col.title), theme::small(), color::TEXT, width-8.0);
                         }
                     }
 
