@@ -106,6 +106,71 @@ fn workspaces_of_ae_are_imported_and_put_back() {
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
 }
 
+/// The keyboard shortcuts the user changed in AE are a preset of their own in BAE.
+#[test]
+fn shortcuts_of_ae_are_used_and_put_back() {
+    let root = tempfile::tempdir().unwrap();
+    let mut gui = Gui::new();
+    let dirs = bae_platform::AppDirs::under_root(root.path().join("bae"));
+    gui.app.insert_resource(dirs);
+    let mut h = gui_with(gui);
+    let folder = settings(root.path(), "One", &[]);
+    let main = "[\"General Section\"]\r\t\"Shortcut File Location\" = E68891E79A84\".txt\"\r";
+    std::fs::write(folder.join("Adobe After Effects 26.2 设置.txt"), main).unwrap();
+    let keys = folder.join("aeks");
+    std::fs::create_dir(&keys).unwrap();
+    let cmd = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    let table = |settings: &str, transmit: &str| {
+        format!(
+            "[\"CEggApp\"]\r\t\"ToggleTransmit\" = \"({transmit})\"\r[\"CSwitchboard\"]\r\t\"CompSettings\" = \"({settings})\"\r"
+        )
+    };
+    let default = table(&format!("{cmd}+K"), "PadSlash");
+    std::fs::write(keys.join("After Effects 默认值.txt"), default).unwrap();
+    std::fs::write(keys.join("我的.txt"), table("F5", "F6")).unwrap();
+
+    let comp_settings = Invocation::new("motion.comp.composition_settings");
+    let key_of = |h: &Ui| {
+        let keymap = h.state().workspace.keymap();
+        let chord = keymap.chord_for_invocation(&comp_settings);
+        chord.map(ToString::to_string)
+    };
+    assert_eq!(key_of(&h).as_deref(), Some("Cmd+K"));
+    open(&mut h);
+    h.state_mut().workspace.add_ae_folder(&folder);
+    h.state_mut().workspace.ae_import().unwrap().wait();
+    settle(&mut h);
+    button(&mut h, "Keyboard Shortcuts");
+    for text in ["我的", "F5", "ToggleTransmit"] {
+        assert!(shows(&h, text), "{text}");
+    }
+    button(&mut h, "Import");
+    assert_eq!(key_of(&h).as_deref(), Some("F5"));
+    assert!(shows(&h, "ToggleTransmit"));
+    button(&mut h, "Put Back");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(key_of(&h).as_deref(), Some("Cmd+K"));
+
+    // Changed again after the import: it stays, and that is said.
+    button(&mut h, "Import");
+    let workbench = h.state_mut().workspace.workbench();
+    let mut mine = workbench.keymap_overrides("ae");
+    mine.bind(bae_ui::Binding::new(
+        "F7",
+        "motion.comp.composition_settings",
+    ));
+    workbench.set_keymap_overrides("ae", mine);
+    button(&mut h, "Put Back");
+    let alert = h.state().workspace.current_alert().unwrap();
+    let what = bae_ui::tr("Keyboard Shortcuts");
+    assert!(alert.message.contains(what), "{}", alert.message);
+    assert_eq!(key_of(&h).as_deref(), Some("F5"));
+}
+
 /// Two imports are put back one after the other, the last first.
 #[test]
 fn imports_are_put_back_one_by_one() {

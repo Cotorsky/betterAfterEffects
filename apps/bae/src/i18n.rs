@@ -25,6 +25,35 @@ const ZH: &[(&str, &str)] = &[
     ("To Import", "要搬的"),
     ("In Use Already", "已经在用，不用搬"),
     ("Where Script Panels Are", "脚本面板的位置"),
+    ("AE's own, none were changed", "AE 自带的，没有改过"),
+    (
+        "“{name}”, {n} commands changed",
+        "“{name}”，改了 {n} 个命令",
+    ),
+    (
+        "After Effects uses its own keyboard shortcuts, which are BAE's too.",
+        "After Effects 用的是自带的快捷键，BAE 本来就一样。",
+    ),
+    (
+        "They become a preset of their own in Edit ▸ Keyboard Shortcuts, where BAE's are still there.",
+        "导入后在“编辑 ▸ 键盘快捷键”里是单独的一个预设，BAE 自带的还在。",
+    ),
+    ("Changed in After Effects", "你在 AE 里改过的"),
+    ("Command", "命令"),
+    ("In BAE Now", "现在"),
+    ("After the Import", "导入后"),
+    ("Shortcut: {command}", "快捷键：{command}"),
+    ("{name} (After Effects)", "{name}（After Effects）"),
+    ("{n} commands, as “{name}”", "{n} 个命令，存成“{name}”"),
+    (
+        "BAE cannot have this key as a shortcut.",
+        "BAE 还不能用这个键做快捷键",
+    ),
+    ("BAE does not have this command.", "BAE 没有这个命令"),
+    (
+        "Put back, except what was changed again since the import: {what}.",
+        "已还原。导入后你又改过的没有动：{what}。",
+    ),
     ("Import: {name}", "导入：{name}"),
     ("None were changed or made", "没有改过或新建的"),
     ("None were open", "上次没有开着的"),
@@ -103,8 +132,8 @@ const ZH: &[(&str, &str)] = &[
     ),
     ("Do Not Offer This Again", "不再提示"),
     (
-        "{name} is on this computer. Its workspaces and script panels can be taken over.",
-        "这台电脑上有 {name}。可以把它的工作区和脚本面板搬过来。",
+        "{name} is on this computer. Its keyboard shortcuts and workspaces can be taken over.",
+        "这台电脑上有 {name}。可以把它的快捷键和工作区搬过来。",
     ),
     (
         "The effect or its layer was deleted. Plug-in changes were not applied.",

@@ -11,6 +11,8 @@ use bae_ui::dialog::{self, Choice};
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::{self, color};
 use bae_ui::widgets;
+use bae_ui::workbench::Workbench;
+use bae_ui_motion::catalog::shortcuts as ae_shortcuts;
 use egui::{Align2, Rect, RichText, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use super::workspaces::{AeWorkspace, Whose};
@@ -49,6 +51,10 @@ struct Found {
     contents: Contents,
     workspaces: Vec<Pick<usize>>,
     panels: bool,
+    shortcuts: bool,
+    /// The keyboard shortcuts as the page shows them, once it has: the command, its
+    /// shortcuts now and then; without the last those that are left out, and why.
+    commands: Option<Vec<(String, String, Result<String, &'static str>)>>,
 }
 
 pub struct Window {
@@ -123,6 +129,8 @@ impl Window {
         self.found = Some(Found {
             workspaces: picks.collect(),
             panels: !contents.panels.is_empty(),
+            shortcuts: contents.shortcuts.is_some(),
+            commands: None,
             contents,
         });
     }
@@ -165,6 +173,7 @@ impl Window {
         match (&self.found, kind) {
             (Some(f), Kind::Workspaces) => f.workspaces.iter().any(|p| p.on),
             (Some(f), Kind::ScriptPanels) => f.panels,
+            (Some(f), Kind::Shortcuts) => f.shortcuts,
             _ => false,
         }
     }
@@ -183,22 +192,22 @@ impl Window {
         self.last = last;
     }
 
-    /// Draws the window. `known`: whether BAE has a panel.
-    pub fn show(&mut self, ctx: &egui::Context, known: &dyn Fn(&str) -> bool) -> Option<Answer> {
+    /// Draws the window.
+    pub fn show(&mut self, ctx: &egui::Context, workbench: &Workbench) -> Option<Answer> {
         if let Some(contents) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) {
             self.reading = None;
             self.take(contents);
         }
         let id = egui::Id::new("bae.ae-import");
         let title = tr("Import from After Effects");
-        match dialog::window(ctx, id, title, |ui| self.draw(ui, known)) {
+        match dialog::window(ctx, id, title, |ui| self.draw(ui, workbench)) {
             Some(answer) => answer,
             None if dialog::closed_by_title_bar(ctx, id) => Some(Answer::Close),
             None => None,
         }
     }
 
-    fn draw(&mut self, ui: &mut Ui, known: &dyn Fn(&str) -> bool) -> Option<Answer> {
+    fn draw(&mut self, ui: &mut Ui, workbench: &Workbench) -> Option<Answer> {
         let mut answer = None;
         let room = ui.ctx().content_rect().height() - dialog::TITLE_BAR_H - 2.0 * dialog::MARGIN;
         let size = vec2(SIZE.x, SIZE.y.min(room - 24.0).max(260.0));
@@ -209,7 +218,7 @@ impl Window {
             child.set_clip_rect(rect.expand(1.0).intersect(ui.clip_rect()));
             child
         };
-        let can_import = [Kind::Workspaces, Kind::ScriptPanels]
+        let can_import = [Kind::Shortcuts, Kind::Workspaces, Kind::ScriptPanels]
             .iter()
             .any(|kind| self.is_chosen(*kind));
         let (ok, cancel, ready) = match self.done {
@@ -268,7 +277,7 @@ impl Window {
         let scroll = egui::ScrollArea::vertical().id_salt(("ae import", self.shown as u8));
         scroll.auto_shrink([false, false]).show(&mut page, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-            self.page(ui, known);
+            self.page(ui, workbench);
         });
         if let Some(from) = &self.last {
             let mut line = part(ui, pos2(all.left(), bottom + foot - 24.0), all.max);
@@ -360,13 +369,21 @@ impl Window {
         };
         let here = self.after_effects().is_some_and(|ae| ae.here);
         let counts = [contents.plug_ins, contents.scripts].map(|n| n.to_string());
+        let shortcuts = match &contents.shortcuts {
+            None => tr("AE's own, none were changed").to_owned(),
+            Some((name, changed)) => tr("“{name}”, {n} commands changed")
+                .replace("{name}", name)
+                .replace("{n}", &changed.len().to_string()),
+        };
         let marks = [
+            Mark::check(contents.shortcuts.is_none(), found.shortcuts),
             Mark::check(found.workspaces.is_empty(), on > 0),
             Mark::check(contents.panels.is_empty(), found.panels),
         ];
         section(ui, tr("To Import"));
-        self.row(ui, Kind::Workspaces, &workspaces, marks[0]);
-        self.row(ui, Kind::ScriptPanels, &panels, marks[1]);
+        self.row(ui, Kind::Shortcuts, &shortcuts, marks[0]);
+        self.row(ui, Kind::Workspaces, &workspaces, marks[1]);
+        self.row(ui, Kind::ScriptPanels, &panels, marks[2]);
         if here {
             section(ui, tr("In Use Already"));
             self.row(ui, Kind::PlugIns, &counts[0], Mark::Done);
@@ -439,12 +456,13 @@ impl Window {
                 }
             }
             Kind::ScriptPanels => found.panels = on,
+            Kind::Shortcuts => found.shortcuts = on,
             Kind::PlugIns | Kind::Scripts => {}
         }
     }
 
     /// What is in the kind selected.
-    fn page(&mut self, ui: &mut Ui, known: &dyn Fn(&str) -> bool) {
+    fn page(&mut self, ui: &mut Ui, workbench: &Workbench) {
         if let Some(done) = &self.done {
             if done.left.is_empty() {
                 ui.label(tr("Everything was imported."));
@@ -488,8 +506,9 @@ impl Window {
             note(ui, &text.replace("{file}", &name).replace("{why}", why));
         }
         match self.shown {
-            Kind::Workspaces => workspaces_page(ui, found, known),
-            Kind::ScriptPanels => panels_page(ui, &found.contents, known),
+            Kind::Shortcuts => shortcuts_page(ui, found, workbench),
+            Kind::Workspaces => workspaces_page(ui, found, workbench),
+            Kind::ScriptPanels => panels_page(ui, &found.contents, workbench),
             Kind::PlugIns | Kind::Scripts => {
                 note(
                     ui,
@@ -530,6 +549,7 @@ impl Mark {
 impl Kind {
     fn title(self) -> &'static str {
         tr(match self {
+            Kind::Shortcuts => "Keyboard Shortcuts",
             Kind::Workspaces => "Workspaces",
             Kind::ScriptPanels => "Where Script Panels Are",
             Kind::PlugIns => "Plug-ins",
@@ -573,7 +593,7 @@ fn script_name(file: &str) -> &str {
     ends.find_map(|end| file.strip_suffix(end)).unwrap_or(file)
 }
 
-fn workspaces_page(ui: &mut Ui, found: &mut Found, known: &dyn Fn(&str) -> bool) {
+fn workspaces_page(ui: &mut Ui, found: &mut Found, workbench: &Workbench) {
     let all = &found.contents.workspaces;
     if all.is_empty() {
         note(
@@ -607,7 +627,7 @@ fn workspaces_page(ui: &mut Ui, found: &mut Found, known: &dyn Fn(&str) -> bool)
     );
     let mut missing: Vec<String> = Vec::new();
     for pick in found.workspaces.iter().filter(|p| p.on) {
-        for panel in all[pick.of].0.left_out(known) {
+        for panel in all[pick.of].0.left_out(&|id| workbench.has_panel(id)) {
             if !missing.contains(&panel) {
                 missing.push(panel);
             }
@@ -620,7 +640,97 @@ fn workspaces_page(ui: &mut Ui, found: &mut Found, known: &dyn Fn(&str) -> bool)
     }
 }
 
-fn panels_page(ui: &mut Ui, contents: &Contents, known: &dyn Fn(&str) -> bool) {
+fn shortcuts_page(ui: &mut Ui, found: &mut Found, workbench: &Workbench) {
+    let Some((_, changed)) = &found.contents.shortcuts else {
+        note(
+            ui,
+            tr("After Effects uses its own keyboard shortcuts, which are BAE's too."),
+        );
+        return;
+    };
+    let commands = found
+        .commands
+        .get_or_insert_with(|| commands(changed, workbench));
+    let part = |ui: &Ui| ui.available_width() / 10.0;
+    for left_out in [false, true] {
+        let mut rows = commands
+            .iter()
+            .filter(|c| c.2.is_err() == left_out)
+            .peekable();
+        if rows.peek().is_none() {
+            continue;
+        }
+        let title = if left_out {
+            "Not Imported"
+        } else {
+            "Changed in After Effects"
+        };
+        dialog::group(ui, tr(title), |ui| {
+            if !left_out {
+                dialog::line(ui, 20.0, |ui| {
+                    let part = part(ui);
+                    cell(ui, tr("Command"), part * 5.0, color::TEXT_DIM);
+                    cell(ui, tr("In BAE Now"), part * 2.5, color::TEXT_DIM);
+                    cell(ui, tr("After the Import"), part * 2.5, color::TEXT_DIM);
+                });
+            }
+            for (command, now, then) in rows {
+                dialog::line(ui, 20.0, |ui| {
+                    let part = part(ui);
+                    cell(ui, command, part * 5.0, color::TEXT);
+                    match then {
+                        Ok(then) => {
+                            cell(ui, now, part * 2.5, color::TEXT);
+                            cell(ui, then, part * 2.5, color::TEXT_STRONG);
+                        }
+                        Err(why) => cell(ui, why, part * 5.0, color::TEXT_DIM),
+                    }
+                });
+            }
+        });
+        ui.add_space(8.0);
+    }
+    note(
+        ui,
+        tr(
+            "They become a preset of their own in Edit ▸ Keyboard Shortcuts, where BAE's are still there.",
+        ),
+    );
+}
+
+/// The rows of [`shortcuts_page`].
+fn commands(
+    changed: &[bae_prefs::ae::Shortcut],
+    workbench: &Workbench,
+) -> Vec<(String, String, Result<String, &'static str>)> {
+    let none = |chords: String| match chords.is_empty() {
+        true => tr("None").to_owned(),
+        false => chords,
+    };
+    let keymap = workbench.keymap();
+    let mut rows = Vec::new();
+    for change in changed {
+        let Some(key) = ae_shortcuts::key_of(change).filter(|k| k.status.works()) else {
+            continue;
+        };
+        let params = ae_shortcuts::params(key);
+        let command = workbench.command_title(key.action, &params);
+        let runs = bae_ui::Invocation::with_params(key.action, params);
+        let now = keymap.bindings.iter().filter(|b| b.invocation() == runs);
+        let mut now: Vec<_> = now.map(|b| b.chord.display()).collect();
+        now.dedup();
+        let then = none(ae_shortcuts::shown(change).join(", "));
+        rows.push((command, none(now.join(", ")), Ok(then)));
+    }
+    let (_, _, left) = super::shortcut_changes(changed, workbench);
+    for not_moved in &left {
+        let (command, why) = super::said(not_moved, workbench);
+        rows.push((command, String::new(), Err(why)));
+    }
+    rows
+}
+
+fn panels_page(ui: &mut Ui, contents: &Contents, workbench: &Workbench) {
     if contents.panels.is_empty() {
         note(
             ui,
@@ -633,7 +743,7 @@ fn panels_page(ui: &mut Ui, contents: &Contents, known: &dyn Fn(&str) -> bool) {
             dialog::line(ui, 20.0, |ui| {
                 let half = ui.available_width() * 0.5;
                 cell(ui, script_name(&panel.script), half, color::TEXT);
-                if !known(&panel.panel) {
+                if !workbench.has_panel(&panel.panel) {
                     cell(
                         ui,
                         tr("BAE does not find this script."),

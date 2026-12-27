@@ -698,8 +698,7 @@ impl Workspace {
         let Some(window) = &mut self.ae_import else {
             return;
         };
-        let known = |id: &str| self.workbench.has_panel(id);
-        let Some(answer) = window.show(ctx, &known) else {
+        let Some(answer) = window.show(ctx, &self.workbench) else {
             return;
         };
         let records = Self::ae_imports(resources);
@@ -720,7 +719,15 @@ impl Workspace {
                 window.was_put_back(last());
                 use bae_ui::dialog::{Alert, AlertKind};
                 self.alert(PendingAlert::new(match put_back {
-                    Ok(()) => Alert::ok(AlertKind::Info, tr("BAE is as it was before the import.")),
+                    Ok(stays) if stays.is_empty() => {
+                        Alert::ok(AlertKind::Info, tr("BAE is as it was before the import."))
+                    }
+                    Ok(stays) => {
+                        let text =
+                            tr("Put back, except what was changed again since the import: {what}.");
+                        let text = text.replace("{what}", &stays.join(", "));
+                        Alert::ok(AlertKind::Info, text)
+                    }
                     Err(error) => {
                         let text = tr("Not everything could be put back: {why}");
                         let text = text.replace("{why}", &error.to_string());
@@ -1383,6 +1390,11 @@ impl Workspace {
     #[cfg(target_os = "macos")]
     pub fn set_standard_system_shortcuts(&mut self, standard: bool) {
         self.workbench.set_standard_system_shortcuts(standard);
+    }
+
+    #[cfg(test)]
+    pub fn workbench(&mut self) -> &mut Workbench {
+        &mut self.workbench
     }
 
     pub fn keymap(&self) -> &bae_ui::Keymap {

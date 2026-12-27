@@ -38,10 +38,10 @@ use crate::toolbar::Toolbar;
 use crate::workspace::WorkspacePreset;
 use crate::{titlebar, widgets};
 
-pub use shortcuts::CommandEntry;
 pub(crate) use shortcuts::ZH as SHORTCUTS_ZH;
 /// Folder of the Keyboard Shortcuts presets in the config folder.
 pub use shortcuts::presets::FOLDER as SHORTCUT_PRESETS_FOLDER;
+pub use shortcuts::{CommandEntry, ShortcutsInUse};
 
 /// Height of the status strip at the bottom of the window.
 pub const STATUS_H: f32 = 0.0;
@@ -664,7 +664,7 @@ impl Workbench {
     }
 
     /// Keymap `id` with the modules' extensions, without the user's changes.
-    pub(super) fn extended_keymap(&self, id: &str) -> Keymap {
+    pub fn extended_keymap(&self, id: &str) -> Keymap {
         let mut base = self
             .keymaps
             .get(id)

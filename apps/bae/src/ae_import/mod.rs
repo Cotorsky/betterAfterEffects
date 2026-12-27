@@ -10,8 +10,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bae_host::ae_prefs::AfterEffects;
 use bae_platform::{AppDirs, SettingsFile, VersionedSettings};
+use bae_prefs::ae::Shortcut;
+use bae_ui::keymap::KeymapOverrides;
 use bae_ui::presets::AE_KEYMAP;
-use bae_ui::workbench::Workbench;
+use bae_ui::workbench::{ShortcutsInUse, Workbench};
+use bae_ui_motion::catalog::shortcuts as ae_shortcuts;
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::tr;
@@ -24,6 +27,9 @@ pub struct Contents {
     pub workspaces: Vec<(AeWorkspace, Whose)>,
     /// The panels of scripts in the workspace in use.
     pub panels: Vec<ScriptPanel>,
+    /// The name of its keyboard shortcuts and what the user changed in them; `None`: they
+    /// are AE's own.
+    pub shortcuts: Option<(String, Vec<Shortcut>)>,
     /// Files that could not be read, and why.
     pub unread: Vec<(PathBuf, String)>,
     /// How many plug-ins and scripts BAE finds in After Effects' own folders.
@@ -73,6 +79,7 @@ pub struct Done {
 /// The kinds of things an After Effects has for BAE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
+    Shortcuts,
     Workspaces,
     ScriptPanels,
     PlugIns,
@@ -100,7 +107,17 @@ pub fn run(window: &Window, workbench: &mut Workbench, records: Option<&Records>
     if window.is_chosen(Kind::ScriptPanels) {
         take_script_panels(&contents.panels, uses, workbench, &mut import, &mut done);
     }
-    let something = import.workspaces.is_some() || !import.panels.is_empty();
+    if let Some((name, changed)) = &contents.shortcuts
+        && window.is_chosen(Kind::Shortcuts)
+    {
+        take_shortcuts(name, changed, workbench, &mut import, &mut done);
+    }
+    let something = import
+        != Import {
+            from: ae.name.clone(),
+            at: import.at,
+            ..Import::default()
+        };
     if something && let Some(Err(error)) = records.map(|r| r.add(import)) {
         tracing::warn!("the import is not written down: {error}");
         let what = tr("The way back to before the import").to_owned();
@@ -157,6 +174,82 @@ fn take_workspaces(
     import.workspaces = Some(Workspaces { before, made });
 }
 
+/// AE's shortcuts `changed` as changes of BAE's, and what is left out.
+pub fn shortcut_changes(
+    changed: &[Shortcut],
+    workbench: &Workbench,
+) -> (KeymapOverrides, usize, Vec<ae_shortcuts::NotMoved>) {
+    let keymap = workbench.extended_keymap(AE_KEYMAP);
+    ae_shortcuts::changes(changed, &keymap, &|key| key.status.works())
+}
+
+/// Makes AE's shortcuts called `name` a preset, and uses it.
+fn take_shortcuts(
+    name: &str,
+    changed: &[Shortcut],
+    workbench: &mut Workbench,
+    import: &mut Import,
+    done: &mut Done,
+) {
+    let (changes, moved, left) = shortcut_changes(changed, workbench);
+    for not_moved in left {
+        let (command, why) = said(&not_moved, workbench);
+        let what = tr("Shortcut: {command}").replace("{command}", &command);
+        done.left.push((what, why.to_owned()));
+    }
+    if changes.is_empty() {
+        return;
+    }
+    let before = workbench.shortcuts_in_use(AE_KEYMAP);
+    // (AE calls the first one it makes "Custom", as BAE does.)
+    let name = tr("{name} (After Effects)").replace("{name}", name);
+    match workbench.add_shortcuts(AE_KEYMAP, &name, changes) {
+        Ok(file) => {
+            let after = workbench.shortcuts_in_use(AE_KEYMAP);
+            import.shortcuts = Some(Shortcuts { before, after });
+            let said = tr("{n} commands, as “{name}”").replace("{n}", &moved.to_string());
+            let name = file.strip_suffix(".txt").unwrap_or(&file);
+            done.moved
+                .push((Kind::Shortcuts, said.replace("{name}", name)));
+        }
+        Err(error) => {
+            let what = tr("Keyboard Shortcuts").to_owned();
+            done.left.push((what, error.to_string()));
+        }
+    }
+}
+
+/// A shortcut that is left out: its command and keys, and why.
+pub fn said(left: &ae_shortcuts::NotMoved, workbench: &Workbench) -> (String, &'static str) {
+    let (command, why) = match &left.action {
+        Some((action, params)) => (
+            workbench.command_title(action, params),
+            tr("BAE cannot have this key as a shortcut."),
+        ),
+        // (AE's own name of it: BAE has none.)
+        None => (left.command.clone(), tr("BAE does not have this command.")),
+    };
+    match left.keys.is_empty() {
+        true => (command, why),
+        false => (format!("{command}  {}", left.keys), why),
+    }
+}
+
+/// Puts the shortcuts back, unless the user has changed them since: then they stay.
+fn put_back_shortcuts(workbench: &mut Workbench, import: &Import) -> io::Result<bool> {
+    let Some(shortcuts) = &import.shortcuts else {
+        return Ok(true);
+    };
+    if workbench.shortcuts_in_use(AE_KEYMAP) != shortcuts.after {
+        return Ok(false);
+    }
+    workbench.use_shortcuts(AE_KEYMAP, shortcuts.before.clone());
+    if let Some(made) = &shortcuts.after.preset {
+        workbench.delete_shortcuts(AE_KEYMAP, made)?;
+    }
+    Ok(true)
+}
+
 /// Opens the panels of scripts AE had open beside the same panels; `there`: the workspace
 /// they are in is BAE's now, with them.
 fn take_script_panels(
@@ -191,11 +284,16 @@ fn take_script_panels(
     }
 }
 
-/// Puts everything back as it was before the last import.
-pub fn put_back(workbench: &mut Workbench, records: &Records) -> io::Result<()> {
+/// Puts everything back as it was before the last import. What stays, because the user has
+/// changed it since.
+pub fn put_back(workbench: &mut Workbench, records: &Records) -> io::Result<Vec<&'static str>> {
+    let mut stays = Vec::new();
     let Some(import) = records.last() else {
-        return Ok(());
+        return Ok(stays);
     };
+    if !put_back_shortcuts(workbench, &import)? {
+        stays.push(tr("Keyboard Shortcuts"));
+    }
     let now = workbench.active_workspace().to_owned();
     if !import.panels.is_empty() && workbench.switch_workspace(&import.panels_in) {
         for panel in &import.panels {
@@ -204,7 +302,8 @@ pub fn put_back(workbench: &mut Workbench, records: &Records) -> io::Result<()> 
         workbench.switch_workspace(&now);
     }
     put_back_workspaces(workbench, &import);
-    records.remove_last()
+    records.remove_last()?;
+    Ok(stays)
 }
 
 /// What one import changed.
@@ -215,12 +314,21 @@ pub struct Import {
     /// Seconds since 1970.
     pub at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcuts: Option<Shortcuts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspaces: Option<Workspaces>,
     /// Panels that were opened, and the workspace they were opened in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panels: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub panels_in: String,
+}
+
+/// The keyboard shortcuts before and after.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shortcuts {
+    pub before: ShortcutsInUse,
+    pub after: ShortcutsInUse,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
