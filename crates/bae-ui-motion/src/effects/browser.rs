@@ -14,7 +14,7 @@ use std::{path::PathBuf, sync::Arc};
 use bae_ui::theme::color;
 use bae_ui::widgets;
 use bae_ui::{Invocation, Panel, PanelContext, TabInfo, tr};
-use egui::{Sense, Ui};
+use egui::{Rect, Sense, Ui, vec2};
 
 use super::EffectDrag;
 use crate::actions;
@@ -238,6 +238,14 @@ impl EffectsPanel {
         for entry in files.iter().filter(|e| preset_matches(e, query)) {
             let selected =
                 matches!(&self.selection, Some(Selection::Preset(p)) if *p == entry.path);
+            // Rows out of sight only take their room: there can be thousands.
+            let room = vec2(1.0, ui.spacing().interact_size.y);
+            let here = Rect::from_min_size(ui.cursor().min, room);
+            if !ui.is_rect_visible(here) && !(selected && self.reveal) {
+                ui.allocate_space(room);
+                rows.push((Selection::Preset(entry.path.clone()), None));
+                continue;
+            }
             let resp = ui
                 .selectable_label(selected, &entry.name)
                 .interact(egui::Sense::drag());
@@ -304,9 +312,7 @@ impl EffectsPanel {
 
 /// Whether a search finds `preset`: by its name or a folder it is in.
 fn preset_matches(preset: &IndexedPreset, query: &str) -> bool {
-    query.is_empty()
-        || preset.name.to_lowercase().contains(query)
-        || preset.folder.to_lowercase().contains(query)
+    query.is_empty() || preset.find.contains(query)
 }
 
 /// Category key of the user presets (AE lists it first).

@@ -167,10 +167,16 @@ pub(crate) struct IndexedPreset {
     /// The one effect it holds (a preset for that effect's own menu); not
     /// looked up for After Effects' presets.
     pub effect: Option<String>,
+    /// What a search finds it by, in small letters: its name and the folders it is in.
+    pub find: String,
     stamp: Option<(std::time::SystemTime, u64)>,
 }
 
 impl IndexedPreset {
+    fn found_by(folder: &str, name: &str) -> String {
+        format!("{}\n{}", name.to_lowercase(), folder.to_lowercase())
+    }
+
     pub(crate) fn source(&self) -> PresetSource {
         PresetSource::File(self.path.clone())
     }
@@ -264,6 +270,7 @@ impl PresetIndex {
                     entries: list(&folder)
                         .into_iter()
                         .map(|(folder, name, path)| IndexedPreset {
+                            find: IndexedPreset::found_by(&folder, &name),
                             folder,
                             name,
                             path,
@@ -292,6 +299,7 @@ impl PresetIndex {
                         _ => None,
                     };
                     Some(IndexedPreset {
+                        find: IndexedPreset::found_by(&folder, &name),
                         folder,
                         name,
                         path,
