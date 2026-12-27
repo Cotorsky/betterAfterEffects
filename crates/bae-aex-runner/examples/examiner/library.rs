@@ -111,10 +111,12 @@ unsafe fn items(a: &Ask, about: &str) -> Vec<(String, ae::AEGP_ItemH)> {
 }
 
 fn interpretation(i: &ae::AEGP_FootageInterp) -> String {
+    // (A packed struct's.)
+    let (kind, order) = ({ i.il.type_ }, { i.il.order });
     format!(
         "fields {} {} alpha {} {} {} {} pulldown {} loops {} aspect {}/{} fps {:.4} conform {:.4} depth {} motion {}",
-        i.il.type_,
-        i.il.order,
+        kind,
+        order,
         i.al.flags,
         i.al.redCu,
         i.al.greenCu,
