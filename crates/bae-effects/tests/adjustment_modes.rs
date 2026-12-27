@@ -179,3 +179,59 @@ fn an_adjustment_layer_dissolves_pixel_by_pixel() {
     assert_eq!(before + after, 200 * 100, "{before} {after}");
     assert!((5000..7000).contains(&after), "{after}");
 }
+
+/// One in a collapsed pre-comp is drawn over what is below that, in its mode too: Invert over
+/// orange and over white, as AE 26.2.1 draws it at 8 bits.
+#[test]
+fn modes_of_adjustment_layers_reach_out_of_a_collapsed_pre_comp() {
+    use bae_model::{FrameRate, Time};
+    use bae_render::fixture::SceneBuilder;
+    use bae_render::{AnimEvaluator, CompEvaluator as _, OutputAlpha};
+    let Some(gpu) = context() else { return };
+    let mut renderer = renderer(&gpu);
+    for (mode, opacity, ae) in [
+        ("multiply", 100.0, [[0, 61, 23], [0, 0, 0]]),
+        ("screen", 100.0, [[255, 194, 232], [255, 255, 255]]),
+        ("multiply", 50.0, [[127, 107, 24], [127, 127, 127]]),
+    ] {
+        let mut b = SceneBuilder::new();
+        let mut comp = |name| {
+            b.comp(name, 200, 100, FrameRate::FPS_25, Time::ONE_SECOND)
+                .unwrap()
+        };
+        let (main, inner) = (comp("main"), comp("inner"));
+        let adjust = (b.solid_layer(&inner, "adjust", [1.0; 4], [200, 100], [0.0; 2])).unwrap();
+        b.set(&adjust, "adjustment_layer", Value::Bool(true))
+            .unwrap();
+        b.set(&adjust, "blend_mode", Value::Enum(mode.into()))
+            .unwrap();
+        b.prim(&format!("{}/effects", adjust.as_str()), "Folder")
+            .unwrap();
+        let effect = format!("{}/effects/invert", adjust.as_str());
+        let effect = b.prim(&effect, "Effect").unwrap();
+        let invert = Value::String("ADBE Invert".into());
+        b.set(&effect, "match_name", invert).unwrap();
+        let pre = b.layer(&main, "pre", "pre_comp", Some(&inner)).unwrap();
+        b.set(&pre, "collapse_transformation", Value::Bool(true))
+            .unwrap();
+        b.set(&pre, "transform:opacity", Value::Float(opacity))
+            .unwrap();
+        let (orange, white) = ([1.0, 0.6, 0.1, 1.0], [1.0; 4]);
+        b.solid_layer(&main, "orange", orange, [100, 100], [0.0; 2])
+            .unwrap();
+        b.solid_layer(&main, "white", white, [200, 100], [0.0; 2])
+            .unwrap();
+        let stage = b.into_stage();
+        let comp = AnimEvaluator::new(None).evaluate(&stage, &main, Time::ZERO);
+        let frame = renderer
+            .render_frame(&comp.unwrap(), &RenderRequest::full())
+            .unwrap();
+        let picture = renderer.read_rgba8(&frame, OutputAlpha::Straight).unwrap();
+        for (x, ae) in [50, 150].into_iter().zip(ae) {
+            let at = (50 * 200 + x) * 4;
+            let got = &picture.data[at..at + 3];
+            let near = got.iter().zip(ae).all(|(got, ae)| got.abs_diff(ae) <= 2);
+            assert!(near, "{mode} {opacity} at {x}: {got:?}, AE {ae:?}");
+        }
+    }
+}
