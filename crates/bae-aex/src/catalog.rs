@@ -10,11 +10,11 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::UNIX_EPOCH;
 
 use bae_aex_host::general::{General, InstalledEffect};
-pub use bae_aex_host::ipc::NOT_PROVIDED;
-use bae_aex_host::ipc::{EffectInfo, Runner, RunnerError};
+use bae_aex_host::ipc::{CLOSED, EffectInfo, NO_RUNNER, Runner, RunnerError, TOO_MUCH_MEMORY};
+pub use bae_aex_host::ipc::{NOT_HERE, NOT_PROVIDED};
 use bae_aex_host::model::effect_def;
 use bae_aex_host::pipl::{MatchName, PluginDescriptor};
-use bae_aex_host::scan::{Found, Installed, scan};
+use bae_aex_host::scan::{Found, Installed, NO_CODE, NO_EFFECT, SHUT, adobes_own, scan};
 use bae_app::Owner;
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
 use bae_render::effect::registry_id;
@@ -31,6 +31,29 @@ pub const OWNER: &str = bae_aex_host::model::COMPAT_PLUGIN_ID;
 struct CachedFile {
     stamp: (u64, u64),
     effects: Vec<Result<EffectInfo, String>>,
+}
+
+impl CachedFile {
+    /// Why the file's effects were not there, if none of `effects` was: it did not start.
+    fn failed(&self, effects: &[Installed]) -> Option<&str> {
+        let of = |e: &Installed| {
+            let own = self.effects.get(e.effect as usize);
+            // (One that could not be described has one error for all.)
+            own.or(self.effects.first().filter(|r| r.is_err()))
+        };
+        let mut found = effects.iter().filter_map(of);
+        let first = found.next()?.as_ref().err()?;
+        found.all(Result::is_err).then_some(first)
+    }
+
+    /// Whether this is still to be believed of `effects`. A plug-in that did not start is tried
+    /// again when BAE is started or searches `again`: what it lacked may be there now. Only
+    /// when the user has BAE search, where trying it anew cannot help by itself or does harm.
+    fn stands(&self, effects: &[Installed], again: bool) -> bool {
+        let known = [NOT_PROVIDED, CLOSED, TOO_MUCH_MEMORY];
+        let failed = self.failed(effects);
+        failed.is_none_or(|why| !again && known.iter().any(|text| why.contains(text)))
+    }
 }
 
 /// How many starts in a row a plug-in file may crash the runner when its
@@ -145,7 +168,40 @@ pub enum NotLoaded<'a> {
     /// It did not start, after it asked for these suites, which BAE does not
     /// have.
     Lacks(&'a str),
+    /// BAE's own program that runs plug-ins is not there or does not start.
+    Runner,
+    /// These libraries of Microsoft's, which it was made with, are not on this computer.
+    Runtime(&'a str),
+    /// These libraries are not there: files that belong to it, or of another program's.
+    Files(&'a str),
+    /// It wants something newer of a library than there is.
+    Outdated,
+    /// It is for other computers: of 32 bits, or for another processor.
+    OtherComputer,
+    /// The system or an antivirus program does not let it run.
+    Forbidden,
+    /// It may not be read, or its folder.
+    NoAccess,
+    /// The user closed the window it asked something in: to sign in, for its licence.
+    Closed,
+    /// There is no effect in it, as far as it can be read.
+    NoEffect,
+    /// It started and gave up; what it says of that, or the number of the error.
+    Refused(&'a str),
 }
+
+/// What Microsoft's runtime libraries for programs in C++ are called, before their versions.
+const RUNTIME: [&str; 9] = [
+    "msvcp",
+    "msvcr",
+    "vcruntime",
+    "concrt",
+    "vccorlib",
+    "vcomp",
+    "mfc",
+    "ucrtbase",
+    "api-ms-win-crt",
+];
 
 impl<'a> NotLoaded<'a> {
     /// The cause a load failure's notice gives in its `detail`, for a text in
@@ -154,13 +210,75 @@ impl<'a> NotLoaded<'a> {
         if let Some((_, suites)) = detail.split_once(NOT_PROVIDED) {
             return Some(NotLoaded::Lacks(suites));
         }
-        [
+        if let Some((_, files)) = detail.split_once(NOT_HERE) {
+            let of_microsoft = |file: &str| {
+                let file = file.to_ascii_lowercase();
+                RUNTIME.iter().any(|name| file.starts_with(name))
+            };
+            return Some(match files.split(", ").all(of_microsoft) {
+                true => NotLoaded::Runtime(files),
+                false => NotLoaded::Files(files),
+            });
+        }
+        let known = [
             (BLOCKED, NotLoaded::Blocked),
             (CRASHED, NotLoaded::Crashed),
             (GAVE_UP, NotLoaded::GaveUp),
-        ]
-        .into_iter()
-        .find_map(|(text, cause)| detail.contains(text).then_some(cause))
+            (NO_RUNNER, NotLoaded::Runner),
+            (NO_CODE, NotLoaded::OtherComputer),
+            (NO_EFFECT, NotLoaded::NoEffect),
+            (CLOSED, NotLoaded::Closed),
+        ];
+        let known = known.into_iter();
+        known
+            .filter_map(|(text, cause)| detail.contains(text).then_some(cause))
+            .next()
+            .or_else(|| Self::of_the_system(detail))
+            .or_else(|| {
+                // ("GLOBAL_SETUP failed (513): what it says")
+                let (_, said) = detail.split_once(" failed (")?;
+                let (code, said) = said.split_once(')')?;
+                code.parse::<i32>().ok()?;
+                let said = said.trim_start_matches(':').trim();
+                Some(NotLoaded::Refused(if said.is_empty() {
+                    code
+                } else {
+                    said
+                }))
+            })
+    }
+
+    /// What the number says that Windows gave for an error.
+    fn of_the_system(detail: &str) -> Option<Self> {
+        let (_, code) = detail.rsplit_once("(os error ")?;
+        let code: u32 = code.split_once(')')?.0.parse().ok()?;
+        match (cfg!(windows), code) {
+            // Access denied; used by another program alone.
+            (true, 5 | 32) | (false, 1 | 13) => Some(NotLoaded::NoAccess),
+            // A function that a library it needs does not have (not one of its own).
+            (true, 127) if detail.contains("LoadLibrary") => Some(NotLoaded::Outdated),
+            (true, 193 | 216) => Some(NotLoaded::OtherComputer),
+            // A virus; an administrator's rule; the signature; Smart App Control.
+            (true, 225 | 226 | 577 | 1260 | 4551) => Some(NotLoaded::Forbidden),
+            _ if detail.contains(SHUT) => Some(NotLoaded::NoAccess),
+            _ => None,
+        }
+    }
+}
+
+/// A plug-in that was found and is not used, or a folder that could not be looked into.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unused {
+    pub path: PathBuf,
+    /// As the log has it: [`NotLoaded::of`] knows the usual ones.
+    pub why: String,
+}
+
+impl Unused {
+    /// The file's or folder's name.
+    pub fn name(&self) -> String {
+        let name = self.path.file_name().unwrap_or(self.path.as_os_str());
+        name.to_string_lossy().into_owned()
     }
 }
 
@@ -273,9 +391,14 @@ impl Drop for SaveOnExit {
     }
 }
 
-/// The effects registered: which file each is from, and the file as it was then.
+/// What the searches found.
 #[derive(Clone, Default)]
-pub struct Known(Arc<Mutex<BTreeMap<String, Source>>>);
+pub struct Known {
+    /// The effects registered: which file each is from, and the file as it was then.
+    effects: Arc<Mutex<BTreeMap<String, Source>>>,
+    /// What was found and is not used, by the last search.
+    unused: Arc<Mutex<Vec<Unused>>>,
+}
 
 /// A file, which of its effects, and its size and time.
 type Source = (PathBuf, u32, (u64, u64));
@@ -285,12 +408,17 @@ impl Known {
         (of.path.clone(), of.effect, stamp(&of.path))
     }
 
+    /// What the last search found and BAE does not use, as far as it is.
+    pub fn unused(&self) -> Vec<Unused> {
+        self.unused.lock().clone()
+    }
+
     /// Takes the effects that are not in `found` any more out of the registries; how many.
     fn drop_missing(&self, registries: &AppEffectRegistries, found: &[Installed]) -> usize {
         let names: std::collections::HashSet<&str> = (found.iter())
             .map(|f| f.descriptor.match_name.as_str())
             .collect();
-        let mut known = self.0.lock();
+        let mut known = self.effects.lock();
         let before = known.len();
         known.retain(|name, _| {
             // (BAE's own effect is behind these.)
@@ -307,7 +435,7 @@ impl Known {
 
     /// Whether that very effect is registered.
     fn has(&self, found: &Installed) -> bool {
-        let known = self.0.lock();
+        let known = self.effects.lock();
         known.get(found.descriptor.match_name.as_str()) == Some(&Self::source(found))
     }
 }
@@ -322,7 +450,7 @@ pub struct Changes {
 }
 
 /// [`register_installed`] once more: what is in `known` as it is now stays untouched, what is
-/// gone goes.
+/// gone goes, and what did not start is tried again.
 pub(crate) fn search_again(
     registries: &AppEffectRegistries,
     notices: &Notices,
@@ -344,6 +472,7 @@ pub(crate) fn search_again(
         registering,
         describe,
         known,
+        true,
     );
     Changes {
         found: done.effects,
@@ -404,6 +533,7 @@ pub(crate) fn register_first(
         registering,
         describe,
         known,
+        false,
     )
     .0
 }
@@ -445,7 +575,8 @@ const AT_ONCE: usize = 2;
 /// More while that many of them wait for the user.
 const WAIT_AT_ONCE: usize = 4;
 
-/// [`register_installed`], reading files with `describe`; and how many effects are gone.
+/// [`register_installed`], reading files with `describe`, and `again` those that failed
+/// before; and how many effects are gone.
 #[allow(clippy::too_many_arguments)]
 fn register_known(
     registries: &AppEffectRegistries,
@@ -456,17 +587,24 @@ fn register_known(
     registering: bae_app::Registering,
     describe: Describe,
     known: &Known,
+    again: bool,
 ) -> (Registered, usize) {
     let Found {
         effects: mut found,
+        others,
         skipped,
         unread,
         general,
     } = found;
     let mut done = Registered {
-        problems: skipped,
+        problems: skipped.iter().map(ToString::to_string).collect(),
         ..Registered::default()
     };
+    let unused = skipped.into_iter().map(|s| Unused {
+        path: s.path,
+        why: s.why,
+    });
+    *known.unused.lock() = unused.collect();
     let runner = stamp(runner_exe);
     let mut cache = match std::fs::read(&cache_file.path)
         .ok()
@@ -497,7 +635,7 @@ fn register_known(
             }
         }
     };
-    let others = general.len() != cache.general.len();
+    let fewer_or_more = general.len() != cache.general.len();
     let as_known = |path: PathBuf| {
         let stamp = stamp(&path);
         let known = cache.general.get(&path).filter(|f| f.stamp == stamp);
@@ -505,7 +643,7 @@ fn register_known(
         (known.is_some(), path, GeneralFile { stamp, names })
     };
     let general: Vec<_> = general.into_iter().map(as_known).collect();
-    if others || general.iter().any(|(same, ..)| !same) {
+    if fewer_or_more || general.iter().any(|(same, ..)| !same) {
         let lacks =
             |e: &Result<EffectInfo, String>| e.as_ref().is_err_and(|e| e.contains(NOT_PROVIDED));
         cache
@@ -521,13 +659,16 @@ fn register_known(
     plugins.install();
     cache.general = general.into_iter().map(|(_, path, f)| (path, f)).collect();
     for (path, in_ae) in unread {
-        match says_itself(&path, in_ae, &mut cache, &describe) {
+        match says_itself(&path, in_ae, &mut cache, &describe, again) {
             // (BAE has Adobe's own effects itself.)
             Ok(effects) => found.extend(
                 (effects.into_iter())
                     .filter(|e| !(in_ae && e.descriptor.match_name.as_str().starts_with("ADBE "))),
             ),
-            Err(e) => done.problems.push(e),
+            Err(why) => {
+                done.problems.push(why.clone());
+                known.unused.lock().push(Unused { path, why });
+            }
         }
     }
     let gone = known.drop_missing(registries, &found);
@@ -540,14 +681,15 @@ fn register_known(
     // before any unrelated runner can block or crash. Keep file order
     // within each group. A project reader may still claim any job.
     let mut files: Vec<_> = files.into_iter().collect();
-    let unread = |path: &PathBuf| {
-        cache
-            .files
-            .get(path)
-            .is_none_or(|file| file.stamp != stamp(path))
+    // (Those that failed last time come last of all.)
+    let unread = |(path, effects): &(PathBuf, Vec<Installed>)| match cache.files.get(path) {
+        Some(file) if file.stamp != stamp(path) => 1,
+        Some(file) if !file.stands(effects, again) => 2,
+        Some(_) => 0,
+        None => 1,
     };
-    files.sort_by_cached_key(|(path, _)| unread(path));
-    let read = files.partition_point(|(path, _)| !unread(path));
+    files.sort_by_cached_key(unread);
+    let read = files.partition_point(|file| unread(file) == 0);
     let learned = Arc::new(crate::learned::Learned::load(
         cache_file.path.with_file_name("aex-learned.json"),
     ));
@@ -561,6 +703,8 @@ fn register_known(
         general: plugins,
         done: Mutex::new(done),
         known: known.clone(),
+        others: Mutex::new(others),
+        again,
     });
     cache_file
         .active
@@ -575,7 +719,7 @@ fn register_known(
             .collect();
         let (scan, left) = (scan.clone(), left.clone());
         (names, move |wanted| {
-            scan.register_file(path, effects, wanted);
+            let _ = scan.register_file(path, effects, wanted);
             if at < read {
                 left.fetch_sub(1, Ordering::Release);
             }
@@ -630,13 +774,16 @@ fn says_itself(
     in_ae: bool,
     cache: &mut Cache,
     describe: &Describe,
+    again: bool,
 ) -> Result<Vec<Installed>, String> {
     let stamp = stamp(path);
     let known = cache.files.get(path).filter(|f| f.stamp == stamp);
+    let fails = |file: &&CachedFile| file.effects.iter().any(Result::is_err);
     let effects = match known {
-        Some(file) => file.effects.clone(),
-        None => {
-            // (One that cannot be asked is left alone until it or BAE changes.)
+        Some(file) if !(again && fails(&file)) => file.effects.clone(),
+        _ => {
+            // (One that cannot be asked is left alone until it or BAE changes, or the user has
+            // BAE search again: everything else waits for this.)
             let effects = describe(path, false)
                 .unwrap_or_else(|e| vec![Err(format!("{}: {e}", path.display()))]);
             cache.changed = true;
@@ -675,10 +822,15 @@ struct Scan {
     general: Arc<General>,
     done: Mutex<Registered>,
     known: Known,
+    /// The same effects in other files ([`Found::others`]), as far as they were not tried.
+    others: Mutex<Vec<Installed>>,
+    /// What failed before is tried again, whatever it was.
+    again: bool,
 }
 
 impl Scan {
-    fn register_file(&self, path: PathBuf, effects: Vec<Installed>, wanted: bool) {
+    /// Registers `effects`, which the file at `path` has; whether they are all there then.
+    fn register_file(&self, path: PathBuf, effects: Vec<Installed>, wanted: bool) -> bool {
         let stamp = stamp(&path);
         let blocked = blocked_quarantine(&path);
         let mut cache = self.cache.lock();
@@ -690,20 +842,27 @@ impl Scan {
             .map_or(0, |c| c.times);
         // Why the file is not loaded, for a notice.
         let mut not_loaded = None;
+        // The same as last time is not said again.
+        let before = cache.files.get(&path).filter(|c| c.stamp == stamp);
+        let before = before.and_then(|c| c.failed(&effects)).map(str::to_owned);
         let described = match cache.files.get(&path) {
             // A failure from before macOS's block was known is tried again.
             Some(c)
                 if c.stamp == stamp
-                    && !(blocked.is_some() && c.effects.iter().all(|e| e.is_err())) =>
+                    && c.stands(&effects, self.again)
+                    && !(blocked.is_some() && before.is_some()) =>
             {
                 c.effects.clone()
             }
-            _ if blocked.is_none() && crashed >= CRASHES_BEFORE_GIVING_UP => {
+            _ if blocked.is_none() && crashed >= CRASHES_BEFORE_GIVING_UP && !self.again => {
                 let message = crash_message(&path, None, crashed);
                 not_loaded = Some(message.clone());
                 vec![Err(message)]
             }
-            _ if blocked.is_some() && cache.blocked.get(&path) == blocked.as_ref() => {
+            _ if blocked.is_some()
+                && cache.blocked.get(&path) == blocked.as_ref()
+                && !self.again =>
+            {
                 vec![Err(blocked_message(&path))]
             }
             _ => {
@@ -734,6 +893,7 @@ impl Scan {
                     vec![Err(blocked_message(&path))]
                 } else if let Err(RunnerError::Crashed(why)) = &described {
                     // Not kept with the files: tried again next start.
+                    cache.files.remove(&path);
                     cache.blocked.remove(&path);
                     let times = crashed + 1;
                     let runner = cache.runner;
@@ -751,25 +911,25 @@ impl Scan {
                 } else {
                     cache.blocked.remove(&path);
                     cache.crashes.remove(&path);
-                    let effects = described
+                    let read = described
                         .unwrap_or_else(|e| vec![Err(e.to_string())])
                         .into_iter()
-                        .map(|r| r.map_err(|e| format!("{}: {e}", path.display())))
-                        .collect::<Vec<_>>();
-                    // Said when it is read, not at every start: only another
-                    // build of BAE can change it.
-                    not_loaded = effects
-                        .iter()
-                        .find_map(|e| e.as_ref().err().filter(|e| e.contains(NOT_PROVIDED)))
-                        .cloned();
-                    cache.files.insert(
-                        path.clone(),
-                        CachedFile {
-                            stamp,
-                            effects: effects.clone(),
-                        },
-                    );
-                    effects
+                        .map(|r| r.map_err(|e| format!("{}: {e}", path.display())));
+                    let file = CachedFile {
+                        stamp,
+                        effects: read.collect(),
+                    };
+                    // Said when it is new, not at every start. (Of a file with several, that
+                    // one of them lacks something of BAE's; Adobe's own BAE does not need.)
+                    let lacks = |e: &&String| e.contains(NOT_PROVIDED);
+                    let mut errors = file.effects.iter().filter_map(|e| e.as_ref().err());
+                    let whole = file.failed(&effects).filter(|_| !adobes_own(&path));
+                    not_loaded = (errors.find(lacks).map(String::as_str).or(whole))
+                        .filter(|why| before.as_deref() != Some(why))
+                        .map(str::to_owned);
+                    let read = file.effects.clone();
+                    cache.files.insert(path.clone(), file);
+                    read
                 }
             }
         };
@@ -777,15 +937,8 @@ impl Scan {
             not_loaded = Some(blocked_message(&path));
         }
         drop(cache);
-        if let Some(detail) = not_loaded {
-            self.notices.post(Notice {
-                kind: NoticeKind::LoadFailed,
-                plugin: path
-                    .file_name()
-                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-                detail,
-            });
-        }
+        // Why one of them is not there, nor from elsewhere.
+        let mut failed = None;
         for installed in effects {
             // A file that could not be described has one error for all.
             let entry = described
@@ -795,6 +948,9 @@ impl Scan {
                 Some(Ok(info)) => info,
                 Some(Err(e)) => {
                     self.done.lock().problems.push(e.clone());
+                    if !self.is_elsewhere(&installed, wanted) {
+                        failed.get_or_insert_with(|| e.clone());
+                    }
                     continue;
                 }
                 None => continue,
@@ -811,7 +967,7 @@ impl Scan {
                 Ok(true) => {
                     tracing::debug!("AE plug-in effect {name} registered");
                     let source = Known::source(&installed);
-                    self.known.0.lock().insert(name.to_owned(), source);
+                    self.known.effects.lock().insert(name.to_owned(), source);
                     let mut done = self.done.lock();
                     done.effects += 1;
                     if installed.in_ae {
@@ -823,11 +979,48 @@ impl Scan {
                 // problem, said where it is seen.
                 Err(e) => {
                     tracing::warn!("AE plug-in effect not registered: {e}");
-                    self.done.lock().problems.push(e);
+                    self.done.lock().problems.push(e.clone());
+                    failed.get_or_insert(e);
                 }
             }
         }
+        let Some(why) = failed else {
+            return true;
+        };
+        let unused = Unused { path, why };
+        if let Some(detail) = not_loaded {
+            self.notices.post(Notice {
+                kind: NoticeKind::LoadFailed,
+                plugin: unused.name(),
+                detail,
+            });
+        }
+        self.known.unused.lock().push(unused);
+        false
     }
+
+    /// Whether `effect`, whose file did not start, is there all the same: BAE has its own, or
+    /// another file has it and starts.
+    fn is_elsewhere(&self, effect: &Installed, wanted: bool) -> bool {
+        let name = &effect.descriptor.match_name;
+        let own = self.registries.definitions.get(&registry_id(name.as_str()));
+        if own.is_some_and(|own| !is_plugins(&own)) {
+            return true;
+        }
+        let other = {
+            let mut others = self.others.lock();
+            let at = others.iter().position(|o| o.descriptor.match_name == *name);
+            at.map(|at| others.remove(at))
+        };
+        other.is_some_and(|other| {
+            self.known.has(&other) || self.register_file(other.path.clone(), vec![other], wanted)
+        })
+    }
+}
+
+/// Whether an effect is an AE plug-in's, not BAE's own.
+fn is_plugins(effect: &bae_model::EffectDef) -> bool {
+    effect.plugin.as_ref().is_some_and(|p| p.id == OWNER)
 }
 
 /// Effects BAE has of its own whose plug-in is used all the same where AE is installed.
@@ -949,12 +1142,16 @@ fn register(
         .def;
     def.category = category(&def.category).to_owned();
     let id = registry_id(name).into_owned();
-    let ours = |d: &bae_model::EffectDef| d.plugin.as_ref().is_some_and(|p| p.id == OWNER);
     let own = PLUGIN_FIRST
         .contains(&name)
         .then(|| crate::effect::Own::of(registries, &id))
         .flatten();
-    if own.is_none() && registries.definitions.get(&id).is_some_and(|d| !ours(&d)) {
+    if own.is_none()
+        && registries
+            .definitions
+            .get(&id)
+            .is_some_and(|d| !is_plugins(&d))
+    {
         return Ok(false);
     }
     let plugin = Arc::new(Plugin::new(
@@ -1022,6 +1219,7 @@ mod tests {
             registering,
             describe,
             &known,
+            false,
         )
         .0
     }
@@ -1075,6 +1273,7 @@ mod tests {
                 bae_app::PendingRegistrations::start().1,
                 Box::new(describe),
                 &known,
+                true,
             );
             assert_eq!(done.problems, Vec::<String>::new());
             (done.effects, gone)
@@ -1353,6 +1552,208 @@ mod tests {
         assert_eq!(start().len(), 1);
         assert_eq!(reads.load(Ordering::SeqCst), 2);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What a plug-in lacked may be there at the next start: one that did not start is tried
+    /// again then, and said again only if it is for something else.
+    #[test]
+    fn what_did_not_start_is_tried_again() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let path = root.join("Glow.plugin");
+        bae_aex_host::testing::effect_bundle(&path, "Vendor Glow", "Glow", 1);
+        let effects = bae_aex_host::binary::read_plugin(&path).unwrap().effects;
+        let found = || -> Found {
+            let descriptor = effects[0].clone();
+            let (path, effect, in_ae) = (path.clone(), 0, false);
+            vec![Installed {
+                path,
+                effect,
+                descriptor,
+                in_ae,
+            }]
+            .into()
+        };
+        let runner = root.join("runner");
+        std::fs::write(&runner, "1").unwrap();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let known = Known::default();
+        let start = |answer: Result<(), &str>, again: bool| {
+            let answer = answer.map_err(str::to_owned);
+            let (notices, counted) = (Notices::default(), reads.clone());
+            let (done, _) = register_known(
+                &no_registries(),
+                &notices,
+                &runner,
+                &CacheFile::new(root.join("cache.json")),
+                found(),
+                bae_app::PendingRegistrations::start().1,
+                Box::new(move |_, _| {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    match &answer {
+                        Ok(()) => Ok(vec![Ok(described("Vendor Glow"))]),
+                        Err(why) => Err(RunnerError::Failed(why.clone())),
+                    }
+                }),
+                &if again {
+                    known.clone()
+                } else {
+                    Known::default()
+                },
+                again,
+            );
+            let said: Vec<_> = notices.take().into_iter().map(|n| n.detail).collect();
+            (reads.swap(0, Ordering::SeqCst), done.effects, said.len())
+        };
+        let lacks = format!("cannot load it (os error 126); {NOT_HERE}MSVCP140.dll");
+        assert_eq!(start(Err(&lacks), false), (1, 0, 1));
+        assert_eq!(
+            start(Err(&lacks), false),
+            (1, 0, 0),
+            "the same is not said again"
+        );
+        assert_eq!(start(Err("GLOBAL_SETUP failed (3)"), false), (1, 0, 1));
+        assert_eq!(start(Ok(()), false), (1, 1, 0));
+        assert_eq!(
+            start(Err(&lacks), false),
+            (0, 1, 0),
+            "what was read is kept"
+        );
+
+        // What trying it anew does not help, or the user did not want, waits for the user.
+        for text in [
+            format!("it failed; {NOT_PROVIDED}A Suite v1"),
+            format!("SETUP {CLOSED}"),
+        ] {
+            std::fs::write(&path.join("Contents/again"), &text).unwrap();
+            std::fs::remove_file(root.join("cache.json")).unwrap();
+            assert_eq!(start(Err(&text), false).0, 1);
+            assert_eq!(start(Err(&text), false).0, 0, "{text}");
+            assert_eq!(start(Err(&text), true).0, 1, "{text}");
+            let unused = known.unused();
+            assert_eq!(unused.len(), 1, "{unused:?}");
+            assert_eq!(
+                (unused[0].path.as_path(), unused[0].name().as_str()),
+                (&*path, "Glow.plugin")
+            );
+            assert_eq!(start(Ok(()), true), (1, 1, 0));
+            assert_eq!(known.unused(), []);
+            known.effects.lock().clear();
+        }
+    }
+
+    /// Of an effect that two files have, the second is used where the first does not start.
+    #[test]
+    fn another_copy_is_used_where_one_does_not_start() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let copies = ["Broken.plugin", "Works.plugin"].map(|name| {
+            let path = root.join(name);
+            bae_aex_host::testing::effect_bundle(&path, "Vendor Glow", "Glow", 1);
+            let file = bae_aex_host::binary::read_plugin(&path).unwrap();
+            let descriptor = file.effects[0].clone();
+            Installed {
+                path,
+                effect: 0,
+                descriptor,
+                in_ae: false,
+            }
+        });
+        let runner = root.join("runner");
+        std::fs::write(&runner, "1").unwrap();
+        let (registries, known, notices) = (no_registries(), Known::default(), Notices::default());
+        let search = |mended: bool| {
+            let [first, second] = copies.clone();
+            let mut found = Found::from(vec![first]);
+            found.others.push(second);
+            let describe =
+                move |path: &Path, _: bool| match path.ends_with("Works.plugin") || mended {
+                    true => Ok(vec![Ok(described("Vendor Glow"))]),
+                    false => Err(RunnerError::Failed("it is broken".into())),
+                };
+            register_known(
+                &registries,
+                &notices,
+                &runner,
+                &CacheFile::new(root.join("cache.json")),
+                found,
+                bae_app::PendingRegistrations::start().1,
+                Box::new(describe),
+                &known,
+                true,
+            )
+            .0
+            .effects
+        };
+        let used = || known.effects.lock()["Vendor Glow"].0.clone();
+        assert_eq!((search(false), used()), (1, copies[1].path.clone()));
+        assert_eq!((search(false), used()), (0, copies[1].path.clone()));
+        assert_eq!((known.unused(), notices.take()), (Vec::new(), Vec::new()));
+        assert_eq!((search(true), used()), (1, copies[0].path.clone()));
+    }
+
+    fn no_registries() -> AppEffectRegistries {
+        AppEffectRegistries {
+            definitions: Arc::new(bae_app::Registry::default()),
+            effects: Arc::new(bae_app::Registry::default()),
+        }
+    }
+
+    fn described(match_name: &str) -> EffectInfo {
+        EffectInfo {
+            name: match_name.into(),
+            category: "Test".into(),
+            match_name: match_name.into(),
+            caps: bae_aex_host::caps::EffectCaps::default(),
+            params: Vec::new(),
+            options_button: None,
+            idle: false,
+        }
+    }
+
+    /// What the log says of a plug-in is a cause the user can do something about.
+    #[test]
+    fn the_cause_is_known_from_what_was_said() {
+        use NotLoaded as N;
+        let lacks =
+            |files: &str| format!("X.aex: LoadLibraryExW failed (os error 126); {NOT_HERE}{files}");
+        let (runtime, mixed) = (
+            "MSVCP140.dll, VCRUNTIME140_1.dll",
+            "beside.dll, MSVCP140.dll",
+        );
+        for (said, cause) in [
+            (lacks(runtime), Some(N::Runtime(runtime))),
+            (lacks(mixed), Some(N::Files(mixed))),
+            (
+                RunnerError::Start("it is gone".into()).to_string(),
+                Some(N::Runner),
+            ),
+            (format!("X.aex: {NO_CODE}: Glow"), Some(N::OtherComputer)),
+            ("X.aex: GLOBAL_SETUP failed (512)".into(), Some(N::Closed)),
+            (
+                "X.aex: GLOBAL_SETUP failed (513): No licence.".into(),
+                Some(N::Refused("No licence.")),
+            ),
+            (
+                "X.aex: PARAMS_SETUP failed (-5)".into(),
+                Some(N::Refused("-5")),
+            ),
+            ("something else".into(), None),
+        ] {
+            assert_eq!(N::of(&said), cause, "{said}");
+        }
+        if cfg!(windows) {
+            let of = |code: u32| format!("X.aex: LoadLibraryExW failed: … (os error {code})");
+            for (code, cause) in [
+                (5, N::NoAccess),
+                (127, N::Outdated),
+                (193, N::OtherComputer),
+                (4551, N::Forbidden),
+            ] {
+                assert_eq!(N::of(&of(code)), Some(cause), "{code}");
+            }
+            assert_eq!(N::of("GetProcAddress failed: … (os error 127)"), None);
+        }
     }
 
     /// A file without a PiPL that can be read says itself which effects it has: it
