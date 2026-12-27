@@ -223,6 +223,48 @@ fn creates_comps_and_layers_like_ae() {
     assert!(!fx.stage.can_undo(&fx.author));
 }
 
+/// A layer that has no layer styles yet has AE's values all the same, at any time and unchanged; its
+/// markers are changed when there are some (AE 26.2.1).
+#[test]
+fn unused_styles_and_markers_are_as_they_start() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 2, 25), l = c.layers.addSolid([1, 1, 1], "S", 10, 10, 1);
+        var shadow = l.property("ADBE Layer Styles").property("dropShadow/enabled"), blur = shadow.property("dropShadow/blur");
+        var r = [blur.isModified, blur.valueAtTime(1, false), blur.value, l.marker.isModified, l("opacity").value];
+        blur.setValue(9);
+        l.marker.setValueAtTime(0, new MarkerValue("m"));
+        r.concat([blur.isModified, blur.valueAtTime(1, false), shadow.property("dropShadow/distance").isModified, l.marker.isModified])
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([false, 5, 5, false, 100, true, 9, false, true]))
+    );
+}
+
+/// The values and groups AE 26.2.1 has on a layer itself.
+#[test]
+fn layers_have_their_values_by_short_names() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 2, 25), l = c.layers.addSolid([1, 1, 1], "S", 10, 10, 1);
+        var t = c.layers.addText("x"), s = c.layers.addShape(), cam = c.layers.addCamera("cam", [1, 1]);
+        l.threeDLayer = true;
+        l.zRotation.setValue(30);
+        function of(layer, names) { for (var i = 0, o = []; i < names.length; i++) o.push(layer[names[i]] === undefined ? "none" : layer[names[i]].matchName.replace("ADBE ", "")); return o.join(","); }
+        [l.rotation.value, of(l, ["zRotation", "xRotation", "orientation", "pointOfInterest", "Position", "Transform", "ambient", "castsShadows", "indexOfRefraction", "audioLevels", "Marker"]),
+            of(cam, ["anchorPoint", "zRotation", "ambient", "audioLevels"]), of(t, ["Text", "Contents"]), of(s, ["Text", "Contents"])]
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            30,
+            "Rotate Z,Rotate X,Orientation,Anchor Point,Position,Transform Group,Ambient Coefficient,Casts Shadows,Index of Refraction,Audio Levels,Marker",
+            "Anchor Point,Rotate Z,none,none",
+            "Text Properties,none",
+            "none,Root Vectors Group"
+        ]))
+    );
+}
+
 /// A script reads AE's small integer ids of what it just made, and they
 /// stay those ids after the script (plug-ins and later scripts find them).
 #[test]
