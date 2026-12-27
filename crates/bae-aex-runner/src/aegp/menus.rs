@@ -114,6 +114,8 @@ pub(crate) fn chosen(command: i32) {
         }
         done |= handled != 0;
     }
+    // (What it did may be checked now, or not to be chosen.)
+    asked();
 }
 
 /// The commands are there for a general plug-in: an effect's process comes and goes.
