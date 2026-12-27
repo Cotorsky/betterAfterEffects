@@ -320,11 +320,12 @@ mod tests {
     }
 
     /// It gets its input, BAE's variables and the ones set for it, and says when it ends.
+    /// (`cmd` takes a slash in its own path for a switch.)
     #[test]
     fn a_program_starts_with_its_pipes_and_variables() {
         for unseen in [true, false] {
             let program =
-                Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe");
+                Path::new(&std::env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe");
             let set = [("BAE_UNSEEN_TEST", "it is"), ("path", "elsewhere")];
             let mut it = start(&program, &set, unseen).unwrap();
             assert_eq!(it.unseen, unseen);
