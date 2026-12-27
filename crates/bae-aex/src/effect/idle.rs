@@ -58,14 +58,12 @@ pub fn idle(
         .filter_map(std::sync::Weak::upgrade)
         .collect();
     for effect in effects {
-        let params = effect.params.len();
-        effect.plugin.give_idle_time(comp.as_ref(), stamp, params);
+        effect.plugin.give_idle_time(comp.as_ref(), stamp);
     }
 }
 
 impl Plugin {
-    /// `params`: how many its effect has.
-    fn give_idle_time(self: &Arc<Self>, comp: Option<&CompInfo>, stamp: u64, params: usize) {
+    fn give_idle_time(self: &Arc<Self>, comp: Option<&CompInfo>, stamp: u64) {
         let seen = (comp.map(|c| c.id), stamp);
         // (One that renders is asked again the next time.)
         let wants = self.state.try_lock().is_some_and(|state| {
@@ -81,10 +79,7 @@ impl Plugin {
         let spawned = std::thread::Builder::new()
             .name("bae-aex-idle".into())
             .spawn(move || {
-                if plugin.have_idle_time(comp.as_ref(), stamp) {
-                    plugin.warm_own(&default_warm_up(params), || true);
-                    bae_gpu::warm_up::request_redraw();
-                }
+                plugin.have_idle_time(comp.as_ref(), stamp);
                 plugin.idles.now.store(false, SeqCst);
                 if plugin.idles.awaited.swap(false, SeqCst) {
                     bae_gpu::warm_up::request_redraw();
@@ -98,11 +93,10 @@ impl Plugin {
         }
     }
 
-    /// Whether it is to start again and have it then: the user wants to see what it asks.
-    fn have_idle_time(&self, comp: Option<&CompInfo>, stamp: u64) -> bool {
+    fn have_idle_time(&self, comp: Option<&CompInfo>, stamp: u64) {
         let mut state = self.state.lock();
         let Some(runner) = state.runner.as_mut().filter(|r| r.alive()) else {
-            return false;
+            return;
         };
         let (began, mut stamp_now) = (Instant::now(), stamp);
         let mut in_scripts = Duration::ZERO;
@@ -121,9 +115,15 @@ impl Plugin {
         let comp = comp.map(|c| c.id);
         match done {
             Ok(after) => (state.idled, state.idle_failures) = (Some((comp, after)), 0),
+            // The user wants to see what it asks: it starts again where they are, and asks in its
+            // next idle time. (Nobody else gets hold of it before.)
             Err(RunnerError::Unseen) => {
                 (state.runner, state.memory) = (None, None);
-                return true;
+                if let Err(e) = self.start_own(&mut state) {
+                    tracing::warn!("{}: it did not start again: {e}", self.name);
+                }
+                state.note_use(Instant::now());
+                start_reclaimer();
             }
             Err(e) => {
                 state.idled = Some((comp, stamp));
@@ -139,7 +139,6 @@ impl Plugin {
                 );
             }
         }
-        false
     }
 
     fn say_if_slow(&self, took: Duration, in_scripts: Duration) {

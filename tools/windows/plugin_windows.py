@@ -270,6 +270,8 @@ def asked_later(results, front, bae, names, said, ours, asks):
         found = until(seen, 60, None)
         results.add(bool(found), f"{what}: the question is in front: {about(U.GetForegroundWindow())}")
         if not found:
+            print("still said:", names.find("Is it all right?"), said()[-3:])
+            bae.shot(f"{what}_not_seen")
             continue
         if what == "update":
             answered(what)
