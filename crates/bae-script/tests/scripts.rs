@@ -3321,8 +3321,8 @@ fn layers_with_sound_have_audio_levels() {
         )),
         json!([
             "Audio",
-            [0, 0],
-            0,
+            [0.0, 0.0],
+            0.0,
             "After Effects error: Can not \u{201c}set value\u{201d} with this property, because the property or a parent property is hidden.",
             null
         ])
