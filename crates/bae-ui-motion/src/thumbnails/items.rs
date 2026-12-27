@@ -616,7 +616,7 @@ mod tests {
             Arc::new(bae_media::FrameCache::new(1 << 20)),
         ));
         for (i, name) in ["Music.wav", "Cube.glb", "Art.ai"].into_iter().enumerate() {
-            let item = PrimPath::new(made["items"][i].as_str().unwrap()).unwrap();
+            let item = PrimPath::new(made.output["items"][i].as_str().unwrap()).unwrap();
             let job = Job {
                 item: item.clone(),
                 stage: stage.snapshot_reader(),
