@@ -18,7 +18,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bae_window import ENTER, ESC, HOME_NEW_PROJECT, NEW_COMP, OPEN_FIRST_COMP, Results, click, press, start, until  # noqa: E402
+from bae_window import CTRL, ENTER, ESC, HOME_NEW_PROJECT, NEW_COMP, OPEN_FIRST_COMP, Results, click, press, start, until  # noqa: E402
 from use_mouse import Mouse  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -151,10 +151,11 @@ class Person:
         found = [n for n in self.mouse.panels.read() if n[0].endswith(ends)]
         return {n[0].removesuffix(ends).strip(" ,，"): ((n[1] + n[3]) / 2, (n[2] + n[4]) / 2) for n in found}
 
-    def dialog_of_key(self):
-        """Whether the user's key opens the settings of the comp; closes them."""
-        press(VK_KEY)
-        opened = self.sees(said("Composition Settings"), 8)
+    def dialog_of_key(self, *keys):
+        """Whether these keys open the settings of the comp; closes them."""
+        press(*keys)
+        # (A screen reader is not told what a dialog is called, but of its buttons.)
+        opened = self.sees(said("Cancel"), 8)
         self.shot("after_the_key")
         press(ESC)
         time.sleep(1)
@@ -225,6 +226,10 @@ def imports(me, results):
     until(lambda: len(me.tabs()) > 3, 60, "panels")
     bae.prepared()
     me.mouse.settle()
+    print("comp:", bae.tool("script_run", source=NEW_COMP)[:200], bae.tool("script_run", source=OPEN_FIRST_COMP)[:200], flush=True)
+    me.mouse.settle()
+    results.add(me.dialog_of_key(CTRL, ord("K")), "Ctrl+K opens Composition Settings before the import")
+    results.add(not me.dialog_of_key(VK_KEY), f"{KEY} does not")
     before, places = me.kept(), me.tabs()
     print("before:", places, flush=True)
 
@@ -249,9 +254,7 @@ def imports(me, results):
     me.shot("workspace")
     looks_the_same(results, now, me)
     results.add(me.sees("The panel is open", 10) is not None, "the panel of the script is open")
-    print("comp:", bae.tool("script_run", source=NEW_COMP)[:200], bae.tool("script_run", source=OPEN_FIRST_COMP)[:200], flush=True)
-    me.mouse.settle()
-    results.add(me.dialog_of_key(), f"{KEY}, the user's key in After Effects, opens Composition Settings")
+    results.add(me.dialog_of_key(VK_KEY), f"{KEY}, the user's key in After Effects, opens Composition Settings")
     imported = me.kept()
     changed = different(before, imported)
     mine = json.dumps(imported)
@@ -271,7 +274,7 @@ def imports(me, results):
     back = me.tabs()
     print("put back:", back, flush=True)
     me.shot("before_again")
-    results.add(not me.dialog_of_key(), f"after Put Back {KEY} does that no longer")
+    results.add(not me.dialog_of_key(VK_KEY), f"after Put Back {KEY} does that no longer")
     results.add(sorted(back.values()) == sorted(places.values()), "the panels are where they were before the import")
     # A new BAE has written nothing before: what it writes then is compared from the first to the second time.
     first = me.kept()
