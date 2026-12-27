@@ -1015,6 +1015,7 @@ mod places;
 mod preferences;
 mod profiles;
 mod project;
+mod queue;
 mod register;
 pub(crate) mod render;
 mod scene;
@@ -1151,6 +1152,9 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             (&raw const *script::MEMORY_SUITE1).cast()
         }
         n if n == ae::kAEGPItemSuite => items::suite(version)?,
+        n if n == ae::kAEGPRenderQueueSuite => queue::queue_suite(version)?,
+        n if n == ae::kAEGPRQItemSuite => queue::item_suite(version)?,
+        n if n == ae::kAEGPOutputModuleSuite => queue::module_suite(version)?,
         n if n == ae::kAEGPFootageSuite => footage::suite(version)?,
         n if n == ae::kAEGPProjSuite => project::suite(version)?,
         n if n == ae::kAEGPTextLayerSuite && (v(1) || v(2)) => {
