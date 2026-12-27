@@ -84,7 +84,7 @@ struct Camera {
 }
 
 impl Camera {
-    fn to_light(self) -> ColorOp {
+    fn light(self) -> ColorOp {
         ColorOp::Log(LogOp {
             base: self.base,
             log_slope: [self.log_slope; 3],
@@ -147,7 +147,7 @@ fn curve(name: &str) -> Option<Vec<ColorOp>> {
                 lin_offset: 0.037_584,
                 line: Some((0.0, line)),
             };
-            vec![from_full, light.to_light(), scaled(0.9, 0.0)]
+            vec![from_full, light.light(), scaled(0.9, 0.0)]
         }
         "REDLog3G10_to_linear" => {
             let light = Camera {
@@ -158,7 +158,7 @@ fn curve(name: &str) -> Option<Vec<ColorOp>> {
                 lin_offset: 155.975_327 * 0.01 + 1.0,
                 line: Some((-0.01, 15.1927)),
             };
-            vec![light.to_light()]
+            vec![light.light()]
         }
         "CineonLog_to_linear" => {
             let black = 10f64.powf((95.0 - 685.0) / 300.0);
@@ -170,7 +170,7 @@ fn curve(name: &str) -> Option<Vec<ColorOp>> {
                 lin_offset: black,
                 line: None,
             };
-            vec![light.to_light()]
+            vec![light.light()]
         }
         // (Below black as above it: no mirror, unlike Canon's own.)
         "Canon-Log_to_linear" | "Canon-Log2_to_linear" => {
@@ -186,7 +186,7 @@ fn curve(name: &str) -> Option<Vec<ColorOp>> {
                 lin_offset: 1.0,
                 line: None,
             };
-            vec![light.to_light()]
+            vec![light.light()]
         }
         "Protune_Flat_to_linear" => {
             let light = Camera {
@@ -197,7 +197,7 @@ fn curve(name: &str) -> Option<Vec<ColorOp>> {
                 lin_offset: 1.0,
                 line: None,
             };
-            vec![light.to_light()]
+            vec![light.light()]
         }
         "Canon-Log3_to_linear" => vec![ColorOp::Decode(T::CanonLog3)],
         _ => return None,
@@ -236,7 +236,7 @@ fn log_c3(index: f64) -> Vec<ColorOp> {
         lin_offset: b,
         line: Some(((cut - b) / a, line * s)),
     }
-    .to_light();
+    .light();
     match white > 1.0 {
         true => vec![shoulder(white), light],
         false => vec![light],
