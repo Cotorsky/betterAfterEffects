@@ -81,7 +81,6 @@ unsafe extern "C" fn new(out: *mut ae::AEGP_MarkerValP) -> ae::A_Err {
         Some(out) => {
             *out = new_marker(Marker {
                 duration: [0, 1],
-                navigation: true,
                 ..Marker::default()
             });
             ok()
@@ -99,13 +98,15 @@ unsafe extern "C" fn duplicate(m: ae::AEGP_MarkerValP, out: *mut ae::AEGP_Marker
     unsafe { tell(m, out, |m| Some(new_marker(m.clone()))) }
 }
 
-/// The switch AEGP_MarkerFlag `flag` is.
-fn switch(m: &mut Marker, flag: ae::AEGP_MarkerFlagType) -> Option<&mut bool> {
-    match flag as u32 {
-        f if f == ae::AEGP_MarkerFlag_NAVIGATION as u32 => Some(&mut m.navigation),
-        f if f == ae::AEGP_MarkerFlag_PROTECT_REGION as u32 => Some(&mut m.protected),
-        _ => None,
-    }
+/// The switches AEGP_MarkerFlag `flag` is: a bit each (AE takes them together, too, and says
+/// nothing of others).
+fn switches(m: &mut Marker, flag: ae::AEGP_MarkerFlagType) -> impl Iterator<Item = &mut bool> {
+    let all = [
+        (ae::AEGP_MarkerFlag_NAVIGATION as u32, &mut m.navigation),
+        (ae::AEGP_MarkerFlag_PROTECT_REGION as u32, &mut m.protected),
+    ];
+    let asked = move |(bit, on)| (flag as u32 & bit != 0).then_some(on);
+    all.into_iter().filter_map(asked)
 }
 
 unsafe extern "C" fn set_flag(
@@ -117,13 +118,8 @@ unsafe extern "C" fn set_flag(
     let Some(m) = (unsafe { marker(m) }) else {
         return bad();
     };
-    match switch(m, flag) {
-        Some(is) => {
-            *is = on != 0;
-            ok()
-        }
-        None => wrong(),
-    }
+    switches(m, flag).for_each(|is| *is = on != 0);
+    ok()
 }
 
 unsafe extern "C" fn flag(
@@ -133,10 +129,10 @@ unsafe extern "C" fn flag(
 ) -> ae::A_Err {
     // SAFETY: the plug-in's marker and out value.
     unsafe {
-        let Some(is) = marker(m.cast_mut()).map(|m| switch(m, flag).map(|on| *on)) else {
+        let Some(is) = marker(m.cast_mut()).map(|m| switches(m, flag).any(|on| *on)) else {
             return bad();
         };
-        tell(m.cast_mut(), out, |_| is.map(ae::A_Boolean::from))
+        tell(m.cast_mut(), out, |_| Some(is.into()))
     }
 }
 

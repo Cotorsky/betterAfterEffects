@@ -13,7 +13,7 @@ use after_effects_sys as ae;
 use bae_aex_host::ipc::{CompInfo, FrameTime, LayerInfo, LayerKind, Marker, TimeDisplay};
 use serde_json::Value as Json;
 
-use super::script::{idle_comp, idle_stamp, item_handle, run_script};
+use super::script::{idle_comp, idle_stamp, item_handle, moved_on, run_script};
 use super::{bad, fresh, locked, ok};
 use crate::host::{When, running};
 
@@ -318,8 +318,36 @@ fn read(f: &[Json]) -> Option<IdleLayer> {
     })
 }
 
-/// The idle layer `layer` is, if it is one.
+/// The idle layer `layer` is, if it is one; a frame's layer read again once the plug-in had
+/// the project changed while the user works with it.
 pub(super) fn layer(layer: ae::AEGP_LayerH) -> Option<&'static IdleLayer> {
+    known(layer).or_else(|| known(read_again(layer)?))
+}
+
+/// The frame's layer `layer` as it is in the project now.
+fn read_again(layer: ae::AEGP_LayerH) -> Option<ae::AEGP_LayerH> {
+    /// The stamp of the project they are of, and the layers by id.
+    static AGAIN: Mutex<(u64, Vec<(u32, usize)>)> = Mutex::new((0, Vec::new()));
+    if layer.is_null() || !moved_on() {
+        return None;
+    }
+    // SAFETY: layer handles are `When`s first.
+    let id = unsafe { layer.cast::<When>().as_ref() }?.layer.id;
+    let now = idle_stamp()?.now;
+    let mut again = AGAIN.lock().unwrap_or_else(|e| e.into_inner());
+    if again.0 != now {
+        *again = (now, Vec::new());
+    }
+    if let Some((_, at)) = again.1.iter().find(|(l, _)| *l == id) {
+        return Some(*at as ae::AEGP_LayerH);
+    }
+    let read = layer_handle(None, &format!("app.project.layerByID({id})")).ok()?;
+    again.1.push((id, read as usize));
+    Some(read)
+}
+
+/// The idle layer the handle `layer` is of.
+fn known(layer: ae::AEGP_LayerH) -> Option<&'static IdleLayer> {
     let layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
     let found = layers
         .iter()
@@ -337,6 +365,20 @@ pub(super) fn when_of(id: u32) -> Option<When> {
         .iter()
         .find(|l| l.when.layer.id == id)
         .map(|l| l.when)
+}
+
+/// The ExtendScript expression for the layer `layer` is a handle of, one of idle time or of
+/// the frame that is open while the user works with the plug-in.
+pub(super) fn expr_of(layer: ae::AEGP_LayerH) -> Option<String> {
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let frame = unsafe { running() }.and_then(|c| c.frame.as_ref());
+    let of_frame = || {
+        // SAFETY: layer handles are `When`s first.
+        let id = unsafe { layer.cast::<When>().as_ref() }?.layer.id;
+        frame?.slot(id)?;
+        Some(format!("app.project.layerByID({id})"))
+    };
+    known(layer).map(layer_expr).or_else(of_frame)
 }
 
 /// The ExtendScript expression for idle layer `l`.

@@ -214,6 +214,14 @@ pub(super) static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(
     )
 });
 
+/// The same as AE 26.2.1 gives it under two later versions: one of its functions is another,
+/// which nobody has said anything of.
+pub(super) static REGISTER_SUITE7: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
+    let mut all = *REGISTER_SUITE5;
+    all[7] = super::STUB_TABLES[stubs_of(ae::kAEGPRegisterSuite)][7];
+    all
+});
+
 /// AE 26.2.1's first is 5040.
 static NEXT_COMMAND: AtomicI32 = AtomicI32::new(5040);
 
