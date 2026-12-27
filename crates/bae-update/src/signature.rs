@@ -58,6 +58,12 @@ impl Statement {
         (statement.text() == text).then_some(statement)
     }
 
+    /// Whether `file` is what was signed. (Its name and what it is for are the caller's to
+    /// compare: a signature for something else is a good one, too.)
+    pub fn is_of(&self, file: &Path) -> io::Result<bool> {
+        Ok(measure(file)? == (self.size, self.sha256.clone()))
+    }
+
     /// The contents of the `.sig` file.
     #[allow(dead_code)] // (xtask and the tests sign, BAE does not.)
     pub fn sign(&self, seed: [u8; 32]) -> String {
