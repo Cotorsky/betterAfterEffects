@@ -350,6 +350,8 @@ pub struct SettingsDialog {
     save_theme_name: Option<String>,
     display_changed: bool,
     page: usize,
+    /// The page the list was last scrolled to.
+    listed: Option<usize>,
     draft: Preferences,
     requests: Vec<Request>,
     audio_device: String,
@@ -502,6 +504,7 @@ impl SettingsDialog {
         self.page = page
             .and_then(|id| PAGES.iter().position(|p| p.id == id))
             .unwrap_or(0);
+        self.listed = None;
         self.draft = current.clone();
         if let Some(total) = self.installed_ram {
             self.draft.set_installed_ram(total);
@@ -755,6 +758,11 @@ impl SettingsDialog {
                     color::TEXT
                 },
             );
+            // In a low window the list is longer than its room.
+            if selected && self.listed != Some(i) {
+                self.listed = Some(i);
+                ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
+            }
             if resp.clicked() {
                 self.page = i;
             }

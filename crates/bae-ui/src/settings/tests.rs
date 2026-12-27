@@ -10,10 +10,15 @@ struct State {
 }
 
 fn harness(page: &str, prefs: &Preferences) -> Harness<'static, State> {
+    harness_in(700.0, page, prefs)
+}
+
+/// In a window `high` points high.
+fn harness_in(high: f32, page: &str, prefs: &Preferences) -> Harness<'static, State> {
     let mut dialog = SettingsDialog::default();
     dialog.open(Some(page), prefs);
     let mut h = Harness::builder()
-        .with_size(vec2(1000.0, 700.0))
+        .with_size(vec2(1000.0, high))
         .with_step_dt(1.0 / 60.0)
         .build_ui_state(
             |ui, s: &mut State| {
@@ -111,6 +116,25 @@ fn ok_returns_the_edits_cancel_drops_them() {
     h.get_by_label("Cancel").click();
     h.run();
     assert_eq!(h.state().outcomes, [Outcome::Cancel]);
+}
+
+/// Where the list of pages has no room for all, the page shown is one of those in sight: when
+/// the dialog opens on it, and as Previous and Next go on.
+#[test]
+fn the_list_shows_the_page_that_is_open() {
+    const HIGH: f32 = 420.0;
+    let (first, last) = (PAGES[0], PAGES[PAGES.len() - 1]);
+    let mut h = harness_in(HIGH, last.id, &Preferences::default());
+    let in_sight = |h: &Harness<'_, State>, title: &str| {
+        let top = h.get_by_label("OK").rect().top();
+        let rows = h.query_all_by_label(title).map(|n| n.rect());
+        let mut rows = rows.filter(|r| r.right() < 300.0);
+        rows.any(|r| r.top() > top - 8.0 && r.bottom() < HIGH)
+    };
+    assert!(in_sight(&h, last.title) && !in_sight(&h, first.title));
+    h.get_by_label("Next").click();
+    h.run();
+    assert!(in_sight(&h, first.title) && !in_sight(&h, last.title));
 }
 
 #[test]
