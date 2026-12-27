@@ -115,7 +115,13 @@ pub(crate) unsafe fn call(
                     // An earlier frame's: the plug-in keeps something else of it now.
                     module.forget(called.instances.swap_remove(old));
                 }
-                match module.render_instance(id, &when, size, &context.kept) {
+                let around = Around {
+                    values: &values,
+                    comp,
+                    context: &context,
+                    depth,
+                };
+                match module.render_instance_in(id, &when, size, &context.kept, Some(around)) {
                     Ok(instance) => {
                         called.instances.push(instance);
                         called.instances.len() - 1

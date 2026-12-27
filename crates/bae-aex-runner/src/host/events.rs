@@ -157,7 +157,8 @@ impl Module {
         let mut editor = match editor {
             Some(editor) => editor,
             None => {
-                let instance = self.instance(1, &when, size, kept)?;
+                let around = Some(Self::around(&dialog));
+                let instance = self.instance_in(1, &when, size, kept, around)?;
                 Editor::new(dialog.instance, instance, event.over.map(|o| o.window))
             }
         };
