@@ -14,6 +14,7 @@ use crate::{Problem, Version};
 
 /// Without any data for this long there is no connection.
 const SILENCE: &str = "30";
+const NOWHERE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 fn curl(url: &str) -> Command {
     let mut command = if cfg!(windows) {
@@ -107,11 +108,17 @@ fn proxy_of_mac(said: &str) -> Option<String> {
 fn failed(code: Option<i32>, said: &[u8]) -> Problem {
     let said = String::from_utf8_lossy(said);
     let why = said.trim().strip_prefix("curl: ").unwrap_or(said.trim());
-    match code {
+    // What a server said. (Over HTTP/2 the curl of macOS ends with 56 then, not with 22.)
+    let answer = why.split_once("The requested URL returned error: ");
+    match (code, answer) {
+        // It is too busy, or was asked too often: that is no word about the file.
+        (_, Some((_, answer))) if answer.starts_with('5') || answer.starts_with("429") => {
+            Problem::NoConnection(why.to_owned())
+        }
         // The page is there, the file is not.
-        Some(22) => Problem::NoPackage,
+        (Some(22), _) | (_, Some(_)) => Problem::NoPackage,
         // Could not write what came.
-        Some(23) => Problem::NoSpace,
+        (Some(23), _) => Problem::NoSpace,
         _ => Problem::NoConnection(why.to_owned()),
     }
 }
@@ -119,12 +126,11 @@ fn failed(code: Option<i32>, said: &[u8]) -> Problem {
 /// The newest release. GitHub sends `…/releases/latest` on to its page: drafts and versions for
 /// trying are never that one, and unlike its API it may be asked at any time.
 pub(crate) fn latest(releases: &str) -> Result<Version, Problem> {
-    let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let answer = curl(releases)
         .args([
             "--head",
             "--output",
-            nowhere,
+            NOWHERE,
             "--write-out",
             "%{redirect_url}",
         ])
@@ -142,6 +148,29 @@ pub(crate) fn latest(releases: &str) -> Result<Version, Problem> {
     let tag = page.trim().rsplit_once("/releases/tag/");
     tag.and_then(|(_, tag)| Version::of_tag(tag))
         .ok_or(Problem::NoRelease)
+}
+
+/// Where `url` leads in the end. That is how GitHub says which release is the newest, and what a
+/// repository is called now. [`Problem::NoPackage`]: there is nothing.
+pub fn leads_to(url: &str) -> Result<String, Problem> {
+    let answer = curl(url)
+        .args(["--head", "--location", "--max-redirs", "10"])
+        .args(["--output", NOWHERE, "--max-time", "60"])
+        .args(["--write-out", "%{http_code} %{url_effective}"])
+        .arg(url)
+        .output()
+        .map_err(|e| Problem::NoConnection(e.to_string()))?;
+    let said = String::from_utf8_lossy(&answer.stdout);
+    let (code, end) = said.trim().split_once(' ').unwrap_or_default();
+    match (answer.status.success(), code) {
+        (true, _) => Ok(end.to_owned()),
+        (false, "404" | "410") => Err(Problem::NoPackage),
+        // (Asked too often, say: that says nothing of what is there.)
+        (false, _) => Err(match failed(answer.status.code(), &answer.stderr) {
+            Problem::NoPackage => Problem::NoConnection(format!("HTTP {code}")),
+            problem => problem,
+        }),
+    }
 }
 
 /// The file at `url` as text, of at most `limit` bytes. For something small: it has a minute.
@@ -188,21 +217,39 @@ pub fn file(
         return Ok(());
     }
     let mut command = curl(url);
+    command.args(["--continue-at", "-"]);
+    bring(command, url, to, size, stop, at)
+}
+
+/// `url` as the file `to`, where nobody says how large it is: a zip that is made while it is
+/// sent. More than `most` bytes are [`Problem::Damaged`]. Begins anew each time.
+pub fn unmeasured(
+    url: &str,
+    to: &Path,
+    most: u64,
+    stop: &AtomicBool,
+    at: &dyn Fn(u64),
+) -> Result<(), Problem> {
+    let _ = std::fs::remove_file(to);
+    bring(curl(url), url, to, most, stop, at)
+}
+
+fn bring(
+    mut command: Command,
+    url: &str,
+    to: &Path,
+    most: u64,
+    stop: &AtomicBool,
+    at: &dyn Fn(u64),
+) -> Result<(), Problem> {
     command
-        .args([
-            "--location",
-            "--continue-at",
-            "-",
-            "--retry",
-            "3",
-            "--retry-delay",
-            "2",
-        ])
-        .args(["--max-filesize", &size.to_string(), "--output"])
+        .args(["--location", "--retry", "3", "--retry-delay", "2"])
+        .args(["--max-filesize", &most.to_string(), "--output"])
         .arg(to)
         .arg(url)
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    let there = || std::fs::metadata(to).map_or(0, |m| m.len());
     let other = |e: io::Error| Problem::Other(e.to_string());
     let mut running = Running(command.spawn().map_err(other)?);
     let status = loop {
@@ -212,10 +259,17 @@ pub fn file(
         if let Some(status) = running.0.try_wait().map_err(other)? {
             break status;
         }
-        at(there());
+        let come = there();
+        // (An older curl does not count what nobody told it the size of.)
+        if come > most {
+            drop(running);
+            let _ = std::fs::remove_file(to);
+            return Err(Problem::Damaged);
+        }
+        at(come);
         std::thread::sleep(Duration::from_millis(100));
     };
-    if status.success() {
+    if status.success() && there() <= most {
         return Ok(());
     }
     let mut said = Vec::new();
@@ -223,7 +277,7 @@ pub fn file(
         let _ = io::Read::read_to_end(&mut errors, &mut said);
     }
     // More than there should be is not what was signed.
-    if status.code() == Some(63) {
+    if status.success() || status.code() == Some(63) {
         let _ = std::fs::remove_file(to);
         return Err(Problem::Damaged);
     }
@@ -233,6 +287,21 @@ pub fn file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_that_is_not_there_is_no_lost_connection() {
+        let said = b"curl: (56) The requested URL returned error: 404\n";
+        assert_eq!(failed(Some(56), said), Problem::NoPackage);
+        assert_eq!(failed(Some(22), b"curl: (22) ..."), Problem::NoPackage);
+        for (code, said) in [
+            (56, "(56) Recv failure: Connection reset by peer"),
+            (22, "(22) The requested URL returned error: 503"),
+            (56, "(56) The requested URL returned error: 429"),
+        ] {
+            let problem = failed(Some(code), format!("curl: {said}\n").as_bytes());
+            assert_eq!(problem, Problem::NoConnection(said.to_owned()));
+        }
+    }
 
     #[test]
     fn the_systems_proxy_is_found() {
