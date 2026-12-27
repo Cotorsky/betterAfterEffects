@@ -53,15 +53,19 @@ pub fn idle(
     scripts::serve(script);
     let comp = active_comp.map(|c| comp_info(c, 1.0));
     let effects = PLUGINS.lock();
-    let effects = effects.iter().filter_map(std::sync::Weak::upgrade);
-    let plugins: Vec<Arc<Plugin>> = effects.map(|e| e.plugin.clone()).collect();
-    for plugin in plugins {
-        plugin.give_idle_time(comp.as_ref(), stamp);
+    let effects: Vec<_> = effects
+        .iter()
+        .filter_map(std::sync::Weak::upgrade)
+        .collect();
+    for effect in effects {
+        let params = effect.params.len();
+        effect.plugin.give_idle_time(comp.as_ref(), stamp, params);
     }
 }
 
 impl Plugin {
-    fn give_idle_time(self: &Arc<Self>, comp: Option<&CompInfo>, stamp: u64) {
+    /// `params`: how many its effect has.
+    fn give_idle_time(self: &Arc<Self>, comp: Option<&CompInfo>, stamp: u64, params: usize) {
         let seen = (comp.map(|c| c.id), stamp);
         // (One that renders is asked again the next time.)
         let wants = self.state.try_lock().is_some_and(|state| {
@@ -77,7 +81,10 @@ impl Plugin {
         let spawned = std::thread::Builder::new()
             .name("bae-aex-idle".into())
             .spawn(move || {
-                plugin.have_idle_time(comp.as_ref(), stamp);
+                if plugin.have_idle_time(comp.as_ref(), stamp) {
+                    plugin.warm_own(&default_warm_up(params), || true);
+                    bae_gpu::warm_up::request_redraw();
+                }
                 plugin.idles.now.store(false, SeqCst);
                 if plugin.idles.awaited.swap(false, SeqCst) {
                     bae_gpu::warm_up::request_redraw();
@@ -91,10 +98,11 @@ impl Plugin {
         }
     }
 
-    fn have_idle_time(&self, comp: Option<&CompInfo>, stamp: u64) {
+    /// Whether it is to start again and have it then: the user wants to see what it asks.
+    fn have_idle_time(&self, comp: Option<&CompInfo>, stamp: u64) -> bool {
         let mut state = self.state.lock();
         let Some(runner) = state.runner.as_mut().filter(|r| r.alive()) else {
-            return;
+            return false;
         };
         let (began, mut stamp_now) = (Instant::now(), stamp);
         let mut in_scripts = Duration::ZERO;
@@ -113,6 +121,10 @@ impl Plugin {
         let comp = comp.map(|c| c.id);
         match done {
             Ok(after) => (state.idled, state.idle_failures) = (Some((comp, after)), 0),
+            Err(RunnerError::Unseen) => {
+                (state.runner, state.memory) = (None, None);
+                return true;
+            }
             Err(e) => {
                 state.idled = Some((comp, stamp));
                 state.idle_failures += 1;
@@ -127,6 +139,7 @@ impl Plugin {
                 );
             }
         }
+        false
     }
 
     fn say_if_slow(&self, took: Duration, in_scripts: Duration) {

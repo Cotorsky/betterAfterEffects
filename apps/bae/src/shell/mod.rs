@@ -1324,6 +1324,11 @@ impl Shell {
                     self.workspace.alert(PendingAlert::new(alert));
                 }
             }
+            crate::plugin_waits::SHOW => {
+                if let Some(plugin) = inv.params.get("plugin").and_then(|p| p.as_str()) {
+                    bae_aex::windows::show(std::path::Path::new(plugin));
+                }
+            }
             crate::misplaced::SHOW => {
                 self.set_notice(String::new());
                 if let Some(folder) = inv.params.get("path").and_then(|p| p.as_str()) {
@@ -2829,6 +2834,28 @@ impl Shell {
         }
     }
 
+    /// The plug-in that waits for the user, whenever nothing else is said.
+    fn show_waiting_plugins(&mut self) {
+        let waiting = bae_aex::windows::waiting();
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        let status = &mut view.status;
+        match waiting.first() {
+            Some(waiting) if status.is_free() => {
+                let (text, action) = crate::plugin_waits::notice(waiting);
+                if !status.notice_stays || status.notice != text {
+                    status.say(text);
+                    (status.notice_action, status.notice_stays) = (Some(action), true);
+                }
+            }
+            None if status.notice_stays => {
+                status.say(String::new());
+            }
+            _ => {}
+        }
+    }
+
     /// Plug-ins and scripts in the wrong place, once nothing else is said and neither Home nor a
     /// dialog covers it: it is said only once.
     fn show_misplaced(&mut self) {
@@ -3749,6 +3776,7 @@ impl Shell {
             locks.set_caps_lock(caps_lock::on());
         }
         self.show_plugin_notices();
+        self.show_waiting_plugins();
         self.show_misplaced();
         self.show_undrawn_layer();
         self.show_gpu_memory_notice();
