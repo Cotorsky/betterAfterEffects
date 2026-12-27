@@ -35,6 +35,8 @@ pub enum Then {
 const ENDS_WITHIN: Duration = Duration::from_secs(20 * 60);
 /// Others from the same folder, to end after it (plug-ins' processes).
 const OTHERS_END_WITHIN: Duration = Duration::from_secs(30);
+/// Another step that is at work already, to end.
+const OTHER_STEP_ENDS_WITHIN: Duration = Duration::from_secs(60);
 /// How long the new version is watched. One that is only slow is left alone.
 const WATCHED: Duration = Duration::from_secs(10 * 60);
 /// Somebody else looks at a new file now and then (a virus scanner), for a moment.
@@ -113,22 +115,35 @@ pub fn run(product: &Product, arguments: Vec<OsString>, log: &dyn Fn(&str)) -> E
         log("the program that started this did not end");
         return ExitCode::FAILURE;
     }
-    // (One at a time. The one that goes on already knows what to do.)
-    let _held = match place.hold() {
-        Ok(Some(held)) => held,
-        Ok(None) => {
-            log("another step goes on");
-            return ExitCode::FAILURE;
-        }
-        Err(error) => {
-            log(&format!("{}: {error}", place.waiting.display()));
-            return ExitCode::FAILURE;
-        }
-    };
     let step = Step {
         product,
         place: &place,
         log,
+    };
+    let install = what == "install";
+    // (One at a time. The way back is gone once; to install, the user's BAE has ended and has
+    // to come again, whatever the other one does.)
+    let until = Instant::now() + OTHER_STEP_ENDS_WITHIN;
+    let held = loop {
+        match place.hold() {
+            Ok(None) if install && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            held => break held,
+        }
+    };
+    let _held = match held {
+        Ok(Some(held)) => held,
+        other => {
+            log(&match other {
+                Err(error) => format!("{}: {error}", place.waiting.display()),
+                _ => "another step goes on".to_owned(),
+            });
+            if install {
+                step.start(&then);
+            }
+            return ExitCode::FAILURE;
+        }
     };
     let done = match what.to_str() {
         Some("install") => step.install(&then),

@@ -457,6 +457,21 @@ fn a_power_cut_leaves_the_old_version() {
     }
 }
 
+/// The step cannot begin (here: its lock cannot be opened). The BAE that ended for it is there
+/// again, with the project, and nothing was changed.
+#[test]
+fn a_step_that_cannot_begin_leaves_nobody_without_bae() {
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let folder = computer.install("0.2.6");
+    let before = contents(&folder);
+    std::fs::create_dir_all(folder.join(".update/lock")).unwrap();
+    computer.update(&program(&folder), &releases, "start");
+    let log = computer.hears(r#"0.2.6 Waiting(Version(0, 2, 7)) ["a project.bae"]"#);
+    assert!(!log.contains("becomes"), "{log}");
+    assert_eq!(contents(&folder), before);
+}
+
 /// Started while the files are being exchanged: it waits for that and does not begin to undo it.
 #[test]
 fn a_start_in_the_middle_waits() {

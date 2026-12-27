@@ -55,8 +55,10 @@ impl Place {
     /// by the system however it ends. `None`: another one holds it.
     pub(crate) fn hold(&self) -> io::Result<Option<File>> {
         let mut open = File::options();
+        // (Windows locks only what is open for reading or writing, not for appending alone.)
         let file = open
             .create(true)
+            .read(true)
             .append(true)
             .open(self.waiting.join("lock"))?;
         match file.try_lock() {
