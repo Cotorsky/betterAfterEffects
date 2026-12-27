@@ -6,7 +6,7 @@ use bae_aex_host::ipc::{Dialog, DialogResult, KeptData};
 pub use bae_aex_host::ipc::{DialogAction, ParamControls};
 use bae_aex_host::ui::UiAnswer;
 use bae_model::{PrimType, Stage, effect::param_attr};
-use bae_render::{AnimEvaluator, CompEvaluator, graph::CompFrames};
+use bae_render::{AnimEvaluator, graph::CompFrames};
 use serde_json::json;
 use std::sync::atomic::Ordering;
 

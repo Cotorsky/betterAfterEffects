@@ -649,7 +649,19 @@ fn active(id: u32, f: &LayerFacts) -> bool {
     slot.map_or(f.active, |(frame, slot)| shows(frame, slot, None))
 }
 
-/// AEGP_IsLayerAudioReallyOn: its switch is on, and there is something to hear.
+/// Whether another layer's solo leaves layer `id`, whose facts are `f`, out.
+fn left_out(id: u32, f: &LayerFacts) -> bool {
+    // SAFETY: called while the plug-in runs a command.
+    let frame = unsafe { running() }.and_then(|c| c.frame.as_ref());
+    let solo = |s: &CompSlot| s.facts.as_ref().is_some_and(|f| f.solo);
+    let around = |frame: &FrameCall| {
+        let nested = frame.nested_around(id);
+        nested.map_or(&frame.comp, |n| &n.layers).iter().any(solo)
+    };
+    !f.solo && frame.is_some_and(around)
+}
+
+/// AEGP_IsLayerAudioReallyOn: its switch is on, and it has something to hear, at whatever time.
 unsafe extern "C" fn audio_really_on(layer: ae::AEGP_LayerH, on: *mut ae::A_Boolean) -> ae::A_Err {
     let Some((id, f)) = sent(layer) else {
         let body = "var solo = false; for (var i = 1; i <= c.numLayers; i++) \
@@ -662,7 +674,7 @@ unsafe extern "C" fn audio_really_on(layer: ae::AEGP_LayerH, on: *mut ae::A_Bool
             })
         };
     };
-    let heard = f.audio && active(id, &f) && f.source.is_some_and(|s| s.has_audio);
+    let heard = f.audio && !left_out(id, &f) && f.source.is_some_and(|s| s.has_audio);
     // SAFETY: the plug-in's out value.
     unsafe { put(on, ae::A_Boolean::from(heard)) }
 }

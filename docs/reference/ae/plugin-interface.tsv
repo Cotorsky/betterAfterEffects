@@ -7,9 +7,9 @@
 接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Artisan Util Suite	1	AEGP_GetRenderData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Camera Suite	1 2	AEGP_GetCamera	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Camera Suite	1 2	AEGP_GetCameraType	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/camera.rs:244		量过
-接口函数	AEGP Camera Suite	1 2	AEGP_GetDefaultCameraDistanceToImagePlane	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/camera.rs:281		量过
-接口函数	AEGP Camera Suite	2	AEGP_GetCameraFilmSize	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/camera.rs:263	有	量过
+接口函数	AEGP Camera Suite	1 2	AEGP_GetCameraType	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/camera.rs:260		量过
+接口函数	AEGP Camera Suite	1 2	AEGP_GetDefaultCameraDistanceToImagePlane	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/camera.rs:297		量过
+接口函数	AEGP Camera Suite	2	AEGP_GetCameraFilmSize	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/camera.rs:279	有	量过
 接口函数	AEGP Camera Suite	2	AEGP_SetCameraFilmSize	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetCompToRender	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetNumLayersToRender	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -67,70 +67,70 @@
 接口函数	AEGP Collection Suite	1 2	AEGP_GetCollectionItemByIndex	做了	旧版本 1 没有	aegp/collections.rs:93		
 接口函数	AEGP Collection Suite	1 2	AEGP_CollectionPushBack	做了	旧版本 1 没有	aegp/collections.rs:112		
 接口函数	AEGP Collection Suite	1 2	AEGP_CollectionErase	做了	旧版本 1 没有	aegp/collections.rs:127		
-接口函数	AEGP Command Suite	1	AEGP_GetUniqueCommand	做了		aegp/register.rs:211		
-接口函数	AEGP Command Suite	1	AEGP_InsertMenuCommand	假装成功	收下，BAE 的菜单里什么都不出现	aegp/register.rs:222		
-接口函数	AEGP Command Suite	1	AEGP_RemoveMenuCommand	假装成功	收下，BAE 的菜单里什么都不出现	aegp/register.rs:232	有	
-接口函数	AEGP Command Suite	1	AEGP_SetMenuCommandName	假装成功	收下，BAE 的菜单里什么都不出现	aegp/register.rs:236		
-接口函数	AEGP Command Suite	1	AEGP_EnableCommand	假装成功	收下，BAE 的菜单里什么都不出现	aegp/register.rs:232	有	
-接口函数	AEGP Command Suite	1	AEGP_DisableCommand	假装成功	收下，BAE 的菜单里什么都不出现	aegp/register.rs:232	有	
-接口函数	AEGP Command Suite	1	AEGP_CheckMarkMenuCommand	假装成功	收下，BAE 的菜单里什么都不出现	aegp/register.rs:240		
+接口函数	AEGP Command Suite	1	AEGP_GetUniqueCommand	做了		aegp/register.rs:219		
+接口函数	AEGP Command Suite	1	AEGP_InsertMenuCommand	假装成功	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）	aegp/register.rs:230		
+接口函数	AEGP Command Suite	1	AEGP_RemoveMenuCommand	假装成功	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）	aegp/register.rs:240	有	
+接口函数	AEGP Command Suite	1	AEGP_SetMenuCommandName	假装成功	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）	aegp/register.rs:244		
+接口函数	AEGP Command Suite	1	AEGP_EnableCommand	假装成功	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）	aegp/register.rs:240	有	
+接口函数	AEGP Command Suite	1	AEGP_DisableCommand	假装成功	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）	aegp/register.rs:240	有	
+接口函数	AEGP Command Suite	1	AEGP_CheckMarkMenuCommand	假装成功	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）	aegp/register.rs:248		
 接口函数	AEGP Command Suite	1	AEGP_DoCommand	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompFromItem	做了		aegp/comp.rs:117	有	
 接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetItemFromComp	做了		aegp/comp.rs:149	有	量过
 接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompDownsampleFactor	做了		aegp/comp.rs:155	有	
 接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompBGColor	做了		aegp/comp.rs:169	有	量过
 接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompFlags	做了		aegp/comp.rs:186	有	量过
-接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompFramerate	做了		aegp/comp.rs:230	有	量过
-接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompShutterAnglePhase	做了		aegp/comp.rs:240	有	量过
-接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompShutterFrameRange	做了		aegp/comp.rs:263	有	量过
-接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompWorkAreaStart	做了		aegp/comp.rs:312	有	量过
-接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompWorkAreaDuration	做了		aegp/comp.rs:318		
-接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_SetCompWorkAreaStartAndDuration	做了		aegp/comp.rs:445		
-接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_CreateSolidInComp	做了	旧版本 4 没有	aegp/comp.rs:553		
-接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_CreateComp	一半	只能建在最外层，给了文件夹就拒绝	aegp/comp.rs:738		
-接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetNewCollectionFromCompSelection	做了	旧版本 4 6 7 没有	aegp/comp.rs:793	有	
-接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_SetSelection	做了	旧版本 4 6 7 没有	aegp/comp.rs:833	有	
-接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_SetCompDisplayStartTime	做了		aegp/comp.rs:479		
-接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_SetCompDuration	做了		aegp/comp.rs:485		
-接口函数	AEGP Comp Suite	6 7 9 11 14 15 18 19 21 25 26	AEGP_SetCompDownsampleFactor	做了		aegp/comp.rs:386		
-接口函数	AEGP Comp Suite	6 7 9 11 14 15 18 19 21 25 26	AEGP_CreateCameraInComp	做了		aegp/comp.rs:580		
-接口函数	AEGP Comp Suite	6 7 9 11 14 15 18 19 21 25 26	AEGP_CreateLightInComp	做了		aegp/comp.rs:602		
-接口函数	AEGP Comp Suite	6 7 9 11 14 15 18 19 21 25 26	AEGP_CreateNullInComp	做了		aegp/comp.rs:624	有	
-接口函数	AEGP Comp Suite	7 9 11 14 15 18 19 21 25 26	AEGP_SetCompFrameRate	做了		aegp/comp.rs:417		
-接口函数	AEGP Comp Suite	7 9 11 14 15 18 19 21 25 26	AEGP_GetCompDisplayStartTime	做了		aegp/comp.rs:324	有	量过
-接口函数	AEGP Comp Suite	7 9 11 14 15 18 19 21 25 26	AEGP_SetCompPixelAspectRatio	做了		aegp/comp.rs:491		
-接口函数	AEGP Comp Suite	7 9 11 14 15 18 19 21 25 26	AEGP_CreateTextLayerInComp	做了		aegp/comp.rs:667	有	
-接口函数	AEGP Comp Suite	9 11 14 15 18 19 21 25 26	AEGP_SetCompDimensions	做了		aegp/comp.rs:505		
-接口函数	AEGP Comp Suite	9 11 14 15 18 19 21 25 26	AEGP_DuplicateComp	做了		aegp/comp.rs:779		
-接口函数	AEGP Comp Suite	9 11 14 15 18 19 21 25 26	AEGP_GetCompFrameDuration	做了		aegp/comp.rs:336	有	量过
-接口函数	AEGP Comp Suite	11 14 15 18 19 21 25 26	AEGP_SetCompBGColor	做了		aegp/comp.rs:400		
-接口函数	AEGP Comp Suite	11 14 15 18 19 21 25 26	AEGP_GetMostRecentlyUsedComp	做了		aegp/comp.rs:348		
-接口函数	AEGP Comp Suite	14 15 18 19 21 25 26	AEGP_GetCompSuggestedMotionBlurSamples	做了		aegp/comp.rs:296		量过
-接口函数	AEGP Comp Suite	14 15 18 19 21 25 26	AEGP_SetCompSuggestedMotionBlurSamples	做了		aegp/comp.rs:428	有	
-接口函数	AEGP Comp Suite	14 15 18 19 21 25 26	AEGP_CreateVectorLayerInComp	做了		aegp/comp.rs:731		
-接口函数	AEGP Comp Suite	14 15 18 19 21 25 26	AEGP_GetNewCompMarkerStream	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Comp Suite	18 19 21 25 26	AEGP_CreateBoxTextLayerInComp	做了		aegp/comp.rs:696		
-接口函数	AEGP Comp Suite	18 19 21 25 26	AEGP_GetCompDisplayDropFrame	做了		aegp/comp.rs:362		量过
-接口函数	AEGP Comp Suite	18 19 21 25 26	AEGP_SetCompDisplayDropFrame	做了		aegp/comp.rs:515		
-接口函数	AEGP Comp Suite	21 25 26	AEGP_GetShowLayerNameOrSourceName	做了		aegp/comp.rs:212		
-接口函数	AEGP Comp Suite	21 25 26	AEGP_SetShowLayerNameOrSourceName	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Comp Suite	21 25 26	AEGP_GetShowBlendModes	做了		aegp/comp.rs:221		
-接口函数	AEGP Comp Suite	21 25 26	AEGP_SetShowBlendModes	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Comp Suite	21 25 26	AEGP_GetCompMotionBlurAdaptiveSampleLimit	做了		aegp/comp.rs:302		量过
-接口函数	AEGP Comp Suite	21 25 26	AEGP_SetCompMotionBlurAdaptiveSampleLimit	做了		aegp/comp.rs:434		
-接口函数	AEGP Comp Suite	25 26	AEGP_ReorderCompSelection	做了		aegp/comp.rs:860		
+接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompFramerate	做了		aegp/comp.rs:260	有	量过
+接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompShutterAnglePhase	做了		aegp/comp.rs:270	有	量过
+接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompShutterFrameRange	做了		aegp/comp.rs:293	有	量过
+接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompWorkAreaStart	做了		aegp/comp.rs:342	有	量过
+接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetCompWorkAreaDuration	做了		aegp/comp.rs:348		
+接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_SetCompWorkAreaStartAndDuration	做了		aegp/comp.rs:488		
+接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_CreateSolidInComp	做了	旧版本 4 没有	aegp/comp.rs:595		
+接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_CreateComp	一半	只能建在最外层，给了文件夹就拒绝	aegp/comp.rs:780		
+接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_GetNewCollectionFromCompSelection	做了	旧版本 4 6 7 没有	aegp/comp.rs:834	有	
+接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_SetSelection	做了	旧版本 4 6 7 没有	aegp/comp.rs:874	有	
+接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_SetCompDisplayStartTime	做了		aegp/comp.rs:522		
+接口函数	AEGP Comp Suite	4 6 7 9 11 14 15 18 19 21 25 26	AEGP_SetCompDuration	做了		aegp/comp.rs:528		
+接口函数	AEGP Comp Suite	6 7 9 11 14 15 18 19 21 25 26	AEGP_SetCompDownsampleFactor	做了		aegp/comp.rs:429		
+接口函数	AEGP Comp Suite	6 7 9 11 14 15 18 19 21 25 26	AEGP_CreateCameraInComp	做了		aegp/comp.rs:622		
+接口函数	AEGP Comp Suite	6 7 9 11 14 15 18 19 21 25 26	AEGP_CreateLightInComp	做了		aegp/comp.rs:644		
+接口函数	AEGP Comp Suite	6 7 9 11 14 15 18 19 21 25 26	AEGP_CreateNullInComp	做了		aegp/comp.rs:666	有	
+接口函数	AEGP Comp Suite	7 9 11 14 15 18 19 21 25 26	AEGP_SetCompFrameRate	做了		aegp/comp.rs:460		
+接口函数	AEGP Comp Suite	7 9 11 14 15 18 19 21 25 26	AEGP_GetCompDisplayStartTime	做了		aegp/comp.rs:354	有	量过
+接口函数	AEGP Comp Suite	7 9 11 14 15 18 19 21 25 26	AEGP_SetCompPixelAspectRatio	做了		aegp/comp.rs:534		
+接口函数	AEGP Comp Suite	7 9 11 14 15 18 19 21 25 26	AEGP_CreateTextLayerInComp	做了		aegp/comp.rs:709	有	
+接口函数	AEGP Comp Suite	9 11 14 15 18 19 21 25 26	AEGP_SetCompDimensions	做了		aegp/comp.rs:548		
+接口函数	AEGP Comp Suite	9 11 14 15 18 19 21 25 26	AEGP_DuplicateComp	做了		aegp/comp.rs:820		
+接口函数	AEGP Comp Suite	9 11 14 15 18 19 21 25 26	AEGP_GetCompFrameDuration	做了		aegp/comp.rs:366	有	量过
+接口函数	AEGP Comp Suite	11 14 15 18 19 21 25 26	AEGP_SetCompBGColor	做了		aegp/comp.rs:443		
+接口函数	AEGP Comp Suite	11 14 15 18 19 21 25 26	AEGP_GetMostRecentlyUsedComp	做了		aegp/comp.rs:378		
+接口函数	AEGP Comp Suite	14 15 18 19 21 25 26	AEGP_GetCompSuggestedMotionBlurSamples	做了		aegp/comp.rs:326		量过
+接口函数	AEGP Comp Suite	14 15 18 19 21 25 26	AEGP_SetCompSuggestedMotionBlurSamples	做了		aegp/comp.rs:471	有	
+接口函数	AEGP Comp Suite	14 15 18 19 21 25 26	AEGP_CreateVectorLayerInComp	做了		aegp/comp.rs:773		
+接口函数	AEGP Comp Suite	14 15 18 19 21 25 26	AEGP_GetNewCompMarkerStream	做了		aegp/streams.rs:212	有	量过
+接口函数	AEGP Comp Suite	18 19 21 25 26	AEGP_CreateBoxTextLayerInComp	做了		aegp/comp.rs:738		
+接口函数	AEGP Comp Suite	18 19 21 25 26	AEGP_GetCompDisplayDropFrame	做了		aegp/comp.rs:392		量过
+接口函数	AEGP Comp Suite	18 19 21 25 26	AEGP_SetCompDisplayDropFrame	做了		aegp/comp.rs:558		
+接口函数	AEGP Comp Suite	21 25 26	AEGP_GetShowLayerNameOrSourceName	做了		aegp/comp.rs:242	有	量过
+接口函数	AEGP Comp Suite	21 25 26	AEGP_SetShowLayerNameOrSourceName	一半	插件自己记得住，合成面板的栏不变（日志说一次）	aegp/comp.rs:222	有	量过
+接口函数	AEGP Comp Suite	21 25 26	AEGP_GetShowBlendModes	做了		aegp/comp.rs:251	有	量过
+接口函数	AEGP Comp Suite	21 25 26	AEGP_SetShowBlendModes	一半	插件自己记得住，合成面板的栏不变（日志说一次）	aegp/comp.rs:222	有	量过
+接口函数	AEGP Comp Suite	21 25 26	AEGP_GetCompMotionBlurAdaptiveSampleLimit	做了		aegp/comp.rs:332		量过
+接口函数	AEGP Comp Suite	21 25 26	AEGP_SetCompMotionBlurAdaptiveSampleLimit	做了		aegp/comp.rs:477		
+接口函数	AEGP Comp Suite	25 26	AEGP_ReorderCompSelection	做了		aegp/comp.rs:901		
 接口函数	AEGP Composite Suite	4	AEGP_ClearAlphaExceptRect	做了		aegp/composite.rs:66	有	
-接口函数	AEGP Composite Suite	4	AEGP_PrepTrackMatte	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Composite Suite	4	AEGP_PrepTrackMatte	做了		aegp/composite.rs:95	有	量过
 接口函数	AEGP Composite Suite	4	AEGP_TransferRect	做了		aegp/composite.rs:29	有	
 接口函数	AEGP Composite Suite	4	AEGP_CopyBits_LQ	做了		aegp/composite.rs:16		
 接口函数	AEGP Composite Suite	4	AEGP_CopyBits_HQ_Straight	做了		aegp/composite.rs:22	有	
 接口函数	AEGP Composite Suite	4	AEGP_CopyBits_HQ_Premul	做了		aegp/composite.rs:22	有	
-接口函数	AEGP Compute Cache	1	AEGP_ClassRegister	做了		aegp.rs:2034	有	量过
-接口函数	AEGP Compute Cache	1	AEGP_ClassUnregister	做了		aegp.rs:2066	有	量过
-接口函数	AEGP Compute Cache	1	AEGP_ComputeIfNeededAndCheckout	做了		aegp.rs:2111	有	量过
-接口函数	AEGP Compute Cache	1	AEGP_CheckoutCached	做了		aegp.rs:2206	有	量过
-接口函数	AEGP Compute Cache	1	AEGP_GetReceiptComputeValue	做了		aegp.rs:2243	有	量过
-接口函数	AEGP Compute Cache	1	AEGP_CheckinComputeReceipt	做了		aegp.rs:2259	有	量过
+接口函数	AEGP Compute Cache	1	AEGP_ClassRegister	做了		aegp.rs:2035	有	量过
+接口函数	AEGP Compute Cache	1	AEGP_ClassUnregister	做了		aegp.rs:2067	有	量过
+接口函数	AEGP Compute Cache	1	AEGP_ComputeIfNeededAndCheckout	做了		aegp.rs:2112	有	量过
+接口函数	AEGP Compute Cache	1	AEGP_CheckoutCached	做了		aegp.rs:2207	有	量过
+接口函数	AEGP Compute Cache	1	AEGP_GetReceiptComputeValue	做了		aegp.rs:2244	有	量过
+接口函数	AEGP Compute Cache	1	AEGP_CheckinComputeReceipt	做了		aegp.rs:2260	有	量过
 接口函数	AEGP Dynamic Stream Suite	1 2 3 5	AEGP_GetNewStreamRefForLayer	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，加、删、改名一律拒绝	aegp/dynamic.rs:113	有	量过
 接口函数	AEGP Dynamic Stream Suite	1 2 3 5	AEGP_GetStreamDepth	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，加、删、改名一律拒绝	aegp/dynamic.rs:143	有	量过
 接口函数	AEGP Dynamic Stream Suite	1 2 3 5	AEGP_GetStreamGroupingType	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，加、删、改名一律拒绝	aegp/dynamic.rs:161	有	
@@ -157,22 +157,22 @@
 接口函数	AEGP Dynamic Stream Suite	5	AEGP_IsSeparationFollower	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Dynamic Stream Suite	5	AEGP_GetSeparationLeader	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Dynamic Stream Suite	5	AEGP_GetSeparationDimension	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetLayerNumEffects	做了		aegp.rs:1746		量过
-接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetLayerEffectByIndex	做了		aegp.rs:1770	有	量过
-接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetInstalledKeyFromLayerEffect	做了		aegp.rs:1597		量过
-接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetEffectParamUnionByIndex	做了		aegp.rs:1864		
-接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetEffectFlags	做了		aegp.rs:1722		量过
+接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetLayerNumEffects	做了		aegp.rs:1747		量过
+接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetLayerEffectByIndex	做了		aegp.rs:1771	有	量过
+接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetInstalledKeyFromLayerEffect	做了		aegp.rs:1598		量过
+接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetEffectParamUnionByIndex	做了		aegp.rs:1865		
+接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetEffectFlags	做了		aegp.rs:1723		量过
 接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_SetEffectFlags	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_ReorderEffect	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_EffectCallGeneric	做了		aegp.rs	有	
-接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_DisposeEffect	做了		aegp.rs:1858	有	量过
+接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_DisposeEffect	做了		aegp.rs:1859	有	量过
 接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_ApplyEffect	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_DeleteLayerEffect	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetNumInstalledEffects	做了		aegp.rs:1664		
-接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetNextInstalledEffect	做了		aegp.rs:1677		
-接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetEffectName	做了		aegp.rs:1635		
-接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetEffectMatchName	做了		aegp.rs:1635		量过
-接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetEffectCategory	做了		aegp.rs:1635		
+接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetNumInstalledEffects	做了		aegp.rs:1665		
+接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetNextInstalledEffect	做了		aegp.rs:1678		
+接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetEffectName	做了		aegp.rs:1636		
+接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetEffectMatchName	做了		aegp.rs:1636		量过
+接口函数	AEGP Effect Suite	1 2 3 4 5	AEGP_GetEffectCategory	做了		aegp.rs:1636		
 接口函数	AEGP Effect Suite	2 3 4 5	AEGP_DuplicateEffect	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Effect Suite	4 5	AEGP_NumEffectMask	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Effect Suite	4 5	AEGP_GetEffectMaskID	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -185,26 +185,26 @@
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_SetImportedItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_GetMainFootageFromItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_GetProxyFootageFromItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_GetFootageNumFiles	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_GetFootagePath	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_GetFootageSignature	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Footage Suite	11	AEGP_GetMainFootageFromItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Footage Suite	11	AEGP_GetProxyFootageFromItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Footage Suite	11	AEGP_GetFootageNumFiles	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Footage Suite	11	AEGP_GetFootagePath	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Footage Suite	11	AEGP_GetFootageSignature	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Footage Suite	11	AEGP_NewFootage	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_AddFootageToProject	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Footage Suite	11	AEGP_AddFootageToProject	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Footage Suite	11	AEGP_SetItemProxyFootage	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Footage Suite	11	AEGP_ReplaceItemMainFootage	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Footage Suite	11	AEGP_DisposeFootage	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_GetFootageInterpretation	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Footage Suite	11	AEGP_GetFootageInterpretation	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Footage Suite	11	AEGP_SetFootageInterpretation	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_GetFootageLayerKey	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_NewPlaceholderFootage	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Footage Suite	11	AEGP_GetFootageLayerKey	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Footage Suite	11	AEGP_NewPlaceholderFootage	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Footage Suite	11	AEGP_NewPlaceholderFootageWithPath	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_NewSolidFootage	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_GetSolidFootageColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_SetSolidFootageColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_SetSolidFootageDimensions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Footage Suite	11	AEGP_GetFootageSoundDataFormat	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Footage Suite	11	AEGP_NewSolidFootage	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Footage Suite	11	AEGP_GetSolidFootageColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Footage Suite	11	AEGP_SetSolidFootageColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Footage Suite	11	AEGP_SetSolidFootageDimensions	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Footage Suite	11	AEGP_GetFootageSoundDataFormat	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Footage Suite	11	AEGP_GetFootageSequenceImportOptions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Hash Suite	1	AEGP_CreateHashFromPtr	做了		aegp/hash.rs:37	有	
 接口函数	AEGP Hash Suite	1	AEGP_HashMixInPtr	做了		aegp/hash.rs:53	有	
@@ -286,60 +286,60 @@
 接口函数	AEGP Item Suite	3 4 5 6 7	AEGP_GetNextItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetActiveItem	做了		aegp/items.rs:133	有	
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_IsItemSelected	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_SelectItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_SelectItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetItemType	做了		aegp/items.rs:176	有	量过
-接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetTypeName	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetTypeName	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetItemName	做了		aegp/items.rs:218		量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetItemID	做了		aegp/items.rs:192		量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetItemFlags	一半	少“丢失”“有代理”“正在用代理”“声音开着”	aegp/items.rs:198		量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_SetItemUseProxy	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetItemParentFolder	和 AE 不同	永远答最外层的文件夹	aegp/items.rs:150		量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetItemDuration	做了		aegp/items.rs:269		
-接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetItemCurrentTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetItemCurrentTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetItemDimensions	做了		aegp/items.rs:239	有	量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_GetItemPixelAspectRatio	做了		aegp/items.rs:255		量过
-接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_DeleteItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_DeleteItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Item Suite	3 4 5	AEGP_GetItemSolidColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_CreateNewFolder	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_SetItemCurrentTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_CreateNewFolder	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_SetItemCurrentTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Item Suite	3 4	AEGP_RenderNewItemSoundData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Item Suite	4 5	AEGP_SetSolidColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Item Suite	4 5	AEGP_SetSolidDimensions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Item Suite	6 7 10 11 13	AEGP_GetItemCommentLength	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Item Suite	6 7 10 11 13 14	AEGP_GetItemComment	做了	旧版本 6 7 10 11 没有	aegp/items.rs:167		量过
-接口函数	AEGP Item Suite	6 7 10 11 13 14	AEGP_SetItemComment	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Item Suite	7 10 11 13 14	AEGP_SetItemParentFolder	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Item Suite	10 11 13 14	AEGP_GetFirstProjItem	一半	空闲时只列出当前合成，别的都没有	aegp/project.rs:179	有	
-接口函数	AEGP Item Suite	10 11 13 14	AEGP_GetNextProjItem	一半	空闲时只列出当前合成，别的都没有	aegp/project.rs:194	有	
-接口函数	AEGP Item Suite	10 11 13 14	AEGP_SetItemName	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Item Suite	6 7 10 11 13 14	AEGP_SetItemComment	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Item Suite	7 10 11 13 14	AEGP_SetItemParentFolder	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Item Suite	10 11 13 14	AEGP_GetFirstProjItem	一半	空闲时只列出当前合成，别的都没有	aegp/project.rs:319	有	
+接口函数	AEGP Item Suite	10 11 13 14	AEGP_GetNextProjItem	一半	空闲时只列出当前合成，别的都没有	aegp/project.rs:334	有	
+接口函数	AEGP Item Suite	10 11 13 14	AEGP_SetItemName	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Item Suite	10 11 13 14	AEGP_GetItemLabel	做了		aegp/items.rs:161		
-接口函数	AEGP Item Suite	10 11 13 14	AEGP_SetItemLabel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Item Suite	10 11 13 14	AEGP_SetItemLabel	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Item Suite	11 13 14	AEGP_GetItemMRUView	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Item View Suite	1	AEGP_GetItemViewPlaybackTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Iterate Suite	1 2	AEGP_GetNumThreads	做了		aegp/iterate.rs:8	有	
-接口函数	AEGP Iterate Suite	1 2	AEGP_IterateGeneric	做了		host.rs:4401	有	
+接口函数	AEGP Iterate Suite	1 2	AEGP_IterateGeneric	做了		host.rs:4486	有	
 接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetStreamNumKFs	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:38		量过
-接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetKeyframeTime	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:115		量过
-接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_InsertKeyframe	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_DeleteKeyframe	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetNewKeyframeValue	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:151		
-接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_SetKeyframeValue	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetStreamValueDimensionality	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:204	有	
-接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetStreamTemporalDimensionality	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:204	有	
+接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetKeyframeTime	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:153		量过
+接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_InsertKeyframe	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_DeleteKeyframe	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetNewKeyframeValue	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:201		
+接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_SetKeyframeValue	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetStreamValueDimensionality	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:272	有	
+接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetStreamTemporalDimensionality	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:272	有	
 接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetNewKeyframeSpatialTangents	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_SetKeyframeSpatialTangents	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_SetKeyframeSpatialTangents	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetKeyframeTemporalEase	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_SetKeyframeTemporalEase	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_SetKeyframeTemporalEase	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetKeyframeFlags	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_SetKeyframeFlag	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetKeyframeInterpolation	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:235	有	
-接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_SetKeyframeInterpolation	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Keyframe Suite	2 3 4 5	AEGP_StartAddKeyframes	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Keyframe Suite	2 3 4 5	AEGP_AddKeyframes	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Keyframe Suite	2 3 4 5	AEGP_SetAddKeyframe	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Keyframe Suite	2 3 4 5	AEGP_EndAddKeyframes	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_SetKeyframeFlag	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetKeyframeInterpolation	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/keyframes.rs:303	有	
+接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_SetKeyframeInterpolation	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Keyframe Suite	2 3 4 5	AEGP_StartAddKeyframes	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Keyframe Suite	2 3 4 5	AEGP_AddKeyframes	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Keyframe Suite	2 3 4 5	AEGP_SetAddKeyframe	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	AEGP Keyframe Suite	2 3 4 5	AEGP_EndAddKeyframes	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Keyframe Suite	5	AEGP_GetKeyframeLabelColorIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Keyframe Suite	5	AEGP_SetKeyframeLabelColorIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Keyframe Suite	5	AEGP_SetKeyframeLabelColorIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Layer Mask Suite	2 3 4 5 6 7	AEGP_GetLayerNumMasks	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/masks.rs:92	有	量过
 接口函数	AEGP Layer Mask Suite	2 3 4 5 6 7	AEGP_GetLayerMaskByIndex	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/masks.rs:127	有	量过
 接口函数	AEGP Layer Mask Suite	2 3 4 5 6 7	AEGP_DisposeMask	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/masks.rs:151	有	
@@ -347,25 +347,25 @@
 接口函数	AEGP Layer Mask Suite	2 3 4 5 6 7	AEGP_GetMaskMode	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/masks.rs:186		量过
 接口函数	AEGP Layer Mask Suite	2 3 4 5	AEGP_GetMaskName	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Layer Mask Suite	2 3 4 5 6 7	AEGP_GetMaskID	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/masks.rs:220		
-接口函数	AEGP Layer Mask Suite	2 3 4 5 6 7	AEGP_CreateNewMask	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:373	有	
-接口函数	AEGP Layer Mask Suite	2 3 4 5 6 7	AEGP_DeleteMaskFromLayer	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:373	有	
-接口函数	AEGP Layer Mask Suite	3 4 5 6 7	AEGP_SetMaskInvert	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:373	有	
-接口函数	AEGP Layer Mask Suite	3 4 5 6 7	AEGP_SetMaskMode	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:373	有	
+接口函数	AEGP Layer Mask Suite	2 3 4 5 6 7	AEGP_CreateNewMask	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:417	有	
+接口函数	AEGP Layer Mask Suite	2 3 4 5 6 7	AEGP_DeleteMaskFromLayer	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:417	有	
+接口函数	AEGP Layer Mask Suite	3 4 5 6 7	AEGP_SetMaskInvert	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:417	有	
+接口函数	AEGP Layer Mask Suite	3 4 5 6 7	AEGP_SetMaskMode	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:417	有	
 接口函数	AEGP Layer Mask Suite	3 4 5 6 7	AEGP_GetMaskMotionBlurState	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/masks.rs:193		量过
-接口函数	AEGP Layer Mask Suite	3 4 5 6 7	AEGP_SetMaskMotionBlurState	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:373	有	
+接口函数	AEGP Layer Mask Suite	3 4 5 6 7	AEGP_SetMaskMotionBlurState	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:417	有	
 接口函数	AEGP Layer Mask Suite	4 5	AEGP_SetMaskName	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Layer Mask Suite	4 5 6 7	AEGP_GetMaskColor	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/masks.rs:241		
-接口函数	AEGP Layer Mask Suite	4 5 6 7	AEGP_SetMaskColor	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:373	有	
+接口函数	AEGP Layer Mask Suite	4 5 6 7	AEGP_SetMaskColor	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:417	有	
 接口函数	AEGP Layer Mask Suite	4 5 6 7	AEGP_GetMaskLockState	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/masks.rs:245		
-接口函数	AEGP Layer Mask Suite	4 5 6 7	AEGP_SetMaskLockState	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:373	有	
+接口函数	AEGP Layer Mask Suite	4 5 6 7	AEGP_SetMaskLockState	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:417	有	
 接口函数	AEGP Layer Mask Suite	4 5 6 7	AEGP_GetMaskIsRotoBezier	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/masks.rs:249		
-接口函数	AEGP Layer Mask Suite	4 5 6 7	AEGP_SetMaskIsRotoBezier	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:373	有	
-接口函数	AEGP Layer Mask Suite	5 6 7	AEGP_DuplicateMask	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:373	有	
+接口函数	AEGP Layer Mask Suite	4 5 6 7	AEGP_SetMaskIsRotoBezier	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:417	有	
+接口函数	AEGP Layer Mask Suite	5 6 7	AEGP_DuplicateMask	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:417	有	
 接口函数	AEGP Layer Mask Suite	7	AEGP_GetMaskFeatherFalloff	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/masks.rs:203		
-接口函数	AEGP Layer Mask Suite	7	AEGP_SetMaskFeatherFalloff	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:373	有	
+接口函数	AEGP Layer Mask Suite	7	AEGP_SetMaskFeatherFalloff	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝	aegp/comp.rs:417	有	
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_NewFromLayer	一半	画帧时有；空闲时、菜单命令和常驻插件里没有		有	
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_NewFromUpstreamOfEffect	一半	画帧时有；空闲时、菜单命令和常驻插件里没有			
-接口函数	AEGP Layer Render Options Suite	1 2	AEGP_Duplicate	一半	画帧时有；空闲时、菜单命令和常驻插件里没有			
+接口函数	AEGP Layer Render Options Suite	1 2	AEGP_Duplicate	一半	画帧时有；空闲时、菜单命令和常驻插件里没有		有	
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_Dispose	一半	画帧时有；空闲时、菜单命令和常驻插件里没有		有	
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetTime	一半	画帧时有；空闲时、菜单命令和常驻插件里没有			
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetTime	一半	画帧时有；空闲时、菜单命令和常驻插件里没有			
@@ -378,79 +378,79 @@
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_SetMatteMode	一半	画帧时有；空闲时、菜单命令和常驻插件里没有			
 接口函数	AEGP Layer Render Options Suite	1 2	AEGP_GetMatteMode	一半	画帧时有；空闲时、菜单命令和常驻插件里没有			
 接口函数	AEGP Layer Render Options Suite	2	AEGP_NewFromDownstreamOfEffect	一半	画帧时有；空闲时、菜单命令和常驻插件里没有			
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetCompNumLayers	做了		aegp.rs:843	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetCompLayerByIndex	做了		aegp.rs:870	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetActiveLayer	做了		aegp/layers.rs:186	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerIndex	做了		aegp.rs:912	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerSourceItem	做了		aegp/layers.rs:943	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerParentComp	做了		aegp.rs:608	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerName	做了		aegp/layers.rs:241	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerQuality	一半	空闲时没有	aegp/layers.rs:908	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerQuality	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerFlags	做了		aegp.rs:1201	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerFlag	一半	21 个开关里能改 7 个	aegp/layers.rs:326		
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsLayerVideoReallyOn	做了		aegp/layers.rs:661	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsLayerAudioReallyOn	一半	空闲时没有	aegp/layers.rs:639		量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerCurrentTime	做了		aegp/layers.rs:342	有	
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerInPoint	做了		aegp.rs:518	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerDuration	做了		aegp.rs:552	有	
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerInPointAndDuration	做了		aegp/layers.rs:370		
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerOffset	做了		aegp.rs:540		量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerOffset	做了		aegp/layers.rs:408		
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerStretch	做了		aegp.rs:1347	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerStretch	做了		aegp/layers.rs:420		
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerTransferMode	做了		aegp/layers.rs:862	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerTransferMode	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsAddLayerValid	做了		aegp/layers.rs:554		
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_AddLayer	做了		aegp/layers.rs:580		
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_ReorderLayer	做了		aegp/layers.rs:462		
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerMaskedBounds	一半	空闲时没有	aegp.rs:1265		量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerObjectType	做了		aegp.rs:1370	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsLayer3D	做了		aegp.rs:1398	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsLayer2D	做了		aegp.rs:1398	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsVideoActive	做了		aegp.rs:1414	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsLayerUsedAsTrackMatte	做了		aegp/layers.rs:679	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_DoesLayerHaveTrackMatte	做了		aegp/layers.rs:714		量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_ConvertCompToLayerTime	做了		aegp/layers.rs:435		量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerDancingRandValue	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerID	做了		aegp/streams.rs:160	有	量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerToWorldXform	一半	空闲时没有	aegp.rs:1485	有	
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerToWorldXformFromView	一半	空闲时没有	aegp/layers.rs:650		量过
-接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerName	做了		aegp/layers.rs:299	有	
-接口函数	AEGP Layer Suite	7 8 10 11 12 13 14 15	AEGP_ConvertLayerToCompTime	做了		aegp.rs:1319	有	量过
-接口函数	AEGP Layer Suite	7 8 10 11 12 13 14 15	AEGP_GetLayerParent	做了		aegp/layers.rs:474		量过
-接口函数	AEGP Layer Suite	7 8 10 11 12 13 14 15	AEGP_SetLayerParent	做了		aegp/layers.rs:490		
-接口函数	AEGP Layer Suite	8 10 11 12 13 14 15	AEGP_DeleteLayer	做了		aegp/layers.rs:503		
-接口函数	AEGP Layer Suite	10 11 12 13 14 15	AEGP_GetLayerSourceItemID	做了		aegp/layers.rs:207		
-接口函数	AEGP Layer Suite	10 11 12 13 14 15	AEGP_DuplicateLayer	做了		aegp/layers.rs:508		
-接口函数	AEGP Layer Suite	11 12 13 14 15	AEGP_GetLayerFromLayerID	做了		aegp.rs:952	有	量过
-接口函数	AEGP Layer Suite	13 14 15	AEGP_GetLayerLabel	做了		aegp/layers.rs:520		量过
-接口函数	AEGP Layer Suite	13 14 15	AEGP_SetLayerLabel	做了		aegp/layers.rs:537		
-接口函数	AEGP Layer Suite	14 15	AEGP_GetLayerSamplingQuality	一半	空闲时没有	aegp/layers.rs:923		量过
-接口函数	AEGP Layer Suite	14 15	AEGP_SetLayerSamplingQuality	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Layer Suite	15	AEGP_GetTrackMatteLayer	做了		aegp/layers.rs:732	有	量过
-接口函数	AEGP Layer Suite	15	AEGP_SetTrackMatte	做了		aegp/layers.rs:752		
-接口函数	AEGP Layer Suite	15	AEGP_RemoveTrackMatte	做了		aegp/layers.rs:777		
-接口函数	AEGP Light Suite	1 2 3	AEGP_GetLightType	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Light Suite	2 3	AEGP_SetLightType	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Light Suite	3	AEGP_GetLightSource	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Light Suite	3	AEGP_SetLightSource	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	1 2 3	AEGP_NewMarker	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	1 2 3	AEGP_DisposeMarker	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	1 2 3	AEGP_DuplicateMarker	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	1 2 3	AEGP_SetMarkerFlag	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	1 2 3	AEGP_GetMarkerFlag	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	1 2 3	AEGP_GetMarkerString	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	1 2 3	AEGP_SetMarkerString	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	1 2 3	AEGP_CountCuePointParams	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	1 2 3	AEGP_GetIndCuePointParam	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	1 2 3	AEGP_SetIndCuePointParam	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	1 2 3	AEGP_InsertCuePointParam	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	1 2 3	AEGP_DeleteIndCuePointParam	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	2 3	AEGP_SetMarkerDuration	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	2 3	AEGP_GetMarkerDuration	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	3	AEGP_SetMarkerLabel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Marker Suite	3	AEGP_GetMarkerLabel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetCompNumLayers	做了		aegp.rs:811	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetCompLayerByIndex	做了		aegp.rs:838	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetActiveLayer	做了		aegp/layers.rs:202	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerIndex	做了		aegp.rs:880	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerSourceItem	做了		aegp/layers.rs:1072	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerParentComp	做了		aegp.rs:606	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerName	做了		aegp/layers.rs:257	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerQuality	做了		aegp/layers.rs:933	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerQuality	做了		aegp/layers.rs:953	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerFlags	做了		aegp.rs:1202	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerFlag	一半	21 个开关里能改 7 个	aegp/layers.rs:342		
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsLayerVideoReallyOn	做了		aegp/layers.rs:683	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsLayerAudioReallyOn	做了		aegp/layers.rs:653	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerCurrentTime	做了		aegp/layers.rs:358	有	
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerInPoint	做了		aegp.rs:516	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerDuration	做了		aegp.rs:550	有	
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerInPointAndDuration	做了		aegp/layers.rs:386		
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerOffset	做了		aegp.rs:538		量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerOffset	做了		aegp/layers.rs:424		
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerStretch	做了		aegp.rs:1348	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerStretch	做了		aegp/layers.rs:436		
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerTransferMode	做了		aegp/layers.rs:885	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerTransferMode	做了		aegp/layers.rs:1020	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsAddLayerValid	做了		aegp/layers.rs:569		
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_AddLayer	做了		aegp/layers.rs:595		
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_ReorderLayer	做了		aegp/layers.rs:478		
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerMaskedBounds	一半	空闲时没有	aegp.rs:1266		量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerObjectType	做了		aegp.rs:1371	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsLayer3D	做了		aegp.rs:1399	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsLayer2D	做了		aegp.rs:1399	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsVideoActive	做了		aegp.rs:1415	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_IsLayerUsedAsTrackMatte	做了		aegp/layers.rs:701	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_DoesLayerHaveTrackMatte	做了		aegp/layers.rs:736		量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_ConvertCompToLayerTime	做了		aegp/layers.rs:451		量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerDancingRandValue	做了		aegp/layers.rs:989	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerID	做了		aegp/streams.rs:291	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerToWorldXform	一半	空闲时没有	aegp.rs:1486	有	量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_GetLayerToWorldXformFromView	一半	空闲时没有	aegp/layers.rs:672		量过
+接口函数	AEGP Layer Suite	5 7 8 10 11 12 13 14 15	AEGP_SetLayerName	做了		aegp/layers.rs:315	有	
+接口函数	AEGP Layer Suite	7 8 10 11 12 13 14 15	AEGP_ConvertLayerToCompTime	做了		aegp.rs:1320	有	量过
+接口函数	AEGP Layer Suite	7 8 10 11 12 13 14 15	AEGP_GetLayerParent	做了		aegp/layers.rs:490	有	量过
+接口函数	AEGP Layer Suite	7 8 10 11 12 13 14 15	AEGP_SetLayerParent	做了		aegp/layers.rs:506		
+接口函数	AEGP Layer Suite	8 10 11 12 13 14 15	AEGP_DeleteLayer	做了		aegp/layers.rs:519		
+接口函数	AEGP Layer Suite	10 11 12 13 14 15	AEGP_GetLayerSourceItemID	做了		aegp/layers.rs:223		
+接口函数	AEGP Layer Suite	10 11 12 13 14 15	AEGP_DuplicateLayer	做了		aegp/layers.rs:524		
+接口函数	AEGP Layer Suite	11 12 13 14 15	AEGP_GetLayerFromLayerID	做了		aegp.rs:920	有	量过
+接口函数	AEGP Layer Suite	13 14 15	AEGP_GetLayerLabel	做了		aegp/layers.rs:535		量过
+接口函数	AEGP Layer Suite	13 14 15	AEGP_SetLayerLabel	做了		aegp/layers.rs:552		
+接口函数	AEGP Layer Suite	14 15	AEGP_GetLayerSamplingQuality	做了		aegp/layers.rs:1050	有	量过
+接口函数	AEGP Layer Suite	14 15	AEGP_SetLayerSamplingQuality	做了		aegp/layers.rs:969	有	量过
+接口函数	AEGP Layer Suite	15	AEGP_GetTrackMatteLayer	做了		aegp/layers.rs:754	有	量过
+接口函数	AEGP Layer Suite	15	AEGP_SetTrackMatte	做了		aegp/layers.rs:774		
+接口函数	AEGP Layer Suite	15	AEGP_RemoveTrackMatte	做了		aegp/layers.rs:796		
+接口函数	AEGP Light Suite	1 2 3	AEGP_GetLightType	做了		aegp/lights.rs:47	有	量过
+接口函数	AEGP Light Suite	2 3	AEGP_SetLightType	做了		aegp/lights.rs:61	有	量过
+接口函数	AEGP Light Suite	3	AEGP_GetLightSource	做了		aegp/lights.rs:82	有	量过
+接口函数	AEGP Light Suite	3	AEGP_SetLightSource	做了		aegp/lights.rs:101	有	量过
+接口函数	AEGP Marker Suite	1 2 3	AEGP_NewMarker	做了		aegp/markers.rs:78	有	量过
+接口函数	AEGP Marker Suite	1 2 3	AEGP_DisposeMarker	做了		aegp/markers.rs:92	有	量过
+接口函数	AEGP Marker Suite	1 2 3	AEGP_DuplicateMarker	做了		aegp/markers.rs:96	有	量过
+接口函数	AEGP Marker Suite	1 2 3	AEGP_SetMarkerFlag	做了		aegp/markers.rs:112	有	量过
+接口函数	AEGP Marker Suite	1 2 3	AEGP_GetMarkerFlag	做了		aegp/markers.rs:125	有	量过
+接口函数	AEGP Marker Suite	1 2 3	AEGP_GetMarkerString	做了		aegp/markers.rs:145	有	量过
+接口函数	AEGP Marker Suite	1 2 3	AEGP_SetMarkerString	做了		aegp/markers.rs:173	有	量过
+接口函数	AEGP Marker Suite	1 2 3	AEGP_CountCuePointParams	做了		aegp/markers.rs:192		
+接口函数	AEGP Marker Suite	1 2 3	AEGP_GetIndCuePointParam	做了		aegp/markers.rs:203	有	
+接口函数	AEGP Marker Suite	1 2 3	AEGP_SetIndCuePointParam	做了		aegp/markers.rs:228	有	量过
+接口函数	AEGP Marker Suite	1 2 3	AEGP_InsertCuePointParam	做了		aegp/markers.rs:253	有	量过
+接口函数	AEGP Marker Suite	1 2 3	AEGP_DeleteIndCuePointParam	做了		aegp/markers.rs:270	有	量过
+接口函数	AEGP Marker Suite	2 3	AEGP_SetMarkerDuration	做了		aegp/markers.rs:287	有	量过
+接口函数	AEGP Marker Suite	2 3	AEGP_GetMarkerDuration	做了		aegp/markers.rs:317	有	
+接口函数	AEGP Marker Suite	3	AEGP_SetMarkerLabel	做了		aegp/markers.rs:329	有	量过
+接口函数	AEGP Marker Suite	3	AEGP_GetMarkerLabel	做了		aegp/markers.rs:338		
 接口函数	AEGP Mask Outline Suite	2 3 5	AEGP_IsMaskOutlineOpen	做了		aegp/masks.rs:265	有	
 接口函数	AEGP Mask Outline Suite	2 3 5	AEGP_GetMaskOutlineNumSegments	做了		aegp/masks.rs:289	有	
 接口函数	AEGP Mask Outline Suite	2 3 5	AEGP_GetMaskOutlineVertexInfo	做了		aegp/masks.rs:305	有	
@@ -463,19 +463,19 @@
 接口函数	AEGP Mask Outline Suite	5	AEGP_SetMaskOutlineFeatherInfo	做了		aegp/masks.rs:469		
 接口函数	AEGP Mask Outline Suite	5	AEGP_CreateMaskOutlineFeather	做了		aegp/masks.rs:491		
 接口函数	AEGP Mask Outline Suite	5	AEGP_DeleteMaskOutlineFeather	做了		aegp/masks.rs:512		
-接口函数	AEGP Math Suite	1	AEGP_IdentityMatrix4	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Math Suite	1	AEGP_MultiplyMatrix4	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Math Suite	1	AEGP_Matrix3ToMatrix4	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Math Suite	1	AEGP_MultiplyMatrix4by3	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Math Suite	1	AEGP_MatrixDecompose4	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Memory Suite	1	AEGP_NewMemHandle	做了		aegp/script.rs:208		
-接口函数	AEGP Memory Suite	1	AEGP_FreeMemHandle	做了		aegp/script.rs:226	有	
-接口函数	AEGP Memory Suite	1	AEGP_LockMemHandle	做了		aegp/script.rs:237	有	
-接口函数	AEGP Memory Suite	1	AEGP_UnlockMemHandle	做了		aegp/script.rs:249		
-接口函数	AEGP Memory Suite	1	AEGP_GetMemHandleSize	做了		aegp/script.rs:254		
-接口函数	AEGP Memory Suite	1	AEGP_ResizeMemHandle	做了		aegp/script.rs:269		
-接口函数	AEGP Memory Suite	1	AEGP_SetMemReportingOn	做了	不用做事：不统计，数量答 0；只给调试用	aegp/script.rs:285		
-接口函数	AEGP Memory Suite	1	AEGP_GetMemStats	做了	不用做事：不统计，数量答 0；只给调试用	aegp/script.rs:290		
+接口函数	AEGP Math Suite	1	AEGP_IdentityMatrix4	做了		aegp/math.rs:71		
+接口函数	AEGP Math Suite	1	AEGP_MultiplyMatrix4	做了		aegp/math.rs:80		
+接口函数	AEGP Math Suite	1	AEGP_Matrix3ToMatrix4	做了		aegp/math.rs:97		
+接口函数	AEGP Math Suite	1	AEGP_MultiplyMatrix4by3	做了		aegp/math.rs:108		
+接口函数	AEGP Math Suite	1	AEGP_MatrixDecompose4	做了		aegp/math.rs:125	有	
+接口函数	AEGP Memory Suite	1	AEGP_NewMemHandle	做了		aegp/script.rs:224		
+接口函数	AEGP Memory Suite	1	AEGP_FreeMemHandle	做了		aegp/script.rs:242	有	
+接口函数	AEGP Memory Suite	1	AEGP_LockMemHandle	做了		aegp/script.rs:253	有	
+接口函数	AEGP Memory Suite	1	AEGP_UnlockMemHandle	做了		aegp/script.rs:265		
+接口函数	AEGP Memory Suite	1	AEGP_GetMemHandleSize	做了		aegp/script.rs:270		
+接口函数	AEGP Memory Suite	1	AEGP_ResizeMemHandle	做了		aegp/script.rs:285		
+接口函数	AEGP Memory Suite	1	AEGP_SetMemReportingOn	做了	不用做事：不统计，数量答 0；只给调试用	aegp/script.rs:301		
+接口函数	AEGP Memory Suite	1	AEGP_GetMemStats	做了	不用做事：不统计，数量答 0；只给调试用	aegp/script.rs:306		
 接口函数	AEGP Output Module Suite	4	AEGP_GetOutputModuleByIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Output Module Suite	4	AEGP_GetEmbedOptions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Output Module Suite	4	AEGP_SetEmbedOptions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -495,47 +495,47 @@
 接口函数	AEGP Output Module Suite	4	AEGP_SetOutputFilePath	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Output Module Suite	4	AEGP_AddDefaultOutputModule	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Output Module Suite	4	AEGP_GetExtraOutputModuleInfo	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP PF Interface Suite	1	AEGP_GetEffectLayer	做了		aegp.rs:484	有	量过
-接口函数	AEGP PF Interface Suite	1	AEGP_GetNewEffectForEffect	做了		aegp.rs:1803		量过
-接口函数	AEGP PF Interface Suite	1	AEGP_ConvertEffectToCompTime	做了		aegp.rs:577	有	量过
+接口函数	AEGP PF Interface Suite	1	AEGP_GetEffectLayer	做了		aegp.rs:482	有	量过
+接口函数	AEGP PF Interface Suite	1	AEGP_GetNewEffectForEffect	做了		aegp.rs:1804		量过
+接口函数	AEGP PF Interface Suite	1	AEGP_ConvertEffectToCompTime	做了		aegp.rs:575	有	量过
 接口函数	AEGP PF Interface Suite	1	AEGP_GetEffectCamera	做了		aegp/camera.rs:144	有	量过
-接口函数	AEGP PF Interface Suite	1	AEGP_GetEffectCameraMatrix	和 AE 不同	带表达式的镜头，别的时间也给这一帧的	aegp/camera.rs:179	有	量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetApplicationBlob	做了		aegp.rs:2356		量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetNumSections	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetSectionKeyByIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_DoesKeyExist	做了		aegp.rs:2375		量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetNumKeys	做了		aegp.rs:2659	有	量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetValueKeyByIndex	做了		aegp.rs:2675	有	量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetDataHandle	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetData	做了		aegp.rs:2397	有	量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetString	做了		aegp.rs:2428	有	量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetLong	做了		aegp.rs:2558	有	量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetFpLong	做了		aegp.rs:2570	有	量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_SetDataHandle	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_SetData	做了		aegp.rs:2611		量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_SetString	做了		aegp.rs:2626	有	量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_SetLong	做了		aegp.rs:2640	有	量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_SetFpLong	做了		aegp.rs:2649	有	量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_DeleteEntry	做了		aegp.rs:2730	有	量过
-接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetPrefsDirectory	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Persistent Data Suite	4	AEGP_GetTime	做了		aegp.rs:2581		
-接口函数	AEGP Persistent Data Suite	4	AEGP_GetARGB	做了		aegp.rs:2611		
-接口函数	AEGP Persistent Data Suite	4	AEGP_SetTime	做了		aegp.rs:2704		
-接口函数	AEGP Persistent Data Suite	4	AEGP_SetARGB	做了		aegp.rs:2717		
+接口函数	AEGP PF Interface Suite	1	AEGP_GetEffectCameraMatrix	做了		aegp/camera.rs:179	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetApplicationBlob	做了		aegp.rs:2343	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetNumSections	做了		aegp.rs:2708	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetSectionKeyByIndex	做了		aegp.rs:2721	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_DoesKeyExist	做了		aegp.rs:2373	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetNumKeys	做了		aegp.rs:2654	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetValueKeyByIndex	做了		aegp.rs:2670	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetDataHandle	做了		aegp.rs:2740	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetData	做了		aegp.rs:2390	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetString	做了		aegp.rs:2423	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetLong	做了		aegp.rs:2553	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetFpLong	做了		aegp.rs:2565	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_SetDataHandle	做了		aegp.rs:2762	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_SetData	做了		aegp.rs:2606	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_SetString	做了		aegp.rs:2621	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_SetLong	做了		aegp.rs:2635	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_SetFpLong	做了		aegp.rs:2644	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_DeleteEntry	做了		aegp.rs:2814	有	量过
+接口函数	AEGP Persistent Data Suite	3 4	AEGP_GetPrefsDirectory	做了		aegp.rs:2776	有	量过
+接口函数	AEGP Persistent Data Suite	4	AEGP_GetTime	做了		aegp.rs:2762		
+接口函数	AEGP Persistent Data Suite	4	AEGP_GetARGB	做了		aegp.rs:2606		
+接口函数	AEGP Persistent Data Suite	4	AEGP_SetTime	做了		aegp.rs:2788		
+接口函数	AEGP Persistent Data Suite	4	AEGP_SetARGB	做了		aegp.rs:2801		
 接口函数	AEGP Proj Suite	8 9	AEGP_GetNumProjects	做了		aegp/project.rs:45	有	量过
-接口函数	AEGP Proj Suite	8 9	AEGP_GetProjectByIndex	做了		aegp/project.rs:51	有	
+接口函数	AEGP Proj Suite	8 9	AEGP_GetProjectByIndex	做了		aegp/project.rs:51	有	量过
 接口函数	AEGP Proj Suite	8 9	AEGP_GetProjectName	做了		aegp/project.rs:96	有	量过
 接口函数	AEGP Proj Suite	8 9	AEGP_GetProjectPath	做了		aegp/project.rs:79	有	量过
 接口函数	AEGP Proj Suite	8 9	AEGP_GetProjectRootFolder	做了		aegp/project.rs:126	有	
 接口函数	AEGP Proj Suite	8 9	AEGP_SaveProjectToPath	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Proj Suite	8 9	AEGP_GetProjectTimeDisplay	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Proj Suite	8 9	AEGP_SetProjectTimeDisplay	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Proj Suite	8 9	AEGP_GetProjectTimeDisplay	做了		aegp/comp.rs:216	有	量过
+接口函数	AEGP Proj Suite	8 9	AEGP_SetProjectTimeDisplay	做了		aegp/comp.rs:222	有	量过
 接口函数	AEGP Proj Suite	8 9	AEGP_ProjectIsDirty	做了		aegp/project.rs:115	有	量过
 接口函数	AEGP Proj Suite	8 9	AEGP_SaveProjectAs	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Proj Suite	8 9	AEGP_NewProject	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Proj Suite	8 9	AEGP_OpenProjectFromPath	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Proj Suite	8 9	AEGP_GetProjectBitDepth	一半	空闲时没有	aegp/project.rs:137	有	
-接口函数	AEGP Proj Suite	8 9	AEGP_SetProjectBitDepth	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Proj Suite	8 9	AEGP_GetProjectBitDepth	做了		aegp/project.rs:144	有	量过
+接口函数	AEGP Proj Suite	8 9	AEGP_SetProjectBitDepth	做了		aegp/project.rs:181	有	量过
 接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetSrcType	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetDstType	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetLayer	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -554,21 +554,21 @@
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryUnprepareForLineDrawing	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryGetData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP QueryXform Suite	4	AEGP_QuerySetData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	假装成功	收下，但菜单里没有这条命令，回调永远不会被叫	aegp/register.rs:37		
-接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	假装成功	收下，但菜单里没有这条命令，回调永远不会被叫	aegp/register.rs:51		
+接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	假装成功	收下，但菜单里没有这条命令，回调永远不会被叫（日志说一次 BAE 还没有）	aegp/register.rs:37		
+接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	假装成功	收下，但菜单里没有这条命令，回调永远不会被叫（日志说一次 BAE 还没有）	aegp/register.rs:51		
 接口函数	AEGP Register Suite	6	AEGP_RegisterDeathHook	做了		aegp/register.rs:59		
 接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:76		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:76		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:76		
 接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:85		
 接口函数	AEGP Register Suite	6	AEGP_RegisterIO	假装成功	收下，它认识的文件格式导入不了、导不出（日志写一句）	aegp/register.rs:102		
-接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的会跑；只为借接口而启动的通用插件不跑。aex/stay（未合）让常驻的通用插件也跑	aegp/script.rs:136	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的会跑；只为借接口而启动的通用插件不跑。aex/stay（未合）让常驻的通用插件也跑	aegp/script.rs:143	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:115		
 接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:85		
 接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:131		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_NewFromItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_NewFromItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_Duplicate	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_Dispose	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -609,7 +609,7 @@
 接口函数	AEGP Render Queue Suite	1	AEGP_AddCompToRenderQueue	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Render Queue Suite	1	AEGP_SetRenderQueueState	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Render Queue Suite	1	AEGP_GetRenderQueueState	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderAndCheckoutFrame	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderAndCheckoutFrame	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_CheckinFrame	一半	画帧时有；空闲时、菜单命令和常驻插件里没有；只画效果所在合成里的图层，分辨率要和这一帧一样	aegp/render.rs	有	
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetReceiptWorld	一半	画帧时有；空闲时、菜单命令和常驻插件里没有；只画效果所在合成里的图层，分辨率要和这一帧一样		有	
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetRenderedRegion	一半	画帧时有；空闲时、菜单命令和常驻插件里没有；只画效果所在合成里的图层，分辨率要和这一帧一样			
@@ -641,35 +641,35 @@
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleProperties	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleProperty	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemFrameThumbnail	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_IsStreamLegal	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:654	有	量过
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_CanVaryOverTime	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:676		量过
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetNewLayerStream	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:746	有	量过
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetEffectNumParamStreams	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:790		量过
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetNewEffectStreamByIndex	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:825		量过
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetNewMaskStream	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:868	有	
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_DisposeStream	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:888	有	量过
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetStreamName	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:959	有	
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetStreamUnitsText	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:997		
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetStreamProperties	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1033		
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_IsStreamTimevarying	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1121	有	量过
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetStreamType	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1176	有	
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetNewStreamValue	和 AE 不同	图层属性带表达式、蒙版会动的，别的时间也给这一帧的	aegp/streams.rs:1202	有	
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_DisposeStreamValue	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1264	有	量过
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_SetStreamValue	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1474	有	
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetLayerStreamValue	和 AE 不同	图层属性带表达式、蒙版会动的，别的时间也给这一帧的	aegp/streams.rs:1311	有	量过
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetExpressionState	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1377	有	
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_SetExpressionState	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1513		
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetExpression	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1426		
-接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_SetExpression	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1524	有	
-接口函数	AEGP Stream Suite	7 8 9 10 11	AEGP_GetValidInterpolations	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:701	有	
-接口函数	AEGP Stream Suite	7 8 9 10 11	AEGP_DuplicateStreamRef	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1539		
-接口函数	AEGP Stream Suite	11	AEGP_GetUniqueStreamID	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1555		
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_IsStreamLegal	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:815	有	量过
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_CanVaryOverTime	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:837		量过
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetNewLayerStream	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:907	有	量过
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetEffectNumParamStreams	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:951		量过
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetNewEffectStreamByIndex	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:986		量过
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetNewMaskStream	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1029	有	
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_DisposeStream	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1049	有	量过
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetStreamName	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1120	有	
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetStreamUnitsText	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1159		
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetStreamProperties	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1195		
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_IsStreamTimevarying	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1283	有	量过
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetStreamType	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1337	有	
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetNewStreamValue	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1364	有	
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_DisposeStreamValue	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1433	有	量过
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_SetStreamValue	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1654	有	
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetLayerStreamValue	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1491	有	量过
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetExpressionState	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1557	有	
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_SetExpressionState	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1693		
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetExpression	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1606		
+接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_SetExpression	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1704	有	
+接口函数	AEGP Stream Suite	7 8 9 10 11	AEGP_GetValidInterpolations	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:862	有	
+接口函数	AEGP Stream Suite	7 8 9 10 11	AEGP_DuplicateStreamRef	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1719		
+接口函数	AEGP Stream Suite	11	AEGP_GetUniqueStreamID	一半	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay	aegp/streams.rs:1735		
 接口函数	AEGP Text Document Suite	1	AEGP_GetNewText	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改文字拒绝	aegp/text.rs:27	有	
 接口函数	AEGP Text Document Suite	1	AEGP_SetText	一半	画帧时有；空闲时、菜单命令和常驻插件里没有，改文字拒绝	aegp/text.rs:43		
-接口函数	AEGP Text Layer Suite	1	AEGP_GetNewTextOutlines	和 AE 不同	会动的文字，别的时间也给这一帧的；空闲时没有	aegp/text.rs:71	有	量过
-接口函数	AEGP Text Layer Suite	1	AEGP_DisposeTextOutlines	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/text.rs:152	有	
-接口函数	AEGP Text Layer Suite	1	AEGP_GetNumTextOutlines	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/text.rs:162	有	
-接口函数	AEGP Text Layer Suite	1	AEGP_GetIndexedTextOutline	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/text.rs:175	有	
+接口函数	AEGP Text Layer Suite	1	AEGP_GetNewTextOutlines	一半	空闲时没有	aegp/text.rs:70	有	量过
+接口函数	AEGP Text Layer Suite	1	AEGP_DisposeTextOutlines	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/text.rs:174	有	
+接口函数	AEGP Text Layer Suite	1	AEGP_GetNumTextOutlines	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/text.rs:184	有	
+接口函数	AEGP Text Layer Suite	1	AEGP_GetIndexedTextOutline	一半	画帧时有；空闲时、菜单命令和常驻插件里没有	aegp/text.rs:197	有	
 接口函数	AEGP Tracker Suite	1	AEGP_GetNumFeatures	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Tracker Suite	1	AEGP_GetFeatureRegionByIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Tracker Suite	1	AEGP_GetSearchRegionByIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -685,116 +685,116 @@
 接口函数	AEGP Tracker Utility Suite	1	AEGP_GetGlobalData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Tracker Utility Suite	1	AEGP_GetInstanceData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_ReportInfo	假装成功	只写进日志，用户看不到；AE 弹一个框	aegp.rs:2838		
-接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetDriverPluginInitFuncVersion	做了		aegp.rs:2907		量过
-接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetDriverImplementationVersion	做了		aegp.rs:2907		量过
-接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_StartQuietErrors	做了	不用做事：插件进程本来就不弹错误框	aegp.rs:2847	有	
-接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_EndQuietErrors	做了	不用做事：插件进程本来就不弹错误框	aegp.rs:2851		
-接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_StartUndoGroup	假装成功	返回成功但没有合成一步撤销；aex/stay（未合）里做了	aegp.rs:2859		
-接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_EndUndoGroup	假装成功	返回成功但没有合成一步撤销；aex/stay（未合）里做了	aegp.rs:2863		
-接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_RegisterWithAEGP	做了		aegp.rs:2868		量过
+接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_ReportInfo	做了		aegp/application.rs:35	有	
+接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetDriverPluginInitFuncVersion	做了		aegp.rs:3001		量过
+接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetDriverImplementationVersion	做了		aegp.rs:3001		量过
+接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_StartQuietErrors	做了	不用做事：插件进程本来就不弹错误框	aegp.rs:2942	有	
+接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_EndQuietErrors	做了	不用做事：插件进程本来就不弹错误框	aegp.rs:2946		
+接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_StartUndoGroup	假装成功	返回成功但没有合成一步撤销；aex/stay（未合）里做了	aegp.rs:2954		
+接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_EndUndoGroup	假装成功	返回成功但没有合成一步撤销；aex/stay（未合）里做了	aegp.rs:2958		
+接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_RegisterWithAEGP	做了		aegp.rs:2963		量过
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetMainHWND	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_ShowHideAllFloaters	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalGetForeColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalGetBackColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalSetForeColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalSetBackColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalGetFillColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalGetStrokeColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalSetFillColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalSetStrokeColor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalIsFillColorUIFrontmost	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	7 10 11 13	AEGP_ConvertFpLongToHSFRatio	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	7 10 11 13	AEGP_ConvertHSFRatioToFpLong	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	7 10 11 13	AEGP_CauseIdleRoutinesToBeCalled	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	7 10 11 13	AEGP_GetSuppressInteractiveUI	做了		aegp/register.rs:389		
-接口函数	AEGP Utility Suite	7 10 11 13	AEGP_WriteToOSConsole	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	7 10 11 13	AEGP_WriteToDebugLog	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	10 11 13	AEGP_GetLastErrorMessage	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	10 11 13	AEGP_IsScriptingAvailable	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	10 11 13	AEGP_ExecuteScript	做了		aegp/script.rs:354	有	
-接口函数	AEGP Utility Suite	10 11 13	AEGP_HostIsActivated	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	10 11 13	AEGP_GetPluginPlatformRef	做了		aegp/register.rs:369		
-接口函数	AEGP Utility Suite	11 13	AEGP_UpdateFontList	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	13	AEGP_ReportInfoUnicode	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Utility Suite	13	AEGP_GetPluginPaths	做了		aegp/register.rs:334		
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_ShowHideAllFloaters	假装成功	面板不隐藏（日志说一次 BAE 还没有）	aegp/application.rs:247		
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalGetForeColor	做了		aegp/application.rs:77	有	量过
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalGetBackColor	做了		aegp/application.rs:77	有	量过
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalSetForeColor	一半	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）	aegp/application.rs:92	有	量过
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalSetBackColor	一半	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）	aegp/application.rs:92	有	量过
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalGetFillColor	做了		aegp/application.rs:104	有	量过
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalGetStrokeColor	做了		aegp/application.rs:104	有	量过
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalSetFillColor	一半	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）	aegp/application.rs:92	有	量过
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalSetStrokeColor	一半	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）	aegp/application.rs:92	有	量过
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_CharPalIsFillColorUIFrontmost	做了		aegp/application.rs:118	有	量过
+接口函数	AEGP Utility Suite	7 10 11 13	AEGP_ConvertFpLongToHSFRatio	做了		aegp/application.rs:190	有	量过
+接口函数	AEGP Utility Suite	7 10 11 13	AEGP_ConvertHSFRatioToFpLong	做了		aegp/application.rs:206	有	量过
+接口函数	AEGP Utility Suite	7 10 11 13	AEGP_CauseIdleRoutinesToBeCalled	做了		aegp/application.rs:225	有	量过
+接口函数	AEGP Utility Suite	7 10 11 13	AEGP_GetSuppressInteractiveUI	做了		aegp/register.rs:399	有	量过
+接口函数	AEGP Utility Suite	7 10 11 13	AEGP_WriteToOSConsole	做了		aegp/application.rs:230	有	量过
+接口函数	AEGP Utility Suite	7 10 11 13	AEGP_WriteToDebugLog	做了		aegp/application.rs:235	有	量过
+接口函数	AEGP Utility Suite	10 11 13	AEGP_GetLastErrorMessage	做了		aegp/application.rs:49	有	量过
+接口函数	AEGP Utility Suite	10 11 13	AEGP_IsScriptingAvailable	做了		aegp/application.rs:124	有	量过
+接口函数	AEGP Utility Suite	10 11 13	AEGP_ExecuteScript	做了		aegp/script.rs:370	有	量过
+接口函数	AEGP Utility Suite	10 11 13	AEGP_HostIsActivated	做了		aegp/application.rs:140	有	量过
+接口函数	AEGP Utility Suite	10 11 13	AEGP_GetPluginPlatformRef	做了		aegp/register.rs:377		
+接口函数	AEGP Utility Suite	11 13	AEGP_UpdateFontList	做了	不用做事：BAE 自己会看到新装的字体	aegp/application.rs:252	有	量过
+接口函数	AEGP Utility Suite	13	AEGP_ReportInfoUnicode	做了		aegp/application.rs:41		
+接口函数	AEGP Utility Suite	13	AEGP_GetPluginPaths	做了		aegp/register.rs:342		
 接口函数	AEGP World Suite	1 2 3	AEGP_New	做了	旧版本 1 没有		有	
 接口函数	AEGP World Suite	1 2 3	AEGP_Dispose	做了	旧版本 1 没有		有	
-接口函数	AEGP World Suite	1 2 3	AEGP_GetType	做了	旧版本 1 没有			
+接口函数	AEGP World Suite	1 2 3	AEGP_GetType	做了	旧版本 1 没有		有	
 接口函数	AEGP World Suite	1 2 3	AEGP_GetSize	做了	旧版本 1 没有			
 接口函数	AEGP World Suite	1 2 3	AEGP_GetRowBytes	做了	旧版本 1 没有			
 接口函数	AEGP World Suite	1 2 3	AEGP_GetBaseAddr8	做了	旧版本 1 没有			
 接口函数	AEGP World Suite	1 2 3	AEGP_GetBaseAddr16	做了	旧版本 1 没有			
 接口函数	AEGP World Suite	1 2 3	AEGP_FillOutPFEffectWorld	做了	旧版本 1 没有			
-接口函数	AEGP World Suite	1 2 3	AEGP_FastBlur	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP World Suite	2 3	AEGP_NewPlatformWorld	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP World Suite	2 3	AEGP_DisposePlatformWorld	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP World Suite	2 3	AEGP_NewReferenceFromPlatformWorld	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP World Suite	1 2 3	AEGP_FastBlur	做了	旧版本 1 没有		有	量过
+接口函数	AEGP World Suite	2 3	AEGP_NewPlatformWorld	做了			有	量过
+接口函数	AEGP World Suite	2 3	AEGP_DisposePlatformWorld	做了			有	量过
+接口函数	AEGP World Suite	2 3	AEGP_NewReferenceFromPlatformWorld	做了			有	量过
 接口函数	AEGP World Suite	3	AEGP_GetBaseAddr32	做了				
-接口函数	PF AE Adv App Suite	1 2	PF_SetProjectDirty	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:17		
-接口函数	PF AE Adv App Suite	1 2	PF_SaveProject	一半	报错；AE 存盘	aegp/adv_app.rs:22		
-接口函数	PF AE Adv App Suite	1 2	PF_SaveBackgroundState	假装成功	不把 BAE 带到前面	aegp/adv_app.rs:33		
-接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	假装成功	不把 BAE 带到前面	aegp/adv_app.rs:33		
-接口函数	PF AE Adv App Suite	1 2	PF_RestoreBackgroundState	假装成功	不把 BAE 带到前面	aegp/adv_app.rs:33		
-接口函数	PF AE Adv App Suite	1 2	PF_RefreshAllWindows	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:38		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText	假装成功	信息面板里不显示（拖自绘控件时的读数看不到）	aegp/adv_app.rs:50		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawColor	假装成功	信息面板里不显示（拖自绘控件时的读数看不到）	aegp/adv_app.rs:54		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3	假装成功	信息面板里不显示（拖自绘控件时的读数看不到）	aegp/adv_app.rs:58		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3Plus	假装成功	信息面板里不显示（拖自绘控件时的读数看不到）	aegp/adv_app.rs:66		
-接口函数	PF AE Adv App Suite	2	PF_AppendInfoText	假装成功	信息面板里不显示（拖自绘控件时的读数看不到）	aegp/adv_app.rs:76		
-接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStep	假装成功	当前时间不动	host.rs:603		
-接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStepActiveItem	假装成功	当前时间不动	host.rs:613		
-接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	做了		host.rs:618		
-接口函数	PF AE Adv Item Suite	1	PF_ForceRerender	假装成功	不重画；插件在自己窗口里改了授权、外部文件之后画面不更新	host.rs:622		
-接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	和 AE 不同	永远答“开着”	host.rs:631	有	
-接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimeActiveItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimePlus	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF AE Adv Time Suite	1 2 3 4	PF_GetTimeDisplayPref	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF AE Adv Time Suite	4	PF_TimeCountFrames	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF AE App Suite	1 6 7	PF_AppGetBgColor	做了		aegp.rs:3114	有	量过
-接口函数	PF AE App Suite	1 6 7	PF_AppGetColor	做了		aegp.rs:3120	有	量过
-接口函数	PF AE App Suite	1 7	PF_AppGetLanguage	做了		aegp.rs:3266	有	
-接口函数	PF AE App Suite	1 6 7	PF_GetPersonalInfo	做了		aegp.rs:3135		
-接口函数	PF AE App Suite	1 6 7	PF_GetFontStyleSheet	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF AE App Suite	1 6 7	PF_SetCursor	假装成功	光标不变	aegp.rs:3196		
-接口函数	PF AE App Suite	1 6 7	PF_IsRenderEngine	做了		aegp.rs:3148	有	
-接口函数	PF AE App Suite	1 6 7	PF_AppColorPickerDialog	做了		aegp.rs:3160	有	
-接口函数	PF AE App Suite	1 6 7	PF_GetMouse	做了		aegp.rs:3201		
-接口函数	PF AE App Suite	1 6 7	PF_InvalidateRect	做了		aegp.rs:3191		
-接口函数	PF AE App Suite	1 6 7	PF_ConvertLocalToGlobal	做了		aegp.rs:3210		
-接口函数	PF AE App Suite	1 6 7	PF_GetColorAtGlobalPoint	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF AE App Suite	1	PF_CreateNewAppProgressDialog	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF AE App Suite	1	PF_AppProgressDialogUpdate	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF AE App Suite	1	PF_DisposeAppProgressDialog	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	PF AE Adv App Suite	1 2	PF_SetProjectDirty	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:18		
+接口函数	PF AE Adv App Suite	1 2	PF_SaveProject	一半	报错；AE 存盘	aegp/adv_app.rs:23		
+接口函数	PF AE Adv App Suite	1 2	PF_SaveBackgroundState	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34		
+接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34		
+接口函数	PF AE Adv App Suite	1 2	PF_RestoreBackgroundState	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34		
+接口函数	PF AE Adv App Suite	1 2	PF_RefreshAllWindows	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:40		
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:47		
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawColor	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:51		
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:55		
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3Plus	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:65		
+接口函数	PF AE Adv App Suite	2	PF_AppendInfoText	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:86		
+接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStep	假装成功	当前时间不动（日志说一次 BAE 还没有）	host.rs:622		
+接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStepActiveItem	假装成功	当前时间不动（日志说一次 BAE 还没有）	host.rs:632		
+接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	做了		host.rs:645		
+接口函数	PF AE Adv Item Suite	1	PF_ForceRerender	做了		host.rs:649		
+接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	和 AE 不同	永远答“开着”	host.rs:658	有	
+接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimeActiveItem	做了		aegp/times.rs:114	有	量过
+接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTime	做了		aegp/times.rs:131	有	量过
+接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimePlus	做了		aegp/times.rs:144	有	量过
+接口函数	PF AE Adv Time Suite	1 2 3 4	PF_GetTimeDisplayPref	做了		aegp/times.rs	有	量过
+接口函数	PF AE Adv Time Suite	4	PF_TimeCountFrames	做了		aegp/times.rs:238	有	量过
+接口函数	PF AE App Suite	1 6 7	PF_AppGetBgColor	做了		aegp.rs:3204	有	量过
+接口函数	PF AE App Suite	1 6 7	PF_AppGetColor	做了		aegp.rs:3210	有	量过
+接口函数	PF AE App Suite	1 7	PF_AppGetLanguage	做了		aegp.rs:3386	有	
+接口函数	PF AE App Suite	1 6 7	PF_GetPersonalInfo	做了		aegp.rs:3225		
+接口函数	PF AE App Suite	1 6 7	PF_GetFontStyleSheet	做了		aegp/dialogs.rs:23	有	量过
+接口函数	PF AE App Suite	1 6 7	PF_SetCursor	做了		aegp.rs:3286		
+接口函数	PF AE App Suite	1 6 7	PF_IsRenderEngine	做了		aegp.rs:3238	有	
+接口函数	PF AE App Suite	1 6 7	PF_AppColorPickerDialog	做了		aegp.rs:3250	有	
+接口函数	PF AE App Suite	1 6 7	PF_GetMouse	做了		aegp.rs:3292		
+接口函数	PF AE App Suite	1 6 7	PF_InvalidateRect	做了		aegp.rs:3281		
+接口函数	PF AE App Suite	1 6 7	PF_ConvertLocalToGlobal	做了		aegp.rs:3301		
+接口函数	PF AE App Suite	1 6 7	PF_GetColorAtGlobalPoint	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	PF AE App Suite	1	PF_CreateNewAppProgressDialog	假装成功	进度窗口不出现，插件照样往下做（日志说一次 BAE 还没有）	aegp/dialogs.rs:66	有	量过
+接口函数	PF AE App Suite	1	PF_AppProgressDialogUpdate	假装成功	进度窗口不出现，永远答“没有取消”	aegp/dialogs.rs:88	有	量过
+接口函数	PF AE App Suite	1	PF_DisposeAppProgressDialog	做了		aegp/dialogs.rs:97	有	量过
 接口函数	PF AngleParamSuite	1	PF_GetFloatingPointValueFromAngleDef	做了		param_utils.rs:560	有	
 接口函数	PF Background Frame Suite		AddSupportedBackgroundTransferMode	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
 接口函数	PF Background Frame Suite		GetBackgroundFrame	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF Batch Sampling Suite	1	begin_sampling	做了		paths.rs:501		
-接口函数	PF Batch Sampling Suite	1	end_sampling	做了		paths.rs:501		
-接口函数	PF Batch Sampling Suite	1	get_batch_func	做了		paths.rs:533		
-接口函数	PF Batch Sampling Suite	1	get_batch_func16	做了		paths.rs:544		
+接口函数	PF Batch Sampling Suite	1	begin_sampling	做了		paths.rs:505		
+接口函数	PF Batch Sampling Suite	1	end_sampling	做了		paths.rs:505		
+接口函数	PF Batch Sampling Suite	1	get_batch_func	做了		paths.rs:537		
+接口函数	PF Batch Sampling Suite	1	get_batch_func16	做了		paths.rs:548		
 接口函数	PF Cache On Load Suite		PF_SetNoCacheOnLoad	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
 接口函数	PF Color Settings Suite	1 3 4 5 6 7	AEGP_GetBlendingTables	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_DoesViewHaveColorSpaceXform	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_XformWorkingToViewColorSpace	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewWorkingSpaceColorProfile	一半	空闲时没有	aegp.rs:645		
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewColorProfileFromICCProfile	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewICCProfileFromColorProfile	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewColorProfileDescription	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_DisposeColorProfile	做了		aegp.rs:674		
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetColorProfileApproximateGamma	做了		aegp.rs:679		量过
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_IsRGBColorProfile	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	4 5 6 7	AEGP_SetWorkingColorSpace	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	5 6 7	AEGP_IsOCIOColorManagementUsed	做了		aegp.rs:716	有	
-接口函数	PF Color Settings Suite	5 6 7	AEGP_GetOCIOConfigurationFile	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	6 7	AEGP_GetOCIOConfigurationFilePath	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	6 7	AEGPD_GetOCIOWorkingColorSpace	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	6 7	AEGPD_GetOCIODisplayColorSpace	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	7	AEGPD_IsColorSpaceAwareEffectsEnabled	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	7	AEGPD_GetLUTInterpolationMethod	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	7	AEGPD_GetGraphicsWhiteLuminance	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF Color Settings Suite	7	AEGPD_GetWorkingColorSpaceId	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewWorkingSpaceColorProfile	一半	OCIO 的工程一律答 Rec. 709（AE 也这样）	aegp/profiles.rs:77	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewColorProfileFromICCProfile	做了		aegp/profiles.rs:214	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewICCProfileFromColorProfile	做了		aegp/profiles.rs:195	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewColorProfileDescription	做了		aegp/profiles.rs:179	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_DisposeColorProfile	做了		aegp/collections.rs:71	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetColorProfileApproximateGamma	做了		aegp/profiles.rs:149	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_IsRGBColorProfile	做了		aegp/profiles.rs:164	有	量过
+接口函数	PF Color Settings Suite	4 5 6 7	AEGP_SetWorkingColorSpace	做了		aegp/profiles.rs:240	有	量过
+接口函数	PF Color Settings Suite	5 6 7	AEGP_IsOCIOColorManagementUsed	做了		aegp.rs:669	有	
+接口函数	PF Color Settings Suite	5 6 7	AEGP_GetOCIOConfigurationFile	做了		aegp.rs:683	有	
+接口函数	PF Color Settings Suite	6 7	AEGP_GetOCIOConfigurationFilePath	做了		aegp.rs:693	有	
+接口函数	PF Color Settings Suite	6 7	AEGPD_GetOCIOWorkingColorSpace	做了		aegp.rs:719	有	
+接口函数	PF Color Settings Suite	6 7	AEGPD_GetOCIODisplayColorSpace	做了		aegp.rs:731	有	
+接口函数	PF Color Settings Suite	7	AEGPD_IsColorSpaceAwareEffectsEnabled	做了		aegp.rs:744	有	
+接口函数	PF Color Settings Suite	7	AEGPD_GetLUTInterpolationMethod	做了		aegp.rs:750	有	量过
+接口函数	PF Color Settings Suite	7	AEGPD_GetGraphicsWhiteLuminance	做了		aegp.rs:756	有	量过
+接口函数	PF Color Settings Suite	7	AEGPD_GetWorkingColorSpaceId	做了		aegp/profiles.rs:118	有	量过
 接口函数	PF Color Suite	1	RGBtoHLS	做了		color.rs:216	有	量过
 接口函数	PF Color Suite	1	HLStoRGB	做了		color.rs:233	有	量过
 接口函数	PF Color Suite	1	RGBtoYIQ	做了		color.rs:250	有	量过
@@ -814,15 +814,15 @@
 接口函数	PF ColorParamSuite	1	PF_GetFloatingPointColorFromColorDef	做了		param_utils.rs:513	有	量过
 接口函数	PF Effect Custom UI Suite	1 2	PF_GetDrawingReference	做了		drawbot.rs:175	有	
 接口函数	PF Effect Custom UI Suite	2	PF_GetContextAsyncManager	做了				
-接口函数	PF Effect Sequence Data Suite	1	PF_GetConstSequenceData	做了		host.rs:2794		量过
-接口函数	PF Effect UI Suite	1	PF_SetOptionsButtonName	做了		host.rs:580		
-接口函数	PF Fill Matte Suite	2	fill	做了		host.rs:3334	有	量过
-接口函数	PF Fill Matte Suite	2	fill16	做了		host.rs:3357		量过
-接口函数	PF Fill Matte Suite	2	fill_float	做了		host.rs:3380		量过
-接口函数	PF Fill Matte Suite	2	premultiply	做了		host.rs:4579	有	
-接口函数	PF Fill Matte Suite	2	premultiply_color	做了		host.rs:4631		
-接口函数	PF Fill Matte Suite	2	premultiply_color16	做了		host.rs:4656		
-接口函数	PF Fill Matte Suite	2	premultiply_color_float	做了		host.rs:4681	有	
+接口函数	PF Effect Sequence Data Suite	1	PF_GetConstSequenceData	做了		host.rs:2879		量过
+接口函数	PF Effect UI Suite	1	PF_SetOptionsButtonName	做了		host.rs:600		
+接口函数	PF Fill Matte Suite	2	fill	做了		host.rs:3419	有	量过
+接口函数	PF Fill Matte Suite	2	fill16	做了		host.rs:3442		量过
+接口函数	PF Fill Matte Suite	2	fill_float	做了		host.rs:3465		量过
+接口函数	PF Fill Matte Suite	2	premultiply	做了		host.rs:4664	有	
+接口函数	PF Fill Matte Suite	2	premultiply_color	做了		host.rs:4716		
+接口函数	PF Fill Matte Suite	2	premultiply_color16	做了		host.rs:4741		
+接口函数	PF Fill Matte Suite	2	premultiply_color_float	做了		host.rs:4766	有	
 接口函数	PF GPU Device Suite	1	GetDeviceCount	做了		gpu.rs:201		
 接口函数	PF GPU Device Suite	1	GetDeviceInfo	做了		gpu.rs:214		
 接口函数	PF GPU Device Suite	1	AcquireExclusiveDeviceAccess	做了	不用做事：没有要清、要锁的	gpu.rs:232		
@@ -838,12 +838,12 @@
 接口函数	PF GPU Device Suite	1	GetGPUWorldData	做了		gpu.rs:378		
 接口函数	PF GPU Device Suite	1	GetGPUWorldSize	做了		gpu.rs:395	有	
 接口函数	PF GPU Device Suite	1	GetGPUWorldDeviceIndex	做了		gpu.rs:412		
-接口函数	PF Handle Suite	2	host_new_handle	做了		host.rs:367	有	
-接口函数	PF Handle Suite	2	host_lock_handle	做了		host.rs:371	有	
-接口函数	PF Handle Suite	2	host_unlock_handle	做了		host.rs:376		
-接口函数	PF Handle Suite	2	host_dispose_handle	做了		host.rs:378	有	
-接口函数	PF Handle Suite	2	host_get_handle_size	做了		host.rs:383	有	
-接口函数	PF Handle Suite	2	host_resize_handle	做了		host.rs:388	有	
+接口函数	PF Handle Suite	2	host_new_handle	做了		host.rs:370	有	
+接口函数	PF Handle Suite	2	host_lock_handle	做了		host.rs:374	有	
+接口函数	PF Handle Suite	2	host_unlock_handle	做了		host.rs:379		
+接口函数	PF Handle Suite	2	host_dispose_handle	做了		host.rs:381	有	
+接口函数	PF Handle Suite	2	host_get_handle_size	做了		host.rs:386	有	
+接口函数	PF Handle Suite	2	host_resize_handle	做了		host.rs:391	有	
 接口函数	PF Param Utils Suite	2 3	PF_UpdateParamUI	做了		param_utils.rs:133	有	
 接口函数	PF Param Utils Suite	2	PF_GetCurrentStateObsolete	做了		param_utils.rs:224		
 接口函数	PF Param Utils Suite	2	PF_HasParamChangedObsolete	做了		param_utils.rs:241		
@@ -856,24 +856,24 @@
 接口函数	PF Param Utils Suite	2 3	PF_KeyIndexToTime	做了		param_utils.rs:464		
 接口函数	PF Param Utils Suite	3	PF_GetCurrentState	做了		param_utils.rs:150	有	量过
 接口函数	PF Param Utils Suite	3	PF_AreStatesIdentical	做了		param_utils.rs:185	有	
-接口函数	PF Path Data Suite	1	PF_PathIsOpen	做了		paths.rs:232	有	
-接口函数	PF Path Data Suite	1	PF_PathNumSegments	做了		paths.rs:248	有	
-接口函数	PF Path Data Suite	1	PF_PathVertexInfo	做了		paths.rs:266	有	
-接口函数	PF Path Data Suite	1	PF_PathPrepareSegLength	做了		paths.rs:298	有	
-接口函数	PF Path Data Suite	1	PF_PathGetSegLength	做了		paths.rs:320	有	
-接口函数	PF Path Data Suite	1	PF_PathEvalSegLength	做了		paths.rs:361		
-接口函数	PF Path Data Suite	1	PF_PathEvalSegLengthDeriv1	做了		paths.rs:384	有	
-接口函数	PF Path Data Suite	1	PF_PathCleanupSegLength	做了		paths.rs:414	有	
-接口函数	PF Path Data Suite	1	PF_PathIsInverted	做了		paths.rs:433		
-接口函数	PF Path Data Suite	1	PF_PathGetMaskMode	做了		paths.rs:449		
-接口函数	PF Path Data Suite	1	PF_PathGetName	做了		paths.rs:465		
+接口函数	PF Path Data Suite	1	PF_PathIsOpen	做了		paths.rs:236	有	
+接口函数	PF Path Data Suite	1	PF_PathNumSegments	做了		paths.rs:252	有	
+接口函数	PF Path Data Suite	1	PF_PathVertexInfo	做了		paths.rs:270	有	量过
+接口函数	PF Path Data Suite	1	PF_PathPrepareSegLength	做了		paths.rs:302	有	
+接口函数	PF Path Data Suite	1	PF_PathGetSegLength	做了		paths.rs:324	有	
+接口函数	PF Path Data Suite	1	PF_PathEvalSegLength	做了		paths.rs:365		
+接口函数	PF Path Data Suite	1	PF_PathEvalSegLengthDeriv1	做了		paths.rs:388	有	
+接口函数	PF Path Data Suite	1	PF_PathCleanupSegLength	做了		paths.rs:418	有	
+接口函数	PF Path Data Suite	1	PF_PathIsInverted	做了		paths.rs:437		
+接口函数	PF Path Data Suite	1	PF_PathGetMaskMode	做了		paths.rs:453		
+接口函数	PF Path Data Suite	1	PF_PathGetName	做了		paths.rs:469		
 接口函数	PF Path Query Suite	1	PF_NumPaths	做了		paths.rs:58		
 接口函数	PF Path Query Suite	1	PF_PathInfo	做了		paths.rs:70		
-接口函数	PF Path Query Suite	1	PF_CheckoutPath	和 AE 不同	会动的蒙版，别的时间也给这一帧的	paths.rs:90	有	
-接口函数	PF Path Query Suite	1	PF_CheckinPath	做了		paths.rs:122	有	
-接口函数	PF Pixel Data Suite	1 2	get_pixel_data8	做了		host.rs:4772	有	量过
-接口函数	PF Pixel Data Suite	1 2	get_pixel_data16	做了		host.rs:4781	有	量过
-接口函数	PF Pixel Data Suite	1 2	get_pixel_data_float	做了		host.rs:4790	有	
+接口函数	PF Path Query Suite	1	PF_CheckoutPath	做了		paths.rs:89	有	量过
+接口函数	PF Path Query Suite	1	PF_CheckinPath	做了		paths.rs:126	有	
+接口函数	PF Pixel Data Suite	1 2	get_pixel_data8	做了		host.rs:4857	有	量过
+接口函数	PF Pixel Data Suite	1 2	get_pixel_data16	做了		host.rs:4866	有	量过
+接口函数	PF Pixel Data Suite	1 2	get_pixel_data_float	做了		host.rs:4875	有	
 接口函数	PF Pixel Data Suite	2	get_pixel_data_float_gpu	做了				
 接口函数	PF Pixel Format Suite		AddSupportedPixelFormat	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
 接口函数	PF Pixel Format Suite		ClearSupportedPixelFormats	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
@@ -940,49 +940,49 @@
 接口函数	PF Utility Suite		IsMediaTrimmed	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
 接口函数	PF Utility Suite		IsTrackEmpty	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
 接口函数	PF Utility Suite		IsTrackItemEffectAppliedToSynthetic	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
-接口函数	PF World Suite	1	new_world	做了		host.rs:659	有	量过
-接口函数	PF World Suite	1	dispose_world	做了		host.rs:675	有	量过
-接口函数	PF World Suite	2	PF_NewWorld	做了		host.rs:539	有	量过
-接口函数	PF World Suite	2	PF_DisposeWorld	做了		host.rs:554	有	量过
-接口函数	PF World Suite	2	PF_GetPixelFormat	做了		host.rs:562		量过
-接口函数	PF World Transform Suite	1	composite_rect	做了		host.rs:4179		
-接口函数	PF World Transform Suite	1	blend	做了		host.rs:3924	有	量过
-接口函数	PF World Transform Suite	1	convolve	做了		host.rs:4017	有	
-接口函数	PF World Transform Suite	1	copy	做了		host.rs:3262	有	量过
-接口函数	PF World Transform Suite	1	copy_hq	做了		host.rs:3280	有	量过
-接口函数	PF World Transform Suite	1	transfer_rect	做了		host.rs:4136	有	量过
-接口函数	PF World Transform Suite	1	transform_world	做了		host.rs:3828	有	
-接口函数	SP Basic Suite	4	AcquireSuite	做了		host.rs:795	有	
-接口函数	SP Basic Suite	4	ReleaseSuite	做了		host.rs:834	有	
-接口函数	SP Basic Suite	4	IsEqual	做了		host.rs:843		
-接口函数	SP Basic Suite	4	AllocateBlock	做了		host.rs:848		
-接口函数	SP Basic Suite	4	FreeBlock	做了		host.rs:854		
-接口函数	SP Basic Suite	4	ReallocateBlock	做了		host.rs:860		
-接口函数	SP Basic Suite	4	Undefined	做了		host.rs:870		
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4222		
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4238		
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4238		
+接口函数	PF World Suite	1	new_world	做了		host.rs:686	有	量过
+接口函数	PF World Suite	1	dispose_world	做了		host.rs:702	有	量过
+接口函数	PF World Suite	2	PF_NewWorld	做了		host.rs:559	有	量过
+接口函数	PF World Suite	2	PF_DisposeWorld	做了		host.rs:574	有	量过
+接口函数	PF World Suite	2	PF_GetPixelFormat	做了		host.rs:582		量过
+接口函数	PF World Transform Suite	1	composite_rect	做了		host.rs:4264		
+接口函数	PF World Transform Suite	1	blend	做了		host.rs:4009	有	量过
+接口函数	PF World Transform Suite	1	convolve	做了		host.rs:4102	有	
+接口函数	PF World Transform Suite	1	copy	做了		host.rs:3347	有	量过
+接口函数	PF World Transform Suite	1	copy_hq	做了		host.rs:3365	有	量过
+接口函数	PF World Transform Suite	1	transfer_rect	做了		host.rs:4221	有	量过
+接口函数	PF World Transform Suite	1	transform_world	做了		host.rs:3913	有	
+接口函数	SP Basic Suite	4	AcquireSuite	做了		host.rs:823	有	
+接口函数	SP Basic Suite	4	ReleaseSuite	做了		host.rs:862	有	
+接口函数	SP Basic Suite	4	IsEqual	做了		host.rs:871		
+接口函数	SP Basic Suite	4	AllocateBlock	做了		host.rs:876		
+接口函数	SP Basic Suite	4	FreeBlock	做了		host.rs:882		
+接口函数	SP Basic Suite	4	ReallocateBlock	做了		host.rs:888		
+接口函数	SP Basic Suite	4	Undefined	做了		host.rs:898		
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4307		
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4323		
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4323		
 接口函数	PF AE Channel Suite	1	PF_CheckoutLayerChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	PF AE Channel Suite	1	PF_CheckinLayerChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF ANSI Suite	1	atan	做了		host.rs:5072		
-接口函数	PF ANSI Suite	1	atan2	做了		host.rs:5073		
-接口函数	PF ANSI Suite	1	ceil	做了		host.rs:5074	有	
-接口函数	PF ANSI Suite	1	cos	做了		host.rs:5075	有	
-接口函数	PF ANSI Suite	1	exp	做了		host.rs:5076		
-接口函数	PF ANSI Suite	1	fabs	做了		host.rs:5077		
-接口函数	PF ANSI Suite	1	floor	做了		host.rs:5078		
-接口函数	PF ANSI Suite	1	fmod	做了		host.rs:5079		
-接口函数	PF ANSI Suite	1	hypot	做了		host.rs:5080	有	
-接口函数	PF ANSI Suite	1	log	做了		host.rs:5081	有	
-接口函数	PF ANSI Suite	1	log10	做了		host.rs:5082		
-接口函数	PF ANSI Suite	1	pow	做了		host.rs:5083		
-接口函数	PF ANSI Suite	1	sin	做了		host.rs:5084	有	
-接口函数	PF ANSI Suite	1	sqrt	做了		host.rs:5085		
-接口函数	PF ANSI Suite	1	tan	做了		host.rs:5086		
-接口函数	PF ANSI Suite	1	sprintf	做了		host.rs:5089		
-接口函数	PF ANSI Suite	1	strcpy	做了		host.rs:5090		
-接口函数	PF ANSI Suite	1	asin	做了		host.rs:5087		
-接口函数	PF ANSI Suite	1	acos	做了		host.rs:5088		
+接口函数	PF ANSI Suite	1	atan	做了		host.rs:5170		
+接口函数	PF ANSI Suite	1	atan2	做了		host.rs:5171		
+接口函数	PF ANSI Suite	1	ceil	做了		host.rs:5172	有	
+接口函数	PF ANSI Suite	1	cos	做了		host.rs:5173	有	
+接口函数	PF ANSI Suite	1	exp	做了		host.rs:5174		
+接口函数	PF ANSI Suite	1	fabs	做了		host.rs:5175		
+接口函数	PF ANSI Suite	1	floor	做了		host.rs:5176		
+接口函数	PF ANSI Suite	1	fmod	做了		host.rs:5177		
+接口函数	PF ANSI Suite	1	hypot	做了		host.rs:5178	有	
+接口函数	PF ANSI Suite	1	log	做了		host.rs:5179	有	
+接口函数	PF ANSI Suite	1	log10	做了		host.rs:5180		
+接口函数	PF ANSI Suite	1	pow	做了		host.rs:5181		
+接口函数	PF ANSI Suite	1	sin	做了		host.rs:5182	有	
+接口函数	PF ANSI Suite	1	sqrt	做了		host.rs:5183		
+接口函数	PF ANSI Suite	1	tan	做了		host.rs:5184	有	
+接口函数	PF ANSI Suite	1	sprintf	做了		host.rs:5187		
+接口函数	PF ANSI Suite	1	strcpy	做了		host.rs:5188		
+接口函数	PF ANSI Suite	1	asin	做了		host.rs:5185		
+接口函数	PF ANSI Suite	1	acos	做了		host.rs:5186		
 接口函数	PF Color16 Suite	1	RGBtoHLS	做了		color.rs:216	有	量过
 接口函数	PF Color16 Suite	1	HLStoRGB	做了		color.rs:233	有	量过
 接口函数	PF Color16 Suite	1	RGBtoYIQ	做了		color.rs:250	有	量过
@@ -997,27 +997,27 @@
 接口函数	PF Sampling16 Suite	1	nn_sample16	做了		host.rs	有	量过
 接口函数	PF Sampling16 Suite	1	subpixel_sample16	做了		host.rs		量过
 接口函数	PF Sampling16 Suite	1	area_sample16	做了		host.rs	有	量过
-接口函数	PF Iterate8 Suite	1 2	iterate	做了		host.rs:2933	有	量过
+接口函数	PF Iterate8 Suite	1 2	iterate	做了		host.rs:3018	有	量过
 接口函数	PF Iterate8 Suite	1 2	iterate_origin	做了		host.rs	有	量过
-接口函数	PF Iterate8 Suite	1 2	iterate_lut	做了		host.rs:4344		量过
+接口函数	PF Iterate8 Suite	1 2	iterate_lut	做了		host.rs:4429		量过
 接口函数	PF Iterate8 Suite	1 2	iterate_origin_non_clip_src	做了		host.rs	有	量过
-接口函数	PF Iterate8 Suite	1 2	iterate_generic	做了		host.rs:4401		量过
-接口函数	PF iterate16 Suite	1 2	iterate	做了		host.rs:2933	有	量过
+接口函数	PF Iterate8 Suite	1 2	iterate_generic	做了		host.rs:4486		量过
+接口函数	PF iterate16 Suite	1 2	iterate	做了		host.rs:3018	有	量过
 接口函数	PF iterate16 Suite	1 2	iterate_origin	做了		host.rs	有	量过
 接口函数	PF iterate16 Suite	1 2	iterate_origin_non_clip_src	做了		host.rs	有	量过
-接口函数	PF iterateFloat Suite	1 2	iterate	做了		host.rs:2933	有	量过
+接口函数	PF iterateFloat Suite	1 2	iterate	做了		host.rs:3018	有	量过
 接口函数	PF iterateFloat Suite	1 2	iterate_origin	做了		host.rs	有	量过
 接口函数	PF iterateFloat Suite	1 2	iterate_origin_non_clip_src	做了		host.rs	有	量过
 接口函数	AE Plugin Helper Suite2		PF_ParseClipboard	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
 接口函数	AE Plugin Helper Suite2		PF_SetCurrentExtendedTool	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
 接口函数	AE Plugin Helper Suite2		PF_GetCurrentExtendedTool	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
 接口函数	AEGP Mask Suite	1	PF_MaskWorldWithPath	做了		masking.rs:250	有	量过
-接口函数	AEGP Sound Data Suite	1	AEGP_NewSoundData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Sound Data Suite	1	AEGP_DisposeSoundData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Sound Data Suite	1	AEGP_GetSoundDataFormat	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Sound Data Suite	1	AEGP_LockSoundDataSamples	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Sound Data Suite	1	AEGP_UnlockSoundDataSamples	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Sound Data Suite	1	AEGP_GetNumSamples	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Sound Data Suite	1	AEGP_NewSoundData	做了		aegp/sounds.rs:34	有	量过
+接口函数	AEGP Sound Data Suite	1	AEGP_DisposeSoundData	做了		aegp/sounds.rs:64	有	量过
+接口函数	AEGP Sound Data Suite	1	AEGP_GetSoundDataFormat	做了		aegp/sounds.rs:74	有	量过
+接口函数	AEGP Sound Data Suite	1	AEGP_LockSoundDataSamples	做了		aegp/sounds.rs:88	有	量过
+接口函数	AEGP Sound Data Suite	1	AEGP_UnlockSoundDataSamples	做了		aegp/sounds.rs:101	有	量过
+接口函数	AEGP Sound Data Suite	1	AEGP_GetNumSamples	做了		aegp/sounds.rs:110	有	量过
 接口函数	DRAWBOT Draw Suite	1	GetSupplier	做了		drawbot.rs:185	有	
 接口函数	DRAWBOT Draw Suite	1	GetSurface	做了		drawbot.rs:192	有	
 接口函数	DRAWBOT Supplier Suite	1	NewPen	做了		drawbot.rs:206		
@@ -1146,7 +1146,7 @@
 输出标志	PF_OutFlag		PF_OutFlag_I_USE_SHUTTER_ANGLE	做了				
 输出标志	PF_OutFlag		PF_OutFlag_I_USE_AUDIO	做了				
 输出标志	PF_OutFlag		PF_OutFlag_I_AM_OBSOLETE	做了				
-输出标志	PF_OutFlag		PF_OutFlag_FORCE_RERENDER	没做	不看：靠插件存的数据变没变决定重不重画，别的原因（授权、外部文件）不会重画			
+输出标志	PF_OutFlag		PF_OutFlag_FORCE_RERENDER	做了			有	
 输出标志	PF_OutFlag		PF_OutFlag_PiPL_OVERRIDES_OUTDATA_OUTFLAGS	做了	不看也对：BAE 总是按“要压平”处理			
 输出标志	PF_OutFlag		PF_OutFlag_I_HAVE_EXTERNAL_DEPENDENCIES	假装成功	读了，没有用上			
 输出标志	PF_OutFlag		PF_OutFlag_DEEP_COLOR_AWARE	做了			有	
@@ -1192,7 +1192,7 @@
 事件	PF_Event		PF_Event_CLOSE_CONTEXT	做了			有	
 事件	PF_Event		PF_Event_IDLE	没做	不发			
 事件	PF_Event		PF_Event_KEYDOWN_OBSOLETE	做了	手册写明停用			
-事件	PF_Event		PF_Event_ADJUST_CURSOR	一半	发；插件要的光标形状不用，只看“有没有”			
+事件	PF_Event		PF_Event_ADJUST_CURSOR	做了				
 事件	PF_Event		PF_Event_KEYDOWN	没做	不发：自绘控件里按键没反应			
 事件	PF_Event		PF_Event_MOUSE_EXITED	没做	不发			
 事件	PF_EO		PF_EO_HANDLED_EVENT	没做	不看			
@@ -1260,7 +1260,7 @@
 平台数据	PF_PlatData		PF_PlatData_RES_REFNUM	没做	报“没有”；老 Mac 才用			
 平台数据	PF_PlatData		PF_PlatData_RES_DLLINSTANCE	做了			有	
 平台数据	PF_PlatData		PF_PlatData_SP_PLUG_REF	没做	报“没有”；老 Mac 才用			
-平台数据	PF_PlatData		PF_PlatData_BUNDLE_REF	没做	Mac 上报“没有”：靠它找自己资源的插件拿不到			
+平台数据	PF_PlatData		PF_PlatData_BUNDLE_REF	做了				
 平台数据	PF_PlatData		PF_PlatData_EXE_FILE_PATH_W	做了			有	
 平台数据	PF_PlatData		PF_PlatData_RES_FILE_PATH_W	做了				
 输出标志	PF_RenderOutputFlag		PF_RenderOutputFlag_RETURNS_EXTRA_PIXELS	做了				
@@ -1277,67 +1277,67 @@
 回调	in_data->inter		checkout_layer_audio	做了				量过
 回调	in_data->inter		checkin_layer_audio	做了				量过
 回调	in_data->inter		get_audio_data	做了				量过
-回调	in_data->utils		begin_sampling	做了	不用准备	paths.rs:501		
+回调	in_data->utils		begin_sampling	做了	不用准备	paths.rs:505		
 回调	in_data->utils		subpixel_sample	做了		host.rs	有	量过
 回调	in_data->utils		area_sample	做了		host.rs	有	量过
 回调	in_data->utils		get_batch_func_is_deprecated	做了	手册写明停用			
-回调	in_data->utils		end_sampling	做了	不用准备	paths.rs:501		
-回调	in_data->utils		composite_rect	做了		host.rs:4179		
-回调	in_data->utils		blend	做了		host.rs:3924	有	量过
-回调	in_data->utils		convolve	做了		host.rs:4017	有	
-回调	in_data->utils		copy	做了		host.rs:3262	有	量过
-回调	in_data->utils		fill	做了		host.rs:3334	有	量过
-回调	in_data->utils		gaussian_kernel	没做	报错并写日志			
-回调	in_data->utils		iterate	做了		host.rs:2933	有	量过
-回调	in_data->utils		premultiply	做了		host.rs:4579	有	
-回调	in_data->utils		premultiply_color	做了		host.rs:4631		
-回调	in_data->utils		new_world	做了		host.rs:659	有	量过
-回调	in_data->utils		dispose_world	做了		host.rs:675	有	量过
+回调	in_data->utils		end_sampling	做了	不用准备	paths.rs:505		
+回调	in_data->utils		composite_rect	做了		host.rs:4264		
+回调	in_data->utils		blend	做了		host.rs:4009	有	量过
+回调	in_data->utils		convolve	做了		host.rs:4102	有	
+回调	in_data->utils		copy	做了		host.rs:3347	有	量过
+回调	in_data->utils		fill	做了		host.rs:3419	有	量过
+回调	in_data->utils		gaussian_kernel	做了			有	量过
+回调	in_data->utils		iterate	做了		host.rs:3018	有	量过
+回调	in_data->utils		premultiply	做了		host.rs:4664	有	
+回调	in_data->utils		premultiply_color	做了		host.rs:4716		
+回调	in_data->utils		new_world	做了		host.rs:686	有	量过
+回调	in_data->utils		dispose_world	做了		host.rs:702	有	量过
 回调	in_data->utils		iterate_origin	做了		host.rs	有	量过
-回调	in_data->utils		iterate_lut	做了		host.rs:4344		量过
-回调	in_data->utils		transfer_rect	做了		host.rs:4136	有	量过
-回调	in_data->utils		transform_world	做了		host.rs:3828	有	
-回调	in_data->utils		host_new_handle	做了		host.rs:367	有	
-回调	in_data->utils		host_lock_handle	做了		host.rs:371	有	
-回调	in_data->utils		host_unlock_handle	做了		host.rs:376		
-回调	in_data->utils		host_dispose_handle	做了		host.rs:378	有	
+回调	in_data->utils		iterate_lut	做了		host.rs:4429		量过
+回调	in_data->utils		transfer_rect	做了		host.rs:4221	有	量过
+回调	in_data->utils		transform_world	做了		host.rs:3913	有	
+回调	in_data->utils		host_new_handle	做了		host.rs:370	有	
+回调	in_data->utils		host_lock_handle	做了		host.rs:374	有	
+回调	in_data->utils		host_unlock_handle	做了		host.rs:379		
+回调	in_data->utils		host_dispose_handle	做了		host.rs:381	有	
 回调	in_data->utils		get_callback_addr	做了			有	量过
 回调	in_data->utils		app	没做	报错并写日志			
 回调	in_data->utils		ansi	做了				
 回调	in_data->utils		colorCB	做了				
-回调	in_data->utils		get_platform_data	做了			有	
-回调	in_data->utils		host_get_handle_size	做了		host.rs:383	有	
+回调	in_data->utils		get_platform_data	做了			有	量过
+回调	in_data->utils		host_get_handle_size	做了		host.rs:386	有	
 回调	in_data->utils		iterate_origin_non_clip_src	做了		host.rs	有	量过
-回调	in_data->utils		iterate_generic	做了		host.rs:4401		量过
-回调	in_data->utils		host_resize_handle	做了		host.rs:388	有	
+回调	in_data->utils		iterate_generic	做了		host.rs:4486		量过
+回调	in_data->utils		host_resize_handle	做了		host.rs:391	有	
 回调	in_data->utils		subpixel_sample16	做了		host.rs		量过
 回调	in_data->utils		area_sample16	做了		host.rs	有	量过
-回调	in_data->utils		fill16	做了		host.rs:3357		量过
-回调	in_data->utils		premultiply_color16	做了		host.rs:4656		
+回调	in_data->utils		fill16	做了		host.rs:3442		量过
+回调	in_data->utils		premultiply_color16	做了		host.rs:4741		
 回调	in_data->utils		iterate16	做了			有	量过
 回调	in_data->utils		iterate_origin16	做了				量过
 回调	in_data->utils		iterate_origin_non_clip_src16	做了				量过
-回调	in_data->utils		get_pixel_data8	做了		host.rs:4772	有	量过
-回调	in_data->utils		get_pixel_data16	做了		host.rs:4781	有	量过
-回调	in_data->utils->ansi		atan	做了		host.rs:5072		
-回调	in_data->utils->ansi		atan2	做了		host.rs:5073		
-回调	in_data->utils->ansi		ceil	做了		host.rs:5074	有	
-回调	in_data->utils->ansi		cos	做了		host.rs:5075	有	
-回调	in_data->utils->ansi		exp	做了		host.rs:5076		
-回调	in_data->utils->ansi		fabs	做了		host.rs:5077		
-回调	in_data->utils->ansi		floor	做了		host.rs:5078		
-回调	in_data->utils->ansi		fmod	做了		host.rs:5079		
-回调	in_data->utils->ansi		hypot	做了		host.rs:5080	有	
-回调	in_data->utils->ansi		log	做了		host.rs:5081	有	
-回调	in_data->utils->ansi		log10	做了		host.rs:5082		
-回调	in_data->utils->ansi		pow	做了		host.rs:5083		
-回调	in_data->utils->ansi		sin	做了		host.rs:5084	有	
-回调	in_data->utils->ansi		sqrt	做了		host.rs:5085		
-回调	in_data->utils->ansi		tan	做了		host.rs:5086		
-回调	in_data->utils->ansi		sprintf	做了		host.rs:5089		
-回调	in_data->utils->ansi		strcpy	做了		host.rs:5090		
-回调	in_data->utils->ansi		asin	做了		host.rs:5087		
-回调	in_data->utils->ansi		acos	做了		host.rs:5088		
+回调	in_data->utils		get_pixel_data8	做了		host.rs:4857	有	量过
+回调	in_data->utils		get_pixel_data16	做了		host.rs:4866	有	量过
+回调	in_data->utils->ansi		atan	做了		host.rs:5170		
+回调	in_data->utils->ansi		atan2	做了		host.rs:5171		
+回调	in_data->utils->ansi		ceil	做了		host.rs:5172	有	
+回调	in_data->utils->ansi		cos	做了		host.rs:5173	有	
+回调	in_data->utils->ansi		exp	做了		host.rs:5174		
+回调	in_data->utils->ansi		fabs	做了		host.rs:5175		
+回调	in_data->utils->ansi		floor	做了		host.rs:5176		
+回调	in_data->utils->ansi		fmod	做了		host.rs:5177		
+回调	in_data->utils->ansi		hypot	做了		host.rs:5178	有	
+回调	in_data->utils->ansi		log	做了		host.rs:5179	有	
+回调	in_data->utils->ansi		log10	做了		host.rs:5180		
+回调	in_data->utils->ansi		pow	做了		host.rs:5181		
+回调	in_data->utils->ansi		sin	做了		host.rs:5182	有	
+回调	in_data->utils->ansi		sqrt	做了		host.rs:5183		
+回调	in_data->utils->ansi		tan	做了		host.rs:5184	有	
+回调	in_data->utils->ansi		sprintf	做了		host.rs:5187		
+回调	in_data->utils->ansi		strcpy	做了		host.rs:5188		
+回调	in_data->utils->ansi		asin	做了		host.rs:5185		
+回调	in_data->utils->ansi		acos	做了		host.rs:5186		
 回调	in_data->utils->colorCB		RGBtoHLS	做了		color.rs:216	有	量过
 回调	in_data->utils->colorCB		HLStoRGB	做了		color.rs:233	有	量过
 回调	in_data->utils->colorCB		RGBtoYIQ	做了		color.rs:250	有	量过
@@ -1346,20 +1346,20 @@
 回调	in_data->utils->colorCB		Hue	做了		color.rs:304	有	量过
 回调	in_data->utils->colorCB		Lightness	做了		color.rs:308	有	量过
 回调	in_data->utils->colorCB		Saturation	做了		color.rs:316	有	量过
-回调	PF_PreRenderExtra->cb		checkout_layer	做了		host.rs:2583	有	量过
+回调	PF_PreRenderExtra->cb		checkout_layer	做了		host.rs:2668	有	量过
 回调	PF_PreRenderExtra->cb		GuidMixInPtr	做了			有	
-回调	PF_SmartRenderExtra->cb		checkout_layer_pixels	做了		host.rs:2730	有	量过
-回调	PF_SmartRenderExtra->cb		checkin_layer_pixels	做了		host.rs:2772		
-回调	PF_SmartRenderExtra->cb		checkout_output	做了		host.rs:2776	有	
+回调	PF_SmartRenderExtra->cb		checkout_layer_pixels	做了		host.rs:2815	有	量过
+回调	PF_SmartRenderExtra->cb		checkin_layer_pixels	做了		host.rs:2857		
+回调	PF_SmartRenderExtra->cb		checkout_output	做了		host.rs:2861	有	
 回调	PF_EventExtra->cbs		refcon	做了		general.rs	有	
-回调	PF_EventExtra->cbs		layer_to_comp	做了		host/events.rs:470	有	
-回调	PF_EventExtra->cbs		comp_to_layer	做了		host/events.rs:480	有	
-回调	PF_EventExtra->cbs		get_comp2layer_xform	做了		host/events.rs:518	有	
-回调	PF_EventExtra->cbs		get_layer2comp_xform	做了		host/events.rs:533	有	
-回调	PF_EventExtra->cbs		source_to_frame	做了		host/events.rs:490	有	
-回调	PF_EventExtra->cbs		frame_to_source	做了		host/events.rs:498	有	
-回调	PF_EventExtra->cbs		info_draw_color	假装成功	信息面板里不显示	host/events.rs:543		
-回调	PF_EventExtra->cbs		info_draw_text	假装成功	信息面板里不显示	host/events.rs:548		
+回调	PF_EventExtra->cbs		layer_to_comp	做了		host/events.rs:476	有	
+回调	PF_EventExtra->cbs		comp_to_layer	做了		host/events.rs:486	有	
+回调	PF_EventExtra->cbs		get_comp2layer_xform	做了		host/events.rs:524	有	
+回调	PF_EventExtra->cbs		get_layer2comp_xform	做了		host/events.rs:539	有	
+回调	PF_EventExtra->cbs		source_to_frame	做了		host/events.rs:496	有	
+回调	PF_EventExtra->cbs		frame_to_source	做了		host/events.rs:504	有	
+回调	PF_EventExtra->cbs		info_draw_color	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	host/events.rs:574		
+回调	PF_EventExtra->cbs		info_draw_text	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	host/events.rs:578		
 回调	AEGP Compute Cache		generate_key	做了			有	
 回调	AEGP Compute Cache		compute	做了			有	
 回调	AEGP Compute Cache		approx_size_value	做了			有	
@@ -1660,7 +1660,7 @@
 结构字段	AEGP_MaskFeather		radiusF	做了				
 结构字段	AEGP_MaskFeather		ui_corner_angleF	做了				
 结构字段	AEGP_MaskFeather		tensionF	做了				
-结构字段	AEGP_MaskFeather		interp	做了				
+结构字段	AEGP_MaskFeather		interp	做了			有	
 结构字段	AEGP_MaskFeather		type_	做了				
 结构字段	AEGP_KeyframeEase		speedF	没做	不填、不读			
 结构字段	AEGP_KeyframeEase		influenceF	没做	不填、不读			
@@ -1674,8 +1674,8 @@
 结构字段	AEGP_FootageInterp		depthL	没做	不填、不读			
 结构字段	AEGP_FootageInterp		motion_dB	没做	不填、不读			
 结构字段	AEGP_SoundDataFormat		sample_rateF	没做	不填、不读			
-结构字段	AEGP_SoundDataFormat		encoding	没做	不填、不读			
-结构字段	AEGP_SoundDataFormat		bytes_per_sampleL	没做	不填、不读			
+结构字段	AEGP_SoundDataFormat		encoding	做了				
+结构字段	AEGP_SoundDataFormat		bytes_per_sampleL	做了				
 结构字段	AEGP_SoundDataFormat		num_channelsL	没做	不填、不读			
 接口函数	AEGP Workspace Panel Suite	1	AEGP_RegisterCreatePanelHook	假装成功	收下，面板不出现（日志写一句）	aegp/register.rs		
 接口函数	AEGP Workspace Panel Suite	1	AEGP_UnRegisterCreatePanelHook	假装成功	收下，面板不出现	aegp/register.rs		

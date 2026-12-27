@@ -187,19 +187,12 @@ unsafe fn footage(a: &Ask, all: &[(String, ae::AEGP_ItemH)]) {
                 format!("{files} {each}"),
             );
             // (Asked for a second file of one, After Effects ends.)
-            for (frame, index) in [(0, 0)] {
-                let mut path = std::ptr::null_mut();
-                let e = call!(s, AEGP_GetFootagePath(main, frame, index, &mut path));
-                // (Where it is differs from computer to computer.)
-                let path = a.text(path);
-                let last = path.rsplit(['/', '\\', ':']).next().unwrap_or_default();
-                a.note(
-                    S,
-                    &format!("AEGP_GetFootagePath {name} {frame} {index}"),
-                    e,
-                    last,
-                );
-            }
+            let mut path = std::ptr::null_mut();
+            let e = call!(s, AEGP_GetFootagePath(main, 0, 0, &mut path));
+            // (Where it is differs from computer to computer.)
+            let path = a.text(path);
+            let last = path.rsplit(['/', '\\', ':']).next().unwrap_or_default();
+            a.note(S, &format!("AEGP_GetFootagePath {name} 0 0"), e, last);
             let mut kind = -7;
             let e = call!(s, AEGP_GetFootageSignature(main, &mut kind));
             a.note(S, &format!("AEGP_GetFootageSignature {name}"), e, kind);

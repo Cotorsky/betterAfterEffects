@@ -3984,16 +3984,6 @@ fn asked_for_layers(e: &str, layers: &[bae_render::effect::SceneLayer]) -> bool 
             || asked(LayerDetail::Effects) && layers.iter().all(|l| l.given.is_none()))
 }
 
-/// Whether a layer with `f` has a sound and no picture, and no other layer's solo silences it.
-fn only_heard(
-    layers: &[bae_render::effect::SceneLayer],
-    f: &bae_render::effect::LayerFacts,
-) -> bool {
-    let of = |s: &bae_render::effect::SourceFacts| s.has_audio && !s.has_video;
-    let alone = |l: &bae_render::effect::SceneLayer| l.facts.as_ref().is_some_and(|f| f.solo);
-    f.source.as_ref().is_some_and(of) && (f.solo || !layers.iter().any(alone))
-}
-
 /// What AE's Layer suite reports of comp layer `l` besides its pixels.
 fn layer_facts(
     layers: &[bae_render::effect::SceneLayer],
@@ -4010,8 +4000,8 @@ fn layer_facts(
             .map(|(path, mode)| (ae_layer_id(layers, path), mode.token().to_owned())),
         parent: f.parent.as_ref().map(|p| ae_layer_id(layers, p)),
         enabled: f.enabled,
-        // (`visible` is the eye and no other layer's solo; what has only sound is never seen.)
-        active: l.active && (l.visible || !f.enabled || only_heard(layers, f)),
+        // (`visible` is the eye and no other layer's solo.)
+        active: l.active && (l.visible || !f.enabled),
         audio: f.audio,
         effects: f.effects,
         solo: f.solo,
