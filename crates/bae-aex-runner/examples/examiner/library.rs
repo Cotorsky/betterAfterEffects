@@ -50,6 +50,38 @@ unsafe fn the_project(a: &Ask) -> ae::AEGP_ProjectH {
     p
 }
 
+/// The comp with that name.
+///
+/// # Safety
+/// Called in a command of an AE host.
+pub unsafe fn comp_called(a: &Ask, called: &str) -> Option<ae::AEGP_CompH> {
+    // SAFETY: the host's suites and handles; out values are locals.
+    unsafe {
+        let s = item_suite(a)?;
+        let comps: &ae::AEGP_CompSuite12 =
+            a.suite(ae::kAEGPCompSuite, ae::kAEGPCompSuiteVersion12 as u32)?;
+        let p = the_project(a);
+        let mut item = std::ptr::null_mut();
+        call!(s, AEGP_GetFirstProjItem(p, &mut item));
+        for _ in 0..100 {
+            if item.is_null() {
+                break;
+            }
+            let mut name = std::ptr::null_mut();
+            call!(s, AEGP_GetItemName(a.id(), item, &mut name));
+            if a.text(name).trim_matches('"') == called {
+                let mut comp = std::ptr::null_mut();
+                call!(comps, AEGP_GetCompFromItem(item, &mut comp));
+                return (!comp.is_null()).then_some(comp);
+            }
+            let mut next = std::ptr::null_mut();
+            call!(s, AEGP_GetNextProjItem(p, item, &mut next));
+            item = next;
+        }
+        None
+    }
+}
+
 /// Every item with what is said of it.
 unsafe fn items(a: &Ask, about: &str) -> Vec<(String, ae::AEGP_ItemH)> {
     const S: &str = "AEGP Item Suite";
