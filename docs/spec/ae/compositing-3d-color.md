@@ -879,7 +879,7 @@
   - With its eye, its fx switch or all of its effects off it changes nothing, whatever its opacity. A text or shape adjusts where its glyphs or shapes are, a pre-comp (collapsed or not) where its picture is; a null nowhere (AE 26.2.1).
   - Any AV layer can be switched to an adjustment layer (Adjustment Layer switch); its pixel colours are then ignored and only its alpha is used as `A`. Switching it off makes it a normal layer again.
   - Layer > New > Adjustment Layer (Ctrl+Alt+Y / Cmd+Option+Y) creates a white comp-size solid named "Adjustment Layer N" with the switch on (solid stored in the Solids folder).
-  - Blend modes on adjustment layers are honoured (classic "glow" trick: adjustment layer with a blur set to Screen/Add).
+  - Blend modes on adjustment layers are honoured (classic "glow" trick: adjustment layer with a blur set to Screen/Add). AE 26.2.1: `E` goes over `acc` in the layer's mode, with both alphas; the colour of that, with the alpha of `E`, takes the place of `E` in the lerp. So the alpha is the one Normal gives. Dissolve and Dancing Dissolve: `A` decides for each pixel, there or not. Stencils and silhouettes: the layer changes nothing.
 - **Priority:** P0
 - **Owner:** bae-render (+ bae-effects, bae-model)
 - **Notes:** Scripting `AVLayer.adjustmentLayer` (Boolean). Not representable in Lottie (BAE export: precompose the layers below and apply the effects to the precomp, or warn). Implementation hint: when `A` is a full-frame constant 1 (common case), skip the lerp and pass the effect output through; the ROI of `E` can be limited to the bounding box of `A`.
