@@ -301,7 +301,8 @@ impl LutCache {
             None => bae_color::lutfile::from_embedded(data)
                 .map_err(|e| RenderError::Other(e.to_string()))?,
         };
-        let entry = Arc::new(Prepared::new(gpu, format, data, processor, transform)?);
+        let entry = Prepared::new(gpu, format, data, processor.clone(), transform)?;
+        let entry = Arc::new(entry);
         let mut cache = self.0.lock();
         if let Some(existing) = cache.iter().find(matches) {
             return Ok(existing.clone());
