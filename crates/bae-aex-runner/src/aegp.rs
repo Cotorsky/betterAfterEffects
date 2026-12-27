@@ -1027,6 +1027,7 @@ mod text;
 mod times;
 
 pub use application::wants_idle_time;
+pub(crate) use comp::step;
 pub(crate) use menus::{asked, changed, chosen, commands};
 pub(crate) use panels::float;
 pub use register::over;

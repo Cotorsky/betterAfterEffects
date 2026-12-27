@@ -621,21 +621,19 @@ static WORLD_SUITE1: ae::PF_WorldSuite1 = ae::PF_WorldSuite1 {
     dispose_world: Some(util_dispose_world),
 };
 
-/// PF_MoveTimeStep, PF_MoveTimeStepActiveItem and PF_TouchActiveItem: the runner has no
-/// time to move or panel to redraw.
+/// PF_MoveTimeStep: of the comp the effect is in.
 unsafe extern "C" fn move_time_step(
     _: *mut ae::PF_InData,
     _: *mut ae::PF_EffectWorld,
-    _: ae::PF_Step,
-    _: ae::A_long,
+    to: ae::PF_Step,
+    steps: ae::A_long,
 ) -> ae::PF_Err {
-    crate::gaps::not_yet("steps in time");
-    ae::PF_Err_NONE as ae::PF_Err
+    crate::aegp::step(true, to, steps)
 }
 
-unsafe extern "C" fn move_active_time_step(_: ae::PF_Step, _: ae::A_long) -> ae::PF_Err {
-    crate::gaps::not_yet("steps in time");
-    ae::PF_Err_NONE as ae::PF_Err
+/// PF_MoveTimeStepActiveItem.
+unsafe extern "C" fn move_active_time_step(to: ae::PF_Step, steps: ae::A_long) -> ae::PF_Err {
+    crate::aegp::step(false, to, steps)
 }
 
 /// The plug-in wants its frames drawn again.
@@ -646,6 +644,7 @@ pub fn wants_frames_again() -> bool {
     AGAIN.swap(false, Ordering::Relaxed)
 }
 
+/// PF_TouchActiveItem: the runner has no panel to redraw.
 unsafe extern "C" fn touch_active_item() -> ae::PF_Err {
     ae::PF_Err_NONE as ae::PF_Err
 }
@@ -2519,6 +2518,29 @@ fn rendered_rect(pre: &ae::PF_PreRenderOutput, wanted: ae::PF_LRect) -> ae::PF_L
 
 /// AE's largest layer and buffer, on each side: past it a plug-in gets no memory.
 const MOST_SIDE: i32 = 30_000;
+
+/// What `from` has of the picture goes to where it is in `to`, which has the same format; the
+/// rest of `to` stays.
+fn as_it_was(from: &ae::PF_EffectWorld, to: &ae::PF_EffectWorld) {
+    let both = intersect(world_rect(from), world_rect(to));
+    let px = pixel_bytes(world_format(to));
+    if both.right <= both.left || from.data.is_null() || to.data.is_null() {
+        return;
+    }
+    let at = |w: &ae::PF_EffectWorld, y: i32| {
+        (y - w.origin_y) as usize * w.rowbytes as usize + (both.left - w.origin_x) as usize * px
+    };
+    for y in both.top..both.bottom {
+        // SAFETY: the row is inside both worlds, which are different memory.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                from.data.cast::<u8>().add(at(from, y)),
+                to.data.cast::<u8>().add(at(to, y)),
+                (both.right - both.left) as usize * px,
+            );
+        }
+    }
+}
 
 /// Runs `draw`, which makes the picture at `rect` of its layer, for the frame's output:
 /// where that is another rect it gets a world of its own, and what of it is in the
@@ -6726,13 +6748,24 @@ impl Module {
         in_data: &mut ae::PF_InData,
         frame: *mut FrameCall,
     ) -> Result<ae::PF_LRect, Error> {
+        self.set_up_frame(in_data, frame).map(|(made, _)| made)
+    }
+
+    /// [`Self::frame_setup`], and whether it leaves the picture as it is
+    /// (`PF_OutFlag_NOP_RENDER`: AE's guide has it get no RENDER then).
+    fn set_up_frame(
+        &self,
+        in_data: &mut ae::PF_InData,
+        frame: *mut FrameCall,
+    ) -> Result<(ae::PF_LRect, bool), Error> {
         let setup =
             self.frame_command(ae::PF_Cmd_FRAME_SETUP as u32, "FRAME_SETUP", in_data, frame)?;
         in_data.frame_data = setup.frame_data;
+        let nothing = setup.out_flags as u32 & ae::PF_OutFlag_NOP_RENDER as u32 != 0;
         // SAFETY: `frame` is the live call's frame.
         let input = unsafe { (*frame).whole_rect() };
-        if !self.sizes() || setup.width <= 0 || setup.height <= 0 {
-            return Ok(input);
+        if nothing || !self.sizes() || setup.width <= 0 || setup.height <= 0 {
+            return Ok((input, nothing));
         }
         // Where its input's corner is in its picture.
         let corner = setup.origin;
@@ -6754,12 +6787,13 @@ impl Module {
             });
         };
         (in_data.output_origin_x, in_data.output_origin_y) = (corner.h, corner.v);
-        Ok(ae::PF_LRect {
+        let made = ae::PF_LRect {
             left,
             top,
             right,
             bottom,
-        })
+        };
+        Ok((made, false))
     }
 
     fn frame_setdown(
@@ -6779,8 +6813,14 @@ impl Module {
         in_data: &mut ae::PF_InData,
         frame: *mut FrameCall,
     ) -> Result<(), Error> {
-        let made = self.frame_setup(in_data, frame)?;
+        let (made, nothing) = self.set_up_frame(in_data, frame)?;
         let render = drawn_at(frame, made, || {
+            if nothing {
+                // SAFETY: `frame` is the live call's frame.
+                let (input, output) = unsafe { ((*frame).input, (*frame).output) };
+                as_it_was(&input, &output);
+                return Ok(());
+            }
             // What there is of both pictures; the other commands have none (AE
             // 26.2.1).
             // SAFETY: `frame` is the live call's frame.

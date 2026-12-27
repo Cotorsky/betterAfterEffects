@@ -408,6 +408,36 @@ pub(super) fn id_of(comp: ae::AEGP_CompH) -> Option<u32> {
     item_id(comp.cast()).or_else(of_frame)
 }
 
+/// The current time goes `steps` frames forward or back: of the effect's comp (`own`), or the
+/// one that is open. (Nothing to do while a frame is drawn: AE's plug-ins ask for it when the
+/// user works with them.)
+pub(crate) fn step(own: bool, to: ae::PF_Step, steps: ae::A_long) -> ae::PF_Err {
+    if draws() {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    }
+    // SAFETY: called while the plug-in runs a command.
+    let frame = unsafe { running() }.and_then(|c| c.frame.as_ref());
+    let comp = frame.and_then(|f| f.comp_info.as_ref()).filter(|_| own);
+    let comp = comp.map_or("app.project.activeItem".to_owned(), |c| {
+        idle::comp_expr(c.id)
+    });
+    let back = to as u32 == ae::PF_Step_BACKWARD as u32;
+    let steps = if back {
+        -i64::from(steps)
+    } else {
+        i64::from(steps)
+    };
+    let source = format!(
+        "(function (c) {{ if (!(c instanceof CompItem)) return ''; var d = c.frameDuration, \
+         n = Math.round(c.time / d) + {steps}; \
+         c.time = Math.max(0, Math.min(n, Math.round(c.duration / d) - 1)) * d; return 'moved'; }})({comp})"
+    );
+    match idle::run(&source) {
+        Ok(_) => ae::PF_Err_NONE as ae::PF_Err,
+        Err(e) => e as ae::PF_Err,
+    }
+}
+
 /// Changes comp `comp` with the ExtendScript statements `set` (on `c`, the
 /// comp): in idle time, through BAE's scripting; AE refuses changes to the
 /// project while it renders.
