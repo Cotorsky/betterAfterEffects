@@ -551,6 +551,7 @@ dependencies = [
  "bae-cep",
  "bae-effects",
  "bae-gpu",
+ "bae-host",
  "bae-hub",
  "bae-interop-ae",
  "bae-interop-ai",
@@ -626,6 +627,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 
@@ -638,6 +640,7 @@ dependencies = [
  "bae-platform",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 
@@ -710,6 +713,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-catalog"
+version = "0.2.5"
+dependencies = [
+ "flate2",
+ "serde_json",
+]
+
+[[package]]
 name = "bae-cep"
 version = "0.2.5"
 dependencies = [
@@ -729,6 +740,7 @@ version = "0.2.5"
 dependencies = [
  "bae-gpu",
  "bae-media",
+ "flate2",
  "pollster 0.4.0",
  "rustc-hash 2.1.3",
  "serde",
@@ -822,6 +834,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-host"
+version = "0.2.5"
+dependencies = [
+ "anyhow",
+ "bae-aex",
+ "bae-app",
+ "bae-catalog",
+ "bae-effects",
+ "bae-i18n",
+ "bae-import",
+ "bae-interop-ae",
+ "bae-media",
+ "bae-model",
+ "bae-motion",
+ "bae-package",
+ "bae-platform",
+ "bae-prefs",
+ "bae-sync",
+ "bae-text",
+ "flate2",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "zip",
+]
+
+[[package]]
 name = "bae-hub"
 version = "0.2.5"
 dependencies = [
@@ -844,6 +884,23 @@ dependencies = [
 [[package]]
 name = "bae-i18n"
 version = "0.2.5"
+
+[[package]]
+name = "bae-import"
+version = "0.2.5"
+dependencies = [
+ "bae-i18n",
+ "bae-interop-ai",
+ "bae-interop-psd",
+ "bae-media",
+ "bae-model",
+ "bae-motion",
+ "bae-prefs",
+ "bae-render",
+ "roxmltree",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "bae-interop-ae"
@@ -986,6 +1043,7 @@ version = "0.2.5"
 dependencies = [
  "bae-anim",
  "bae-app",
+ "bae-color",
  "bae-interop-ae",
  "bae-interop-ai",
  "bae-interop-psd",
@@ -1226,9 +1284,11 @@ dependencies = [
  "bae-aex",
  "bae-anim",
  "bae-app",
+ "bae-catalog",
  "bae-color",
  "bae-effects",
  "bae-gpu",
+ "bae-import",
  "bae-interop-ae",
  "bae-interop-ai",
  "bae-interop-psd",
