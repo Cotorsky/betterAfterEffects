@@ -108,8 +108,14 @@ impl MarketPanel {
             service.enable(id, on);
         }
         self.remove_ui(&mut row, service, id, name);
-        if let Some(before) = &plugin.record.before {
-            let text = tr("Go Back to {version}");
+        // (Whoever went back can have the newer one again: where it is offered as an update, by that.)
+        let offered = service.state().update(id).map(|u| u.version.clone());
+        let before = plugin.record.before.as_ref();
+        if let Some(before) = before.filter(|b| offered.as_ref() != Some(&b.version)) {
+            let text = match before.version < plugin.record.version {
+                true => tr("Go Back to {version}"),
+                false => tr("Change to {version}"),
+            };
             let text = text.replace("{version}", &before.version.to_string());
             let button = dialog::pill(&mut row, &text, false, true);
             let button = button.labeled(egui::WidgetType::Button, &format!("{text} {name}"));

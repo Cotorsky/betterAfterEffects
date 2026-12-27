@@ -71,6 +71,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Check Now", "现在检查"),
     ("Checking...", "正在检查..."),
     ("Go Back to {version}", "退回 {version}"),
+    ("Change to {version}", "换回 {version}"),
     (
         "pictures may look different with it",
         "换上以后画面可能会变",

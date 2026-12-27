@@ -316,6 +316,8 @@ fn new_versions_come_by_themselves_when_nothing_goes_on() {
     until(&mut h, "it is offered", |h| {
         h.query_by_label("Update Soft").is_some()
     });
+    // (Once, not twice.)
+    assert!(h.query_by_label_contains("1.1.0 Soft").is_none());
 }
 
 #[test]
