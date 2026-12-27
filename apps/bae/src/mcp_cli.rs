@@ -234,8 +234,10 @@ impl AppModule for McpCliModule {
                 workspace.history = history;
             }
             let workspace = workspace.shared();
+            let tracks = crate::agent_track::AgentTracks::new(ctx.app, frames.clone(), false);
             let mut server = BaeMcpServer::new(workspace.clone(), options)
                 .with_renderer(frames)
+                .with_analyses(Arc::new(tracks))
                 .with_audit_log(Arc::new(audit))
                 .with_footage_reader(Arc::new(bae_ui_motion::import::read_footage))
                 // Autosave failures in the app's words (issue #111).
