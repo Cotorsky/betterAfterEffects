@@ -626,6 +626,110 @@ mod tests {
         assert_eq!(bytes(&new.unwrap()), None);
     }
 
+    /// An effect that asks about its comp when it is set up, and for who is its layer's
+    /// parent if it is `CURIOUS`.
+    unsafe extern "C" fn asks_early<const CURIOUS: bool>(
+        cmd: ae::PF_Cmd,
+        in_data: *mut ae::PF_InData,
+        out_data: *mut ae::PF_OutData,
+        _: ae::PF_ParamList,
+        _: *mut ae::PF_LayerDef,
+        _: *mut c_void,
+    ) -> ae::PF_Err {
+        // SAFETY: the host's structs of each command, and its suites.
+        unsafe {
+            let (i, o) = (&*in_data, &mut *out_data);
+            if cmd as u32 == ae::PF_Cmd_SEQUENCE_SETDOWN as u32 {
+                TOLD.with_borrow_mut(|told| told.push("setdown".into()));
+                host_dispose_handle(i.sequence_data);
+            }
+            if cmd as u32 != ae::PF_Cmd_SEQUENCE_SETUP as u32 {
+                return 0;
+            }
+            o.sequence_data = packed(b"S");
+            let own: &ae::AEGP_PFInterfaceSuite1 = suite(i, ae::kAEGPPFInterfaceSuite, 1);
+            let layers: &ae::AEGP_LayerSuite9 =
+                suite(i, ae::kAEGPLayerSuite, ae::kAEGPLayerSuiteVersion9 as i32);
+            let comps: &ae::AEGP_CompSuite12 =
+                suite(i, ae::kAEGPCompSuite, ae::kAEGPCompSuiteVersion12 as i32);
+            let (mut layer, mut comp) = (std::ptr::null_mut(), std::ptr::null_mut());
+            assert_eq!(
+                own.AEGP_GetEffectLayer.unwrap()(i.effect_ref, &mut layer),
+                0
+            );
+            assert_eq!(layers.AEGP_GetLayerParentComp.unwrap()(layer, &mut comp), 0);
+            let (mut fps, mut n) = (0.0, 0);
+            assert_eq!(comps.AEGP_GetCompFramerate.unwrap()(comp, &mut fps), 0);
+            assert_eq!(layers.AEGP_GetCompNumLayers.unwrap()(comp, &mut n), 0);
+            let mut parent = std::ptr::null_mut();
+            let known = CURIOUS && layers.AEGP_GetLayerParent.unwrap()(layer, &mut parent) == 0;
+            TOLD.with_borrow_mut(|told| told.push(format!("{fps} {n} {known}")));
+        }
+        0
+    }
+
+    /// The comp is there in SEQUENCE_SETUP (AE 26.2.1); what the plug-in asked about the
+    /// layers that did not come is sent, and it is set up again.
+    #[test]
+    fn the_comp_is_there_when_it_is_set_up() {
+        let when = crate::host::tests::still_frame();
+        let mut comp = [layer(when.layer.id), layer(77)];
+        let context = FrameContext {
+            comp: Some(CompInfo {
+                frame_rate: [2997, 100],
+                ..CompInfo::default()
+            }),
+            ..FrameContext::default()
+        };
+        let set = |module: &Module, comp: &[CompLayer]| {
+            let around = Around {
+                values: &[],
+                comp,
+                context: &context,
+                depth: Depth::Eight,
+            };
+            let made = module.instance_in(1, &when, [4, 2], &Kept::default(), Some(around));
+            let made = made.map(|instance| module.forget(instance));
+            (made, TOLD.take().join(", "))
+        };
+        let (made, told) = set(&set_up("Early", asks_early::<false>), &comp);
+        assert!(made.is_ok());
+        assert_eq!(told, "29.97 2 false, setdown");
+        let curious = set_up("Curious", asks_early::<true>);
+        let (made, told) = set(&curious, &comp);
+        assert!(matches!(made, Err(Error::NeedsLayers(_))));
+        assert_eq!(told, "29.97 2 false, setdown");
+        for l in &mut comp {
+            l.facts = Some(Default::default());
+        }
+        let (made, told) = set(&curious, &comp);
+        assert!(made.is_ok());
+        assert_eq!(told, "29.97 2 true, setdown");
+    }
+
+    /// A layer of the comp, as BAE sends it to a plug-in that asked for none.
+    fn layer(id: u32) -> CompLayer {
+        CompLayer {
+            id,
+            start: 0.0,
+            in_point: 0.0,
+            out_point: 5.0,
+            stretch: 1.0,
+            adjustment: false,
+            three_d: false,
+            kind: bae_aex_host::ipc::LayerKind::Av,
+            to_world: None,
+            effects: Vec::new(),
+            streams: Vec::new(),
+            facts: None,
+            tree: None,
+            text_outlines: Vec::new(),
+            nested: None,
+            definitions: Vec::new(),
+            keys: None,
+        }
+    }
+
     /// The question of `action`, about an effect whose plug-in kept `kept`.
     fn question(action: DialogAction, value: f64, kept: Option<&[u8]>) -> Dialog {
         let mut question = dialog(action, vec![ParamValue::Float(value)]);

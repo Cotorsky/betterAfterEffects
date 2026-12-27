@@ -645,6 +645,9 @@ pub(super) mod tests {
                     let choice = (**params.add(1)).u.pd.value;
                     let slider = &mut **params.add(2);
                     slider.u.fs_d.value = f64::from(choice) * 10.0;
+                    if choice == 2 {
+                        o.out_flags = ae::PF_OutFlag_FORCE_RERENDER as _;
+                    }
                     slider.uu.change_flags = ae::PF_ChangeFlag_CHANGED_VALUE as _;
                 }
                 c if c == ae::PF_Cmd_UPDATE_PARAMS_UI as u32 => {
@@ -692,7 +695,9 @@ pub(super) mod tests {
         let first = ask(DialogAction::Changed(1), 1, Default::default()).unwrap();
         assert_eq!(first.values, [(2, Value::Float(10.0))]);
         assert_eq!(hidden(&first), [(3, true)]);
+        assert!(!wants_frames_again());
         let second = ask(DialogAction::Changed(1), 2, first.controls).unwrap();
+        assert!(wants_frames_again());
         assert_eq!(second.values, [(2, Value::Float(20.0))]);
         assert_eq!(hidden(&second), [(3, false)]);
         let only = ask(DialogAction::Update, 1, Default::default()).unwrap();
