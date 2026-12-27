@@ -23,7 +23,6 @@ from bae_window import CTRL, ESC, Results, U, W, click, press, start, until, wri
 
 COMP = """var c = app.project.items.addComp("Film", 320, 180, 1, 5, 25), l = c.layers.addSolid([1, 0, 0], "Red", 320, 180, 1);
 l.property("ADBE Effect Parade").addProperty("BAE Opens Windows"); c.openInViewer(); l.selected = true; "made";"""
-CHANGE = """var p = app.project.activeItem.layer(1).property("ADBE Effect Parade").property(1).property(2); p.setValue(p.value ? 0 : 1); "set";"""
 NAME = """app.project.activeItem.comment = "another"; "changed";"""
 STATE = """var n = 0, said = ""; for (var i = 1; i <= app.project.numItems; i++) { var c = app.project.item(i); said += c.comment;
 if (c instanceof CompItem) for (var k = 1; k <= c.numLayers; k++) n += c.layer(k).property("ADBE Effect Parade").numProperties; } "effects " + n + " " + said;"""
@@ -253,11 +252,11 @@ def asked_later(results, front, bae, names, said, ours, asks):
     if found:
         answered("change")
 
-    # It asks when it only updates its controls (a script changed one): that is said in the corner first.
+    # It asks when it only updates its controls, which show one more effect of its: that is said in the corner first.
     with open(asks, "w") as file:
         file.write("update")
     since = max(0, len(front.seen) - 1)
-    print(bae.tool("script_run", source=CHANGE)[:200])
+    print(bae.tool("script_run", source=COMP)[:200])
     line = until(lambda: names.find("Is it all right?"), 60, None)
     results.add(bool(line), f"update: the line says what it asks: {line}")
     others = front.others(since, pid)
