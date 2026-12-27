@@ -113,7 +113,8 @@ class Test:
         """The button of the box at the lower right."""
         before = running()
         left, top, width, height = window(before)
-        script(CLICK % (left + width - 300, top + height - 58))
+        # (Above the line with the two download pages.)
+        script(CLICK % (left + width - 300, top + height - 90))
         clicked = time.time()
         gone = until(lambda: not set(before) & set(running()), 30, 0.02)
         ended = time.time() - clicked
