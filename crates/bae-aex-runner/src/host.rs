@@ -6818,6 +6818,9 @@ impl Module {
             if nothing {
                 // SAFETY: `frame` is the live call's frame.
                 let (input, output) = unsafe { ((*frame).input, (*frame).output) };
+                let len = output.rowbytes as usize * output.height as usize;
+                // SAFETY: the output's own memory.
+                unsafe { std::ptr::write_bytes(output.data.cast::<u8>(), 0, len) };
                 as_it_was(&input, &output);
                 return Ok(());
             }
