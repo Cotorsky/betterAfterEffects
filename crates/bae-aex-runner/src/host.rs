@@ -13,7 +13,7 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use after_effects_sys as ae;
 use bae_aex_host::binary::{self, PluginFile};
@@ -616,9 +616,8 @@ static WORLD_SUITE1: ae::PF_WorldSuite1 = ae::PF_WorldSuite1 {
     dispose_world: Some(util_dispose_world),
 };
 
-/// PF_MoveTimeStep, PF_MoveTimeStepActiveItem, PF_TouchActiveItem and
-/// PF_ForceRerender: the runner has no time to move or panel to redraw,
-/// and BAE renders again whenever what a frame depends on changes.
+/// PF_MoveTimeStep, PF_MoveTimeStepActiveItem and PF_TouchActiveItem: the runner has no
+/// time to move or panel to redraw.
 unsafe extern "C" fn move_time_step(
     _: *mut ae::PF_InData,
     _: *mut ae::PF_EffectWorld,
@@ -634,6 +633,14 @@ unsafe extern "C" fn move_active_time_step(_: ae::PF_Step, _: ae::A_long) -> ae:
     ae::PF_Err_NONE as ae::PF_Err
 }
 
+/// The plug-in wants its frames drawn again.
+static AGAIN: AtomicBool = AtomicBool::new(false);
+
+/// Whether it did since this was asked last.
+pub fn wants_frames_again() -> bool {
+    AGAIN.swap(false, Ordering::Relaxed)
+}
+
 unsafe extern "C" fn touch_active_item() -> ae::PF_Err {
     ae::PF_Err_NONE as ae::PF_Err
 }
@@ -642,7 +649,7 @@ unsafe extern "C" fn force_rerender(
     _: *mut ae::PF_InData,
     _: *mut ae::PF_EffectWorld,
 ) -> ae::PF_Err {
-    crate::gaps::not_yet("frames drawn again on request");
+    AGAIN.store(true, Ordering::Relaxed);
     ae::PF_Err_NONE as ae::PF_Err
 }
 
@@ -5919,6 +5926,16 @@ impl Module {
                 code,
                 message: c_text(&out.return_msg),
             });
+        }
+        // (In what it says of itself and of a frame the flag means nothing.)
+        let used = [
+            ae::PF_Cmd_EVENT as u32,
+            ae::PF_Cmd_USER_CHANGED_PARAM as u32,
+            ae::PF_Cmd_UPDATE_PARAMS_UI as u32,
+            ae::PF_Cmd_DO_DIALOG as u32,
+        ];
+        if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0 {
+            AGAIN.store(true, Ordering::Relaxed);
         }
         Ok(out)
     }

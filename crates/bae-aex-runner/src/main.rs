@@ -1142,7 +1142,8 @@ fn serve() -> u8 {
                     _ => module.answer(*dialog, Asks::none()),
                 });
                 match answer {
-                    Ok(r) => {
+                    Ok(mut r) => {
+                        r.again = bae_aex_runner::host::wants_frames_again();
                         if let Some(KeptData(data)) = r.kept.clone() {
                             kept.0.insert(instance, Kept::new(data));
                         }
@@ -1196,7 +1197,10 @@ fn serve() -> u8 {
                 let answer =
                     bae_aex_runner::with_scripts(&mut script, || module.answer(*dialog, asks));
                 let reply = match answer {
-                    Ok(r) => Reply::Dialog(r),
+                    Ok(mut r) => {
+                        r.again = bae_aex_runner::host::wants_frames_again();
+                        Reply::Dialog(r)
+                    }
                     Err(e) => failure(e),
                 };
                 // Before the plug-in is set down: when it crashes in that, what the user

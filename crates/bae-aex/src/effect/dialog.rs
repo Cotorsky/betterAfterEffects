@@ -421,6 +421,10 @@ impl AexEffect {
                 .ok_or("invalid effect parameter index")
         };
         let source = stage.prim(&effect).ok_or("missing effect")?;
+        if result.again && result.values.is_empty() && result.kept.is_none() {
+            // (What changed of it draws its frames again by itself.)
+            self.again(self.ours.clone());
+        }
         let mut parameters = Vec::new();
         for (index, value) in result.values {
             let p = descriptor(index)?;
