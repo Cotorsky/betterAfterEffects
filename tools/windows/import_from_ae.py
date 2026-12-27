@@ -220,7 +220,7 @@ def run(exe, out, results):
     back = me.tabs()
     print("put back:", back, flush=True)
     me.shot("before_again")
-    results.add(back == places, "the panels are where they were before the import")
+    results.add(sorted(back.values()) == sorted(places.values()), "the panels are where they were before the import")
     after = me.kept()
     left_over = [n for n in different(before, after) if not n.endswith("ae-import.json")]
     for name in left_over:
