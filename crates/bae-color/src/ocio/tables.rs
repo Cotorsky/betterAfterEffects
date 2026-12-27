@@ -139,7 +139,7 @@ fn curve(name: &str) -> Option<Vec<ColorOp>> {
             return Some(vec![ColorOp::Log(op.inverse())]);
         }
         "LMT_Shaper_to_linear" => return Some(vec![log2_shaper("LMT")?]),
-        "ADX_CID_to_RLE" => return Some(vec![film()]),
+        "ADX_CID_to_RLE" => return Some(vec![film(3.0, 4096)]),
         "Log2_48_nits_Shaper_to_linear" => return Some(vec![ColorOp::Log(SHAPER.inverse())]),
         _ => {}
     }
@@ -358,8 +358,13 @@ pub(super) fn adx(density: f64) -> Vec<ColorOp> {
             [0.05901, 0.96928, -0.02829],
             [0.16134, 0.07406, 0.7646],
         ]),
-        film(),
+        film(8.2, 65536),
         ColorOp::Log(LogOp::log(10.0).inverse()),
+        // (The most a half float holds, as OpenColorIO has it.)
+        ColorOp::Clamp {
+            min: 0.0,
+            max: 65504.0,
+        },
         matrix([
             [0.72286, 0.1263, 0.15084],
             [0.11923, 0.76418, 0.11659],
@@ -368,8 +373,9 @@ pub(super) fn adx(density: f64) -> Vec<ColorOp> {
     ]
 }
 
-/// Density of a film scan (ADX) → log10 of exposure, as the Academy's `ADX10_to_ACES` has it.
-fn film() -> ColorOp {
+/// Density of a film scan (ADX), up to `to`, → log10 of exposure, as the Academy's
+/// `ADX10_to_ACES` has it: a table of `size`.
+fn film(to: f64, size: usize) -> ColorOp {
     const POINTS: [(f64, f64); 11] = [
         (-0.19, -6.0),
         (0.01, -2.721_718_645),
@@ -385,7 +391,7 @@ fn film() -> ColorOp {
     ];
     let line = 100.0 / 55.0;
     let reference = (7120.0 - 1520.0) / 8000.0 * line - 0.18f64.log10();
-    let (from, to, size) = (-0.19, 3.0, 4096);
+    let from = -0.19;
     let entries = (0..size).map(|i| {
         let x = from + (to - from) * i as f64 / (size - 1) as f64;
         let above = POINTS.iter().position(|(at, _)| *at >= x);
@@ -469,7 +475,16 @@ fn display(device: &str) -> Option<(Device, Vec<ColorOp>)> {
         ..plain
     };
     let srgb = ColorOp::Encode(T::Srgb);
-    let pq = |to: &C| vec![xyz_to(to), ColorOp::Encode(T::Pq)];
+    // (No less than black, unlike the transforms of the newer configurations.)
+    let light = ColorOp::Clamp {
+        min: 0.0,
+        max: f64::INFINITY,
+    };
+    let pq = |to: &C| vec![xyz_to(to), light.clone(), ColorOp::Encode(T::Pq)];
+    let hlg = || {
+        let [to, scale, surround, curve] = hlg_1000();
+        vec![to, light.clone(), scale, surround, curve]
+    };
     // The light of the display, and its numbers.
     Some(match device {
         "sRGB" => (dim, screen(&C::REC709, srgb)),
@@ -495,7 +510,7 @@ fn display(device: &str) -> Option<(Device, Vec<ColorOp>)> {
         "Rec.2020_ST2084__1000_nits_" => (bright(B::Nits1000, C::REC2020), pq(&C::REC2020)),
         "Rec.2020_ST2084__2000_nits_" => (bright(B::Nits2000, C::REC2020), pq(&C::REC2020)),
         "Rec.2020_ST2084__4000_nits_" => (bright(B::Nits4000, C::REC2020), pq(&C::REC2020)),
-        "Rec.2020_HLG__1000_nits_" => (bright(B::Nits1000, C::REC2020), hlg_1000().to_vec()),
+        "Rec.2020_HLG__1000_nits_" => (bright(B::Nits1000, C::REC2020), hlg()),
         _ => return None,
     })
 }
