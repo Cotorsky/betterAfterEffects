@@ -18,6 +18,7 @@ mod decoder;
 mod drawings;
 pub(crate) mod locate;
 mod verify;
+pub(crate) use decoder::Decoder;
 pub use decoder::DecoderDialog;
 pub(crate) use verify::FrameChecks;
 
@@ -45,7 +46,8 @@ pub struct Probed {
     pub files: Vec<ImportFile>,
     pub photoshop: Vec<(PathBuf, Option<String>)>,
     pub failed: Vec<String>,
-    needs_decoder: bool,
+    /// The names of the files that need the decoder component.
+    need_decoder: Vec<String>,
     notices: Vec<String>,
     sequences_to_verify: Vec<(PathBuf, String, SequenceMode)>,
     /// Indexes of `files` whose alpha the file does not label.
@@ -419,12 +421,10 @@ fn probe_file(
                 markers: crate::progress_metadata::file_markers(&info.path),
             });
         }
-        Err(
-            error @ (bae_media::MediaError::HevcDecoderUnavailable
-            | bae_media::MediaError::DecoderComponentRequired
-            | bae_media::MediaError::UnsupportedH264422TenBit),
-        ) => {
-            out.needs_decoder |= !bae_media::component::installed();
+        Err(error) if error.needs_component() => {
+            if !bae_media::component::installed() {
+                out.need_decoder.push(file_name(path));
+            }
             out.failed
                 .push(format!("{} — {}", file_name(path), tr(&error.to_string())));
         }
@@ -718,7 +718,7 @@ fn import_into(
         create_comp,
         photoshop_kind,
     };
-    if probed.needs_decoder {
+    if !probed.need_decoder.is_empty() {
         crate::dialogs::shared(cx.resources)
             .lock()
             .decoder_queue
@@ -1304,23 +1304,44 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "This media requires the optional FFmpeg decoder component.",
         "素材需要安装可选的 FFmpeg 解码组件。",
     ),
+    ("Decoder Needed", "需要解码组件"),
     (
-        "Some files require the optional FFmpeg decoder component.",
-        "部分素材需要安装可选的 FFmpeg 解码组件。",
+        "This computer has no decoder for these files:",
+        "这台电脑缺少解码器，下面的文件还读不出来：",
     ),
-    ("Download decoder component", "下载解码组件"),
-    ("Downloading the decoder component…", "正在下载解码组件…"),
+    ("and {n} more", "还有 {n} 个"),
     (
-        "Download the Windows x64 LGPL shared build from BtbN (82 MB). BAE will retry the import automatically.",
-        "从 BtbN 下载 Windows x64 LGPL 动态库（82 MB）。安装后 BAE 会自动重试导入。",
-    ),
-    (
-        "BAE could not install the decoder. Check the network or install it offline.",
-        "解码组件安装失败。请检查网络或离线安装。",
+        "Download the Decoder ({size} MB)",
+        "下载解码组件（{size} MB）",
     ),
     (
-        "For offline installation, place the FFmpeg 8.1 shared libraries in this folder, then retry.",
-        "离线安装时，请将 FFmpeg 8.1 动态库放入下方目录，再点“重试”。",
+        "Free: FFmpeg, from the FFmpeg-Builds project on GitHub. The files appear by themselves when it is there.",
+        "免费。这是 FFmpeg-Builds 编译的 FFmpeg，从 GitHub 下载。装好以后画面自己出来，不用重开工程。",
+    ),
+    (
+        "Downloading: {have} of {total} MB",
+        "正在下载：{have} / {total} MB",
+    ),
+    ("Installing…", "正在安装…"),
+    ("Stop the Download", "停止下载"),
+    ("Continue in Background", "在后台继续"),
+    ("Not Now", "以后再说"),
+    (
+        "That did not work. Try again: a download goes on where it stopped.",
+        "没有成功。可以再试一次，下载会从断开的地方接着来。",
+    ),
+    (
+        "For H.265 alone, the “HEVC Video Extensions” from the Microsoft Store work too.",
+        "只缺 H.265 的话，也可以在微软商店里装“HEVC 视频扩展”。",
+    ),
+    (
+        "Without internet: put these four files of FFmpeg 8.1 into the folder below, then click Retry. {files}",
+        "没有网络时：把 FFmpeg 8.1 的这四个文件放进下面的文件夹，再点“重试”：{files}",
+    ),
+    ("The decoder is installed.", "解码组件装好了。"),
+    (
+        "The decoder is downloading. You can go on working.",
+        "解码组件在后台下载，可以接着做别的。",
     ),
     ("Retry", "重试"),
     ("Skip unavailable files", "跳过无法读取的文件"),
@@ -1394,10 +1415,10 @@ mod tests {
         let result = probe(&[path], &ImportDefaults::default());
         if bae_media::component::installed() {
             assert_eq!(result.files.len(), 1);
-            assert!(!result.needs_decoder);
+            assert!(result.need_decoder.is_empty());
             return;
         }
-        assert!(result.needs_decoder);
+        assert_eq!(result.need_decoder, ["h264-422-10.mp4"]);
         let message = bae_media::MediaError::UnsupportedH264422TenBit.to_string();
         assert!(result.files.is_empty());
         assert_eq!(
@@ -1417,7 +1438,7 @@ mod tests {
         let paths = [plain.clone(), dir.join("h264-422-10.mp4"), plain];
         let result = probe(&paths, &ImportDefaults::default());
         let available = bae_media::component::installed();
-        assert_eq!(result.needs_decoder, !available);
+        assert_eq!(result.need_decoder.is_empty(), available);
         assert_eq!(result.files.len(), 1 + usize::from(available));
         assert_eq!(result.failed.len(), usize::from(!available));
     }
@@ -1444,7 +1465,7 @@ mod tests {
         .map(|name| root.join(name));
         let result = probe(&paths, &ImportDefaults::default());
         assert!(result.failed.is_empty(), "{:?}", result.failed);
-        assert!(!result.needs_decoder);
+        assert!(result.need_decoder.is_empty());
         assert_eq!(result.files.len(), paths.len());
         for (i, file) in result.files.iter().enumerate() {
             assert_eq!(
@@ -1472,7 +1493,7 @@ mod tests {
             &mut HashSet::new(),
             &mut result,
         );
-        assert!(!result.needs_decoder);
+        assert!(result.need_decoder.is_empty());
         assert!(result.failed[0].contains("Blackmagic RAW"));
     }
 
