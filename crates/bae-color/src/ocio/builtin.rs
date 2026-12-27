@@ -179,6 +179,11 @@ pub fn expand(style: &str) -> Result<ColorTransform, ColorError> {
             ]
         }
         "CURVE - CANON_CLOG3_to_LINEAR" => vec![ColorOp::Decode(T::CanonLog3)],
+        "ACES-LMT - ACES 1.3 Reference Gamut Compression" => {
+            let to = ap0_to_ap1();
+            let back = to.inverse()?;
+            vec![to, ColorOp::Aces(crate::aces::AcesOp::GamutCompress), back]
+        }
         "ADX10_to_ACES2065-1" => super::tables::adx(1023.0 / 500.0),
         "ADX16_to_ACES2065-1" => super::tables::adx(65535.0 / 8000.0),
         "CURVE - ST-2084_to_LINEAR" => vec![ColorOp::Decode(T::Pq)],

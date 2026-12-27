@@ -522,3 +522,22 @@ fn views_are_after_effects() {
     eprintln!("most {worst:?}");
     assert!(worst.0 < 0.0005, "{worst:?}");
 }
+
+/// The Reference Gamut Compression of ACES 1.3, a look of the newer configurations: what lies as
+/// far out as it reaches comes to the edge of ACEScg, what is well inside stays.
+#[test]
+fn far_colours_come_into_the_gamut() {
+    let config = bae_color::ocio::config("ACES 1.3 CG v1.0").unwrap();
+    let look = "ACES 1.3 Reference Gamut Compression";
+    let to = config.look_transform("ACEScg", look, "ACEScg").unwrap();
+    for (from, wanted) in [
+        ([1.0, -0.264, -0.312], [1.0, 0.0, 0.0]),
+        ([-0.147, 1.0, 1.0], [0.0, 1.0, 1.0]),
+        ([0.18, 0.5, 0.9], [0.18, 0.5, 0.9]),
+        ([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+    ] {
+        let got = to.apply_f64(from);
+        let near = got.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-6);
+        assert!(near, "{from:?}: {got:?}");
+    }
+}

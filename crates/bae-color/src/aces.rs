@@ -26,6 +26,9 @@ pub enum AcesOp {
     /// White a little lower, for a display whose own white is not the scene's: from
     /// `1 - 0.5` on numbers bend towards this many thousandths, and end there.
     RollWhite(u16),
+    /// The Reference Gamut Compression of ACES 1.3: colours outside ACEScg come inside, those
+    /// near its edge make room; in ACEScg.
+    GamutCompress,
 }
 
 /// The devices of the output transforms of ACES 1.1 that are brighter than 100 nits.
@@ -323,6 +326,23 @@ impl AcesOp {
                     (-out).min(f64::from(white) / 1000.0)
                 })
             }
+            AcesOp::GamutCompress => {
+                let most = rgb[0].max(rgb[1]).max(rgb[2]);
+                if most == 0.0 {
+                    return rgb;
+                }
+                std::array::from_fn(|c| {
+                    let (from, scale) = (GAMUT_FROM[c], gamut_scale(c));
+                    let far = (most - rgb[c]) / most.abs();
+                    if far < from {
+                        return rgb[c];
+                    }
+                    let n = (far - from) / scale;
+                    let near =
+                        from + scale * n / (1.0 + n.powf(GAMUT_POWER)).powf(1.0 / GAMUT_POWER);
+                    most - near * most.abs()
+                })
+            }
         }
     }
 
@@ -333,6 +353,7 @@ impl AcesOp {
             AcesOp::Tone48 => "aces_tone48".into(),
             AcesOp::Tone(device) => format!("aces_tone{}", device.nits().1),
             AcesOp::RollWhite(white) => format!("aces_roll{white}"),
+            AcesOp::GamutCompress => "aces_gamut".into(),
         }
     }
 
@@ -399,6 +420,24 @@ impl AcesOp {
                     device.nits().1 - DEEP,
                 )
             }
+            AcesOp::GamutCompress => {
+                let [a, b, c] = [0, 1, 2].map(gamut_scale);
+                let [x, y, z] = GAMUT_FROM;
+                format!(
+                    "fn {name}(v: vec3<f32>) -> vec3<f32> {{
+    let most = max(v.r, max(v.g, v.b));
+    if (most == 0.0) {{ return v; }}
+    let start = vec3<f32>({x:?}, {y:?}, {z:?});
+    let scale = vec3<f32>({a:?}, {b:?}, {c:?});
+    let far = (most - v) / abs(most);
+    let n = max(far - start, vec3<f32>(0.0)) / scale;
+    let near = start + scale * n / pow(1.0 + pow(n, vec3<f32>({GAMUT_POWER:?})), vec3<f32>({:?}));
+    return select(most - near * abs(most), v, far < start);
+}}
+",
+                    1.0 / GAMUT_POWER,
+                )
+            }
             AcesOp::RollWhite(white) => {
                 let [a, b, c] = roll(white);
                 format!(
@@ -414,6 +453,18 @@ impl AcesOp {
             }
         }
     }
+}
+
+/// [`AcesOp::GamutCompress`]: how far from grey (0) a red, a green and a blue begin to come
+/// nearer, and how far away the one is that lands on the edge (1).
+const GAMUT_FROM: [f64; 3] = [0.815, 0.803, 0.880];
+const GAMUT_LIMIT: [f64; 3] = [1.147, 1.264, 1.312];
+const GAMUT_POWER: f64 = 1.2;
+
+fn gamut_scale(channel: usize) -> f64 {
+    let (from, limit) = (GAMUT_FROM[channel], GAMUT_LIMIT[channel]);
+    let edge = ((1.0 - from) / (limit - from)).powf(-GAMUT_POWER) - 1.0;
+    (limit - from) / edge.powf(1.0 / GAMUT_POWER)
 }
 
 /// How far below 1 [`AcesOp::RollWhite`] begins.

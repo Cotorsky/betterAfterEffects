@@ -653,6 +653,10 @@ fn views_of_the_configurations_match_the_cpu() {
             let to = config.processor(&space.name, working).unwrap();
             shown.push((format!("{name}: {file}"), to));
         }
+        if let Some(look) = config.look_names().next() {
+            let to = config.look_transform(working, look, working).unwrap();
+            shown.push((format!("{name}: {look}"), to));
+        }
         let mut input = samples(0.0, 1.0, 200);
         input.extend(samples(0.0, 16.0, 200));
         input.extend(samples(-0.2, 0.05, 100));
