@@ -14,8 +14,8 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use bae_gpu::GpuContext;
 use bae_gpu::surface::{SurfaceColorPreference, SurfaceOptions, WindowSurface};
+use bae_gpu::{GpuContext, wgpu};
 use egui::{ViewportBuilder, ViewportId, ViewportInfo};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
