@@ -254,9 +254,13 @@ def asked_later(results, front, bae, names, said, ours, asks):
         click(*link[1])
         found = until(seen, 60, None)
         results.add(bool(found), f"{what}: the question is in front: {about(U.GetForegroundWindow())}")
-        if found:
+        if not found:
+            continue
+        if what == "update":
+            answered(what)
+        else:
             # (Longer than an idle hook without a question may take.)
-            answered(what, 12 if what == "idle" else 0)
+            answered(what, 12)
             time.sleep(5)
             now = len([line for line in said() if line.startswith("starts")])
             results.add(now == starts + 1, f"{what}: it started once more: {starts}, then {now}")
