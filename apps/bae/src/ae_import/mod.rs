@@ -53,16 +53,21 @@ pub fn contents(ae: &AfterEffects) -> Contents {
     let used = workspaces.iter().find(|(_, whose)| *whose == Whose::InUse);
     let panels = used.map(|(w, _)| w.script_panels()).unwrap_or_default();
     let place = ae.place(&values);
+    let unread = unread.into_iter().map(|(f, e)| (f, e.to_string()));
+    let mut unread: Vec<_> = unread.collect();
+    let shortcuts = ae.shortcuts(&values).unwrap_or_else(|error| {
+        unread.push((ae.folder.join("aeks"), error.to_string()));
+        None
+    });
     let mut contents = Contents {
         place,
         panels,
         workspaces,
-        unread: unread
-            .into_iter()
-            .map(|(f, e)| (f, e.to_string()))
-            .collect(),
+        shortcuts: shortcuts.filter(|(_, changed)| !changed.is_empty()),
+        unread,
         ..Contents::default()
     };
+    contents.values = values;
     if ae.here {
         contents.open = bae_aex::ae_is_open();
         contents.plug_ins = bae_aex::ae_plugin_count();
