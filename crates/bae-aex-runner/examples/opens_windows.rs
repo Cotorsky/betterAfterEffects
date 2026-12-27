@@ -79,12 +79,17 @@ fn asks() -> bool {
         None => "form".into(),
     };
     match what.trim() {
-        "box" => say(&format!("answered {}", windows::ask())),
+        "box" => {
+            let answer = windows::ask();
+            answered();
+            say(&format!("answered {answer}"));
+        }
         "form" => {
             let Some(name) = windows::form("BAE Registration") else {
                 say("closed");
                 return false;
             };
+            answered();
             say(&format!("registered {name}"));
             if std::env::var_os("BAE_OPENS_WINDOWS_ASKS").is_none() {
                 let _ = std::fs::write(named, name);
@@ -93,6 +98,13 @@ fn asks() -> bool {
         _ => {}
     }
     true
+}
+
+/// It was answered, and does not ask again, in its next process either: as with a licence.
+fn answered() {
+    if let Some(file) = std::env::var_os("BAE_OPENS_WINDOWS_ASKS") {
+        let _ = std::fs::write(file, "");
+    }
 }
 
 /// Whether it is to ask something in the message box for `what`, this once.
@@ -120,9 +132,7 @@ fn asks_with_owner(what: &str) {
     let owned = if owner.is_null() { "nobody's" } else { "AE's" };
     say(&format!("asks for {what} in {owned} window"));
     let answer = windows::ask_in(owner);
-    if let Some(file) = std::env::var_os("BAE_OPENS_WINDOWS_ASKS") {
-        let _ = std::fs::write(file, "");
-    }
+    answered();
     say(&format!("{what} answered {answer}"));
 }
 
