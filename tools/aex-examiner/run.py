@@ -3,8 +3,8 @@
 and says where their answers differ.
 
     run.py ae <library>                   After Effects' answers (macOS, no window: tools/ae/ae_script)
-    run.py ae-window <library>            the same in the After Effects with windows (tools/ae/aectl)
     run.py bae <library> <bae> <runner>   BAE's
+    run.py used <library> <tests> <runner>  BAE's while the user changes a parameter (after `bae`; the tests of apps/bae)
     run.py diff [part of a name ...]      where they differ
     run.py keep                           After Effects' answers to tests/examiner/ae-26.2.1.tsv
 
@@ -171,6 +171,18 @@ def bae(library, program, runner):
     counted(folder)
 
 
+def used(library, program, runner):
+    """The rest: what is asked while the user changes a parameter (`program`: the tests of apps/bae)."""
+    plug_ins, folder = bundle(library), work / "bae"
+    folder.mkdir(parents=True, exist_ok=True)
+    text = scene(False, False)
+    (work / "scene.js").write_text("\n".join(line for line in text.splitlines() if not line.startswith("function CHANGE") and not line.startswith("function DRAW")), encoding="utf-8")
+    env = dict(os.environ, BAE_AEX_ONLY_PLUGIN_PATH="1", BAE_AEX_PLUGIN_PATH=str(plug_ins), BAE_AEX_RUNNER=str(runner), BAE_EXAMINER=str(folder), EXAMINER_SCENE=str(work / "scene.js"))
+    p = subprocess.run([program, "the_examiner_is_answered_while_the_user_works", "--ignored", "--nocapture"], capture_output=True, text=True, env=env, encoding="utf-8", errors="replace")
+    print(p.stdout[-3000:], p.stderr[-3000:] if p.returncode else "")
+    counted(folder)
+
+
 def read(path, last=False):
     """Everything that was answered, by question; `last`: only what was answered last."""
     said = collections.defaultdict(set)
@@ -222,4 +234,4 @@ def keep():
 
 if __name__ == "__main__":
     work.mkdir(parents=True, exist_ok=True)
-    {"ae": ae, "bae": bae, "diff": diff, "keep": keep}[sys.argv[1]](*sys.argv[2:])
+    {"ae": ae, "bae": bae, "used": used, "diff": diff, "keep": keep}[sys.argv[1]](*sys.argv[2:])
