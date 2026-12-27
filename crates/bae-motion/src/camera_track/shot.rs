@@ -671,8 +671,19 @@ impl Shot {
                 if solved.cameras[k].is_some() {
                     continue;
                 }
-                let start = solved.cameras[near].ok_or(Trouble::Links)?;
-                solved.cameras[k] = Some(self.resect(solved, k, start)?);
+                let start = |solved: &Solved| solved.cameras[near].ok_or(Trouble::Links);
+                let camera = match self.resect(solved, k, start(solved)?) {
+                    // What each camera is off by adds up towards the ends of a
+                    // shot, and is only put right now and then.
+                    Err(Trouble::Lost { .. }) if full => {
+                        self.adjust(solved, keys, (8, 1e-3), cancelled);
+                        self.place(solved, 1.5);
+                        due = known * 3 / 2 + 1;
+                        self.resect(solved, k, start(solved)?)?
+                    }
+                    found => found?,
+                };
+                solved.cameras[k] = Some(camera);
                 known += 1;
                 self.place(solved, 1.5);
                 if known >= due {
