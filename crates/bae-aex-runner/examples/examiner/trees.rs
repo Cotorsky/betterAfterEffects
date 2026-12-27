@@ -74,6 +74,9 @@ pub unsafe fn ask(a: &Ask) {
         let mut n = 0;
         call!(s.layer, AEGP_GetCompNumLayers(comp, &mut n));
         for i in 0..n {
+            // (From below when they are changed: After Effects does not go on for long after a
+            // mask is deleted.)
+            let i = if walks { i } else { n - 1 - i };
             let mut layer = std::ptr::null_mut();
             call!(s.layer, AEGP_GetCompLayerByIndex(comp, i, &mut layer));
             let (mut name, mut source) = (std::ptr::null_mut(), std::ptr::null_mut());
