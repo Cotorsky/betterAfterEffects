@@ -12,7 +12,7 @@ use after_effects_sys as ae;
 use bae_aex_host::ipc::{CompInfo, SourceItem};
 
 use super::script::{idle_comp, item_handle, item_of, utf16_handle};
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, idle, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, fresh, ok};
 use crate::host::running;
 
 /// What an item is, as the suite reports it.

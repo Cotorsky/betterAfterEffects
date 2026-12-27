@@ -5,7 +5,7 @@ and says where their answers differ.
     run.py ae <library>                   After Effects' answers (macOS, no window: tools/ae/ae_script)
     run.py bae <library> <bae> <runner>   BAE's
     run.py used <library> <tests> <runner>  BAE's while the user changes a parameter (after `bae`; the tests of apps/bae)
-    run.py diff [part of a name ...]      where they differ
+    run.py diff [part of a name ...]      where they differ (known.tsv: what was looked at)
     run.py keep                           After Effects' answers to tests/examiner/ae-26.2.1.tsv
 
 `<library>`: the examiner as cargo built it. Answers go to $EXAMINER_WORK (target/examiner).
@@ -196,10 +196,15 @@ def read(path, last=False):
     return said
 
 
+def looked_at():
+    lines = (here / "known.tsv").read_text(encoding="utf-8").splitlines()
+    return [re.compile(line.split("\t")[0]) for line in lines if line and not line.startswith("#")]
+
+
 def diff(*parts):
     ours = read(work / "bae/answers.tsv", last=True)
     theirs = read(work / "ae/answers.tsv" if (work / "ae/answers.tsv").exists() else kept)
-    same = collections.Counter()
+    same, known = collections.Counter(), looked_at()
     different = collections.defaultdict(list)
     for key, said in theirs.items():
         if parts and not any(p.lower() in " ".join(key).lower() for p in parts):
@@ -209,15 +214,18 @@ def diff(*parts):
             same[name, "not asked in BAE"] += 1
         elif said & ours[key]:
             same[name, "same"] += 1
+        elif not parts and any(k.match(f"{key[0]} {key[1]} [{key[2]}]") for k in known):
+            same[name, "known"] += 1
         else:
             different[name].append((key, said, ours[key]))
     names = sorted({n for n, _ in same} | set(different))
-    print(f"{'same':>6} {'differ':>6} {'absent':>6}")
+    print(f"{'same':>6} {'differ':>6} {'known':>6} {'absent':>6}")
     for n in names:
-        print(f"{same[n, 'same']:6} {len(different[n]):6} {same[n, 'not asked in BAE']:6}  {n}")
+        print(f"{same[n, 'same']:6} {len(different[n]):6} {same[n, 'known']:6} {same[n, 'not asked in BAE']:6}  {n}")
         for key, a, b in different[n][: 400 if parts else 3]:
             print(f"          {key[1]} | {key[2]}\n             AE  {sorted(a)}\n             BAE {sorted(b)}")
-    print(sum(v for (_, k), v in same.items() if k == "same"), "the same,", sum(map(len, different.values())), "different,", sum(v for (_, k), v in same.items() if k != "same"), "not asked in BAE")
+    count = lambda kind: sum(v for (_, k), v in same.items() if k == kind)
+    print(count("same"), "the same,", sum(map(len, different.values())), "different,", count("known"), "in known.tsv,", count("not asked in BAE"), "not asked in BAE")
 
 
 def keep():
