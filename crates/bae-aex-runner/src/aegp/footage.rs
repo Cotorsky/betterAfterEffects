@@ -97,7 +97,7 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
     let source = format!(
         "(function () {{ {} var i = app.project.itemByID({id}); if (!(i instanceof FootageItem)) return ''; \
          var s = {}; if (!s) return ''; var solid = s instanceof SolidSource, f = s.file, still = !!s.isStill; \
-         return j([f ? String(f.fsName) : '', solid ? s.color : [], still ? 0 : s.nativeFrameRate, \
+         return j([f ? String(f.fsName) : '', solid ? s.color : [], still || !i.hasVideo ? 0 : s.nativeFrameRate, \
          still ? 0 : s.conformFrameRate, s.hasAlpha ? s.alphaMode : 0, !!s.invertAlpha, s.premulColor || [0, 0, 0], \
          s.loop || 1, i.width, i.height, i.duration, !!i.hasAudio, !!i.footageMissing]); }})()",
         idle::TO_JSON,

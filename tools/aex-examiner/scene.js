@@ -129,6 +129,7 @@ app.project.bitsPerChannel = 8;
 // What changes the project comes last.
 CHANGE(fx, 20);
 CHANGE(fx, 21);
+CHANGE(fx, 22);
 drop.dropFrame = true;
 DRAW("first", first, [0, 1]);
 DRAW("moving", moving, [1]);
