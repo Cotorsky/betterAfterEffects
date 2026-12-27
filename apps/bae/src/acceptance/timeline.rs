@@ -903,6 +903,41 @@ fn an_effect_from_the_right_click_menu_of_a_layer() {
     );
 }
 
+/// The switches of a layer that are on have a mark in its right-click menu, as in the menu bar.
+#[test]
+fn the_right_click_menu_of_a_layer_marks_the_switches_that_are_on() {
+    let mut h = gui_with(Gui::with_app(crate::app_builder().build()));
+    new_comp(&mut h);
+    new_solid(&mut h);
+    let name = h.state().layer_names()[0].clone();
+    let marked = |h: &mut Ui, title: &str| {
+        use egui_kittest::kittest::NodeT as _;
+        let row = layer_row(h, &name);
+        right_click(h, row);
+        let in_switches = ["Motion Blur", "Shy"].contains(&title);
+        if in_switches {
+            let all = find_texts(h, |t| t == "Switches");
+            click_at(h, all.last().unwrap().center());
+            settle(h);
+        }
+        let (on, at) = {
+            let all = h.query_all_by_role_and_label(egui::accesskit::Role::Button, title);
+            let line = all.last().unwrap_or_else(|| panic!("no {title}"));
+            let state = line.accesskit_node().toggled();
+            let on = state == Some(egui::accesskit::Toggled::True);
+            (on, line.rect().center())
+        };
+        // The line is chosen: the switch is the other way from now on.
+        click_at(h, at);
+        settle(h);
+        on
+    };
+    for title in ["Guide Layer", "3D Layer", "Motion Blur"] {
+        let seen = [(); 3].map(|()| marked(&mut h, title));
+        assert_eq!(seen, [false, true, false], "{title}");
+    }
+}
+
 /// #750: in a small window (down to 640×360 points, a 1000×700 window at
 /// 150 % on Windows) the timeline's layer rows can be seen: directly, or by
 /// scrolling a panel too short for its header.

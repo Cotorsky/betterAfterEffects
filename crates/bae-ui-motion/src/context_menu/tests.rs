@@ -392,6 +392,21 @@ fn system_menu_lines_are_the_drawn_ones() {
         matches!(rename, Some(Item::Action { tag: Some(t), invocation: None, .. }) if t == "Rename"),
         "{rename:?}"
     );
+    // A switch has its mark, or the room for one; a command has neither.
+    let mark = |items: &[Item], title: &str| {
+        fn find(items: &[Item], title: &str) -> Option<Option<bool>> {
+            items.iter().find_map(|i| match i {
+                Item::Action { label, checked, .. } if label == title => Some(*checked),
+                Item::Submenu { items, .. } => find(items, title),
+                _ => None,
+            })
+        }
+        find(items, title).unwrap_or_else(|| panic!("no {title}"))
+    };
+    for switch in ["Guide Layer", "3D Layer", "Motion Blur", "Best"] {
+        assert_eq!(mark(&layer, switch), Some(false), "{switch}");
+    }
+    assert_eq!(mark(&layer, "Pre-compose..."), None);
     // Read only: Layer ▸ Pre-compose… greyed, Edit ▸ Copy not.
     let enabled = |items: &[Item], title: &str| {
         fn find(items: &[Item], title: &str) -> Option<bool> {
