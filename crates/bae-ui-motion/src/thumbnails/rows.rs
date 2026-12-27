@@ -314,7 +314,7 @@ mod tests {
     fn the_picture_not_seen_for_the_longest_time_makes_room() {
         let ctx = Context::default();
         let mut rows = RowPictures::default();
-        let item = |i: usize| PrimPath::new(format!("/assets/i{i}")).unwrap();
+        let item = |i: usize| PrimPath::new(&format!("/assets/i{i}")).unwrap();
         let small = || {
             Some(Small {
                 size: [48, 27],

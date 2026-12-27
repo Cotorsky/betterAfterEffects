@@ -87,7 +87,7 @@ fn photoshop(path: &Path, room: [u32; 2]) -> Option<Small> {
     /// What is before the JPEG: its kind and sizes.
     const HEADER: u64 = 28;
     let mut file = File::open(path).ok()?;
-    let mut number = |file: &mut File| {
+    let number = |file: &mut File| {
         let mut four = [0; 4];
         file.read_exact(&mut four).ok()?;
         Some(u32::from_be_bytes(four))
