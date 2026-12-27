@@ -747,7 +747,8 @@ mod tests {
 
     /// A movie only the decoder component would read is found in a project nobody looked
     /// at yet, once; after [`FootageStatus::try_again`] it is opened anew and what shows
-    /// it is drawn again.
+    /// it is drawn again. No sound is taken for a movie that cannot be read (it had colour
+    /// bars).
     #[test]
     fn footage_that_needs_the_decoder_is_found_and_tried_again() {
         if bae_media::component::installed() {
@@ -764,7 +765,11 @@ mod tests {
         // component is there.
         let broken = dir.path().join("broken.png");
         std::fs::write(&broken, b"no picture").unwrap();
-        let files = serde_json::json!({"files": [{"path": path}, {"path": broken}]});
+        let music = dir.path().join("Music.wav");
+        let wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x04\0\0\0\0\0\0\0";
+        std::fs::write(&music, wav).unwrap();
+        let files =
+            serde_json::json!({"files": [{"path": path}, {"path": broken}, {"path": music}]});
         reg.execute(&mut stage, &author, "item.import", files)
             .unwrap();
         let library = Arc::new(bae_media::MediaLibrary::new(
