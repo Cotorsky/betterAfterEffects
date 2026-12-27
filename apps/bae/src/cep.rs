@@ -1080,6 +1080,11 @@ impl HostCalls {
             "util/zlib" => Some(bae_cep::node::zlib(&args)),
             "util/hash" => Some(bae_cep::node::hash(&args)),
             "util/env" => Some(bae_cep::node::env()),
+            "util/pbkdf2" => Some(bae_cep::node::pbkdf2(&args)),
+            "util/scrypt" => Some(bae_cep::node::scrypt(&args)),
+            "util/aes" => Some(bae_cep::node::aes(&args)),
+            "util/power" => Some(bae_cep::node::power(&args)),
+            "util/system" => Some(json!({ "err": 0, "data": computer() })),
             "util/openURL" => {
                 let url = args.get("url").and_then(|u| u.as_str()).unwrap_or("");
                 let web = ["http://", "https://", "mailto:"]
@@ -1094,6 +1099,29 @@ impl HostCalls {
             _ => None,
         }
     }
+}
+
+/// What Node's `os` says of the computer.
+fn computer() -> serde_json::Value {
+    use bae_platform::{memory, system};
+    let about = system::system();
+    let connections: Vec<_> = system::addresses()
+        .iter()
+        .map(|a| {
+            let hardware = a.hardware.map(|b| format!("{b:02x}")).join(":");
+            json!({
+                "name": a.connection, "address": a.address.to_string(), "prefix": a.prefix,
+                "v6": a.address.is_ipv6(), "mac": hardware, "internal": a.internal,
+                "scope": a.scope,
+            })
+        })
+        .collect();
+    json!({
+        "hostname": about.hostname, "release": about.release, "version": about.version,
+        "processor": about.processor, "total": memory::total_bytes(),
+        "free": memory::reclaimable_bytes(), "load": system::load(), "uptime": system::uptime(),
+        "addresses": connections,
+    })
 }
 
 /// `cep.fs.showOpenDialog(Ex)` / `showSaveDialogEx`: the system's file
@@ -1145,8 +1173,16 @@ fn file_dialog(kind: &str, args: &serde_json::Value) -> serde_json::Value {
 
 impl HostCalls {
     fn process(&self, panel: &PanelId, op: &str, args: &serde_json::Value) -> serde_json::Value {
+        use bae_cep::process::{Characters, Output, Start};
         let pid = args.get("pid").and_then(|p| p.as_u64()).unwrap_or(0) as u32;
         let flag = |ok: bool| json!({ "err": if ok { 0 } else { 1 } });
+        // Node's pages take what programs write as bytes, `cep.process` as text.
+        let bytes = args["bytes"] == true;
+        let encoded = |bytes: &[u8]| json!(bae_cep::fs::base64_encode(bytes));
+        let failed = |start: &bae_cep::process::Start, error: std::io::Error| {
+            tracing::info!("CEP panel: {:?}: {error}", start.args.first());
+            json!({ "err": bae_cep::fs::err::NOT_FOUND, "code": bae_cep::files::code(&error) })
+        };
         match op {
             "isRunning" => json!({ "err": 0, "data": self.processes.is_running(pid) }),
             "terminate" => flag(self.processes.terminate(pid)),
@@ -1154,28 +1190,46 @@ impl HostCalls {
                 self.processes.wait(pid);
                 json!({ "err": 0 })
             }
-            "stdin" => flag(
-                self.processes
-                    .write_stdin(pid, args.get("data").and_then(|d| d.as_str()).unwrap_or(""))
-                    .is_ok(),
-            ),
+            "signal" => {
+                let signal = args["signal"].as_i64().and_then(|s| i32::try_from(s).ok());
+                let done = bae_platform::process::signal(pid, signal.unwrap_or(15));
+                match done {
+                    Ok(()) => json!({ "err": 0 }),
+                    Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                        json!({ "err": "EPERM" })
+                    }
+                    Err(_) => json!({ "err": "ESRCH" }),
+                }
+            }
+            "stdin" => {
+                let data = args["data"].as_str().unwrap_or("");
+                let data = match bytes {
+                    true => bae_cep::fs::base64_decode(data).unwrap_or_default(),
+                    false => data.as_bytes().to_vec(),
+                };
+                flag(self.processes.write_stdin(pid, &data).is_ok())
+            }
+            "stdinEnd" => {
+                self.processes.end_stdin(pid);
+                json!({ "err": 0 })
+            }
             "create" => {
-                let list: Vec<String> = args
-                    .get("args")
-                    .and_then(|a| a.as_array())
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|v| v.as_str().map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let start = Start::asked(args);
                 let (outbox, wake, panel) = (self.outbox.clone(), self.wake.clone(), panel.clone());
-                let created = self.processes.create(&list, move |pid, output| {
-                    use bae_cep::process::Output;
+                let text = Mutex::new([Characters::default(), Characters::default()]);
+                let created = self.processes.create(&start, move |pid, output| {
+                    let written = |i: usize, data: &[u8]| match bytes {
+                        true => encoded(data),
+                        false => json!(text.lock().unwrap()[i].text(data)),
+                    };
                     let (kind, data) = match output {
-                        Output::Stdout(text) => ("stdout", json!(text)),
-                        Output::Stderr(text) => ("stderr", json!(text)),
-                        Output::Quit(code) => ("quit", json!(code)),
+                        Output::Stdout(data) => ("stdout", written(0, &data)),
+                        Output::Stderr(data) => ("stderr", written(1, &data)),
+                        Output::Quit(ended) if bytes => (
+                            "quit",
+                            json!({ "code": ended.code, "signal": ended.signal }),
+                        ),
+                        Output::Quit(ended) => ("quit", json!(ended.code.unwrap_or(-1))),
                     };
                     let script = format!("window.__bae_cep.process({pid}, \"{kind}\", {data});");
                     outbox.lock().unwrap().push((panel.clone(), script));
@@ -1183,20 +1237,21 @@ impl HostCalls {
                 });
                 match created {
                     Ok(pid) => json!({ "err": 0, "data": pid }),
-                    Err(error) => {
-                        tracing::info!("CEP panel: {list:?}: {error}");
-                        json!({ "err": bae_cep::fs::err::NOT_FOUND })
-                    }
+                    Err(error) => failed(&start, error),
                 }
             }
             "run" => {
-                let command = args.get("command").and_then(|c| c.as_str()).unwrap_or("");
-                match bae_cep::process::run(command) {
-                    Ok((status, stdout, stderr)) => json!({
-                        "err": if status == 0 { 0 } else { 1 },
-                        "data": { "status": status, "stdout": stdout, "stderr": stderr },
-                    }),
-                    Err(_) => json!({ "err": bae_cep::fs::err::NOT_FOUND }),
+                let start = Start::asked(args);
+                let input = args["input"].as_str().and_then(bae_cep::fs::base64_decode);
+                let limit = args["timeout"].as_u64().filter(|ms| *ms > 0);
+                let limit = limit.map(std::time::Duration::from_millis);
+                match bae_cep::process::run(&start, input.unwrap_or_default(), limit) {
+                    Ok(ran) => json!({ "err": 0, "data": {
+                        "pid": ran.pid, "code": ran.ended.code, "signal": ran.ended.signal,
+                        "late": ran.late,
+                        "stdout": encoded(&ran.stdout), "stderr": encoded(&ran.stderr),
+                    } }),
+                    Err(error) => failed(&start, error),
                 }
             }
             _ => json!({ "err": bae_cep::fs::err::INVALID_PARAMS }),
