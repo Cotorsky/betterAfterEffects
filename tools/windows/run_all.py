@@ -27,6 +27,7 @@ TESTS = [
     ("auto_save", "eyes", 25, []),
     ("panel_checks", "eyes", 5, []),
     ("covered_panel", "eyes", 10, []),
+    ("fill_expressions", "eyes", 10, []),
 ]
 
 
