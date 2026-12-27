@@ -191,6 +191,41 @@ unsafe extern "C" fn set_bit_depth(
     change(p, &format!("app.project.bitsPerChannel = {bits};"))
 }
 
+/// AEGP_SaveProjectToPath and AEGP_SaveProjectAs.
+unsafe extern "C" fn save(p: ae::AEGP_ProjectH, path: *const ae::A_UTF16Char) -> ae::A_Err {
+    // SAFETY: the plug-in's text.
+    match unsafe { idle::name(path.cast(), true) } {
+        Some(path) => change(
+            p,
+            &format!("app.project.save(new File({}));", idle::quoted(&path)),
+        ),
+        None => bad(),
+    }
+}
+
+/// AEGP_NewProject. (BAE asks about what is not saved, as it does for people.)
+unsafe extern "C" fn new_project(out: *mut ae::AEGP_ProjectH) -> ae::A_Err {
+    match change(project(), "app.newProject();") {
+        // SAFETY: the plug-in's out value.
+        e if e == ok() => unsafe { put(out, project()) },
+        e => e,
+    }
+}
+
+/// AEGP_OpenProjectFromPath.
+unsafe extern "C" fn open(path: *const ae::A_UTF16Char, out: *mut ae::AEGP_ProjectH) -> ae::A_Err {
+    // SAFETY: the plug-in's text.
+    let Some(path) = (unsafe { idle::name(path.cast(), true) }) else {
+        return bad();
+    };
+    let open = format!("app.open(new File({}));", idle::quoted(&path));
+    match change(project(), &open) {
+        // SAFETY: the plug-in's out value.
+        e if e == ok() => unsafe { put(out, project()) },
+        e => e,
+    }
+}
+
 /// Whether the project shows time in frames.
 fn in_frames(p: ae::AEGP_ProjectH) -> Result<bool, ae::A_Err> {
     if !is_project(p) {
@@ -416,6 +451,26 @@ fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
             "AEGP_SetProjectBitDepth",
             set_bit_depth,
             unsafe extern "C" fn(P, ae::AEGP_ProjBitDepth) -> E
+        ),
+        f!(
+            "AEGP_SaveProjectToPath",
+            save,
+            unsafe extern "C" fn(P, *const ae::A_UTF16Char) -> E
+        ),
+        f!(
+            "AEGP_SaveProjectAs",
+            save,
+            unsafe extern "C" fn(P, *const ae::A_UTF16Char) -> E
+        ),
+        f!(
+            "AEGP_NewProject",
+            new_project,
+            unsafe extern "C" fn(*mut P) -> E
+        ),
+        f!(
+            "AEGP_OpenProjectFromPath",
+            open,
+            unsafe extern "C" fn(*const ae::A_UTF16Char, *mut P) -> E
         ),
         ("AEGP_GetProjectTimeDisplay", shown),
         ("AEGP_SetProjectTimeDisplay", set_shown),
