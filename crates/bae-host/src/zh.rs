@@ -3,6 +3,7 @@
 
 /// See [`crate::register_words`].
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("{name} (converted)", "{name}（已转换）"),
     (
         "The file changed on disk. Save as a different file to keep both versions.",
         "磁盘上的文件已被修改。请另存为其他文件以保留两个版本。",

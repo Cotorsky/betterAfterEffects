@@ -17,6 +17,8 @@ pub struct AepSource {
     model: Interchange,
     /// The After Effects before 26 the file is of ("18.4"), until it is saved.
     older: Option<String>,
+    /// Footage that was found beside the file, not where the file says.
+    found: aep::FoundFootage,
 }
 
 pub type AeRead = (AepSource, ImportReport);
@@ -32,6 +34,18 @@ impl AepSource {
     /// saved to one: the old one stays as it is.
     pub fn converted(&self) -> Option<&str> {
         self.older.as_deref()
+    }
+
+    /// What a converted project is called, as in After Effects: "Film (converted)".
+    pub fn converted_name(&self) -> String {
+        let stem = self.path.file_stem().unwrap_or_default();
+        tr("{name} (converted)").replace("{name}", &stem.to_string_lossy())
+    }
+
+    /// Whether `path` is in the folder of the project's file.
+    fn is_beside(&self, path: &Path) -> bool {
+        let folder = |p: &Path| p.parent().map(Path::to_owned).unwrap_or_default();
+        same_path(&folder(&self.path), &folder(path))
     }
 }
 
@@ -82,6 +96,7 @@ pub fn load_ae(path: &Path, effects: EffectLookup<'_>) -> anyhow::Result<(Opened
     let source = AepSource {
         path: path.to_owned(),
         older: aep::older(&bytes),
+        found: aep::FoundFootage::of(&input, &model),
         bytes,
         model,
     };
@@ -306,6 +321,10 @@ fn write_aep_with(
         bytes: made.bytes,
         model: made.model,
         older: None,
+        found: match source {
+            Some(source) if source.is_beside(path) => source.found.clone(),
+            _ => Default::default(),
+        },
     };
     Ok((saved, notes))
 }
@@ -473,6 +492,11 @@ fn made(
     }
     if let Some(back) = back {
         bytes = back.with_path_names(&model, bytes);
+    }
+    // In another folder it is not found by being beside the project any more.
+    let elsewhere = source.filter(|s| !s.is_beside(path));
+    if let Some(placed) = elsewhere.and_then(|s| s.found.placed(&bytes, path)) {
+        bytes = placed;
     }
     Ok(Made {
         written: written.unwrap_or_else(|| model.clone()),
@@ -1246,6 +1270,7 @@ mod tests {
                 .unwrap();
             let source = AepSource {
                 older: None,
+                found: Default::default(),
                 path: file,
                 model: export::export(&project.stage, &Default::default()),
                 bytes,
@@ -1701,6 +1726,75 @@ mod tests {
                 name.starts_with("Old BAE")
             });
             assert_eq!(&std::fs::read(copy.expect("a copy")).unwrap(), file);
+        }
+    }
+
+    /// Footage that is not where the project says is found beside it. Saved in the same
+    /// folder it is found again; saved in another one, the file says where it is (it was
+    /// missing there). A copy for an older After Effects too.
+    #[test]
+    fn footage_found_beside_the_project_is_known_in_another_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = std::fs::canonicalize(dir.path()).unwrap().join("Here");
+        let there = here.with_file_name("There");
+        std::fs::create_dir_all(&there).unwrap();
+        std::fs::create_dir_all(&here).unwrap();
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../crates/bae-interop-ae/tests/aep/ae18.aep.gz"
+        );
+        let mut bytes = Vec::new();
+        let mut packed = flate2::read::GzDecoder::new(std::fs::File::open(fixture).unwrap());
+        std::io::Read::read_to_end(&mut packed, &mut bytes).unwrap();
+        let film = here.join("Film.aep");
+        std::fs::write(&film, &bytes).unwrap();
+        let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
+        // The files' own paths in the project, by their items' names.
+        let files = |project: &Project| -> std::collections::BTreeMap<String, String> {
+            let stage = &project.stage;
+            let assets = stage.prims_of(&bae_model::PrimType::ASSET);
+            let assets = assets.iter();
+            assets
+                .filter_map(|path| {
+                    let prim = stage.prim(&path)?;
+                    let file = prim.value("file:original")?.as_str()?.to_owned();
+                    Some((path.name().to_owned(), file))
+                })
+                .collect()
+        };
+        let (opened, _) = load_ae(&film, &defs).unwrap();
+        let recorded = files(&opened.project);
+        let (item, old) = recorded.iter().next().expect("footage").clone();
+        // Its folder and it, beside the project.
+        let mut parts = old.rsplit(['/', '\\']);
+        let (name, folder) = (parts.next().unwrap(), parts.next().unwrap());
+        let moved = here.join(folder).join(name);
+        std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        std::fs::write(&moved, b"a file").unwrap();
+        let shown = |p: &Path| p.to_string_lossy().replace('\\', "/");
+
+        let (opened, (source, _)) = load_ae(&film, &defs).unwrap();
+        assert_eq!(files(&opened.project)[item], shown(&moved));
+        let project = opened.project;
+        let at = |path: &Path| {
+            let (opened, _) = load_ae(path, &defs).unwrap();
+            files(&opened.project)[item].clone()
+        };
+        let older = there.join("Older.aep");
+        save_older_ae(&project, Some(&source), &older, aep::Older::V24).unwrap();
+        assert_eq!(at(&older), shown(&moved));
+        let mut source = Some(source);
+        let beside = here.join("Beside.aep");
+        save_ae(&project, &mut source, &beside).unwrap();
+        assert_eq!(at(&beside), shown(&moved));
+        // From there on into another folder: it is still known.
+        let far = there.join("Far.aep");
+        save_ae(&project, &mut source, &far).unwrap();
+        assert_eq!(at(&far), shown(&moved));
+        // The other files are where they were said to be.
+        let (opened, _) = load_ae(&far, &defs).unwrap();
+        for (name, file) in files(&opened.project).iter().filter(|(n, _)| *n != item) {
+            assert_eq!(&recorded[name], file);
         }
     }
 
