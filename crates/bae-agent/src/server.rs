@@ -381,6 +381,7 @@ impl BaeMcpServer {
             save_error_text: None,
             scripts: None,
             footage: None,
+            analyses: None,
         }
     }
 
