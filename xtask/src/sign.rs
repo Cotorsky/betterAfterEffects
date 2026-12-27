@@ -16,6 +16,9 @@ mod signature;
 
 use signature::{Statement, from_hex, measure, public_key, to_hex};
 
+/// The keys BAE has.
+const KEYS: &str = include_str!("../../crates/bae-update/src/keys.rs");
+
 const USAGE: &str = "\
 Usage: cargo xtask update-key [--key <file>]
        cargo xtask sign <package>... [--key <file>]
@@ -23,7 +26,8 @@ Usage: cargo xtask update-key [--key <file>]
 update-key  makes the key that signs BAE's packages, and prints the public half for
             crates/bae-update/src/keys.rs; of a key that is there it only prints that
 sign        writes <package>.sig beside each package, to be uploaded with it. The product and
-            the version are read from the file name: BAE-0.2.7-x86_64-windows.zip
+            the version are read from the file name: BAE-0.2.7-x86_64-windows.zip. Nothing is
+            signed with a key that BAE does not have in keys.rs: nobody could install it
 
 The key is ~/.config/bae-release/ed25519 unless --key names another file.
 ";
@@ -117,12 +121,24 @@ fn read(file: &Path) -> Result<[u8; 32]> {
 }
 
 pub fn sign(args: Vec<String>) -> Result<()> {
+    // (Or the one of a BAE that was compiled to try this, see keys.rs.)
+    let trying = std::env::var("BAE_UPDATE_KEY").unwrap_or_default();
+    sign_known(args, &format!("{KEYS}\"{trying}\""))
+}
+
+/// [`sign`], `known` being the keys that BAE has.
+fn sign_known(args: Vec<String>, known: &str) -> Result<()> {
     let Some(arguments) = arguments(args)? else {
         print!("{USAGE}");
         return Ok(());
     };
     ensure!(!arguments.packages.is_empty(), "{USAGE}");
     let seed = read(&arguments.key)?;
+    let public = to_hex(&public_key(seed));
+    ensure!(
+        known.contains(&format!("\"{public}\"")),
+        "BAE does not know this key: put {public} into crates/bae-update/src/keys.rs, or name the right --key"
+    );
     for package in &arguments.packages {
         let file = package
             .file_name()
@@ -198,12 +214,15 @@ mod tests {
         assert_eq!(read(&file).unwrap(), seed);
         let package = folder.path().join("BAE-0.2.7-x86_64-windows.zip");
         fs::write(&package, "a package").unwrap();
-        sign(vec![
+        let arguments = vec![
             package.to_str().unwrap().into(),
             "--key".into(),
             key_file.clone(),
-        ])
-        .unwrap();
+        ];
+        let refused = sign(arguments.clone()).unwrap_err().to_string();
+        assert!(refused.contains("does not know this key"), "{refused}");
+        let known = format!("\"{}\"", to_hex(&public_key(seed)));
+        sign_known(arguments, &known).unwrap();
         let signed =
             fs::read_to_string(package.with_file_name("BAE-0.2.7-x86_64-windows.zip.sig")).unwrap();
         let statement = Statement::read(&signed, &[public_key(seed)]).unwrap();
