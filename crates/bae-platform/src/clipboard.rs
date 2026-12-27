@@ -851,7 +851,7 @@ mod imp {
 fn may_change() -> bool {
     // (A new one forgets what is put on it until somebody looks at it.)
     let _ = sequence();
-    cfg!(target_os = "macos") || std::env::var_os("CI").is_some()
+    cfg!(target_os = "macos") || cfg!(windows) && std::env::var_os("CI").is_some()
 }
 
 /// The tests that use the clipboard take turns.
