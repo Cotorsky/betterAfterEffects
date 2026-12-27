@@ -28,3 +28,4 @@ PF (World|ANSI) Suite version 2	a table of its own
 AEGP Register Suite version 	a table of its own
 DRAWBOT Surface Suite version 2	two functions of it do the same
 in_data->utils get_platform_data 6 	only on a Mac
+AEGP Item Suite (after: )?item \d+ "(solids|tone.wav|changed layer)"	the folder of solids has another name in AE's language, and its place in the order goes by that

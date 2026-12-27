@@ -293,14 +293,24 @@ unsafe extern "C" fn item_pixel_aspect(item: ae::AEGP_ItemH, ratio: *mut ae::A_R
     }
 }
 
-/// AEGP_GetItemDuration, in the item's frame-rate units.
+/// AEGP_GetItemDuration, in the item's frame-rate units: a comp's in whole frames; of a folder
+/// and of a still nothing (AE 26.2.1).
 unsafe extern "C" fn item_duration(item: ae::AEGP_ItemH, duration: *mut ae::A_Time) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     unsafe {
         answer(item, duration, |f| {
-            let scale = f.frame_rate[0].max(1);
+            let [scale, step] = f.frame_rate.map(|n| n.max(1));
+            let units = f.duration * f64::from(scale);
+            let (value, scale) = match () {
+                () if f.folder => (0.0, 600),
+                () if f.comp => ((units / f64::from(step)).round() * f64::from(step), scale),
+                () if f.duration == 0.0 => (0.0, 1),
+                // (A placeholder's.)
+                () if f.missing && f.duration.fract() == 0.0 => (f.duration, 1),
+                () => (units.round(), scale),
+            };
             ae::A_Time {
-                value: (f.duration * f64::from(scale)).round() as ae::A_long,
+                value: value as ae::A_long,
                 scale: scale as ae::A_u_long,
             }
         })

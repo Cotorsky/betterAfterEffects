@@ -1755,16 +1755,11 @@ unsafe extern "C" fn set_stream_value(
                 let c = v.val.color;
                 format!("[{}, {}, {}, {}]", c.redF, c.greenF, c.blueF, c.alphaF)
             }
-            _ => v.val.one_d.to_string(),
+            _ => super::keys_idle::within(&v.val.one_d.to_string()),
         }
     };
     // SAFETY: called in a command or idle hook.
-    unsafe {
-        change(
-            s,
-            &format!("p.setValue({});", super::keys_idle::within(&js)),
-        )
-    }
+    unsafe { change(s, &format!("p.setValue({js});")) }
 }
 
 /// AEGP_SetExpressionState.
