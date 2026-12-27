@@ -491,11 +491,15 @@ fn vs(@location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) colo
 }
 
 // Into the surface: the frame (premultiplied, the window's space) tinted
-// by egui's colour, its 1 as bright as white is there.
+// by egui's colour, its 1 as bright as white is there. Where it is not opaque the UI is over
+// it and leaves as much of it as its alpha says: its colour alone goes here.
 @fragment
 fn fs_show(in: Out) -> @location(0) vec4<f32> {
     let c = textureSample(frame, frame_sampler, in.uv) * in.color;
-    return vec4<f32>(c.rgb * screen.white, c.a);
+    if (c.a <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(c.rgb / c.a * screen.white, 1.0);
 }
 
 // Into the UI: only the coverage (the blend multiplies by 1 - alpha).
