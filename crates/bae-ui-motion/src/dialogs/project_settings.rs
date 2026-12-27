@@ -408,7 +408,7 @@ impl ProjectSettings {
             let mut shown = file.to_owned();
             let field = dialog::text_edit(&mut shown, MENU_W).interactive(false);
             ui.add(field).on_hover_text(file);
-            choose = dialog::pill(ui, tr("Choose"), false, true).clicked();
+            choose = dialog::pill(ui, tr("Choose"), false, ui.is_enabled()).clicked();
             reload = dialog::pill(ui, tr("Reload"), false, !file.is_empty()).clicked();
         });
         if reload {

@@ -1180,6 +1180,7 @@ pub fn long_dropdown<S: AsRef<str>>(
                     }
                 }
                 let mut lines = |ui: &mut Ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     for (i, item) in items.iter().enumerate() {
                         let Some(text) = item else {
                             ui.separator();
