@@ -698,16 +698,18 @@ impl Workspace {
         let Some(window) = &mut self.ae_import else {
             return;
         };
-        let Some(answer) = window.show(ctx, &self.workbench) else {
+        let Some(answer) = window.show(ctx, &self.workbench, &self.prefs) else {
             return;
         };
+        let before = self.prefs.current();
         let records = Self::ae_imports(resources);
         let last = || Some(records.as_ref()?.last()?.from);
         match answer {
             Answer::Close => self.ae_import = None,
             Answer::ChooseFolder => self.host_requests.push(ae_import::CHOOSE_FOLDER.to_owned()),
             Answer::Import => {
-                let done = ae_import::run(window, &mut self.workbench, records.as_ref());
+                let (workbench, prefs) = (&mut self.workbench, &self.prefs);
+                let done = ae_import::run(window, workbench, prefs, records.as_ref());
                 window.finish(done, last());
                 self.no_ae_offer();
             }
@@ -715,7 +717,7 @@ impl Workspace {
                 let Some(records) = &records else {
                     return;
                 };
-                let put_back = ae_import::put_back(&mut self.workbench, records);
+                let put_back = ae_import::put_back(&mut self.workbench, &self.prefs, records);
                 window.was_put_back(last());
                 use bae_ui::dialog::{Alert, AlertKind};
                 self.alert(PendingAlert::new(match put_back {
@@ -734,6 +736,18 @@ impl Workspace {
                         Alert::ok(AlertKind::Error, text)
                     }
                 }));
+            }
+        }
+        if matches!(answer, Answer::Import | Answer::PutBack) {
+            bae_ui::settings::apply(&self.prefs.current());
+            // Open behind it, Preferences shows what changed: OK there keeps it.
+            if self.settings.is_open() {
+                let before = before.to_json();
+                for (key, value) in self.prefs.current().to_json() {
+                    if before.get(&key) != Some(&value) {
+                        self.settings.set(&key, value);
+                    }
+                }
             }
         }
         ctx.request_repaint();

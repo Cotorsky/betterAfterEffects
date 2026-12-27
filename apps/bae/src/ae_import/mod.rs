@@ -4,26 +4,32 @@
 mod window;
 pub(crate) mod workspaces;
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bae_host::ae_prefs::AfterEffects;
 use bae_platform::{AppDirs, SettingsFile, VersionedSettings};
-use bae_prefs::ae::Shortcut;
+use bae_prefs::PrefsStore;
+use bae_prefs::ae::{Place, Shortcut, Values};
 use bae_ui::keymap::KeymapOverrides;
 use bae_ui::presets::AE_KEYMAP;
 use bae_ui::workbench::{ShortcutsInUse, Workbench};
 use bae_ui_motion::catalog::shortcuts as ae_shortcuts;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::i18n::tr;
 pub use window::{Answer, CHOOSE_FOLDER, Window};
 use workspaces::{AeWorkspace, ScriptPanel, Whose};
 
 /// What an After Effects has for BAE.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Contents {
+    /// What its preferences files say, and what they do not say of it.
+    pub values: Values,
+    pub place: Place,
     pub workspaces: Vec<(AeWorkspace, Whose)>,
     /// The panels of scripts in the workspace in use.
     pub panels: Vec<ScriptPanel>,
@@ -46,7 +52,9 @@ pub fn contents(ae: &AfterEffects) -> Contents {
     let workspaces = workspaces::all_in(&ae.folder, in_use);
     let used = workspaces.iter().find(|(_, whose)| *whose == Whose::InUse);
     let panels = used.map(|(w, _)| w.script_panels()).unwrap_or_default();
+    let place = ae.place(&values);
     let mut contents = Contents {
+        place,
         panels,
         workspaces,
         unread: unread
@@ -79,6 +87,7 @@ pub struct Done {
 /// The kinds of things an After Effects has for BAE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
+    Preferences,
     Shortcuts,
     Workspaces,
     ScriptPanels,
@@ -87,7 +96,12 @@ pub enum Kind {
 }
 
 /// Imports what is chosen in `window` from its After Effects.
-pub fn run(window: &Window, workbench: &mut Workbench, records: Option<&Records>) -> Done {
+pub fn run(
+    window: &Window,
+    workbench: &mut Workbench,
+    store: &PrefsStore,
+    records: Option<&Records>,
+) -> Done {
     let mut done = Done::default();
     let (Some(ae), Some(contents)) = (window.after_effects(), window.contents()) else {
         return done;
@@ -99,6 +113,19 @@ pub fn run(window: &Window, workbench: &mut Workbench, records: Option<&Records>
             .map_or(0, |d| d.as_secs()),
         ..Import::default()
     };
+    let preferences: Vec<_> = window.chosen_preferences().collect();
+    if !preferences.is_empty() {
+        let said = tr("{n} changed").replace("{n}", &preferences.len().to_string());
+        match take_preferences(store, preferences, &mut import) {
+            Ok(()) => {
+                done.moved.push((Kind::Preferences, said));
+                left_out(&contents.values, &mut done);
+            }
+            Err(error) => done
+                .left
+                .push((tr("Preferences").to_owned(), error.to_string())),
+        }
+    }
     let chosen: Vec<_> = window.chosen_workspaces().collect();
     let uses = chosen.iter().any(|(_, whose)| *whose == Whose::InUse);
     if !chosen.is_empty() {
@@ -125,6 +152,21 @@ pub fn run(window: &Window, workbench: &mut Workbench, records: Option<&Records>
     }
     workbench.save_soon();
     done
+}
+
+/// What of AE's preferences BAE does not take over.
+fn left_out(values: &Values, done: &mut Done) {
+    let mut left = |what: &str, why: &str| {
+        done.left.push((tr(what).to_owned(), tr(why).to_owned()));
+    };
+    let fonts = values.text("General Section", "Font Panel Favorites");
+    if fonts.is_some_and(|f| !f.is_empty()) {
+        left("Favorite fonts", "BAE's font menu has no favorites yet.");
+    }
+    left(
+        "What scripts and plug-ins keep for themselves",
+        "Licenses can be in it, so it is not read.",
+    );
 }
 
 /// Makes `chosen` workspaces of the user's and goes to the one in use in AE, or the first.
@@ -286,13 +328,21 @@ fn take_script_panels(
 
 /// Puts everything back as it was before the last import. What stays, because the user has
 /// changed it since.
-pub fn put_back(workbench: &mut Workbench, records: &Records) -> io::Result<Vec<&'static str>> {
+pub fn put_back(
+    workbench: &mut Workbench,
+    store: &PrefsStore,
+    records: &Records,
+) -> io::Result<Vec<String>> {
     let mut stays = Vec::new();
     let Some(import) = records.last() else {
         return Ok(stays);
     };
+    for key in put_back_preferences(store, &import)? {
+        let name = bae_prefs::schema::find(&key).map(window::name_of);
+        stays.extend(name);
+    }
     if !put_back_shortcuts(workbench, &import)? {
-        stays.push(tr("Keyboard Shortcuts"));
+        stays.push(tr("Keyboard Shortcuts").to_owned());
     }
     let now = workbench.active_workspace().to_owned();
     if !import.panels.is_empty() && workbench.switch_workspace(&import.panels_in) {
@@ -313,6 +363,8 @@ pub struct Import {
     pub from: String,
     /// Seconds since 1970.
     pub at: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub preferences: BTreeMap<String, Changed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shortcuts: Option<Shortcuts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -322,6 +374,14 @@ pub struct Import {
     pub panels: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub panels_in: String,
+}
+
+/// A preference before and after.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Changed {
+    /// `null`: BAE chose it itself.
+    pub before: Value,
+    pub after: Value,
 }
 
 /// The keyboard shortcuts before and after.
@@ -377,6 +437,47 @@ impl Records {
     }
 }
 
+/// Changes the preferences `values`, by key; what that changed is put into `import`.
+pub fn take_preferences(
+    store: &PrefsStore,
+    values: impl IntoIterator<Item = (&'static str, Value)>,
+    import: &mut Import,
+) -> io::Result<()> {
+    let before = store.current();
+    let mut prefs = (*before).clone();
+    for (key, value) in values {
+        prefs.set(key, value);
+    }
+    // (One can change others: the grid's colors, an expression editor theme.)
+    let (old, new) = (before.to_json(), prefs.to_json());
+    for (key, after) in &new {
+        if old.get(key) != Some(after) {
+            let before = old.get(key).cloned().unwrap_or(Value::Null);
+            let after = after.clone();
+            let changed = Changed { before, after };
+            import.preferences.insert(key.clone(), changed);
+        }
+    }
+    store.set(prefs)
+}
+
+/// Puts the preferences back; the keys of those the user has changed since, which stay.
+pub fn put_back_preferences(store: &PrefsStore, import: &Import) -> io::Result<Vec<String>> {
+    let mut values = store.current().to_json();
+    let mut kept = Vec::new();
+    for (key, changed) in &import.preferences {
+        if values.get(key) != Some(&changed.after) {
+            kept.push(key.clone());
+        } else if changed.before.is_null() {
+            values.remove(key);
+        } else {
+            values.insert(key.clone(), changed.before.clone());
+        }
+    }
+    store.set(store.current().with_values(&values))?;
+    Ok(kept)
+}
+
 /// Takes the workspaces made away again and goes back to the one that was in front.
 pub fn put_back_workspaces(workbench: &mut Workbench, import: &Import) {
     let Some(workspaces) = &import.workspaces else {
@@ -399,6 +500,47 @@ pub fn put_back_workspaces(workbench: &mut Workbench, import: &Import) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preferences_are_taken_and_put_back() {
+        let store = PrefsStore::default();
+        let mut mine = (*store.current()).clone();
+        mine.set("previews.idle_delay_before_caching", 3);
+        store.set(mine.clone()).unwrap();
+        let mut import = Import::default();
+        let values = [
+            ("project.auto_save_interval_minutes", Value::from(20)),
+            ("previews.idle_delay_before_caching", 8.into()),
+            // (Its two colors come with it.)
+            (
+                "grids_guides.transparency_grid_colors_preset",
+                "dark".into(),
+            ),
+            // The computer's own until now.
+            ("disk.max_disk_cache_size_gb", 22.into()),
+            ("appearance.show_tool_tips", true.into()),
+        ];
+        take_preferences(&store, values, &mut import).unwrap();
+        let now = store.current();
+        assert_eq!(now.int("project.auto_save_interval_minutes"), 20);
+        assert_eq!(now.str("grids_guides.transparency_grid_color_1"), "#333333");
+        assert_eq!(now.explicit_disk_limit_gb(), Some(22));
+        assert!(!import.preferences.contains_key("appearance.show_tool_tips"));
+        assert_eq!(import.preferences.len(), 6);
+
+        // It is the same after BAE was closed.
+        let text = serde_json::to_string(&import).unwrap();
+        let import: Import = serde_json::from_str(&text).unwrap();
+        // What the user has changed since stays.
+        let mut since = (*store.current()).clone();
+        since.set("project.auto_save_interval_minutes", 10);
+        store.set(since).unwrap();
+        let kept = put_back_preferences(&store, &import).unwrap();
+        assert_eq!(kept, ["project.auto_save_interval_minutes"]);
+        mine.set("project.auto_save_interval_minutes", 10);
+        assert_eq!(store.current().to_json(), mine.to_json());
+        assert_eq!(store.current().explicit_disk_limit_gb(), None);
+    }
 
     #[test]
     fn imports_are_written_down_one_after_the_other() {

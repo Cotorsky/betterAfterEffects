@@ -25,6 +25,57 @@ const ZH: &[(&str, &str)] = &[
     ("To Import", "要搬的"),
     ("In Use Already", "已经在用，不用搬"),
     ("Where Script Panels Are", "脚本面板的位置"),
+    ("The same as BAE's", "和 BAE 一样"),
+    ("You changed none", "你没改过"),
+    ("You changed {n}", "你改过 {n} 项"),
+    (
+        "You changed {n}; {others} defaults are different",
+        "你改过 {n} 项，另有 {others} 项默认值不同",
+    ),
+    ("Label {n}: Color", "标签 {n} 的颜色"),
+    ("Label {n}: Name", "标签 {n} 的名字"),
+    ("Project Template", "项目模板"),
+    ("Not in the Dialog", "不在首选项窗口里的"),
+    (
+        "Changed by You in After Effects ({n})",
+        "你在 AE 里改过的（{n}）",
+    ),
+    (
+        "After Effects' Defaults, Not Changed by You ({n})",
+        "AE 的默认值，你没改过（{n}）",
+    ),
+    (
+        "Not chosen from the start. Choose them to have BAE just as After Effects.",
+        "默认不勾。想和 AE 完全一样，自己勾上。",
+    ),
+    (
+        "For the Computer They Are From ({n})",
+        "只适合原来那台电脑的（{n}）",
+    ),
+    (
+        "Folders that are not there, and what fits another computer's disk.",
+        "这台电脑上没有的文件夹，和按那台电脑的硬盘定的大小。",
+    ),
+    ("{n} more are the same in both.", "还有 {n} 项两边一样。"),
+    (
+        "Not taken over: what BAE does not have (Mercury Transmit, the sample rate and buffer of the sound hardware), and what plug-ins and scripts keep for themselves, as licenses can be in it.",
+        "不搬的：BAE 没有的（Mercury Transmit、声音硬件的采样率和缓冲区），还有插件和脚本自己存的，里面可能有授权信息。",
+    ),
+    ("Automatic", "自动"),
+    ("{n} changed", "改了 {n} 项"),
+    ("Favorite fonts", "收藏的字体"),
+    (
+        "BAE's font menu has no favorites yet.",
+        "BAE 的字体菜单还没有收藏",
+    ),
+    (
+        "What scripts and plug-ins keep for themselves",
+        "脚本和插件自己存的设置",
+    ),
+    (
+        "Licenses can be in it, so it is not read.",
+        "里面可能有授权信息，不读",
+    ),
     ("AE's own, none were changed", "AE 自带的，没有改过"),
     (
         "“{name}”, {n} commands changed",
@@ -132,8 +183,8 @@ const ZH: &[(&str, &str)] = &[
     ),
     ("Do Not Offer This Again", "不再提示"),
     (
-        "{name} is on this computer. Its keyboard shortcuts and workspaces can be taken over.",
-        "这台电脑上有 {name}。可以把它的快捷键和工作区搬过来。",
+        "{name} is on this computer. Its preferences, keyboard shortcuts and workspaces can be taken over.",
+        "这台电脑上有 {name}。可以把它的首选项、快捷键和工作区搬过来。",
     ),
     (
         "The effect or its layer was deleted. Plug-in changes were not applied.",

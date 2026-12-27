@@ -201,12 +201,12 @@ AFTER = {
     # BAE's own (apps/bae `ae_import`).
     ("startup_repair", "migrate_previous_version_settings"): (
         'Item::Button("startup_repair.import_from_ae", "Import from After Effects..."), '
-        'Item::Info("Takes over the keyboard shortcuts, workspaces and script panels of an After Effects on this computer, '
+        'Item::Info("Takes over the preferences, keyboard shortcuts, workspaces and script panels of an After Effects on this computer, '
         'or of a copied one. It can be put back.", "")',
         {
             "Import from After Effects...": "从 After Effects 导入...",
-            "Takes over the keyboard shortcuts, workspaces and script panels of an After Effects on this computer, or of a copied one. It can be put back.":
-                "把这台电脑上（或从别处拷来的）After Effects 的快捷键、工作区和脚本面板搬过来，可以还原。",
+            "Takes over the preferences, keyboard shortcuts, workspaces and script panels of an After Effects on this computer, or of a copied one. It can be put back.":
+                "把这台电脑上（或从别处拷来的）After Effects 的首选项、快捷键、工作区和脚本面板搬过来，可以还原。",
         },
     ),
 }

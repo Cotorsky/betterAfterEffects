@@ -440,6 +440,22 @@ pub fn all() -> &'static [&'static Pref] {
     })
 }
 
+/// Where the dialog has the preference `key`: the titles of its page and its box (`""`: in
+/// none). `None`: AE keeps it without showing it.
+pub fn place_of(key: &str) -> Option<(&'static str, &'static str)> {
+    fn holds(items: &'static [Item], key: &str) -> bool {
+        let mut found = false;
+        visit(items, &mut |p| found |= p.key == key);
+        found
+    }
+    let page = PAGES.iter().find(|p| holds(p.items, key))?;
+    let group = page.items.iter().find_map(|item| match item {
+        Item::Group(title, items) if holds(items, key) => Some(*title),
+        _ => None,
+    });
+    Some((page.title, group.unwrap_or_default()))
+}
+
 /// The preference with `key`.
 pub fn find(key: &str) -> Option<&'static Pref> {
     all().iter().copied().find(|p| p.key == key)
@@ -451,6 +467,13 @@ mod unsupported_tests {
 
     /// The greyed group and settings come from the generator's data, not from
     /// names in the dialog.
+    #[test]
+    fn preferences_have_a_place_in_the_dialog() {
+        let grid = Some(("Grids & Guides", "Grid"));
+        assert_eq!(place_of(crate::keys::GRID_COLOR), grid);
+        assert_eq!(place_of(crate::keys::LEVELS_OF_UNDO), None);
+    }
+
     #[test]
     fn unsupported_settings_come_from_the_generated_pages() {
         let groups: Vec<_> = PAGES

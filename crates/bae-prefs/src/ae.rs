@@ -459,7 +459,7 @@ pub enum Doubt {
 }
 
 /// What the files do not say of the After Effects they are of.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Place {
     /// It is on this computer.
     pub here: bool,

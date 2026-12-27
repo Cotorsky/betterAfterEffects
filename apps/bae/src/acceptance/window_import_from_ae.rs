@@ -171,6 +171,52 @@ fn shortcuts_of_ae_are_used_and_put_back() {
     assert_eq!(key_of(&h).as_deref(), Some("F5"));
 }
 
+/// What the user changed in AE is chosen, what AE came with is only listed.
+#[test]
+fn preferences_of_ae_are_taken_and_put_back() {
+    let root = tempfile::tempdir().unwrap();
+    let mut gui = Gui::new();
+    let dirs = bae_platform::AppDirs::under_root(root.path().join("bae"));
+    gui.app.insert_resource(dirs);
+    let mut h = gui_with(gui);
+    let folder = settings(root.path(), "One", &[]);
+    let general = "[\"Auto Save\"]\r\t\"Auto Save Interval\" = \"20\"\r[\"Main Pref Section v2\"]\r\
+         \t\"Pref_TOOL_TIPS\" = 00\r\t\"Pref_GRID_COLOR\" = \"0xffff0000\"\r\t\"Enable Gradients\" = 01\r";
+    let file = "Adobe After Effects 26.2 设置-indep-general.txt";
+    std::fs::write(folder.join(file), general).unwrap();
+    let now = |h: &Ui| {
+        let prefs = h.state().prefs.current();
+        (
+            prefs.bool("appearance.show_tool_tips"),
+            prefs.str("grids_guides.grid_color").to_owned(),
+            prefs.int("project.auto_save_interval_minutes"),
+        )
+    };
+    let before = now(&h);
+    open(&mut h);
+    h.state_mut().workspace.add_ae_folder(&folder);
+    h.state_mut().workspace.ae_import().unwrap().wait();
+    settle(&mut h);
+    button(&mut h, "Preferences");
+    for text in ["#ff0000", "20"] {
+        assert!(shows(&h, text), "{text}");
+    }
+    button(&mut h, "Import");
+    assert_eq!(now(&h), (false, "#ff0000".to_owned(), before.2));
+    // Later one of them is changed again: that one stays.
+    let mut mine = (*h.state().prefs.current()).clone();
+    mine.set("grids_guides.grid_color", "#00ff00");
+    h.state().prefs.set(mine).unwrap();
+    button(&mut h, "Put Back");
+    assert_eq!(now(&h), (before.0, "#00ff00".to_owned(), before.2));
+    let alert = h.state().workspace.current_alert().unwrap();
+    assert!(
+        alert.message.contains(bae_ui::settings::text("Grid")),
+        "{}",
+        alert.message
+    );
+}
+
 /// Two imports are put back one after the other, the last first.
 #[test]
 fn imports_are_put_back_one_by_one() {

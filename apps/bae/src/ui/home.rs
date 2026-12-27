@@ -224,8 +224,9 @@ fn offer(ui: &egui::Ui, r: Rect, ae: &str) -> Option<Choice> {
         false => bae_ui::theme::color::ACCENT,
     };
     bold(p, link.center(), Align2::CENTER_CENTER, label, 13.0, ink);
-    let text =
-        tr("{name} is on this computer. Its keyboard shortcuts and workspaces can be taken over.");
+    let text = tr(
+        "{name} is on this computer. Its preferences, keyboard shortcuts and workspaces can be taken over.",
+    );
     let mut job = egui::text::LayoutJob::simple_singleline(
         text.replace("{name}", ae),
         FontId::proportional(13.0),
