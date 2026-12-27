@@ -245,3 +245,45 @@ fn one_that_may_never_end_is_not_even_tried() {
     assert!(error.contains("work.wgsl:6:5"), "{error}");
     assert!(new.tried().is_empty());
 }
+
+/// `cargo test -p bae-plugin --release --lib -- --ignored --nocapture ours_are`: what the effects we
+/// list take on this card, how long it takes to find out, and that none is drawn in parts for it.
+#[test]
+#[ignore = "measures"]
+fn ours_are_fast_enough_to_be_drawn_whole() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let market = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/market");
+    let new = New::nothing();
+    let trials = Arc::new(new.trials);
+    let mut slow = Vec::new();
+    for entry in std::fs::read_dir(market).unwrap() {
+        let source = crate::DirSource::new(entry.unwrap().path());
+        let package = Package::load(&source).unwrap();
+        for effect in DeclarativeEffect::from_package_tried(&package, Some(&trials)) {
+            let plain = DeclarativeEffect::from_package(&package);
+            let plain = plain
+                .iter()
+                .find(|e| e.def.match_name == effect.def.match_name);
+            let began = std::time::Instant::now();
+            plain.unwrap().prewarm(&gpu, FORMAT).unwrap();
+            let compiled = began.elapsed();
+            let began = std::time::Instant::now();
+            effect.prewarm(&gpu, FORMAT).unwrap();
+            let tried = began.elapsed().saturating_sub(compiled);
+            let Some(Outcome::Takes { usual, most }) = trials.outcome(&effect.key(&gpu)) else {
+                panic!("{}", effect.def.match_name);
+            };
+            println!(
+                "{:32} {usual:7.2} ns, at most {most:7.2}; tried in {tried:.1?}",
+                effect.def.match_name
+            );
+            // (Of a 4K picture.)
+            if most * 3840.0 * 2160.0 > trials.limits.part {
+                slow.push(effect.def.match_name.clone());
+            }
+        }
+    }
+    println!("in parts at 4K, with every slider at its end: {slow:?}");
+}
