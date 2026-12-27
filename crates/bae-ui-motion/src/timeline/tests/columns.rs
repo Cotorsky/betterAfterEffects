@@ -259,9 +259,7 @@ fn names_never_reach_into_the_values() {
         h.run("shape.add_item", json!({"targets": [target], "item": item}));
         let made = h.stage.children(&target.child("contents").unwrap());
         target = made[0].clone();
-        let id = crate::session::group_id(&target).unwrap();
-        open(format!("{id}#contents"));
-        open(id);
+        open(crate::session::group_id(&target).unwrap());
     }
     h.width = 1600.0;
     h.painted_text = Some(Vec::new());
