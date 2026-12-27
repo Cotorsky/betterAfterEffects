@@ -551,6 +551,7 @@ dependencies = [
  "bae-cep",
  "bae-effects",
  "bae-gpu",
+ "bae-host",
  "bae-hub",
  "bae-interop-ae",
  "bae-interop-ai",
@@ -710,6 +711,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-catalog"
+version = "0.2.5"
+dependencies = [
+ "flate2",
+ "serde_json",
+]
+
+[[package]]
 name = "bae-cep"
 version = "0.2.5"
 dependencies = [
@@ -819,6 +828,32 @@ dependencies = [
  "wgpu-hal",
  "wgpu-types",
  "windows",
+]
+
+[[package]]
+name = "bae-host"
+version = "0.2.5"
+dependencies = [
+ "anyhow",
+ "bae-aex",
+ "bae-app",
+ "bae-catalog",
+ "bae-effects",
+ "bae-i18n",
+ "bae-interop-ae",
+ "bae-model",
+ "bae-motion",
+ "bae-package",
+ "bae-platform",
+ "bae-prefs",
+ "bae-sync",
+ "bae-text",
+ "flate2",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "zip",
 ]
 
 [[package]]
@@ -1226,6 +1261,7 @@ dependencies = [
  "bae-aex",
  "bae-anim",
  "bae-app",
+ "bae-catalog",
  "bae-color",
  "bae-effects",
  "bae-gpu",
