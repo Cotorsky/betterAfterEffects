@@ -190,7 +190,7 @@ Op（JSON 里 `"op"` 字段区分）：`create_prim`、`delete_prim`、`restore_
 - `hidden`：用户的修改被不是提案的更强层盖住；
 - `kept`：接受提案时保留了提议之后被改过的值。
 
-**给的数超过范围**（`crates/bae-model/src/limits.rs`）：命令的每次修改都经过 `Transaction::apply_edit_to`，在那里统一夹到 `AttrDef::range`（AE 允许的范围）、关键帧的影响 0.1–100、标签 0–16、文字面板各项的范围；位置、锚点这类沿路径走的属性，速度小于 0 按 0（AE 26.2.1 也是这样，不报错）。改了的记一条 `EditNote::Adjusted`，`bae mcp` 的返回里写成 `adjusted`，窗口里不提示。所以命令里不要自己 `clamp` 属性的值；不写进属性的参数（层的次序、滑动的距离）用 `Transaction::within`，说法一样。打开、导入、协作合并进来的内容不经过这里。效果的参数还没有查。
+**给的数超过范围**（`crates/bae-model/src/limits.rs`）：命令的每次修改都经过 `Transaction::apply_edit_to`，在那里统一夹到 `AttrDef::range`（AE 允许的范围）、关键帧的影响 0.1–100（正好是 0 表示这一侧没有自己的缓动，照存）、标签 0–16、文字面板各项的范围；位置、锚点这类沿路径走的属性，速度小于 0 按 0（AE 26.2.1 也是这样，不报错）。改了的记一条 `EditNote::Adjusted`，`bae mcp` 的返回里写成 `adjusted`，窗口里不提示。所以命令里不要自己 `clamp` 属性的值；不写进属性的参数（层的次序、滑动的距离）用 `Transaction::within`，说法一样。打开、导入、协作合并进来的内容不经过这里。效果的参数还没有查。
 
 见第 5 节“用户接手”和“提案的指纹”。序列化时为空就不写，旧的读取方忽略它。
 

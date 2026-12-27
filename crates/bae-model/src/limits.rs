@@ -221,7 +221,10 @@ fn adjust_key(key: &mut Keyframe, attr: &str, range: Option<Limits>, found: &mut
     let on_a_path = is_on_a_path(attr, key);
     for ease in key.ease_in.iter_mut().chain(&mut key.ease_out) {
         let Ease { speed, influence } = ease;
-        bring(influence, "influence", INFLUENCE, found);
+        // (0: the side has no ease of its own.)
+        if *influence != 0.0 {
+            bring(influence, "influence", INFLUENCE, found);
+        }
         // How fast it goes along its path: AE takes less than nothing for
         // nothing there, and says nothing.
         let limits = match on_a_path {

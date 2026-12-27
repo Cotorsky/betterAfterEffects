@@ -365,9 +365,13 @@ mod tests {
 
     #[test]
     fn stretch_coercion() {
-        assert_eq!(clamp_stretch(0.5), 1.0);
-        assert_eq!(clamp_stretch(-0.2), -1.0);
-        assert_eq!(clamp_stretch(20000.0), 9900.0);
-        assert_eq!(clamp_stretch(250.0), 250.0);
+        let layer = PrimPath::new("/layer").unwrap();
+        let author = bae_model::AuthorId::system();
+        let made =
+            bae_model::Stage::new().transact(&author, "", |tx| -> Result<Vec<f64>, CommandError> {
+                let given = [0.5, -0.2, 20000.0, 250.0];
+                Ok(given.map(|s| clamp_stretch(tx, &layer, s)).to_vec())
+            });
+        assert_eq!(made.unwrap().0, [1.0, -1.0, 9900.0, 250.0]);
     }
 }
