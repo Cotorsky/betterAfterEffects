@@ -46,15 +46,17 @@ struct Pick<T> {
     on: bool,
 }
 
+/// A command, its shortcuts now and then; instead of the latter why it is left out.
+type Command = (String, String, Result<String, &'static str>);
+
 /// What the After Effects chosen has.
 struct Found {
     contents: Contents,
     workspaces: Vec<Pick<usize>>,
     panels: bool,
     shortcuts: bool,
-    /// The keyboard shortcuts as the page shows them, once it has: the command, its
-    /// shortcuts now and then; without the last those that are left out, and why.
-    commands: Option<Vec<(String, String, Result<String, &'static str>)>>,
+    /// The keyboard shortcuts as the page shows them, once it has.
+    commands: Option<Vec<Command>>,
 }
 
 pub struct Window {
@@ -729,10 +731,7 @@ fn shortcuts_page(ui: &mut Ui, found: &mut Found, workbench: &Workbench) {
 }
 
 /// The rows of [`shortcuts_page`].
-fn commands(
-    changed: &[bae_prefs::ae::Shortcut],
-    workbench: &Workbench,
-) -> Vec<(String, String, Result<String, &'static str>)> {
+fn commands(changed: &[bae_prefs::ae::Shortcut], workbench: &Workbench) -> Vec<Command> {
     let none = |chords: String| match chords.is_empty() {
         true => tr("None").to_owned(),
         false => chords,
