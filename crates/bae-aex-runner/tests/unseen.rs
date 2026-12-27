@@ -444,7 +444,8 @@ fn a_plugin_that_waits_unseen_ends_with_bae() {
     let there = || bae_platform::process::program_name(pid).is_some();
     assert!(there(), "it has time to set itself down");
     wait("its end", || !there());
-    std::fs::remove_dir_all(&folder).unwrap();
+    // (Windows lets go of the files of a program a moment after it.)
+    wait("its files", || std::fs::remove_dir_all(&folder).is_ok());
 }
 
 /// Which of the plug-ins installed here open windows by themselves, and what each draws: a
