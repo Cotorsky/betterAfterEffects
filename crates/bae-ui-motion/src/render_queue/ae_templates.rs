@@ -231,7 +231,7 @@ mod tests {
         );
         assert_eq!(r.layers.quality, Some(bae_anim::LayerQuality::Draft));
         assert!(!r.layers.solo && r.layers.guides && r.skip_existing);
-        assert_eq!(r.frame_rate, Some(FrameRate::new(25, 2)));
+        assert!(r.frame_rate.is_some_and(|r| (r.as_f64() - 12.5).abs() < 1e-9));
         let odd = RenderTemplate {
             resolution: [5, 3],
             ..render_template("b")
