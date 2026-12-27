@@ -124,6 +124,8 @@ pub struct ProjectPanel {
     collapsed: HashSet<PrimPath>,
     search: String,
     columns: Columns,
+    /// Of the columns the user made wider or narrower.
+    widths: std::collections::BTreeMap<String, f32>,
     thumbnail_grid: bool,
     /// Edit ▸ Find: focus the search field next frame.
     focus_search: bool,
@@ -307,6 +309,10 @@ fn name_text(
     max_w: f32,
     italic: bool,
 ) {
+    // (Not even its first letter.)
+    if max_w < 8.0 {
+        return;
+    }
     if !italic {
         widgets::clipped_text(p, pos, name, theme::body(), color, max_w);
         return;
@@ -862,7 +868,9 @@ impl Panel for ProjectPanel {
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(json!({"columns": self.columns, "thumbnail_grid": self.thumbnail_grid}))
+        Some(json!({
+            "columns": self.columns, "widths": self.widths, "thumbnail_grid": self.thumbnail_grid,
+        }))
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
@@ -952,8 +960,9 @@ impl Panel for ProjectPanel {
         let mut cells = Vec::new();
         for col in COLUMNS {
             if self.columns.visible(col) {
-                cells.push((col, x));
-                x += col.width;
+                let width = self.widths.get(col.title).copied().unwrap_or(col.width);
+                cells.push((col, x, width));
+                x += width;
             }
         }
         let width = width.max(x);
@@ -961,14 +970,14 @@ impl Panel for ProjectPanel {
         let (head, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
         ui.painter().hline(head.x_range(), head.top() + 0.5, egui::Stroke::new(1.0, color::FIELD));
         ui.painter().hline(head.x_range(), head.bottom() - 0.5, egui::Stroke::new(1.0, color::FIELD));
-        for &(col, x) in &cells {
-            let r = Rect::from_min_size(pos2(head.left()+x, head.top()), vec2(col.width, head.height()));
+        for &(col, x, width) in &cells {
+            let r = Rect::from_min_size(pos2(head.left()+x, head.top()), vec2(width, head.height()));
             // The divider at each column's left edge.
             ui.painter().vline(r.left() + 0.5, (r.top() + 5.0)..=(r.bottom() - 5.0), egui::Stroke::new(1.0, color::FIELD_BORDER));
             if col.title == "Label" {
                 icons::paint(ui.painter(), Rect::from_center_size(r.center() + vec2(1.0, 0.0), vec2(13.0,13.0)), Icon::Tag, color::ICON);
             } else {
-                widgets::clipped_text(ui.painter(), r.left_center()+vec2(7.0,0.0), tr(col.title), theme::small(), color::TEXT, col.width - 9.0);
+                widgets::clipped_text(ui.painter(), r.left_center()+vec2(7.0,0.0), tr(col.title), theme::small(), color::TEXT, width - 9.0);
             }
             // Sorted by name (AE's default): the arrow at the column's right.
             if col.title == "Name" {
@@ -987,8 +996,23 @@ impl Panel for ProjectPanel {
                 common::context_menu(&resp, &mut |ui| self.columns.header_menu(ui, COLUMNS, col));
             }
         }
-        let name_left = cells.iter().find(|(col,_)| col.title == "Name").unwrap().1;
-        let name_right = name_left + COLUMNS[0].width;
+        // Their right edges are dragged.
+        for &(col, x, width) in &cells {
+            let edge = Rect::from_center_size(pos2(head.left() + x + width, head.center().y), vec2(7.0, head.height()));
+            let edge = edge.intersect(ui.clip_rect()).intersect(panel_rect);
+            if edge.is_positive() {
+                let name = bae_ui::a11y::context(&[tr("Column Width"), tr(col.title)]);
+                let resp = ui.interact(edge, ui.id().with(("column edge", col.title)), Sense::drag())
+                    .labeled(egui::WidgetType::ResizeHandle, &name)
+                    .on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+                if resp.dragged() {
+                    let least = if col.title == "Name" { 60.0 } else { 20.0 };
+                    let width = (width + resp.drag_delta().x).clamp(least, 2000.0);
+                    self.widths.insert(col.title.to_owned(), width);
+                }
+            }
+        }
+        let name_right = cells.iter().find(|(col, ..)| col.title == "Name").map(|(_, x, width)| x + width).unwrap();
         egui::ScrollArea::vertical()
             .max_height(list_h)
             .auto_shrink([false, false])
@@ -1032,19 +1056,22 @@ impl Panel for ProjectPanel {
                         .and_then(|v| query::static_value(&v, "label"))
                         .and_then(|v| v.as_f64())
                         .map_or(0, |v| v as usize);
-                    if let Some(&(col, x)) = cells.iter().find(|(c, _)| c.title == "Label") {
-                        icons::swatch(p, pos2(rect.left() + x + col.width / 2.0 + 1.0, rect.center().y - 0.5), 10.0, theme::label_color(label));
+                    if let Some(&(_, x, width)) = cells.iter().find(|(c, ..)| c.title == "Label") {
+                        icons::swatch(p, pos2(rect.left() + x + width / 2.0 + 1.0, rect.center().y - 0.5), 10.0, theme::label_color(label));
                     }
-                    // Name with icon and twirl.
-                    let indent = row.depth as f32 * 14.0;
+                    // Name with icon and twirl, inside their column: AE 26.2.1 goes on 19 pt
+                    // for each folder however deep it gets, and cuts off what is beyond.
+                    let column = Rect::from_min_max(rect.min, pos2(rect.left() + name_right - 1.0, rect.bottom()));
+                    let p = &widgets::in_column(p, column);
+                    let clicked = ui.input(|i| i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten())
+                        .filter(|pos| column.contains(*pos));
+                    let indent = row.depth as f32 * 19.0;
                     let mut x = rect.left() + 2.0 + indent;
                     if row.kind == ItemKind::Folder {
                         let open = !self.collapsed.contains(&row.path);
                         let tw = Rect::from_center_size(pos2(x + 5.0, rect.center().y), vec2(12.0, 12.0));
                         icons::paint(p, tw, if open { Icon::ChevronDown } else { Icon::ChevronRight }, color::ICON);
-                        if ui.input(|i| i.pointer.primary_clicked())
-                            && ui.input(|i| i.pointer.interact_pos()).is_some_and(|pos| tw.contains(pos))
-                        {
+                        if clicked.is_some_and(|pos| tw.contains(pos)) {
                             if open {
                                 self.collapsed.insert(row.path.clone());
                             } else {
@@ -1063,22 +1090,19 @@ impl Panel for ProjectPanel {
                         let missing = proxy_missing(&row.path);
                         let ink = if missing { ui.visuals().warn_fg_color } else { color::TEXT };
                         if on {
-                            ui.painter().rect_filled(r, 0.0, ink);
+                            p.rect_filled(r, 0.0, ink);
                         } else {
-                            ui.painter().rect_stroke(r, 0.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+                            p.rect_stroke(r, 0.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
                         }
                         if missing {
-                            ui.interact(r.expand(3.0), ui.id().with(("proxy_missing", row.path.as_str())), egui::Sense::hover())
+                            ui.interact(r.expand(3.0).intersect(column), ui.id().with(("proxy_missing", row.path.as_str())), egui::Sense::hover())
                                 .on_hover_text(tr("The proxy file is missing; the original is used."));
                         }
-                        if ui.input(|i| i.pointer.primary_clicked())
-                            && ui.input(|i| i.pointer.interact_pos()).is_some_and(|pos| r.expand(3.0).contains(pos))
-                        {
+                        if clicked.is_some_and(|pos| r.expand(3.0).contains(pos)) {
                             cx.invoke_with("item.set_proxy_enabled", json!({"items": [row.path]}));
                         }
                     }
                     x += 14.0;
-                    let p = ui.painter();
                     let icon_rect = Rect::from_center_size(pos2(x + 9.5, rect.center().y), vec2(15.0, 15.0));
                     // AE: footage that cannot be shown has the colour-bars
                     // icon and an italic name.
@@ -1097,7 +1121,10 @@ impl Panel for ProjectPanel {
                     let name = query::display_name_of(stage, &row.path);
                     let renaming = self.rename.as_ref().is_some_and(|(r, _)| r == &row.path);
                     if renaming {
-                        let field = Rect::from_min_max(pos2(x, rect.top() + 1.0), pos2(rect.left() + name_right - 4.0, rect.bottom() - 1.0));
+                        // (With room to write in, too deep a folder's as well.)
+                        let right = rect.left() + name_right - 4.0;
+                        let left = x.min((right - 80.0).max(rect.left() + 2.0));
+                        let field = Rect::from_min_max(pos2(left, rect.top() + 1.0), pos2(right, rect.bottom() - 1.0));
                         let mut done = None;
                         if let Some((_, buf)) = &mut self.rename {
                             let id = ui.id().with(("rename", row.path.as_str()));
@@ -1131,11 +1158,11 @@ impl Panel for ProjectPanel {
                     {
                         resp.clone().on_hover_text(why.describe());
                     }
-                    for &(col, x) in &cells {
+                    for &(col, x, width) in &cells {
                         if col.title == "Name" || col.title == "Label" { continue; }
-                        let r = Rect::from_min_size(pos2(rect.left()+x, rect.top()), vec2(col.width, rect.height()));
+                        let r = Rect::from_min_size(pos2(rect.left()+x, rect.top()), vec2(width, rect.height()));
                         if ui.is_rect_visible(r) {
-                            widgets::clipped_text(ui.painter(), r.left_center()+vec2(4.0,0.0), &column_value(stage, row, col.title), theme::small(), color::TEXT, col.width-8.0);
+                            widgets::clipped_text(ui.painter(), r.left_center()+vec2(4.0,0.0), &column_value(stage, row, col.title), theme::small(), color::TEXT, width-8.0);
                         }
                     }
 
@@ -1654,6 +1681,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Hide This", "隐藏此项"),
     ("Rename This...", "重命名此项..."),
     ("Columns", "列数"),
+    ("Column Width", "列宽"),
     // The lines beside the thumbnail (AE 26 zh_CN).
     (", used 1 time", "，使用了 1 次"),
     (", used @0 times", "，使用了 @0 次"),
@@ -1681,6 +1709,7 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
             let mut panel = ProjectPanel::default();
             if let Some(s) = spawn.state {
                 panel.columns = serde_json::from_value(s["columns"].clone()).unwrap_or_default();
+                panel.widths = serde_json::from_value(s["widths"].clone()).unwrap_or_default();
                 panel.thumbnail_grid = s["thumbnail_grid"].as_bool().unwrap_or_default();
             }
             Box::new(panel)
