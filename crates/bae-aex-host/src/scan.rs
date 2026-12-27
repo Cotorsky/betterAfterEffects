@@ -772,11 +772,21 @@ mod folder_tests {
         run("cmd", &["/c", "mklink", "/J", &moved, &disk]);
         // (Everybody, in any language.)
         run("icacls", &[&closed, "/deny", "*S-1-1-0:(RX)"]);
+        let open = std::fs::read_dir(&closed).is_ok();
         let found = files_in(&[root.path().join("plug-ins")], &[]);
         run("icacls", &[&closed, "/remove:d", "*S-1-1-0"]);
         let glow = Path::new(&moved).join("辉光").join("Glow.aex");
-        assert_eq!(found.files, [glow]);
-        assert_eq!(found.shut.len(), 1, "{:?}", found.shut);
+        assert_eq!(found.files[0], glow);
+        if open {
+            // (An administrator who makes backups may look into everything.)
+            return;
+        }
+        assert_eq!(
+            (found.files.len(), found.shut.len()),
+            (1, 1),
+            "{:?}",
+            found.shut
+        );
         assert_eq!(found.shut[0].path, Path::new(&closed));
         assert!(
             found.shut[0].why.contains("(os error 5)"),

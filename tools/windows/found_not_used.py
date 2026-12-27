@@ -88,6 +88,7 @@ def try_it(results, program, out):
         left, top, right, bottom = link[0]
         mouse.hand.click(((left + right) / 2, (top + bottom) / 2))
         said = until(lambda: mouse.rects(f"needs\\.aex[\\s\\S]*missing: {MISSING}"), 20, None)
+        mouse.settle()
         bae.shot("why")
         results.add(bool(said), f"its link says that {MISSING} is missing")
         press(ESC)
@@ -99,6 +100,7 @@ def try_it(results, program, out):
 
     mouse.menu("Edit", "Preferences", PAGE)
     listed = until(lambda: names(me, "^Found, but not used:$", "^needs\\.aex$", f"missing: {MISSING}"), 30, None)
+    mouse.settle()
     bae.shot("the page")
     results.add(bool(listed), "Preferences has it too, with the reason")
     library(os.path.join(os.path.dirname(plugin), MISSING))
@@ -128,8 +130,9 @@ def in_chinese(results, program, out):
     click(*me.bae.at_points(HOME_NEW_PROJECT))
     me.bae.prepared()
     me.mouse.settle()
-    me.mouse.menu("编辑", "首选项", "插件和脚本文件夹...")
+    me.mouse.menu("编辑\\(E\\)", "首选项", "插件和脚本文件夹...")
     listed = until(lambda: names(me, "^找到了，但没用上：$", "^needs\\.aex$", f"文件不在：{MISSING}"), 60, None)
+    me.mouse.settle()
     me.bae.shot("the page")
     results.add(bool(listed), "the page says it in Chinese")
     me.end()

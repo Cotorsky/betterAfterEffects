@@ -814,8 +814,8 @@ fn says_itself(
     let effects = match known {
         Some(file) if !anew => file.effects.clone(),
         _ => {
-            let effects = describe(path, false)
-                .unwrap_or_else(|e| vec![Err(format!("{}: {e}", path.display()))]);
+            let effects =
+                describe(path, false).unwrap_or_else(|e| vec![Err(of_file(path, e.to_string()))]);
             cache.changed = true;
             let file = CachedFile {
                 stamp,
@@ -848,6 +848,15 @@ fn says_itself(
         })
     };
     Ok(effects.into_iter().enumerate().filter_map(effect).collect())
+}
+
+/// `why` with the file's path before it, unless it has that.
+fn of_file(path: &Path, why: String) -> String {
+    let path = path.display().to_string();
+    match why.starts_with(&path) {
+        true => why,
+        false => format!("{path}: {why}"),
+    }
 }
 
 struct Scan {
@@ -952,7 +961,7 @@ impl Scan {
                     let read = described
                         .unwrap_or_else(|e| vec![Err(e.to_string())])
                         .into_iter()
-                        .map(|r| r.map_err(|e| format!("{}: {e}", path.display())));
+                        .map(|r| r.map_err(|e| of_file(&path, e)));
                     let file = CachedFile {
                         stamp,
                         effects: read.collect(),
