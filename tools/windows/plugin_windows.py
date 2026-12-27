@@ -22,6 +22,9 @@ from bae_window import CTRL, ESC, Results, U, W, click, press, start, until, wri
 
 COMP = """var c = app.project.items.addComp("Film", 320, 180, 1, 5, 25), l = c.layers.addSolid([1, 0, 0], "Red", 320, 180, 1);
 l.property("ADBE Effect Parade").addProperty("BAE Opens Windows"); c.openInViewer(); l.selected = true; "made";"""
+CHANGE = """var p = app.project.activeItem.layer(1).property("ADBE Effect Parade").property(1).property(2); p.setValue(p.value ? 0 : 1); "set";"""
+AGAIN = """var l = app.project.activeItem.layer(1); l.selected = false; l.selected = true; app.project.activeItem.time = 1; "selected";"""
+NAME = """app.project.activeItem.comment = "another"; "changed";"""
 EFFECTS = """var n = 0; for (var i = 1; i <= app.project.numItems; i++) { var c = app.project.item(i);
 if (c instanceof CompItem) for (var k = 1; k <= c.numLayers; k++) n += c.layer(k).property("ADBE Effect Parade").numProperties; } "effects " + n;"""
 
@@ -108,7 +111,7 @@ def main():
                           BAE_OPENS_WINDOWS_LOG=log)
         bae = start(a.exe, folder)
         since = max(0, len(front.seen) - 1)
-        one(results, front, bae, what, log, since)
+        one(results, front, bae, what, log, asks, since)
         if what != "closed":
             bae.process.kill()
             bae.process.wait()
@@ -116,7 +119,7 @@ def main():
     results.end(bae)
 
 
-def one(results, front, bae, what, log, since):
+def one(results, front, bae, what, log, asks, since):
     def said():
         text = open(log, encoding="utf-8").read() if os.path.exists(log) else ""
         return text.splitlines()
@@ -185,8 +188,8 @@ def one(results, front, bae, what, log, since):
         bae.shot("drawn")
         others = front.others(since, pid)
         results.add(not others, f"{what}: nothing came before BAE while it drew: {others}")
-        button = names.find("Window")
-        print("button", button)
+        if what == "form":
+            asked_later(results, front, bae, names, said, ours, asks)
     else:
         print(bae.tool("script_run", source=COMP.replace("BAE Opens Windows", "ADBE Fill"))[:300])
     before = bae.tool("script_run", source=EFFECTS)
@@ -196,6 +199,71 @@ def one(results, front, bae, what, log, since):
     results.add(bool(after), f"{what}: BAE takes keys: {before[:80]!r}, after Ctrl+Z {str(after)[:80]!r}")
     results.add(bae.process.poll() is None, f"{what}: BAE is there")
     press(ESC)
+
+
+def asked_later(results, front, bae, names, said, ours, asks):
+    """What the plug-in asks once it is in use, each time in a box that belongs to the window it has for BAE's."""
+    pid = bae.process.pid
+
+    def seen():
+        window = U.GetForegroundWindow()
+        return about(window)[1] == "BAE asks" and window
+
+    def answered(what, wait=0):
+        time.sleep(wait)
+        bae.shot(what)
+        press(ord("Y"))
+        got = until(lambda: f"{what} answered 6" in said(), 30, None)
+        results.add(bool(got), f"{what}: the plug-in got the answer: {said()[-3:]}")
+        owned = f"asks for {what} in AE's window"
+        results.add(owned in said(), f"{what}: it had a window to ask in front of")
+        results.add(bool(until(ours, 15, None)), f"{what}: BAE is in front again: {about(U.GetForegroundWindow())}")
+
+    # The user changes something of the effect's: what that opens is for them, and there at once.
+    press(0x72)  # F3: the effect's controls.
+    time.sleep(2)
+    box = until(lambda: names.find("Asks"), 20, None)
+    print("checkbox", box)
+    bae.shot("controls")
+    if box:
+        click(*box[1])
+    if not until(seen, 15, None):
+        print("the checkbox is not where its name is: by a script")
+        print(bae.tool("script_run", source=CHANGE)[:300])
+    found = until(seen, 60, None)
+    results.add(bool(found), f"change: the question is in front: {about(U.GetForegroundWindow())}")
+    if found:
+        answered("change")
+
+    # It asks when it only updates its controls: that is said in the corner first.
+    with open(asks, "w") as file:
+        file.write("update")
+    since = max(0, len(front.seen) - 1)
+    print(bae.tool("script_run", source=AGAIN)[:200])
+    line = until(lambda: names.find("Is it all right?"), 60, None)
+    results.add(bool(line), f"update: the line says what it asks: {line}")
+    others = front.others(since, pid)
+    results.add(not others, f"update: nothing came before BAE by itself: {others}")
+    link = line and (names.find("Open Window") or names.find("打开窗口"))
+    if link:
+        click(*link[1])
+        found = until(seen, 60, None)
+        results.add(bool(found), f"update: the question is in front: {about(U.GetForegroundWindow())}")
+        if found:
+            answered("update")
+
+    # In its idle time BAE stands still and can say nothing: the question comes by itself, once.
+    starts = len([line for line in said() if line.startswith("starts")])
+    with open(asks, "w") as file:
+        file.write("idle")
+    print(bae.tool("script_run", source=NAME)[:200])
+    found = until(seen, 90, None)
+    results.add(bool(found), f"idle: the question is in front: {about(U.GetForegroundWindow())}")
+    if found:
+        answered("idle", 12)
+        time.sleep(5)
+        now = len([line for line in said() if line.startswith("starts")])
+        results.add(now == starts + 1, f"idle: it started once more: {starts}, then {now}")
 
 
 if __name__ == "__main__":

@@ -34,6 +34,8 @@ struct Front {
     /// The titles it had, one after the other.
     seen: Arc<Mutex<Vec<String>>>,
     over: Arc<AtomicBool>,
+    /// Its HWND.
+    ours: usize,
 }
 
 impl Front {
@@ -81,7 +83,8 @@ impl Front {
                 win::GetForegroundWindow() == window
             }
         });
-        let front = Front { seen, over };
+        let ours = window as usize;
+        let front = Front { seen, over, ours };
         let (seen, over) = (front.seen.clone(), front.over.clone());
         std::thread::spawn(move || {
             while !over.load(Ordering::Relaxed) {
@@ -101,12 +104,40 @@ impl Front {
     fn seen(&self) -> Vec<String> {
         self.seen.lock().unwrap().clone()
     }
+
+    /// Ours is in front again, and what was before that is forgotten.
+    fn again(&self) {
+        let window = self.ours as windows_sys::Win32::Foundation::HWND;
+        wait("the front again", || {
+            // SAFETY: a window of this program's, there until `over`.
+            unsafe {
+                win::SetForegroundWindow(window);
+                win::GetForegroundWindow() == window
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        *self.seen.lock().unwrap() = vec![OURS.to_owned()];
+    }
 }
 
 impl Drop for Front {
     fn drop(&mut self) {
         self.over.store(true, Ordering::Relaxed);
     }
+}
+
+/// Chooses "Yes" in the message box called `title` once the user sees one.
+fn answer(title: &str) {
+    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    let mut window = std::ptr::null_mut();
+    wait("a message box", || {
+        // SAFETY: strings that end with 0.
+        window = unsafe { win::FindWindowW(windows_sys::core::w!("#32770"), title.as_ptr()) };
+        !window.is_null()
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    // SAFETY: the box found.
+    unsafe { win::PostMessageW(window, win::WM_COMMAND, win::IDYES as usize, 0) };
 }
 
 fn wait(what: &str, mut is: impl FnMut() -> bool) {
@@ -143,6 +174,9 @@ const AT: FrameTime = FrameTime {
     scale: 30,
 };
 
+/// Of its button and its checkbox.
+const VALUES: [ParamValue; 2] = [ParamValue::None, ParamValue::Bool(false)];
+
 fn draw(runner: &mut Runner) {
     let (width, height) = (16, 4);
     let frame = Frame {
@@ -158,16 +192,7 @@ fn draw(runner: &mut Runner) {
     };
     let input: Vec<u8> = (0..=255).collect();
     let context = FrameContext::default();
-    let drawn = runner.render(
-        1,
-        AT,
-        &[ParamValue::None],
-        frame,
-        &input,
-        &[],
-        &[],
-        &context,
-    );
+    let drawn = runner.render(1, AT, &VALUES, frame, &input, &[], &[], &context);
     // The negative. (All of it was brighter than its alpha.)
     let negative = |(is, was): (&[u8], &[u8])| is == [was[0], 0, 0, 0];
     let pixels = drawn.unwrap().chunks(4).zip(input.chunks(4));
@@ -178,17 +203,18 @@ fn ask(
     runner: &mut Runner,
     plugin: &Path,
     action: DialogAction,
+    owner: usize,
 ) -> Result<DialogResult, RunnerError> {
     let dialog = Dialog {
         action,
         instance: 1,
         owner: match runner.is_unseen() {
             true => windows::unseen_owner(),
-            false => 0,
+            false => owner,
         },
         at: AT,
         layer: layer(),
-        values: vec![ParamValue::None],
+        values: VALUES.to_vec(),
         controls: Default::default(),
         comp: Vec::new(),
         context: FrameContext::default(),
@@ -207,9 +233,13 @@ fn only_windows_the_user_asked_for_are_seen() {
     let library = libloading::library_filename("opens_windows");
     let library = Path::new(RUNNER).with_file_name("examples").join(library);
     std::fs::copy(library, &plugin).unwrap();
-    let asks = folder.join("asks");
+    let (asks, log) = (folder.join("asks"), folder.join("log"));
+    let said = || std::fs::read_to_string(&log).unwrap_or_default();
     // SAFETY: nothing else reads them yet.
-    unsafe { std::env::set_var("BAE_OPENS_WINDOWS_ASKS", &asks) };
+    unsafe {
+        std::env::set_var("BAE_OPENS_WINDOWS_ASKS", &asks);
+        std::env::set_var("BAE_OPENS_WINDOWS_LOG", &log);
+    }
     windows::watch(|| {});
     let front = Front::with_ours();
     let start = || Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
@@ -238,13 +268,58 @@ fn only_windows_the_user_asked_for_are_seen() {
     assert!(began.elapsed() > Duration::from_millis(300), "no idle hook");
     // Nor when the user changes something: only if that opens one BAE is told, and starts
     // the plug-in where the user is.
-    ask(&mut runner, &plugin, DialogAction::Update).unwrap();
+    ask(&mut runner, &plugin, DialogAction::Update, 0).unwrap();
     runner.set_clicked(true);
-    let opened = ask(&mut runner, &plugin, DialogAction::Changed(1));
+    let opened = ask(&mut runner, &plugin, DialogAction::Changed(1), 0);
     assert!(matches!(opened, Err(RunnerError::Unseen)), "{opened:?}");
     assert!(!runner.alive());
+
+    // A message box of what stands for BAE's main window opens there, too...
+    let owner = front.ours;
+    let changes = DialogAction::Changed(2);
+    let mut runner = start();
+    ask(&mut runner, &plugin, DialogAction::Update, 0).unwrap();
+    runner.set_clicked(true);
+    let opened = ask(&mut runner, &plugin, changes, 0);
+    assert!(matches!(opened, Err(RunnerError::Unseen)), "{opened:?}");
+    assert!(
+        said().contains("asks for change in AE's window"),
+        "{}",
+        said()
+    );
+    assert!(!said().contains("change answered"), "{}", said());
     assert_eq!(front.seen(), [OURS]);
     assert_eq!(*its.lock().unwrap(), []);
+    // ...and one of BAE's where the user is, who answers it.
+    let answers = std::thread::spawn(|| answer("BAE asks"));
+    let mut runner = Runner::start_for_user(Path::new(RUNNER), &plugin).unwrap();
+    ask(&mut runner, &plugin, changes, owner).unwrap();
+    answers.join().unwrap();
+    assert!(said().contains("change answered 6"), "{}", said());
+    ask(&mut runner, &plugin, DialogAction::Update, owner).unwrap();
+    drop(runner);
+    front.again();
+
+    // What nobody clicked on asks where nobody sees it, until the user wants to.
+    std::fs::write(&asks, "update").unwrap();
+    let mut runner = start();
+    let file = plugin.clone();
+    let updates = std::thread::spawn(move || ask(&mut runner, &file, DialogAction::Update, 0));
+    wait("a question", || !windows::waiting().is_empty());
+    assert!(windows::waiting()[0].says.contains("Is it all right?"));
+    assert_eq!(front.seen(), [OURS]);
+    windows::show(&plugin);
+    let shown = updates.join().unwrap();
+    assert!(matches!(shown, Err(RunnerError::Unseen)), "{shown:?}");
+    let mut runner = start();
+    assert!(!runner.is_unseen());
+    let answers = std::thread::spawn(|| answer("BAE asks"));
+    ask(&mut runner, &plugin, DialogAction::Update, owner).unwrap();
+    answers.join().unwrap();
+    assert!(said().contains("update answered 6"), "{}", said());
+    assert_eq!(windows::waiting(), []);
+    drop(runner);
+    front.again();
 
     // One that asks something waits for the user, and says what.
     std::fs::write(&asks, "box").unwrap();
@@ -274,12 +349,7 @@ fn only_windows_the_user_asked_for_are_seen() {
     let reads = read();
     let asked = || front.seen().iter().any(|t| t == "BAE asks");
     wait("the question in front", asked);
-    // SAFETY: the window in front; "Yes" is chosen.
-    unsafe {
-        let window = win::GetForegroundWindow();
-        assert_eq!(title_of(window), "BAE asks");
-        win::PostMessageW(window, win::WM_COMMAND, win::IDYES as usize, 0);
-    }
+    answer("BAE asks");
     let (read_it, unseen) = reads.join().unwrap();
     assert_eq!((read_it.unwrap(), unseen), (1, false));
     assert_eq!(windows::waiting(), []);
@@ -307,7 +377,7 @@ fn only_windows_the_user_asked_for_are_seen() {
         }
     });
     let mut runner = Runner::start_for_user(Path::new(RUNNER), &plugin).unwrap();
-    ask(&mut runner, &plugin, DialogAction::Button(1)).unwrap();
+    ask(&mut runner, &plugin, DialogAction::Button(1), 0).unwrap();
     fills.join().unwrap();
     assert!(
         front.seen().iter().any(|t| t == "BAE answers"),

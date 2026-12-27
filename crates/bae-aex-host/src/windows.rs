@@ -67,14 +67,27 @@ pub(crate) fn take_shown(plugin: &Path) -> bool {
     shown.len() < before
 }
 
+/// When the user is to see a window that a plug-in opens where they do not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Shows {
+    /// Once they say so: they are told of one that waits for them.
+    #[default]
+    Asked,
+    /// At once: they clicked on what opened it.
+    AtOnce,
+    /// As soon as it waits for them: BAE stands still as long and could tell them nothing
+    /// (idle hooks).
+    OnceItWaits,
+}
+
 /// What a runner has open while BAE waits for its answer.
 #[derive(Default)]
 pub(crate) struct Open {
     #[cfg(windows)]
     looked: Option<Instant>,
-    /// Since when it has which window open.
+    /// Since when it has which window open, and whether that is a message box.
     #[cfg(windows)]
-    since: Option<(Instant, usize)>,
+    since: Option<(Instant, usize, bool)>,
     /// The windows it had open when it answered before: it does not wait in those.
     #[cfg(windows)]
     known: Vec<usize>,
@@ -87,6 +100,14 @@ impl Open {
     pub(crate) fn any(&self) -> bool {
         #[cfg(windows)]
         return self.since.is_some();
+        #[cfg(not(windows))]
+        false
+    }
+
+    /// It waits for the answer to a message box.
+    pub(crate) fn asks(&self) -> bool {
+        #[cfg(windows)]
+        return self.since.is_some_and(|(_, _, asks)| asks);
         #[cfg(not(windows))]
         false
     }
@@ -104,13 +125,13 @@ impl Open {
     /// The plug-in answered.
     pub(crate) fn answered(&mut self) {
         self.known
-            .extend(self.since.take().map(|(_, window)| window));
+            .extend(self.since.take().map(|(_, window, _)| window));
         (self.looked, self.waits) = (None, None);
     }
 
     /// Looks at what the process `pid` of `plugin` has open. Whether the user is to see it
-    /// and does not: they said so, or `clicked` on something of the plug-in's that opened it.
-    pub(crate) fn look(&mut self, pid: u32, plugin: &Path, unseen: bool, clicked: bool) -> bool {
+    /// and does not: they said so, or as `shows` has it.
+    pub(crate) fn look(&mut self, pid: u32, plugin: &Path, unseen: bool, shows: Shows) -> bool {
         use bae_platform::unseen::{bring_forward, window_of};
         let now = Instant::now();
         let lately = |t: Instant| now.duration_since(t) < Self::EVERY;
@@ -123,18 +144,24 @@ impl Open {
             return false;
         };
         let new = self.since.is_none();
-        let (since, _) = *self.since.get_or_insert((now, window.id));
+        let since = self.since.map_or(now, |(since, ..)| since);
+        self.since = Some((since, window.id, window.asks));
         if !unseen {
             if new {
                 bring_forward(pid, window.id);
             }
             return false;
         }
-        if clicked || lock(&SHOWN).iter().any(|p| p == plugin) {
+        if shows == Shows::AtOnce || lock(&SHOWN).iter().any(|p| p == plugin) {
             return true;
         }
         let picture = !window.asks && now.duration_since(since) < Self::PICTURE;
-        if self.waits.is_none() && !picture && now.duration_since(since) >= Self::BOX {
+        let waits = !picture && now.duration_since(since) >= Self::BOX;
+        if waits && shows == Shows::OnceItWaits {
+            show(plugin);
+            return true;
+        }
+        if waits && self.waits.is_none() {
             tracing::info!("{} waits for the user: {}", plugin.display(), window.says);
             self.waits = Some(Waits::begin(plugin, window.says, window.asks));
         }
