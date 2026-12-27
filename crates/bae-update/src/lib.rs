@@ -1,0 +1,159 @@
+//! BAE brings itself up to date from its releases.
+//!
+//! - It asks which release is the newest ([`newest`]), and downloads its package with the
+//!   system's curl. Nothing of the user or the computer is in what it asks.
+//! - Only a package that is signed with BAE's key is unpacked ([`signature`]). What the page
+//!   says beside it counts for nothing.
+//! - The new version waits beside the installed one ([`Place`]), was checked and has started
+//!   once, before the old one is touched. The files are exchanged when BAE ends ([`step`]);
+//!   what the user put into the folder stays.
+//! - A new version that ends before it has shown its window makes room for the old one again.
+//!
+//! What is asked of the user, and when, is the interface's matter ([`Updater`]) or the
+//! command's (`bae update`). Each product has its own [`Product`].
+
+mod command;
+mod keys;
+mod net;
+mod place;
+mod problem;
+mod product;
+pub mod signature;
+mod stage;
+mod state;
+pub mod step;
+mod updater;
+mod version;
+
+pub use command::UpdateCliModule;
+pub use place::{Kind, Place};
+pub use problem::Problem;
+pub use product::Product;
+pub use state::{Phase, State};
+pub use step::Then;
+pub use updater::{Remembered, Status, Updater, install_now, newest, ready};
+pub use version::Version;
+
+use std::ffi::OsString;
+use std::io::Write as _;
+use std::process::ExitCode;
+
+/// Puts the Chinese of what this crate says into the table.
+pub fn register_words() {
+    bae_i18n::register(problem::ZH);
+    bae_i18n::register(updater::ZH);
+}
+
+/// First of all in every program that is brought up to date: whether it was started for the
+/// step between two versions ([`step`]), and that then. What it does goes to `update.log`
+/// beside the other logs.
+pub fn step_if_asked(product: &Product) -> Option<ExitCode> {
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next()? != step::ARGUMENT {
+        return None;
+    }
+    let logs = bae_platform::AppDirs::resolve().ok().map(|d| d.logs);
+    let file = logs.and_then(|logs| {
+        std::fs::create_dir_all(&logs).ok()?;
+        let mut open = std::fs::OpenOptions::new();
+        open.create(true)
+            .append(true)
+            .open(logs.join("update.log"))
+            .ok()
+    });
+    let say = |line: &str| {
+        if let Some(mut file) = file.as_ref() {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            let _ = writeln!(file, "{} {line}", now.map_or(0, |t| t.as_secs()));
+        }
+    };
+    Some(step::run(product, arguments.collect(), &say))
+}
+
+/// What a program finds of an update when it starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Start {
+    Nothing,
+    /// A new version was downloaded and waits.
+    Waiting(Version),
+    /// This version is new and starts for the first time: [`good`] once its window is there.
+    First,
+    /// The new version did not work, this is the old one again.
+    WentBack {
+        version: String,
+        why: Option<Problem>,
+    },
+    /// This one ends at once: the old version is being put back, and starts then.
+    End,
+}
+
+/// To be asked first when BAE with its window starts, `arguments` being its own. Without an
+/// update under way it only looks whether there is a file.
+pub fn at_start(product: &Product, exe: &std::path::Path, arguments: &[OsString]) -> Start {
+    let Ok(place) = Place::of(product, exe) else {
+        return Start::Nothing;
+    };
+    let Some(mut state) = place.state() else {
+        return Start::Nothing;
+    };
+    let now = product.version.to_string();
+    let back = |state: &State| {
+        let then = Then::Start(arguments.to_vec());
+        match step::begin(product, &place, true, &then) {
+            Ok(()) => Start::End,
+            Err(error) => {
+                tracing::error!("{} cannot be put back: {error}", state.from);
+                Start::Nothing
+            }
+        }
+    };
+    match state.phase {
+        Phase::Ready => match Version::parse(&state.to) {
+            Some(version) if version > product.version && state.from == now => {
+                Start::Waiting(version)
+            }
+            _ => {
+                place.clear();
+                Start::Nothing
+            }
+        },
+        // Interrupted.
+        Phase::Swapping | Phase::Returning => back(&state),
+        Phase::Trying if state.to == now => {
+            if state.starts > 0 {
+                return back(&state);
+            }
+            state.starts = 1;
+            match place.set_state(&state) {
+                Ok(()) => Start::First,
+                Err(error) => {
+                    tracing::warn!("update state: {error}");
+                    Start::Nothing
+                }
+            }
+        }
+        Phase::Trying => Start::Nothing,
+        Phase::Good => {
+            place.clear();
+            Start::Nothing
+        }
+        Phase::Back => {
+            place.clear();
+            let State { to, why, .. } = state;
+            Start::WentBack { version: to, why }
+        }
+    }
+}
+
+/// The new version works ([`Start::First`]): the old one is not needed any more.
+pub fn good(product: &Product, exe: &std::path::Path) {
+    let Ok(place) = Place::of(product, exe) else {
+        return;
+    };
+    if let Some(mut state) = place.state() {
+        state.phase = Phase::Good;
+        if let Err(error) = place.set_state(&state) {
+            tracing::warn!("update state: {error}");
+        }
+    }
+}

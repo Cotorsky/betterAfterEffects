@@ -70,6 +70,9 @@ fn main() -> ExitCode {
     {
         return expr_corpus::run(std::path::Path::new(directory));
     }
+    if let Some(done) = bae_update::step_if_asked(&this_product()) {
+        return done;
+    }
     if std::env::args_os()
         .skip(1)
         .eq(["plugin", "runner"].map(std::ffi::OsString::from))
@@ -88,6 +91,11 @@ fn main() -> ExitCode {
     let mut builder = AppBuilder::new();
     builder.insert_resource(dirs.clone());
     startup::run(assemble_modules(builder).build(), dirs)
+}
+
+/// What `bae update` and the window bring up to date.
+fn this_product() -> bae_update::Product {
+    bae_update::Product::bae(bae_platform::VERSION)
 }
 
 /// Packaging runs the same shader generators and FXC path as the desktop app. One
@@ -186,6 +194,7 @@ fn assemble_modules(mut builder: AppBuilder) -> AppBuilder {
         .add_module(mcp_cli::McpCliModule)
         // `bae pack`: one self-contained .baez (bae-package).
         .add_module(pack_cli::PackCliModule)
+        .add_module(bae_update::UpdateCliModule(this_product))
         .add_module(bae_render::RenderModule)
         // Built-in effects (07) in the effect registries renderers and the UI read.
         .add_module(bae_effects::EffectsModule)
