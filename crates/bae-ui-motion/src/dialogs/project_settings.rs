@@ -316,7 +316,9 @@ impl ProjectSettings {
         fixed(ui, column, "3D LUT Interpolation:", tetrahedral);
         let config = self.config();
         let offered = config.map(|c| offered(&c, self.show_all, &self.space));
-        let [spaces, views] = offered.as_deref().unwrap_or(&[const { Vec::new() }; 2]);
+        let none: &[Entry] = &[];
+        let list = |i: usize| offered.as_ref().map_or(none, |o| &o[i]);
+        let (spaces, views) = (list(0), list(1));
         if ocio {
             pick(ui, column, "Working Color Space:", spaces, &mut self.space);
         } else {
@@ -536,8 +538,8 @@ fn lost(ui: &mut Ui, cx: &mut PanelContext<'_>, name: &str, why: &str) {
         super::alert(cx, tr("OCIO color managed"), format!("{text}\n{name}"));
     }
     drop(said);
-    let warning =
-        egui::RichText::new(tr("No OCIO configuration")).color(bae_ui::theme::color::WARNING);
+    const WARNING: egui::Color32 = egui::Color32::from_rgb(0xf2, 0xc2, 0x2e);
+    let warning = egui::RichText::new(tr("No OCIO configuration")).color(WARNING);
     let button = ui.add(egui::Label::new(warning).sense(egui::Sense::click()));
     if button.on_hover_text(format!("{name}\n{why}")).clicked() {
         super::project_settings(cx);
