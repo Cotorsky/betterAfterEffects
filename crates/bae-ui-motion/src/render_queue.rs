@@ -1063,24 +1063,24 @@ pub struct RenderQueue {
 }
 
 impl RenderQueue {
-    /// Gives the item `id` the templates chosen for `purpose` in Edit ▸ Templates, if
-    /// any were; `spans`: its time span stays.
+    /// Gives the item `id` the templates chosen for `purpose` in Edit ▸ Templates, else
+    /// AE's Render Settings; `spans`: its time span stays.
     fn begin_with(&mut self, id: u64, comp: &CompInfo, purpose: Purpose, spans: bool) {
-        let Some(library) = self.templates.get().and_then(|s| s.snapshot()) else {
-            return;
-        };
+        let library = self.templates.get().and_then(|s| s.snapshot());
+        let library = library.as_deref();
         let Some(item) = self.item_mut(id) else {
             return;
         };
-        if let Some(name) = library.render_defaults.get(&purpose) {
-            let span = item.time_span();
-            templates::apply_render(item, comp, Some(&library), name);
-            if spans {
-                item.set_time_span(span, comp);
-            }
+        let span = item.time_span();
+        let chosen = library.and_then(|l| l.render_defaults.get(&purpose));
+        if !chosen.is_some_and(|name| templates::apply_render(item, comp, library, name)) {
+            templates::apply_render(item, comp, None, purpose.render_settings());
         }
-        if let Some(name) = library.output_defaults.get(&purpose) {
-            templates::apply_output(&mut item.outputs[0], Some(&library), name);
+        if spans {
+            item.set_time_span(span, comp);
+        }
+        if let Some(name) = library.and_then(|l| l.output_defaults.get(&purpose)) {
+            templates::apply_output(&mut item.outputs[0], library, name);
         }
     }
 
@@ -1257,7 +1257,8 @@ impl RenderQueue {
     }
 
     /// Composition ▸ Save Frame As ▸ File… (Cmd/Ctrl+Alt+S): `comp`'s frame
-    /// `frame` as one still, named like AE's ("Comp 1 (0;00;01;00).png").
+    /// `frame` as one still at Current Settings, named like AE's ("Comp 1
+    /// (0;00;01;00).png").
     pub fn add_frame(&mut self, comp: &CompInfo, output_dir: &Path, frame: i64) -> u64 {
         let id = self.add_still(comp, output_dir, frame);
         self.begin_with(id, comp, Purpose::Frame, true);
@@ -1292,8 +1293,8 @@ impl RenderQueue {
         id
     }
 
-    /// File ▸ Create Proxy ▸ Still… / Movie…: `comp` at Draft Settings (half
-    /// resolution, Current Settings proxies) into `output`, lossless with alpha (PNG; a numbered
+    /// File ▸ Create Proxy ▸ Still… / Movie…: `comp` at Best Settings, a movie at Draft
+    /// Settings, into `output`, lossless with alpha (PNG; a numbered
     /// sequence for a movie, the whole comp); once rendered it becomes the
     /// comp's proxy (AE's Post-Render Action: Set Proxy). `still`: the frame.
     pub(crate) fn add_proxy(&mut self, comp: &CompInfo, output: &Path, still: Option<i64>) -> u64 {
@@ -1314,12 +1315,6 @@ impl RenderQueue {
             if still.is_none() {
                 item.set_time_span(Span::Composition, comp);
             }
-            // Draft Settings: half resolution, Current Settings proxies, draft
-            // quality, no motion blur or frame blending.
-            item.resolution = QueueResolution::Half;
-            item.proxy_use = ProxyUse::Current;
-            (item.motion_blur, item.frame_blending) = (SwitchUse::Off, SwitchUse::Off);
-            item.layers = LayerSwitchUse::DRAFT;
             item.post_render = PostRender::SetProxy(comp.path.clone());
             let module = &mut item.outputs[0];
             module.set_picked(&output);
@@ -4373,6 +4368,9 @@ mod tests {
         let id = q.add_frame(&comp_info("/comps/a", "Main"), Path::new("/renders"), 45);
         let item = q.item_mut(id).unwrap();
         assert_eq!((item.start, item.end), (45, 45));
+        assert_eq!(item.resolution, QueueResolution::Current);
+        assert_eq!(item.motion_blur, SwitchUse::Current);
+        assert_eq!(item.layers, LayerSwitchUse::CURRENT);
         assert!(
             item.outputs[0].output.ends_with("Main (0;00;01;15).png"),
             "{}",

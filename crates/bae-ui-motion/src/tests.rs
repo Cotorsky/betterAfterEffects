@@ -1919,6 +1919,16 @@ fn create_proxy_queues_a_draft_png_and_sets_it_when_rendered() {
         );
         assert_eq!((item.start, item.end), (0, info.frame_count() - 1));
     }
+    // A still is at Best Settings.
+    {
+        let mut q = queue.lock();
+        let id = q.add_proxy(&info, &dir.path().join("still.png"), Some(4));
+        let item = q.item_mut(id).unwrap();
+        assert_eq!(item.resolution, crate::render_queue::QueueResolution::Full);
+        assert_eq!(item.proxy_use, bae_render::ProxyUse::None);
+        assert_eq!((item.start, item.end), (4, 4));
+        item.render = false;
+    }
     let file = dir.path().join("p_0000.png");
     // A 1×1 PNG.
     const PNG: &[u8] = &[

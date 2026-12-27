@@ -19,20 +19,15 @@ use crate::render_queue::{Purpose, SharedRenderQueue, Store};
 /// The defaults of each dialog in AE's order: its label, and what new items of the kind
 /// begin with where nobody chose a template.
 const RENDER: [(Purpose, &str, &str); 5] = [
-    (Purpose::Movie, "Movie Default:", "Best Settings"),
-    (Purpose::Frame, "Frame Default:", "Best Settings"),
-    (Purpose::PreRender, "Pre-Render Default:", "Best Settings"),
-    (
-        Purpose::MovieProxy,
-        "Movie Proxy Default:",
-        "Draft Settings",
-    ),
-    (
-        Purpose::StillProxy,
-        "Still Proxy Default:",
-        "Draft Settings",
-    ),
+    render(Purpose::Movie, "Movie Default:"),
+    render(Purpose::Frame, "Frame Default:"),
+    render(Purpose::PreRender, "Pre-Render Default:"),
+    render(Purpose::MovieProxy, "Movie Proxy Default:"),
+    render(Purpose::StillProxy, "Still Proxy Default:"),
 ];
+const fn render(purpose: Purpose, label: &str) -> (Purpose, &str, &str) {
+    (purpose, label, purpose.render_settings())
+}
 const OUTPUT: [(Purpose, &str, &str); 6] = [
     (
         Purpose::Movie,

@@ -415,6 +415,18 @@ pub(crate) enum Purpose {
     StillProxy,
 }
 
+impl Purpose {
+    /// The Render Settings template new items begin with where nobody chose one
+    /// (AE 26.2.1).
+    pub const fn render_settings(self) -> &'static str {
+        match self {
+            Self::Movie | Self::Preview | Self::PreRender | Self::StillProxy => "Best Settings",
+            Self::Frame => "Current Settings",
+            Self::MovieProxy => "Draft Settings",
+        }
+    }
+}
+
 impl VersionedSettings for Library {
     const KIND: &'static str = "render-queue-templates";
     const VERSION: u32 = 2;
