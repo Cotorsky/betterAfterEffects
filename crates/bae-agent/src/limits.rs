@@ -11,9 +11,11 @@ use bae_model::effect::{DEFINITION_ATTR, param_id};
 use bae_model::{EditNote, EffectDef, PrimPath, Stage, Value};
 use serde_json::Value as Json;
 
+type Find = dyn Fn(&str) -> Option<Arc<EffectDef>> + Send + Sync;
+
 /// The definition of the effect with a matchName.
 #[derive(Clone)]
-pub struct EffectLookup(Arc<dyn Fn(&str) -> Option<Arc<EffectDef>> + Send + Sync>);
+pub struct EffectLookup(Arc<Find>);
 
 impl EffectLookup {
     pub fn new(find: impl Fn(&str) -> Option<Arc<EffectDef>> + Send + Sync + 'static) -> Self {
