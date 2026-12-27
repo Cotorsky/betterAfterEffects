@@ -299,11 +299,11 @@ fn package_windows(
     }
     copy_third_party_notices(ws, &stage)?;
     fs::create_dir_all(stage.join("Scripts/ScriptUI Panels"))?;
-    for (folder, note) in [("Plug-ins", PLUG_INS_NOTE), ("Scripts", SCRIPTS_NOTE)] {
+    for (folder, name, note) in USER_FOLDERS {
         fs::create_dir_all(stage.join(folder))?;
         // (Notepad reads it as UTF-8 with the mark, and ends lines as Windows does.)
         let note = format!("\u{feff}{note}").replace('\n', "\r\n");
-        write_file(&stage.join(folder).join("README.txt"), note.as_bytes())?;
+        write_file(&stage.join(folder).join(name), note.as_bytes())?;
     }
     if let Some(shaders) = shaders {
         let destination = stage.join("shaders/fxc/v1");
@@ -328,18 +328,28 @@ fn package_windows(
 /// In the folder beside `bae.exe` that BAE looks for plug-ins in first
 /// (`bae_platform::AppDirs::own_folders`).
 const PLUG_INS_NOTE: &str = "\
-插件放在这里：AE 的 .aex 文件（连同它自带的文件夹），或者 BAE 的插件文件夹。放好以后重新打开 BAE。
+插件放在这里：AE 的 .aex 文件（连同它自带的文件夹），或者 BAE 的插件文件夹。
+直接放在 bae.exe 旁边不行，要放进这个文件夹。放好以后重新打开 BAE。
 
-换新版本的 BAE 时，这个文件夹不会跟过去。想一直用，请放到
-    %LOCALAPPDATA%\\BAE\\Plug-ins
+升级 BAE：把新的安装包解压到同一个地方、覆盖旧文件，放在这里的插件都还在。
+把旧文件夹整个删掉再解压，或者解压到别的地方，这里的插件就没有了。
+想升级时完全不用管，请放到你自己的文件夹，换哪个版本的 BAE 都会去那里找：
+    C:\\Users\\<你的用户名>\\AppData\\Local\\BAE\\Plug-ins
+    （打开方法：把 %LOCALAPPDATA%\\BAE\\Plug-ins 粘贴到文件资源管理器的地址栏，按回车）
+
 名字写在括号里的文件夹，比如“(停用)”，会跳过。
 蓝宝石、Red Giant 这类有安装程序的插件，要用它自己的安装程序装。
 
 Put plug-ins here: After Effects .aex files (with the folders they come with), or BAE plug-in
-folders. Then open BAE again.
+folders. Not beside bae.exe, but in this folder. Then open BAE again.
 
-This folder does not come along to a new version of BAE. To keep plug-ins, put them in
-    %LOCALAPPDATA%\\BAE\\Plug-ins
+Updating BAE: when the new package is unpacked to the same place, over the old files, the
+plug-ins in here stay. They are gone when the old folder is deleted first, and are not there when
+the new one is unpacked somewhere else. To never think about it, put them in your own folder,
+where every version of BAE looks:
+    C:\\Users\\<your name>\\AppData\\Local\\BAE\\Plug-ins
+    (paste %LOCALAPPDATA%\\BAE\\Plug-ins into the address bar of File Explorer and press Enter)
+
 A folder with its name in parentheses, such as \"(off)\", is passed over.
 Plug-ins that have an installer (Sapphire, Red Giant) have to be installed with it.
 ";
@@ -348,18 +358,34 @@ Plug-ins that have an installer (Sapphire, Red Giant) have to be installed with 
 const SCRIPTS_NOTE: &str = "\
 脚本放在这里（.jsx、.jsxbin）：出现在“文件 > 脚本”里。
 面板脚本放进这里的 ScriptUI Panels：出现在“窗口”菜单里。
-放好以后重新打开 BAE。装给 AE 的脚本不用拷过来，BAE 会在原处找到。
+直接放在 bae.exe 旁边不行，要放进这个文件夹。放好以后重新打开 BAE。
+装给 AE 的脚本不用拷过来，BAE 会在原处找到。
 
-换新版本的 BAE 时，这个文件夹不会跟过去。想一直用，请放到
-    %LOCALAPPDATA%\\BAE\\Scripts
+升级 BAE：把新的安装包解压到同一个地方、覆盖旧文件，放在这里的脚本都还在。
+把旧文件夹整个删掉再解压，或者解压到别的地方，这里的脚本就没有了。
+想升级时完全不用管，请放到你自己的文件夹，换哪个版本的 BAE 都会去那里找：
+    C:\\Users\\<你的用户名>\\AppData\\Local\\BAE\\Scripts
+    （打开方法：把 %LOCALAPPDATA%\\BAE\\Scripts 粘贴到文件资源管理器的地址栏，按回车）
 
 Put scripts here (.jsx, .jsxbin): they are in File > Scripts.
 Scripts with a panel go into ScriptUI Panels in here: they are in the Window menu.
-Then open BAE again. Scripts installed for After Effects are found where they are.
+Not beside bae.exe, but in this folder. Then open BAE again.
+Scripts installed for After Effects are found where they are.
 
-This folder does not come along to a new version of BAE. To keep scripts, put them in
-    %LOCALAPPDATA%\\BAE\\Scripts
+Updating BAE: when the new package is unpacked to the same place, over the old files, the scripts
+in here stay. They are gone when the old folder is deleted first, and are not there when the new
+one is unpacked somewhere else. To never think about it, put them in your own folder, where every
+version of BAE looks:
+    C:\\Users\\<your name>\\AppData\\Local\\BAE\\Scripts
+    (paste %LOCALAPPDATA%\\BAE\\Scripts into the address bar of File Explorer and press Enter)
 ";
+
+/// The folders for what the user adds, beside `bae.exe`: in each only its note, with a name that
+/// nothing of the user's has. So a package unpacked over an older one takes nothing away.
+const USER_FOLDERS: [(&str, &str, &str); 2] = [
+    ("Plug-ins", "BAE - put plug-ins here.txt", PLUG_INS_NOTE),
+    ("Scripts", "BAE - put scripts here.txt", SCRIPTS_NOTE),
+];
 
 /// Verify the resources Explorer uses for the icon and file properties.
 fn check_exe_resources(exe: &Path) -> Result<()> {
@@ -1029,16 +1055,42 @@ mod tests {
         assert_eq!(file_name(&stage), "BAE-0.1.0-x86_64-windows");
         assert_eq!(file_name(&zip), "BAE-0.1.0-x86_64-windows.zip");
         let names: Vec<String> = zip_entries(&zip).into_iter().map(|e| e.0).collect();
+        // Unpacked over an older BAE: what the user put into it is all there.
+        let installed = tmp.join("installed");
+        let mine = [
+            "Plug-ins/Glow.aex",
+            "Plug-ins/README.txt",
+            "Plug-ins/Maker/Look.aex",
+            "Plug-ins/com.example.tint/bae-plugin.toml",
+            "Scripts/README.txt",
+            "Scripts/do.jsx",
+            "Scripts/ScriptUI Panels/panel.jsx",
+        ];
+        for name in mine {
+            let path = installed.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, name).unwrap();
+        }
+        fs::write(installed.join("bae.exe"), b"old").unwrap();
+        let mut archive = zip::ZipArchive::new(File::open(&zip).unwrap()).unwrap();
+        archive.extract(&installed).unwrap();
+        assert_eq!(fs::read(installed.join("bae.exe")).unwrap(), b"MZ");
+        for name in mine {
+            assert_eq!(fs::read_to_string(installed.join(name)).unwrap(), name);
+        }
+        for (folder, name, _) in USER_FOLDERS {
+            assert!(installed.join(folder).join(name).is_file());
+        }
         fs::remove_dir_all(&tmp).unwrap();
         assert_eq!(
             names,
             [
                 "LICENSE",
                 "Plug-ins/",
-                "Plug-ins/README.txt",
+                "Plug-ins/BAE - put plug-ins here.txt",
                 "README.md",
                 "Scripts/",
-                "Scripts/README.txt",
+                "Scripts/BAE - put scripts here.txt",
                 "Scripts/ScriptUI Panels/",
                 "ThirdPartyNotices/",
                 "ThirdPartyNotices/FFmpeg.txt",

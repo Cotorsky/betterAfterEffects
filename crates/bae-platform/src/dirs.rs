@@ -221,6 +221,7 @@ impl AppDirs {
             &self.logs,
             &self.crash_reports,
             &self.user_plugins,
+            &self.data.join("Scripts"),
         ] {
             std::fs::create_dir_all(dir)?;
         }
@@ -458,6 +459,11 @@ mod tests {
         dirs.create_all().unwrap();
         assert!(dirs.crash_reports.is_dir());
         assert!(dirs.user_plugins.is_dir());
+        assert!(
+            dirs.own_folders(OwnFolder::Scripts)
+                .iter()
+                .any(|f| f.is_dir())
+        );
         assert_eq!(dirs.plugin_dirs()[0].scope, PluginScope::User);
         assert_eq!(
             dirs.config_file("settings.json"),
