@@ -117,15 +117,21 @@ fn proxy_of_mac(said: &str) -> Option<String> {
     of("HTTPS").or_else(|| Some(format!("socks5h://{}", of("SOCKS")?)))
 }
 
-/// What curl's exit code means.
+/// What curl's exit code and its words mean.
 fn failed(code: Option<i32>, said: &[u8]) -> Problem {
     let said = String::from_utf8_lossy(said);
     let why = said.trim().strip_prefix("curl: ").unwrap_or(said.trim());
-    match code {
+    // (The code is 22, or over HTTP/2 also 56, as where the connection broke. The words are the
+    // same: "The requested URL returned error: 404".)
+    let status = (why.rsplit_once("returned error: "))
+        .and_then(|(_, status)| status.get(..3)?.parse::<u16>().ok());
+    match (code, status) {
+        // It has no time now, or is broken.
+        (_, Some(429 | 500..)) => Problem::NoConnection(why.to_owned()),
         // The page is there, the file is not.
-        Some(22) => Problem::NoPackage,
+        (_, Some(_)) | (Some(22), None) => Problem::NoPackage,
         // Could not write what came.
-        Some(23) => Problem::NoSpace,
+        (Some(23), None) => Problem::NoSpace,
         _ => Problem::NoConnection(why.to_owned()),
     }
 }
@@ -308,6 +314,32 @@ pub(crate) fn file_while(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_is_not_there_is_an_answer() {
+        let of = |code, said: &str| failed(Some(code), said.as_bytes());
+        for code in [22, 56] {
+            let said =
+                |status| format!("curl: ({code}) The requested URL returned error: {status}\n");
+            for status in ["404", "410", "403", "404 Not Found"] {
+                assert_eq!(
+                    of(code, &said(status)),
+                    Problem::NoPackage,
+                    "{code} {status}"
+                );
+            }
+            for status in ["429", "500", "503"] {
+                assert!(matches!(of(code, &said(status)), Problem::NoConnection(_)));
+            }
+        }
+        assert_eq!(of(22, ""), Problem::NoPackage);
+        let broke = "curl: (56) Recv failure: Connection reset by peer";
+        assert!(matches!(of(56, broke), Problem::NoConnection(_)));
+        assert_eq!(
+            of(23, "curl: (23) Failure writing output"),
+            Problem::NoSpace
+        );
+    }
 
     #[test]
     fn the_systems_proxy_is_found() {
