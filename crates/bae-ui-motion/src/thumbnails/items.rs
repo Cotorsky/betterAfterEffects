@@ -631,7 +631,7 @@ mod tests {
             let facts = make(job, &|| true).unwrap().facts;
             let sound = (name == "Music.wav").then_some((48_000, Some(16), 2));
             assert_eq!(facts.sound, sound, "{name}");
-            assert_eq!(library.open_error(&at(name)), None, "{name}");
+            assert_eq!(library.open_error(&at(name), None), None, "{name}");
         }
     }
 

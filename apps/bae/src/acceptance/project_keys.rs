@@ -5,6 +5,7 @@
 use super::*;
 use bae_motion::items::items;
 use bae_motion::query;
+use egui_kittest::kittest::Queryable as _;
 
 const SHIFT_CMD: Modifiers = Modifiers {
     shift: true,
