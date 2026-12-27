@@ -36,8 +36,7 @@ pub fn of(
         stage,
         evaluator: &mut evaluator,
     };
-    let mut layers =
-        bae_render::graph::scene_layers(&drawn, Some(&frames), LayerDetail::Trees);
+    let mut layers = bae_render::graph::scene_layers(&drawn, Some(&frames), LayerDetail::Trees);
     for l in &mut layers {
         l.active = (l.in_point..l.out_point).contains(&time);
     }
@@ -89,5 +88,9 @@ fn masks_of(stage: &Stage, layer: &PrimPath) -> Vec<SceneMask> {
             },
         })
     };
-    stage.children(&folder).into_iter().filter_map(one).collect()
+    stage
+        .children(&folder)
+        .into_iter()
+        .filter_map(one)
+        .collect()
 }

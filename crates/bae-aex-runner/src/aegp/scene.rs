@@ -233,7 +233,10 @@ pub(super) fn expression(layer: u32, index: u32) -> Option<String> {
 /// The path `m` as a script's Shape.
 pub(super) fn shape(m: &MaskPath) -> String {
     let points = |of: [usize; 2]| {
-        let all = m.vertices.iter().map(|v| format!("[{}, {}]", v[of[0]], v[of[1]]));
+        let all = m
+            .vertices
+            .iter()
+            .map(|v| format!("[{}, {}]", v[of[0]], v[of[1]]));
         all.collect::<Vec<_>>().join(", ")
     };
     let feathers = |of: usize| {
@@ -263,4 +266,164 @@ pub(super) fn shape(m: &MaskPath) -> String {
         points([4, 5]),
         m.closed
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use after_effects_sys as ae;
+    use bae_aex_host::ipc::{CompInfo, StreamKind};
+
+    use super::super::dynamic::tests::{layer, node};
+    use super::super::{idle, ok, with_idle};
+    use super::*;
+
+    /// How many masks the layer has.
+    static MASKS: Mutex<usize> = Mutex::new(2);
+
+    /// Comp 9 with layer 7, whose masks are at 10, 20 …
+    fn scene() -> Scene {
+        let part = |name: &str, kind, value| bae_aex_host::ipc::StreamNode {
+            kind,
+            value: [value, 0.0, 0.0, 0.0],
+            ..node(name, StreamGroup::Leaf, Vec::new())
+        };
+        let mask = |i: usize| {
+            let mut path = part("ADBE Mask Shape", StreamKind::Path, 0.0);
+            path.path = Some(MaskPath {
+                id: 1,
+                name: String::new(),
+                closed: true,
+                inverted: false,
+                mode: 1,
+                vertices: vec![[10.0 * (i + 1) as f64, 0.0, 0.0, 0.0, 0.0, 0.0]],
+                opacity: 100.0,
+                feather: [0.0; 2],
+                expansion: 0.0,
+                linear_falloff: false,
+                feathers: Vec::new(),
+            });
+            let opacity = part("ADBE Mask Opacity", StreamKind::OneD, 50.0);
+            node("ADBE Mask Atom", StreamGroup::Named, vec![path, opacity])
+        };
+        let many = *MASKS.lock().unwrap();
+        let masks = (0..many).map(mask).collect();
+        let masks = node("ADBE Mask Parade", StreamGroup::Indexed, masks);
+        let root = node("ADBE AV Layer", StreamGroup::Named, vec![masks]);
+        let fact = |i| bae_aex_host::ipc::SceneMask {
+            name: format!("Mask {}", i + 1),
+            mode: 2,
+            locked: i == 1,
+            ..Default::default()
+        };
+        Scene {
+            comp: CompInfo {
+                id: 9,
+                width: 100,
+                height: 100,
+                pixel_aspect: 1.0,
+                frame_rate: [25, 1],
+                duration: 10.0,
+                ..CompInfo::default()
+            },
+            time: 1.0,
+            layers: vec![layer(7, Some(root))],
+            masks: vec![(7, (0..many).map(fact).collect())],
+        }
+    }
+
+    /// In idle time a plug-in gets a layer's second mask, reads it, and deletes the first one:
+    /// what it holds is the same mask, which is the first one now.
+    #[test]
+    fn a_mask_stays_the_same_when_another_one_goes() {
+        let mut sent: Vec<String> = Vec::new();
+        let mut script = |source: &str| {
+            sent.push(source.to_owned());
+            Ok(match source {
+                s if s.contains("__scene") => serde_json::to_string(&scene()).unwrap(),
+                s if s.contains("p.remove();") => {
+                    *MASKS.lock().unwrap() -= 1;
+                    String::new()
+                }
+                s if s.contains("instanceof CameraLayer") => {
+                    "[7,9,1,0,0,10,100,false,false,100,100,\"av\",1,25,[0,0,0],true,false,false,false,false,false,4212,1]".into()
+                }
+                _ => String::new(),
+            })
+        };
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let suite = super::super::masks::mask_suite(ae::kAEGPMaskSuiteVersion6 as i32).unwrap();
+        // SAFETY: that version of the suite; every pointer is a local.
+        let suite = unsafe { &*suite.cast::<ae::AEGP_MaskSuite6>() };
+        with_idle(None, 1, &mut script, || unsafe {
+            let layer = idle::layer_handle(None, "app.project.layerByID(7)").unwrap();
+            let mut many = 0;
+            assert_eq!(suite.AEGP_GetLayerNumMasks.unwrap()(layer, &mut many), ok());
+            assert_eq!(many, 2);
+            let [mut first, mut second] = [std::ptr::null_mut(); 2];
+            let by_index = suite.AEGP_GetLayerMaskByIndex.unwrap();
+            assert_eq!(by_index(layer, 0, &mut first), ok());
+            assert_eq!(by_index(layer, 1, &mut second), ok());
+            assert_ne!(by_index(layer, 2, &mut std::ptr::null_mut()), ok());
+            let locked = |mask| {
+                let mut locked = 9;
+                assert_eq!(
+                    suite.AEGP_GetMaskLockState.unwrap()(mask, &mut locked),
+                    ok()
+                );
+                locked
+            };
+            assert_eq!([locked(first), locked(second)], [0, 1]);
+            let mut mode = 0;
+            assert_eq!(suite.AEGP_GetMaskMode.unwrap()(second, &mut mode), ok());
+            assert_eq!(mode as i64, ae::PF_MaskMode_SUBTRACT as i64);
+            assert_eq!(suite.AEGP_SetMaskInvert.unwrap()(second, 1), ok());
+            assert_eq!(suite.AEGP_DeleteMaskFromLayer.unwrap()(first), ok());
+            // (The project is another one now.)
+            COMPS.with_borrow_mut(Vec::clear);
+            assert_ne!(suite.AEGP_GetMaskMode.unwrap()(first, &mut mode), ok());
+            assert_eq!(suite.AEGP_GetMaskMode.unwrap()(second, &mut mode), ok());
+            assert_eq!(suite.AEGP_SetMaskInvert.unwrap()(second, 0), ok());
+            for mask in [first, second] {
+                assert_eq!(suite.AEGP_DisposeMask.unwrap()(mask), ok());
+            }
+        });
+        let changes: Vec<_> = sent.iter().filter(|s| s.contains("p.inverted")).collect();
+        let place = |i: usize| format!(r#"l.property("ADBE Mask Parade").property({i})"#);
+        assert!(changes[0].contains(&place(2)), "{changes:#?}");
+        assert!(changes[1].contains(&place(1)), "{changes:#?}");
+    }
+
+    #[test]
+    fn a_path_is_a_shape_in_a_script() {
+        let path = MaskPath {
+            id: 1,
+            name: String::new(),
+            closed: false,
+            inverted: false,
+            mode: 1,
+            vertices: vec![
+                [1.0, 2.0, 0.0, -1.0, 0.5, 0.0],
+                [3.0, 4.0, 0.0, 0.0, 0.0, 0.0],
+            ],
+            opacity: 100.0,
+            feather: [0.0; 2],
+            expansion: 0.0,
+            linear_falloff: false,
+            feathers: Vec::new(),
+        };
+        let script = shape(&path);
+        assert!(
+            script.contains("s.vertices = [[1, 2], [3, 4]];"),
+            "{script}"
+        );
+        assert!(
+            script.contains("s.outTangents = [[0.5, 0], [0, 0]];"),
+            "{script}"
+        );
+        assert!(script.contains("s.closed = false;"), "{script}");
+    }
 }

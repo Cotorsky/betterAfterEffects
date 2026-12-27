@@ -72,17 +72,30 @@ unsafe fn node(h: ae::AEGP_MaskRefH) -> Option<u32> {
     }
 }
 
-/// The stream of mask `h` that is called `name` in the layer's tree; `None`: itself.
+/// The stream of mask `h` that is called `name` in the layer's tree; `None`: itself. (While a
+/// frame is drawn BAE is asked for the tree if it is not there.)
 ///
 /// # Safety
-/// As [`node`].
+/// `h` is null or from [`give`], not disposed; called while the plug-in runs a command or an
+/// idle hook.
 pub(super) unsafe fn property(h: ae::AEGP_MaskRefH, name: Option<&str>) -> Option<StreamRef> {
-    // SAFETY: as the caller accepts; called while the plug-in runs a command or an idle hook.
-    let (layer, index) = scene::found(unsafe { node(h) }?)?;
+    // SAFETY: as the caller accepts.
+    let (layer, index) = match unsafe { h.cast::<Held>().as_ref() }? {
+        Held::Node(node) => scene::found(*node)?,
+        Held::Drawn(place) => {
+            // SAFETY: as the caller accepts.
+            let frame = unsafe { frame() }?;
+            let layer = frame.when.layer.id;
+            of(frame, layer)?;
+            let tree = frame.slot(layer)?.entries();
+            let parade = tree.iter().find(|e| e.match_name == *"ADBE Mask Parade")?;
+            (layer, *parade.children.get(*place)?)
+        }
+    };
     let Some(name) = name else {
         return Some(StreamRef::Tree { layer, index });
     };
-    // SAFETY: as above.
+    // SAFETY: as the caller accepts.
     let tree = unsafe { scene::frame_of(layer) }?.slot(layer)?.entries();
     let parts = &tree.get(index as usize)?.children;
     let part = (parts.iter()).find(|c| tree[**c as usize].match_name == *name)?;
@@ -433,10 +446,7 @@ unsafe extern "C" fn set_falloff(
     }
 }
 
-unsafe extern "C" fn set_color(
-    m: ae::AEGP_MaskRefH,
-    color: *const ae::AEGP_ColorVal,
-) -> ae::A_Err {
+unsafe extern "C" fn set_color(m: ae::AEGP_MaskRefH, color: *const ae::AEGP_ColorVal) -> ae::A_Err {
     // SAFETY: the plug-in's color.
     let Some(c) = (unsafe { color.as_ref() }) else {
         return bad();
@@ -453,8 +463,7 @@ unsafe extern "C" fn new_mask(
     index: *mut ae::A_long,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out values; layer handles are `When`s first.
-    let (when, mask, index) =
-        unsafe { (layer.cast::<When>().as_ref(), fresh(mask), fresh(index)) };
+    let (when, mask, index) = unsafe { (layer.cast::<When>().as_ref(), fresh(mask), fresh(index)) };
     let body = "var m = l.property('ADBE Mask Parade').addProperty('ADBE Mask Atom'); \
                 return String(m.propertyIndex - 1);";
     let made = idle::change_layer(layer, body);

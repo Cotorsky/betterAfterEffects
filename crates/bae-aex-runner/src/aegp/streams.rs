@@ -514,7 +514,9 @@ fn on_expression(layer: u32, property: &str, body: &str) -> Result<String, ae::A
 /// [`on_stream`] of layer `layer`'s stream `which`.
 fn on_property(layer: u32, which: i32, body: &str) -> Result<String, ae::A_Err> {
     let property = match idle_property(which) {
-        Some(name) => Some(format!("l.property('ADBE Transform Group').property('{name}')")),
+        Some(name) => Some(format!(
+            "l.property('ADBE Transform Group').property('{name}')"
+        )),
         None => {
             // SAFETY: called while the plug-in runs a command or an idle hook.
             let frame = unsafe { scene::frame_of(layer) };

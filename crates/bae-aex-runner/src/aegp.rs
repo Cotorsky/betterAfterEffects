@@ -1027,8 +1027,8 @@ mod times;
 pub use application::wants_idle_time;
 pub(crate) use register::commands;
 pub use register::over;
-pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};
 pub(crate) use scene::scene_at;
+pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};
 pub(crate) use script::{hooks, now, with_idle};
 
 /// Function `name` of `suite` at `version`, as a plug-in gets it.

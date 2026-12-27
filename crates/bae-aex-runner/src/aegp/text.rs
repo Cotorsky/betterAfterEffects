@@ -92,13 +92,9 @@ unsafe extern "C" fn new_outlines(
 ) -> ae::A_Err {
     // SAFETY: called in a command; layer handles are `When`s first; the
     // plug-in's time and out value.
-    let (Some(when), Some(t), Some(out)) = (unsafe {
-        (
-            layer.cast::<When>().as_ref(),
-            time.as_ref(),
-            fresh(out),
-        )
-    }) else {
+    let (Some(when), Some(t), Some(out)) =
+        (unsafe { (layer.cast::<When>().as_ref(), time.as_ref(), fresh(out)) })
+    else {
         return bad();
     };
     // SAFETY: as above.
