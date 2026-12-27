@@ -591,7 +591,7 @@ fn letter(ours: &Value, again: &Value, new: &Value, name: &str) -> String {
         )
     };
     let mut text = format!(
-        "作者在自己的仓库发了新版，机器不能自己收，要人看过才能上。\n\n- 仓库：https://github.com/{follow}\n- 版本：{} 到 {name}\n- 权限：原来 {}，现在 {}\n",
+        "作者在自己的仓库发了新版，机器不能自己收，要人看过才能上。\n\n- 仓库：https://github.com/{follow}\n- 版本：{} 到 {name}（前一个是上次有人看过的）\n- 权限：原来 {}，现在 {}\n",
         before["version"].as_str().unwrap_or("没有"),
         or_none(&had),
         or_none(&has),
