@@ -746,6 +746,43 @@ mod folder_tests {
         assert_eq!(files_in(&[ae.plug_ins()], &[]).files, [glow]);
     }
 
+    /// Plug-ins in a folder with a Chinese name behind a junction, as when they were moved to
+    /// another disk; and a folder this user may not look into.
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_is_followed_and_a_folder_that_is_shut_is_said() {
+        let run = |program: &str, args: &[&str]| {
+            let ran = std::process::Command::new(program).args(args).output();
+            let ran = ran.unwrap();
+            let said = String::from_utf8_lossy(&ran.stdout);
+            assert!(ran.status.success(), "{program} {args:?}: {said}");
+        };
+        let root = tempfile::tempdir().unwrap();
+        put(root.path().join("disk/辉光/Glow"));
+        let shut = put(root.path().join("plug-ins/shut/Hidden"));
+        let shut = shut.parent().unwrap();
+        let [moved, disk, closed] = [
+            &root.path().join("plug-ins/moved"),
+            &root.path().join("disk"),
+            shut,
+        ]
+        .map(|p| p.display().to_string().replace('/', "\\"));
+        run("cmd", &["/c", "mklink", "/J", &moved, &disk]);
+        // (Everybody, in any language.)
+        run("icacls", &[&closed, "/deny", "*S-1-1-0:(RX)"]);
+        let found = files_in(&[root.path().join("plug-ins")], &[]);
+        run("icacls", &[&closed, "/remove:d", "*S-1-1-0"]);
+        let glow = Path::new(&moved).join("辉光").join("Glow.aex");
+        assert_eq!(found.files, [glow]);
+        assert_eq!(found.shut.len(), 1, "{:?}", found.shut);
+        assert_eq!(found.shut[0].path, Path::new(&closed));
+        assert!(
+            found.shut[0].why.contains("(os error 5)"),
+            "{:?}",
+            found.shut
+        );
+    }
+
     /// A folder that cannot be looked into is said, one that is not there is not.
     #[cfg(target_os = "macos")]
     #[test]
