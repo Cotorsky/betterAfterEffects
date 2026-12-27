@@ -14,7 +14,10 @@ pub unsafe fn ask(a: &Ask) {
     unsafe {
         display(a);
         lights(a);
-        switches(a);
+        // (Asked for them while it draws, After Effects ends.)
+        if !a.is("SMART_") {
+            switches(a);
+        }
         qualities(a);
     }
 }
