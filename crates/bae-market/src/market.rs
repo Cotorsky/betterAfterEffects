@@ -16,8 +16,9 @@ use crate::{Done, Installed, Origin, Problem, Staged, Store};
 /// Where the catalog is. The next one is asked when one does not answer; all of them serve the
 /// same signed file. One more is one more line.
 pub const CATALOGS: &[&str] = &[
-    // (A branch of its own: nobody but the machines that publish write there.)
-    "https://raw.githubusercontent.com/FELIXDAD/betterAfterEffects/market/catalog.signed",
+    // (A branch of its own: nobody but the machines that publish write there. It cannot be called
+    // `market` while there are branches `market/…`.)
+    "https://raw.githubusercontent.com/FELIXDAD/betterAfterEffects/market-catalog/catalog.signed",
     // For where GitHub does not answer. It has the packages of others, too.
     "https://rimlight.studio/bae/market/catalog.signed",
 ];
