@@ -24,7 +24,7 @@ PF Color Settings Suite AEGP_GetNewColorProfileDescription .*\[USER_CHANGED_PARA
 PF Color Settings Suite AEGP_Get\w+ .*\[USER_CHANGED_PARAM 11\]	AE had lost the profile it was asked for
 PF Color Settings Suite AEGPD_GetWorkingColorSpaceId .*\[USER_CHANGED_PARAM (8|9|1\d)\]	another number for the same space (of 11 AE had lost the profile)
 PF Color Settings Suite version 	tables of its own, longer than they say
-PF World Suite version 2	a table of its own
+PF (World|ANSI) Suite version 2	a table of its own
 AEGP Register Suite version 	a table of its own
 DRAWBOT Surface Suite version 2	two functions of it do the same
 in_data->utils get_platform_data 6 	only on a Mac
