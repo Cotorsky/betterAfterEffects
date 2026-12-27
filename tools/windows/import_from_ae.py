@@ -96,13 +96,21 @@ def put(name, text):
         file.write(text.encode())
 
 
-def settings(out):
+def settings(out, project):
     """The settings of an AE that somebody has worked with."""
     main = '["Workspace Preference Section 4"]\r\t"Current Workspace3" = ' + written(WORKSPACE) + "\r"
     # Tool tips are off and the grid is red; the time between two auto-saves is as AE comes.
     general = '["Auto Save"]\r\t"Auto Save Interval" = "20"\r["Main Pref Section v2"]\r'
     general += '\t"Pref_TOOL_TIPS" = 00\r\t"Pref_GRID_COLOR" = "0xffff0000"\r\t"Enable Gradients" = 01\r'
     put("Adobe After Effects 26.2 Prefs-indep-general.txt", general)
+    # A template the user made: "Review", half resolution. And the project opened last.
+    head, record = bytearray(52), bytearray(2182)
+    head[11], head[18], head[19] = 1, 0x08, 0x86
+    record[70:76] = b"Review"
+    record[39], record[41], record[2129] = 2, 2, 1
+    put("Adobe After Effects 26.2 Prefs-indep-render.txt",
+        '["Render Settings Preference Section v70 "]\r\t"Render Settings List" = ' + (head + record).hex().upper() + "\r")
+    main += '["Most Recently Used (MRU) Search v2"]\r\t"MRU Project Path ID # 0, File Path" = ' + project.encode().hex().upper() + "\r"
     # AE's own shortcuts, and the user's: Composition Settings has another key, a command BAE does not have as well.
     table = '["CEggApp"]\r\t"ToggleTransmit" = "({})"\r["CSwitchboard"]\r\t"CompSettings" = "({})"\r'.format
     put("aeks/After Effects Default.txt", table("PadSlash", "Ctrl+K"))
@@ -180,7 +188,7 @@ def main():
     os.makedirs(os.path.dirname(panel), exist_ok=True)
     with open(panel, "w") as file:
         file.write("var w = this; w.add('statictext', undefined, 'The panel is open'); w.layout.layout(true);")
-    settings(out)
+    settings(out, os.path.abspath(sys.argv[3]))
     try:
         run(exe, out, results)
     finally:
@@ -213,9 +221,11 @@ def run(exe, out, results):
     found = me.sees(WORKSPACE)
     results.add(bool(found) and bool(me.sees(SCRIPT, 2)), f"it lists what this After Effects has: {found}")
     me.shot("window")
-    for kind in ("Preferences", "Keyboard Shortcuts", "Workspaces"):
+    for kind in ("Preferences", "Keyboard Shortcuts", "Render Templates", "Recent Projects", "Workspaces"):
         me.click(kind)
         me.shot(kind.lower().replace(" ", "_"))
+    # (Not chosen from the start.)
+    me.mouse.hand.click(me.mouse.middle("^" + re.escape(said("Import: {name}").replace("{name}", said("Recent Projects"))) + "$"))
     me.click("Import")
     left = me.sees("com.example.library")
     results.add(bool(left), f"it says what was left out: {left}")
@@ -234,6 +244,8 @@ def run(exe, out, results):
     mine = json.dumps(imported)
     results.add('"appearance.show_tool_tips": false' in mine and '"grids_guides.grid_color": "#ff0000"' in mine,
                 "the preferences changed in After Effects are BAE's")
+    results.add('"Review"' in mine, "the template made in After Effects is there")
+    results.add("eyes.aep" in mine, "the project opened last in After Effects is a recent one")
     results.add("auto_save_interval" not in mine, "After Effects' defaults are left alone")
     results.add(bool(changed), f"BAE has written what it took over: {changed}")
 
