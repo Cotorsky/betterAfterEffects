@@ -6247,7 +6247,12 @@ impl Module {
                     .map(|f| std::mem::take(&mut f.arbitrary))
                     .unwrap_or_default(),
                 (*call).unsupported.take(),
-                (*call).frame.as_ref().and_then(|f| f.layers_wanted),
+                // (While the user works with it nothing is drawn again for that.)
+                (*call)
+                    .frame
+                    .as_ref()
+                    .filter(|_| (*call).dialog.is_none())
+                    .and_then(|f| f.layers_wanted),
                 (*call).frame.as_ref().is_some_and(|f| f.told_old),
             )
         };
