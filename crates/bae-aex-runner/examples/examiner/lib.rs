@@ -53,6 +53,30 @@ impl Ask {
 
     pub fn note(&self, name: &str, about: &str, err: i32, value: impl std::fmt::Display) {
         log::note(name, about, &self.when, err, &value.to_string());
+        self.complaint(about);
+    }
+
+    /// Notes what the host has to complain about since the last time, and what was asked
+    /// before that: After Effects tells the script of it that caused the command.
+    fn complaint(&self, about: &str) {
+        static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+        let (mut said, mut number) = ([0u8; 512], 0);
+        // SAFETY: the host's suite; out values are locals.
+        unsafe {
+            let suite: Option<&ae::AEGP_UtilitySuite6> =
+                self.suite(ae::kAEGPUtilitySuite, ae::kAEGPUtilitySuiteVersion6 as u32);
+            let Some(f) = suite.and_then(|u| u.AEGP_GetLastErrorMessage) else {
+                return;
+            };
+            f(said.len() as _, said.as_mut_ptr().cast(), &mut number);
+        }
+        let said = CStr::from_bytes_until_nul(&said).map(|s| s.to_string_lossy().into_owned());
+        let said = said.unwrap_or_default();
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if *last != said {
+            log::complaint(&format!("{} | {about} | {number} {said}\n", self.when));
+            *last = said;
+        }
     }
 
     /// # Safety

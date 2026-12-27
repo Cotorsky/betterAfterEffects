@@ -43,10 +43,21 @@ pub fn note(name: &str, about: &str, when: &str, err: i32, value: &str) {
     let Some(folder) = folder().as_ref().filter(|_| first(&line)) else {
         return;
     };
+    append(folder.join("answers.tsv"), &line);
+}
+
+/// What the host complained about, for people: `<folder>/complaints.txt`.
+pub fn complaint(line: &str) {
+    if let Some(folder) = folder() {
+        append(folder.join("complaints.txt"), line);
+    }
+}
+
+fn append(to: PathBuf, line: &str) {
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(folder.join("answers.tsv"));
+        .open(to);
     // One write: BAE's runners are several processes.
     if let Ok(mut file) = file {
         let _ = file.write_all(line.as_bytes());
