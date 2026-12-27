@@ -144,7 +144,7 @@ def without_after_effects(results, program, package, out):
     bae, mouse = me.bae, me.mouse
     # The line comes when the welcome page goes.
     there = set(windows())
-    click(*bae.at(HOME_NEW_PROJECT))
+    click(*bae.at_points(HOME_NEW_PROJECT))
     link = until(lambda: mouse.rects("^Show the Folder$"), 40, None)
     said = [n[0] for n in mouse.panels.read() if "beside the BAE program" in n[0]]
     bae.shot("astray")
@@ -222,7 +222,7 @@ def with_two_after_effects(results, program, out):
                         os.remove(os.path.join(folder, file))
             what = "two After Effects" if both else "2026 is only empty folders"
             me = Person(os.path.join(program, "bae.exe"), os.path.join(out, "both" if both else "one"))
-            click(*me.bae.at(HOME_NEW_PROJECT))
+            click(*me.bae.at_points(HOME_NEW_PROJECT))
             time.sleep(4)
             me.bae.prepared()
             print("scene:", me.bae.tool("script_run", source=SCENE)[:200], flush=True)
