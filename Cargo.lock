@@ -7791,6 +7791,7 @@ name = "xtask"
 version = "0.2.5"
 dependencies = [
  "anyhow",
+ "bae-delta",
  "ed25519-compact",
  "png",
  "serde",
