@@ -1,7 +1,7 @@
 # What reading the code says of an answer that is there but not whole: owner (or group), name (`*`: all of the owner's), kind, what it is.
 # pretends: says that it is done, and is not. nothing: the same, and nothing is lost by it. part: some of it. other: not what AE says. none: not there.
-AEGP Register Suite	AEGP_RegisterCommandHook	pretends	收下，但菜单里没有这条命令，回调永远不会被叫（日志说一次 BAE 还没有）
-AEGP Register Suite	AEGP_RegisterUpdateMenuHook	pretends	收下，但菜单里没有这条命令，回调永远不会被叫（日志说一次 BAE 还没有）
+AEGP Register Suite	AEGP_RegisterCommandHook	part	通用插件的会叫；效果自己登记的不叫（日志说一次）
+AEGP Register Suite	AEGP_RegisterUpdateMenuHook	part	通用插件的会叫；效果自己登记的不叫（日志说一次）
 AEGP Register Suite	AEGP_RegisterArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
 AEGP Register Suite	AEGP_RegisterInteractiveArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
 AEGP Register Suite	AEGP_RegisterIO	pretends	收下，它认识的文件格式导入不了、导不出（日志写一句）
@@ -11,17 +11,8 @@ AEGP Register Suite	AEGP_RegisterAboutStringHook	nothing	收下不用；只影�
 AEGP Register Suite	AEGP_RegisterAboutHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterPresetLocalizationString	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑
-AEGP Command Suite	AEGP_InsertMenuCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
-AEGP Command Suite	AEGP_RemoveMenuCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
-AEGP Command Suite	AEGP_SetMenuCommandName	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
-AEGP Command Suite	AEGP_EnableCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
-AEGP Command Suite	AEGP_DisableCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
-AEGP Command Suite	AEGP_CheckMarkMenuCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
-AEGP Workspace Panel Suite	AEGP_RegisterCreatePanelHook	pretends	收下，面板不出现（日志说一次 BAE 还没有）
-AEGP Workspace Panel Suite	AEGP_UnRegisterCreatePanelHook	pretends	收下，面板不出现（日志说一次 BAE 还没有）
-AEGP Workspace Panel Suite	AEGP_SetTitle	pretends	收下，面板不出现（日志说一次 BAE 还没有）
-AEGP Workspace Panel Suite	AEGP_ToggleVisibility	pretends	收下，面板不出现（日志说一次 BAE 还没有）
-AEGP Workspace Panel Suite	AEGP_IsShown	other	永远答“没显示”
+AEGP Command Suite	AEGP_InsertMenuCommand	part	通用插件的命令在 BAE 同一个菜单里；效果自己加的不显示（日志说一次）
+AEGP Workspace Panel Suite	AEGP_RegisterCreatePanelHook	part	通用插件的面板是浮在 BAE 上面的窗口，不能停靠；效果自己登记的不显示（日志说一次）
 AEGP Utility Suite	AEGP_StartQuietErrors	nothing	插件进程本来就不弹错误框
 AEGP Utility Suite	AEGP_EndQuietErrors	nothing	插件进程本来就不弹错误框
 AEGP Utility Suite	AEGP_PaintPalSetForeColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
@@ -43,8 +34,6 @@ PF AE Adv App Suite	PF_SaveBackgroundState	pretends	不把 BAE 带到前面（�
 PF AE Adv App Suite	PF_ForceForeground	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
 PF AE Adv App Suite	PF_RestoreBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
 PF AE Adv App Suite	PF_SaveProject	part	报错；AE 存盘
-PF AE Adv Item Suite	PF_MoveTimeStep	pretends	当前时间不动（日志说一次 BAE 还没有）
-PF AE Adv Item Suite	PF_MoveTimeStepActiveItem	pretends	当前时间不动（日志说一次 BAE 还没有）
 PF AE Adv Item Suite	PF_TouchActiveItem	nothing	
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	other	永远答“开着”
 PF AE App Suite	PF_CreateNewAppProgressDialog	pretends	进度窗口不出现，插件照样往下做（日志说一次 BAE 还没有）
@@ -67,7 +56,8 @@ AEGP Camera Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件�
 AEGP Text Layer Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有
 AEGP Text Document Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有，改文字拒绝
 AEGP Layer Render Options Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有
-AEGP Render Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有；只画效果所在合成里的图层，分辨率要和这一帧一样
+AEGP Render Suite	*	part	画帧时能要自己合成里的图层，分辨率要和这一帧一样；空闲时、点按时、菜单命令里能要整个合成的一帧，素材项不行，图层不行
+AEGP Render Options Suite	*	part	空闲时、点按时、菜单命令里有；场、参考线图层、画质记得住，画的时候不看
 AEGP Stream Suite	*	part	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay
 AEGP Layer Suite	AEGP_GetLayerMaskedBounds	part	空闲时没有
 AEGP Layer Suite	AEGP_GetLayerToWorldXform	part	空闲时没有
@@ -97,7 +87,6 @@ event out_flags	PF_EO_NEVER_UPDATE	none	不看
 out_flags	PF_OutFlag_REFRESH_UI	none	不看：控件点完总会重画一次，别处要的不画
 out_flags	PF_OutFlag_SEND_DO_DIALOG	none	不看：第一次加上效果时该弹的选项窗口不弹
 out_flags	PF_OutFlag_DISPLAY_ERROR_MESSAGE	none	不分错误和提示，消息照样显示
-out_flags	PF_OutFlag_NOP_RENDER	none	不看：插件说“这一帧不用画”，BAE 照画
 out_flags	PF_OutFlag_WORKS_IN_PLACE	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags	PF_OutFlag_SEQUENCE_DATA_NEEDS_FLATTENING	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags	PF_OutFlag_PiPL_OVERRIDES_OUTDATA_OUTFLAGS	nothing	不看也对：BAE 总是按“要压平”处理
