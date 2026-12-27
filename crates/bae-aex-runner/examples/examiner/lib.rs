@@ -7,6 +7,7 @@
 // (The bindings' constants are signed on Windows.)
 #![allow(clippy::unnecessary_cast)]
 
+mod changes;
 mod library;
 mod log;
 mod markers;
@@ -150,6 +151,7 @@ fn ask(a: &Ask) {
         versions::ask(a);
         moments::ask(a);
         library::ask(a);
+        changes::ask(a);
     }
     log::at("done");
 }
