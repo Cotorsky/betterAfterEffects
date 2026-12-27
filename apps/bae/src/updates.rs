@@ -645,13 +645,22 @@ mod tests {
         h.run_steps(4);
     }
 
-    /// From “there is one” to the restart, and what each button does.
+    fn choose(h: &Harness<'_, Shown>, key: &str, on: bool) {
+        let prefs = h.state().updates.prefs.clone();
+        let mut changed = (*prefs.current()).clone();
+        changed.set(key, on);
+        prefs.set(changed).unwrap();
+    }
+
+    /// From “there is one” to the restart, and what each button does, for those who want to be
+    /// asked before anything is downloaded.
     #[test]
     fn a_new_version_is_offered_downloaded_and_installed() {
         let folder = tempfile::tempdir().unwrap();
         let mut h = harness(place(&folder), &folder);
         h.run_steps(2);
         assert!(texts(&h).is_empty(), "nothing to say: {:?}", texts(&h));
+        choose(&h, IN_BACKGROUND, false);
         let set = |h: &mut Harness<'_, Shown>, status| {
             h.state().updates.updater.set(status);
             h.run_steps(3);
@@ -736,12 +745,6 @@ mod tests {
         assert!(texts(&h).is_empty(), "{:?}", texts(&h));
         // Downloaded in the background: nobody hears of it before it is there, unless they
         // want to be asked first.
-        let choose = |h: &Harness<'_, Shown>, key: &str, on: bool| {
-            let prefs = h.state().updates.prefs.clone();
-            let mut changed = (*prefs.current()).clone();
-            changed.set(key, on);
-            prefs.set(changed).unwrap();
-        };
         let (done, size) = (1, 2);
         let version = NEW;
         for (status, tells) in [
@@ -775,10 +778,7 @@ mod tests {
         click(&mut h, "Close");
         assert!(texts(&h).is_empty(), "{:?}", texts(&h));
         // Switched off: nothing is asked of anybody.
-        let prefs = h.state().updates.prefs.clone();
-        let mut off = (*prefs.current()).clone();
-        off.set(AUTOMATICALLY, false);
-        prefs.set(off).unwrap();
+        choose(&h, AUTOMATICALLY, false);
         h.state().updates.updater.set(Status::Idle);
         h.state_mut().updates.tick(next).unwrap();
         assert_eq!(h.state().updates.updater.status(), Status::Idle);
