@@ -4945,18 +4945,20 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             // AE's "Add and Reveal a New … Keyframe" (`only`): a key is added,
             // never removed, and only that property is shown.
             let only = inv.params.get("only").and_then(|v| v.as_bool()) == Some(true);
-            let key_here = |path: &PrimPath| {
-                let kt = query::to_key_time(stage, path, now);
-                query::attr_spec(stage, path, attr).is_some_and(|a| a.keyframes.contains_key(&kt))
-            };
+            // The current time in each one's own, and whether it has a keyframe there.
+            let here = targets.iter().map(|(_, path)| {
+                let time = query::to_key_time(stage, path, now);
+                let spec = query::attr_spec(stage, path, attr);
+                (time, spec.is_some_and(|a| a.keyframes.contains_key(&time)))
+            });
+            let here: Vec<(Time, bool)> = here.collect();
             // AE 26.2.1: the layer selected first decides for all of them. With a
             // keyframe here on it, the ones here go; without, each gets one that
             // has none. One step, whatever they had.
-            let remove = !only && targets.first().is_some_and(|(_, path)| key_here(path));
+            let remove = !only && here.first().is_some_and(|(_, key)| *key);
             let (mut keys, mut edits) = (Vec::new(), Vec::new());
-            for (_, path) in &targets {
-                let time = query::to_key_time(stage, path, now);
-                if key_here(path) {
+            for ((_, path), (time, key)) in targets.iter().zip(here) {
+                if key {
                     if remove {
                         keys.push(KeyRef::new(path.clone(), attr, time));
                     }
