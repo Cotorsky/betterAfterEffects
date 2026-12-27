@@ -16,7 +16,10 @@ function note(text, more) {
 }
 function examined(c, n) {
     var l = solid(c, "effect", [0.2, 0.4, 0.6]);
-    var fx = l.property("ADBE Effect Parade").addProperty("BAE Examiner");
+    var all = l.property("ADBE Effect Parade");
+    // (After Effects hands on what the examiner's questions were answered with.)
+    try { all.addProperty("BAE Examiner"); } catch (e) { say(e.message); }
+    var fx = all.property(1);
     fx.property(1).setValue(n);
     return fx;
 }

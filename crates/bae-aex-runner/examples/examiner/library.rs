@@ -186,7 +186,8 @@ unsafe fn footage(a: &Ask, all: &[(String, ae::AEGP_ItemH)]) {
                 e,
                 format!("{files} {each}"),
             );
-            for (frame, index) in [(-1, 0), (0, 0), (0, 1)] {
+            // (Asked for a second file of one, After Effects ends.)
+            for (frame, index) in [(0, 0)] {
                 let mut path = std::ptr::null_mut();
                 let e = call!(s, AEGP_GetFootagePath(main, frame, index, &mut path));
                 // (Where it is differs from computer to computer.)
