@@ -53,4 +53,4 @@ plug 1.3.0 script; job 1.3.0; publish "it carries a script (and nobody asks for 
 job 1.3.0 "" waiting; publish "a script waits for a person"; sed 's/^/  | /' "$w/net/gh.log"; git ls-remote --heads origin | sed 's/^[0-9a-f]*/  branch/'
 publish "asked only once"; grep -c '^gh' "$w/net/gh.log" | sed 's/^/  gh was called: /'
 plug 1.4.0 "" "After Effects"; job 1.4.0; publish "another name"; listed
-git worktree prune; rm -rf "$w/served"; git fetch -q origin market-catalog; git worktree add -q --detach "$w/served" FETCH_HEAD; ( cd "$w/served"; echo x >> catalog.signed; git commit -q -am other; git push -q origin HEAD:market-catalog ); plug 1.5.0; publish "somebody else's catalog"
+rm -rf "$w/served"; git worktree prune; git fetch -q origin market-catalog; git worktree add -q --detach "$w/served" FETCH_HEAD; ( cd "$w/served"; echo x >> catalog.signed; git commit -q -am other; git push -q origin HEAD:market-catalog ); plug 1.5.0; publish "somebody else's catalog"
