@@ -121,7 +121,9 @@ fn what_is_asked_in_idle_time_is_seen_after_one_start() {
 
     // From then on it is as before, in the same process.
     let idles = count("idles");
-    (0..5).for_each(|_| drop(idle()));
+    for _ in 0..5 {
+        idle();
+    }
     assert_eq!(count("idles"), idles + 5, "{}", said());
     assert_eq!(count("starts"), starts + 1, "{}", said());
     let _ = std::fs::remove_dir_all(&folder);
