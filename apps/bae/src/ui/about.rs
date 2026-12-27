@@ -102,9 +102,11 @@ impl About {
                         pressed = Some(crate::updates::CHECK_NOW);
                     }
                     if dialog::button(ui, tr("What's New"), 0.0).clicked() {
-                        open(&links::release(bae_platform::VERSION));
+                        open(&links::github_downloads(Some(bae_platform::VERSION)));
                     }
                 });
+                ui.add_space(4.0);
+                super::downloads::links(ui, None);
             });
         });
         ui.add_space(14.0);
@@ -276,7 +278,12 @@ mod tests {
         };
         for (label, address) in [
             (short(links::REPOSITORY), links::REPOSITORY.to_owned()),
-            (tr("What's New"), links::release(bae_platform::VERSION)),
+            (
+                tr("What's New"),
+                links::github_downloads(Some(bae_platform::VERSION)),
+            ),
+            (tr("GitHub Downloads"), links::github_downloads(None)),
+            (tr("rimlight.studio Downloads"), links::DOWNLOADS.to_owned()),
             (short(links::VIDEO), links::VIDEO.to_owned()),
             (tr("Join the QQ Group"), links::JOIN_QQ_GROUP.to_owned()),
         ] {

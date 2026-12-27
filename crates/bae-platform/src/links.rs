@@ -3,6 +3,8 @@
 
 /// The project: its code, issues and releases.
 pub const REPOSITORY: &str = "https://github.com/FELIXDAD/betterAfterEffects";
+/// The downloads at the maker's own site.
+pub const DOWNLOADS: &str = "https://rimlight.studio/docs/bae/#download";
 /// What BAE is, shown in a few minutes (Bilibili, in Chinese).
 pub const VIDEO: &str = "https://www.bilibili.com/video/BV1cbSGz1EgS";
 /// The group of users on QQ: its name, its number, and what its picture
@@ -11,9 +13,12 @@ pub const QQ_GROUP_NAME: &str = "BAE 交流 1 群";
 pub const QQ_GROUP: &str = "1141870662";
 pub const JOIN_QQ_GROUP: &str = "https://qm.qq.com/q/wgpptdayJM";
 
-/// What is new in `version`, and its downloads.
-pub fn release(version: &str) -> String {
-    format!("{REPOSITORY}/releases/tag/v{version}")
+/// The downloads at GitHub, of `version` (what is new in it is there, too) or the newest one.
+pub fn github_downloads(version: Option<&str>) -> String {
+    match version {
+        Some(version) => format!("{REPOSITORY}/releases/tag/v{version}"),
+        None => format!("{REPOSITORY}/releases/latest"),
+    }
 }
 
 /// A new issue with `text` in it, for the user to go on with. Nothing is sent before they do.
