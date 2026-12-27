@@ -596,7 +596,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     let project_file = app
         .resource::<bae_ui::files::ProjectFile>()
         .expect("script project location");
-    project_file.set(document.location().map(std::path::Path::to_owned));
+    document.tell(project_file);
     crate::i18n::apply_setting(prefs.current().str(bae_prefs::keys::LANGUAGE));
     bae_ui::settings::apply(&prefs.current());
     document.set_undo_limit(prefs.current().levels_of_undo());
@@ -1324,6 +1324,11 @@ impl Shell {
                     self.workspace.alert(PendingAlert::new(alert));
                 }
             }
+            crate::plugin_waits::SHOW => {
+                if let Some(plugin) = inv.params.get("plugin").and_then(|p| p.as_str()) {
+                    bae_aex::windows::show(std::path::Path::new(plugin));
+                }
+            }
             crate::misplaced::SHOW => {
                 self.set_notice(String::new());
                 if let Some(folder) = inv.params.get("path").and_then(|p| p.as_str()) {
@@ -1502,7 +1507,7 @@ impl Shell {
             self.autosave.reset();
         }
         if let Some(file) = self.app.resource::<bae_ui::files::ProjectFile>() {
-            file.set(self.document.location().map(std::path::Path::to_owned));
+            self.document.tell(file);
         }
         // Edited together with whoever else has it open (nothing to share or
         // join).
@@ -2279,6 +2284,8 @@ impl Shell {
             self.prefs.clone(),
         ));
         service.set_renderer(frames.clone());
+        let tracks = crate::agent_track::AgentTracks::new(&self.app, frames.clone(), true);
+        service.set_analyses(Arc::new(tracks));
         self.app.insert_resource(frames);
         let proxy = std::sync::Mutex::new(self.proxy.clone());
         service.set_wake(move || {
@@ -2826,6 +2833,30 @@ impl Shell {
             }
         } else if let Some(notice) = notices.pop() {
             self.set_notice(ui::plugin_notice(&notice));
+        }
+    }
+
+    /// The plug-in that waits for the user, whenever nothing else is said.
+    fn show_waiting_plugins(&mut self) {
+        let waiting = bae_aex::windows::waiting();
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        let status = &mut view.status;
+        match waiting.first() {
+            Some(waiting) if status.is_free() => {
+                let (text, action) = crate::plugin_waits::notice(waiting);
+                if !status.notice_stays || status.notice != text {
+                    status.say(text);
+                    (status.notice_action, status.notice_stays) = (Some(action), true);
+                }
+            }
+            // (When the other notice goes nothing else may have BAE draw again.)
+            Some(_) => (view.egui_ctx).request_repaint_after(Duration::from_millis(250)),
+            None if status.notice_stays => {
+                status.say(String::new());
+            }
+            None => {}
         }
     }
 
@@ -3508,8 +3539,8 @@ impl Shell {
                 }
                 self.autosave.reset();
                 self.autosave.opened(&job.path);
-                let location = self.document.location().map(std::path::Path::to_owned);
-                self.offer_left_copy(location.as_deref());
+                let kept = self.document.kept_at().map(std::path::Path::to_owned);
+                self.offer_left_copy(kept.as_deref());
                 if let Some(report) = report
                     && let Some(shared) = self.app.resource::<bae_ui_motion::SharedDialogs>()
                 {
@@ -3749,6 +3780,7 @@ impl Shell {
             locks.set_caps_lock(caps_lock::on());
         }
         self.show_plugin_notices();
+        self.show_waiting_plugins();
         self.show_misplaced();
         self.show_undrawn_layer();
         self.show_gpu_memory_notice();
@@ -3884,6 +3916,8 @@ impl Shell {
             #[cfg(not(target_os = "macos"))]
             let text_focus = view.egui_ctx.text_edit_focused() || float_typing;
             menu.sync(workspace.keymap(), &cx, text_focus);
+            #[cfg(windows)]
+            win_keys::follow(workspace.keymap());
             menu.sync_recent_presets(resources);
             menu.sync_workspace_titles(workspace);
             // File ▸ Branches ▸ Switch To, when the lines or the edited one changed.
@@ -4773,8 +4807,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                 // `bae <project>` on a folder that was shared joins it again.
                 if self.smoke.is_none() && self.document.sharing().is_none() {
                     self.join_team();
-                    let location = self.document.location().map(std::path::Path::to_owned);
-                    self.offer_left_copy(location.as_deref());
+                    let kept = self.document.kept_at().map(std::path::Path::to_owned);
+                    self.offer_left_copy(kept.as_deref());
                 }
             }
             Err(error) => self.fail(event_loop, &error),
