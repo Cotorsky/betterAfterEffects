@@ -247,6 +247,11 @@ impl Updates {
         }
     }
 
+    /// Whether the box is up, or comes up with the next frame.
+    pub fn shows(&self) -> bool {
+        self.open || self.news.is_some() || self.to_tell(&self.updater.status())
+    }
+
     /// Draws the box over `ctx`, once it is `calm`; what its buttons run.
     pub fn show(
         &mut self,
@@ -655,7 +660,9 @@ mod tests {
         assert_eq!(updates.updater.status(), Status::Idle);
         let next = updates.tick(now + FIRST_LOOK).unwrap();
         assert_eq!(next, now + FIRST_LOOK + BETWEEN_LOOKS);
+        assert!(!h.state().updates.shows(), "looking draws nothing");
         wait(&mut h);
+        assert!(!h.state().updates.shows());
         assert!(texts(&h).is_empty(), "{:?}", texts(&h));
         // Asked for.
         h.state_mut().updates.check();

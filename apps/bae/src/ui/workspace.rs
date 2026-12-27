@@ -563,6 +563,13 @@ impl Workspace {
         requests
     }
 
+    /// Whether the window has anything about a new version in it, or will: only then it is
+    /// drawn again for one (looking for one and finding none draws nothing).
+    pub fn shows_updates(&self) -> bool {
+        let updates = self.updates.as_ref();
+        updates.is_some_and(|u| u.shows() || self.settings.is_open())
+    }
+
     /// Help ▸ Check for Updates…, and the button in Preferences.
     pub fn check_for_updates(&mut self) {
         if let Some(updates) = &mut self.updates {

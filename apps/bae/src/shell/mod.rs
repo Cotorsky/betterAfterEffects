@@ -5006,7 +5006,11 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.workspace.set_aep_default(&state);
                 self.request_redraw();
             }
-            UserEvent::Updates => self.request_redraw(),
+            UserEvent::Updates => {
+                if self.workspace.shows_updates() {
+                    self.request_redraw();
+                }
+            }
             UserEvent::Folders(crate::folders::Told::List(folders)) => {
                 self.workspace.set_folders(&folders);
                 self.request_redraw();
@@ -5269,7 +5273,9 @@ impl ApplicationHandler<UserEvent> for Shell {
             let busy = self.busy();
             if self.workspace.busy != busy {
                 self.workspace.busy = busy;
-                self.request_redraw();
+                if self.workspace.shows_updates() {
+                    self.request_redraw();
+                }
             }
             let look = self.workspace.updates.as_mut();
             deadline = look.and_then(|updates| updates.tick(now));
