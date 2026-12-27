@@ -156,7 +156,7 @@ pub(crate) fn start(files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices
         if !is_started(kept.files.get(path), runner) {
             return false;
         }
-        let adobes = !kept.files.contains_key(path) && bae_aex_host::binary::made_by_adobe(path);
+        let adobes = !kept.files.contains_key(path) && bae_aex_host::scan::is_adobes(path);
         if adobes {
             let known = Known {
                 stamp: stamp(path),
