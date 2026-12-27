@@ -2906,7 +2906,7 @@ fn a_script_gives_a_project_to_ocio() {
         1,
         "ACES - ACEScg",
         "ACES 1.3 CG v1.0",
-        "ACEScg",
+        "ACES - ACEScg",
         "ACES/ACEScct",
         0,
         "None"

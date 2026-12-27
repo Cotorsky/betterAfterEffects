@@ -232,7 +232,8 @@ fn the_tables_of_aces12_are_computed() {
     assert!(worst[0].0 < 0.0015, "{:?}", worst[0]);
 }
 
-/// Colours of files as After Effects 26.2.1 has them in the working space, measured once
+/// Colours of files as After Effects 26.2.1 has them in the working space, measured once with
+/// each of its three configurations
 /// (`sampleImage` at 32 bits per channel): configuration, working space, the file's space (empty:
 /// the one AE gives it), the file, eight colours.
 #[test]
@@ -312,4 +313,119 @@ fn files_reach_the_working_space_as_in_after_effects() {
     assert!(worst.0 < 0.0015, "{worst:?}");
     not_drawn.dedup();
     assert_eq!(not_drawn, ["Output - sRGB"]);
+}
+
+/// 0.18, 0.5, 0.9 in ACEScg through the views BAE can draw, as After Effects 26.2.1 makes it
+/// (OCIO Display Transform on a solid, `sampleImage` at 32 bits per channel).
+#[test]
+fn views_are_after_effects() {
+    type View = (&'static str, [f64; 3]);
+    const ACES12: [View; 10] = [
+        ("ACES/sRGB", [0.0, 0.665670, 0.803063]),
+        ("ACES/sRGB D60 sim.", [0.0, 0.651265, 0.758223]),
+        ("ACES/P3D65", [0.147743, 0.690597, 0.815980]),
+        ("ACES/P3D65 D60 simulation", [0.177058, 0.680351, 0.780402]),
+        ("ACES/P3D65 Rec.709 Limited", [0.360921, 0.692639, 0.816796]),
+        ("ACES/Rec.2020", [0.409727, 0.661589, 0.796792]),
+        (
+            "ACES/Rec.2020 P3D65 Limited",
+            [0.419568, 0.661842, 0.796787],
+        ),
+        (
+            "ACES/Rec.2020 Rec.709 Limited",
+            [0.463980, 0.664781, 0.797385],
+        ),
+        ("ACES/Rec.709", [0.0, 0.683100, 0.813331]),
+        ("ACES/Rec.709 D60 sim.", [0.0, 0.669446, 0.770827]),
+    ];
+    const SRGB: &str = "sRGB - Display";
+    const REC709: &str = "Rec.1886 Rec.709 - Display";
+    const REC2020: &str = "Rec.1886 Rec.2020 - Display";
+    const P3: &str = "P3-D65 - Display";
+    // (All of the smaller configuration are in the larger one.)
+    const ACES13: [(&str, &str, [f64; 3]); 16] = [
+        (
+            SRGB,
+            "ACES 1.0 - SDR Video",
+            [-0.842772, 0.666248, 0.803191],
+        ),
+        (
+            SRGB,
+            "ACES 1.0 - SDR Video (D60 sim on D65)",
+            [-0.661306, 0.651832, 0.758346],
+        ),
+        (SRGB, "Un-tone-mapped", [-1.01990, 0.759512, 0.986189]),
+        (REC709, "ACES 1.0 - SDR Video", [0.0, 0.683648, 0.813451]),
+        (
+            REC709,
+            "ACES 1.0 - SDR Video (D60 sim on D65)",
+            [0.0, 0.669983, 0.770944],
+        ),
+        (REC709, "Un-tone-mapped", [0.0, 0.772050, 0.986909]),
+        (
+            REC2020,
+            "ACES 1.0 - SDR Video",
+            [0.409970, 0.661964, 0.796889],
+        ),
+        (
+            REC2020,
+            "ACES 1.1 - SDR Video (P3 lim)",
+            [0.409970, 0.661964, 0.796889],
+        ),
+        (
+            REC2020,
+            "ACES 1.1 - SDR Video (Rec.709 lim)",
+            [0.464256, 0.665297, 0.797501],
+        ),
+        (REC2020, "Un-tone-mapped", [0.477247, 0.749013, 0.963104]),
+        (
+            "Rec.2100-PQ - Display",
+            "Un-tone-mapped",
+            [0.342822, 0.440239, 0.499051],
+        ),
+        (
+            "P3-D60 - Display",
+            "ACES 1.0 - SDR Cinema",
+            [0.121393, 0.691496, 0.816267],
+        ),
+        (P3, "ACES 1.0 - SDR Cinema", [0.0, 0.691095, 0.816094]),
+        (
+            P3,
+            "ACES 1.1 - SDR Cinema (D60 sim on D65)",
+            [0.121412, 0.680839, 0.780511],
+        ),
+        (
+            P3,
+            "ACES 1.1 - SDR Cinema (Rec.709 lim)",
+            [0.361216, 0.693206, 0.816928],
+        ),
+        (P3, "Un-tone-mapped", [0.261277, 0.775898, 0.968333]),
+    ];
+    let mut worst = (0.0, String::new());
+    let mut check = |config: &str, space: &str, view: &str, ae: [f64; 3]| {
+        let read = bae_color::ocio::config(config).unwrap();
+        let to = read
+            .seen(space, view)
+            .unwrap_or_else(|| panic!("{config}: {view}"));
+        let got = to.apply_f64([0.18, 0.5, 0.9]);
+        for (got, ae) in got.iter().zip(ae) {
+            let off = (got - ae).abs();
+            if off > worst.0 {
+                worst = (off, format!("{config}: {view}: {got}, AE {ae}"));
+            }
+        }
+    };
+    for (view, ae) in ACES12 {
+        check("ACES 1.2", "ACES - ACEScg", view, ae);
+    }
+    for (display, view, ae) in ACES13 {
+        let view = format!("{display}/{view}");
+        check("ACES 1.3 Studio v1.0", "ACEScg", &view, ae);
+        let smaller = bae_color::ocio::config("ACES 1.3 CG v1.0").unwrap();
+        if smaller.view_called(&view).is_some() {
+            check("ACES 1.3 CG v1.0", "ACEScg", &view, ae);
+        }
+    }
+    eprintln!("most {worst:?}");
+    assert!(worst.0 < 0.0005, "{worst:?}");
 }
