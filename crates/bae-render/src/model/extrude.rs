@@ -220,39 +220,39 @@ fn add_solid(part: &mut Part, area: &Area, depth: f64, bevel: Option<Bevel>) {
         })
         .collect();
     // An inward bevel's face is what it leaves of the area.
-    let left = |b: f64| {
-        let edges: Vec<Vec<P>> = (contours.iter())
+    let edges = |b: f64| -> Vec<Vec<P>> {
+        (contours.iter())
             .map(|(c, scale)| offset(c, steps[0].0 * b * scale))
-            .collect();
-        let face = fill(&edges, Rule::Positive);
-        let around = |c: &Vec<u32>| {
-            signed_area(
-                &c.iter()
-                    .map(|&i| face.points[i as usize])
-                    .collect::<Vec<_>>(),
-            )
+            .collect()
+    };
+    // Not so deep that the two sides of a stroke pass each other and what is between them
+    // turns over (at a small round corner the edge only makes a knot).
+    let fits = |b: f64| {
+        let mut edges = edges(b);
+        edges.iter_mut().for_each(|c| c.reverse());
+        let over = fill(&edges, Rule::Positive);
+        let size = |c: &Vec<u32>| {
+            let c: Vec<P> = c.iter().map(|&i| over.points[i as usize]).collect();
+            signed_area(&c)
         };
-        let (is, was): (f64, f64) = (
-            face.contours.iter().map(around).sum(),
-            edges.iter().map(|c| signed_area(c)).sum(),
-        );
-        ((is - was).abs() <= 1e-4 * was.abs()).then_some(face)
+        (over.contours.iter()).all(|c| size(c) <= b * b / 4.0)
     };
     let (mut b, mut inner) = (b, None);
     if inward {
-        inner = left(b);
-        if inner.is_none() {
-            // Deeper than its thinnest part: as deep as that lets it be.
+        if !fits(b) {
             let (mut low, mut high) = (0.0, b);
-            for _ in 0..7 {
+            for _ in 0..4 {
                 let middle = (low + high) / 2.0;
-                match left(middle) {
-                    Some(face) => (low, inner) = (middle, Some(face)),
-                    None => high = middle,
+                if fits(middle) {
+                    low = middle;
+                } else {
+                    high = middle;
                 }
             }
-            b = low;
+            // (Knots were let through: a little less, so that a face stays between the sides.)
+            b = low * 0.9;
         }
+        inner = Some(fill(&edges(b), Rule::Positive));
     }
     // Each contour's rings, from the face's edge to the side wall: the
     // contour offset by the profile's inset (Outward bevels grow past the
@@ -400,5 +400,35 @@ mod tests {
         // Curved bevels take several steps.
         let concave = extrude(&outlines, 20.0, Some(bevel(BevelStyle::Concave, true))).unwrap();
         assert!(concave.parts[0].indices.len() > angular.parts[0].indices.len());
+    }
+
+    /// A bevel into strokes thinner than two of it stays inside the outline, and leaves a face.
+    #[test]
+    fn inward_bevels_stop_at_the_middle_of_a_stroke() {
+        // 十 of two strokes 6 wide that cross.
+        let outlines = Outlines {
+            fills: vec![OutlineFill {
+                color: [1.0; 4],
+                contours: vec![
+                    vec![[0.0, 27.0], [60.0, 27.0], [60.0, 33.0], [0.0, 33.0]],
+                    vec![[27.0, 0.0], [33.0, 0.0], [33.0, 60.0], [27.0, 60.0]],
+                ],
+            }],
+        };
+        for style in [BevelStyle::Angular, BevelStyle::Concave, BevelStyle::Convex] {
+            let bevel = Bevel {
+                style,
+                depth: 5.0,
+                hole_scale: 1.0,
+                inward: true,
+            };
+            let model = extrude(&outlines, 20.0, Some(bevel)).unwrap();
+            let part = &model.parts[0];
+            let on = |v: f32| (27.0..=33.0).contains(&v);
+            assert!(part.positions.iter().all(|p| on(p[0]) || on(p[1])));
+            let front = |p: &&[f32; 3]| p[2] == 0.0;
+            assert!(part.positions.iter().filter(front).count() >= 12);
+            assert_eq!(part.inside_out(), 0);
+        }
     }
 }
