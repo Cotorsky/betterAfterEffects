@@ -1720,6 +1720,7 @@ impl FrameCall {
         if there.is_none() && !self.moments_wanted.iter().any(|at| near(*at)) {
             if self.moments_wanted.len() < MOST_MOMENTS {
                 self.moments_wanted.push(t);
+                crate::gaps::then(what);
             } else {
                 crate::gaps::as_now(what);
             }

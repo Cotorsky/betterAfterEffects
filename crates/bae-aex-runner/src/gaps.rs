@@ -91,6 +91,13 @@ pub(crate) fn alone() -> std::sync::MutexGuard<'static, ()> {
     ALONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The plug-in asks for `what` at another time than the frame's: BAE sends it.
+pub(crate) fn then(what: &str) {
+    once(Key::Text(format!("then: {what}")), || {
+        format!("it asks for {what} at other times than the frame's")
+    });
+}
+
 /// The plug-in asked for `what` at another time than the frame's, where it may be
 /// something else (it is animated): BAE has only the frame's and gives that. A
 /// frame of a plug-in that is refused it would show without the effect.
