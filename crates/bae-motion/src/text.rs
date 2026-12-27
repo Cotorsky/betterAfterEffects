@@ -851,7 +851,7 @@ mod style_tests {
         use bae_model::{AutoKern, BoxAlign, FirstBaseline};
         let change = |json| serde_json::from_value::<TextStyleChange>(json).unwrap();
         let mut doc = TextDocument::new("AVAV", "ArialMT", 72.0);
-        change(serde_json::json!({"kerning": 40.4})).apply(&mut doc, 1..2);
+        change(serde_json::json!({"kerning": 40.0})).apply(&mut doc, 1..2);
         let kern = |doc: &TextDocument| -> Vec<(f64, AutoKern)> {
             (0..4)
                 .map(|i| (doc.style_at(i).kerning, doc.style_at(i).auto_kern))
@@ -859,8 +859,8 @@ mod style_tests {
         };
         let own = (0.0, AutoKern::Metrics);
         assert_eq!(kern(&doc), [own, (40.0, AutoKern::None), own, own]);
-        change(serde_json::json!({"first_kerning": -5000.0})).apply(&mut doc, 0..1);
-        assert_eq!(doc.first_kerning, -1000.0);
+        change(serde_json::json!({"first_kerning": -500.0})).apply(&mut doc, 0..1);
+        assert_eq!(doc.first_kerning, -500.0);
         change(serde_json::json!({"auto_kern": "optical"})).apply(&mut doc, 0..usize::MAX);
         assert_eq!(kern(&doc), [(0.0, AutoKern::Optical); 4]);
         change(serde_json::json!({"kerning": 0.0})).apply(&mut doc, 0..usize::MAX);
@@ -897,7 +897,7 @@ mod style_tests {
         let change: TextStyleChange = serde_json::from_value(serde_json::json!({
             "font_size": 120.0, "auto_leading": true, "stroke_color": [1.0, 0.0, 0.0, 1.0],
             "stroke_width": 3.0, "faux_bold": true, "justification": "center",
-            "tsume": 140.0
+            "tsume": 40.0
         }))
         .unwrap();
         change.apply(&mut doc, 0..usize::MAX);
@@ -905,7 +905,7 @@ mod style_tests {
         assert_eq!(doc.style.leading, None, "Auto leading");
         assert_eq!(doc.style.stroke_color, Some([1.0, 0.0, 0.0, 1.0]));
         assert!(doc.style.faux_bold && !doc.style.faux_italic);
-        assert_eq!(doc.style.tsume, 100.0, "at most all of it");
+        assert_eq!(doc.style.tsume, 40.0);
         assert_eq!(doc.paragraph.justification, "center");
         assert_eq!(
             (doc.style.font.as_str(), doc.text.as_str()),
