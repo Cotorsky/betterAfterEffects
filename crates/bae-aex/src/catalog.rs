@@ -14,7 +14,7 @@ use bae_aex_host::ipc::{CLOSED, EffectInfo, NO_RUNNER, Runner, RunnerError, TOO_
 pub use bae_aex_host::ipc::{NOT_HERE, NOT_PROVIDED};
 use bae_aex_host::model::effect_def;
 use bae_aex_host::pipl::{MatchName, PluginDescriptor};
-use bae_aex_host::scan::{Found, Installed, NO_CODE, NO_EFFECT, SHUT, adobes_own, scan};
+use bae_aex_host::scan::{Found, Installed, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan};
 use bae_app::Owner;
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
 use bae_render::effect::registry_id;
@@ -678,11 +678,7 @@ fn register_known(
     cache.general = general.into_iter().map(|(_, path, f)| (path, f)).collect();
     for (path, in_ae) in unread {
         match says_itself(&path, in_ae, &mut cache, &describe, again) {
-            // (BAE has Adobe's own effects itself.)
-            Ok(effects) => found.extend(
-                (effects.into_iter())
-                    .filter(|e| !(in_ae && e.descriptor.match_name.as_str().starts_with("ADBE "))),
-            ),
+            Ok(effects) => found.extend(effects),
             Err((why, new)) => {
                 done.problems.push(why.clone());
                 let unused = Unused { path, why };
@@ -970,7 +966,7 @@ impl Scan {
                     // one of them lacks something of BAE's; Adobe's own BAE does not need.)
                     let lacks = |e: &&String| e.contains(NOT_PROVIDED);
                     let mut errors = file.effects.iter().filter_map(|e| e.as_ref().err());
-                    let whole = file.failed(&effects).filter(|_| !adobes_own(&path));
+                    let whole = file.failed(&effects).filter(|_| !is_adobes(&path));
                     not_loaded = (errors.find(lacks).map(String::as_str).or(whole))
                         .filter(|why| before.as_deref() != Some(why))
                         .map(str::to_owned);

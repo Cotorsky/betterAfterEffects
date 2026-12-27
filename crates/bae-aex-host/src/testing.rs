@@ -1,6 +1,6 @@
 //! Plug-in files for tests: PiPL resources and `.plugin` bundles with them
 //! (no code), for scanning and registering without a real plug-in; and small
-//! `.aex` files that Windows loads ([`dll`]).
+//! `.aex` files that Windows loads ([`library`]).
 
 use std::path::Path;
 
@@ -46,6 +46,75 @@ pub fn pascal_bytes(s: &str) -> Vec<u8> {
     let mut v = vec![s.len() as u8];
     v.extend(s.as_bytes());
     v
+}
+
+/// A Windows DLL that has nothing but `resources`: the name of each one's type, or its number
+/// (`#16`), and its data.
+pub fn dll(resources: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    fn put(b: &mut [u8], at: usize, value: usize) {
+        b[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+    }
+    const FOLDER: usize = 0x8000_0000;
+    /// Where the resources are in memory, and in the file.
+    const PLACE: (usize, usize) = (0x1000, 0x200);
+    let named = (resources.iter()).filter(|(ty, _)| !ty.starts_with('#'));
+    let mut rsrc = vec![0; 16 + 8 * resources.len()];
+    let numbered = resources.len() - named.clone().count();
+    put(&mut rsrc, 12, named.count() | numbered << 16);
+    for (i, (ty, data)) in resources.iter().enumerate() {
+        // The folder of the type, the one of its only resource (number 1), and where the data
+        // of its only language is.
+        let at = rsrc.len();
+        let (language, leaf, name) = (at + 24, at + 48, at + 64);
+        let mut b = vec![0; 64];
+        put(&mut b, 12, 1 << 16);
+        put(&mut b, 16, 1);
+        put(&mut b, 20, FOLDER | language);
+        put(&mut b, 24 + 12, 1 << 16);
+        put(&mut b, 24 + 20, leaf);
+        let number = ty.strip_prefix('#').map(|n| n.parse().unwrap());
+        if number.is_none() {
+            b.extend((ty.encode_utf16().count() as u16).to_le_bytes());
+            b.extend(ty.encode_utf16().flat_map(u16::to_le_bytes));
+            b.resize(b.len().next_multiple_of(4), 0);
+        }
+        let starts = PLACE.0 + at + b.len();
+        put(&mut b, 48, starts);
+        put(&mut b, 52, data.len());
+        b.extend(data);
+        b.resize(b.len().next_multiple_of(4), 0);
+        put(&mut rsrc, 16 + 8 * i, number.unwrap_or(FOLDER | name));
+        put(&mut rsrc, 20 + 8 * i, FOLDER | at);
+        rsrc.extend(b);
+    }
+    // The headers: one section, and of the directories only the resources'.
+    const PE: usize = 0x40;
+    const OPTIONAL: usize = 240;
+    let mut dll = vec![0; PLACE.1];
+    dll[..2].copy_from_slice(b"MZ");
+    put(&mut dll, 0x3c, PE);
+    dll[PE..PE + 4].copy_from_slice(b"PE\0\0");
+    put(&mut dll, PE + 6, 1);
+    put(&mut dll, PE + 20, OPTIONAL);
+    put(&mut dll, PE + 24, 0x20b);
+    put(&mut dll, PE + 24 + 112 + 2 * 8, PLACE.0);
+    let section = PE + 24 + OPTIONAL;
+    for (at, value) in [
+        (8, rsrc.len()),
+        (12, PLACE.0),
+        (16, rsrc.len()),
+        (20, PLACE.1),
+    ] {
+        put(&mut dll, section + at, value);
+    }
+    dll.extend(rsrc);
+    dll
+}
+
+/// The version resource (type `#16`) of a file that `company` made, as far as BAE reads it.
+pub fn version_resource(company: &str) -> Vec<u8> {
+    let text = format!("\0StringFileInfo\0040904B0\0CompanyName\0\0{company}\0FileVersion\0");
+    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
 }
 
 /// A `.plugin` bundle at `dir` with one PiPL and an empty executable.
@@ -123,13 +192,13 @@ pub fn effect_aex(path: &Path, match_name: &str, name: &str, version: u32, needs
         (b"eMNA", padded(match_name)),
     ]);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, dll("EffectMain", needs, &pipl)).unwrap();
+    std::fs::write(path, library("EffectMain", needs, &pipl)).unwrap();
 }
 
 /// A library for 64-bit Windows with the function `exports`, which does nothing and says 0,
 /// and a PiPL if it is not empty. To load it Windows wants the libraries `needs`, each with a
 /// function called `needed`.
-pub fn dll(exports: &str, needs: &[&str], pipl: &[u8]) -> Vec<u8> {
+pub fn library(exports: &str, needs: &[&str], pipl: &[u8]) -> Vec<u8> {
     const AT: u32 = 0x1000;
     const HEADERS: usize = 0x200;
     // All is in one section, which begins with the code.

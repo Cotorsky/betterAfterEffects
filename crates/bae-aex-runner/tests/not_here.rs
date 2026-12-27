@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bae_aex::catalog::{CacheFile, NotLoaded, Registered, register_installed};
-use bae_aex_host::testing::{dll, effect_aex};
+use bae_aex_host::testing::{effect_aex, library};
 use bae_plugin::{AppEffectRegistries, Notices};
 
 /// BAE started with the plug-ins in `root`: what it registered, and what it said of the others.
@@ -52,7 +52,7 @@ fn a_plug_in_is_taken_once_what_it_needs_is_there() {
     let beside = |needs| {
         std::fs::write(
             folder.join("bae-test-beside.dll"),
-            dll("needed", needs, &[]),
+            library("needed", needs, &[]),
         )
     };
     glow(&["bae-test-beside.dll"]);
