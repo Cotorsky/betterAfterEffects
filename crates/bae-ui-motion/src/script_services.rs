@@ -503,6 +503,7 @@ impl Desktop {
         let time = bae_model::Time::from_seconds(number("time")?);
         let resolution = bae_render::Resolution::Custom(number("every")? as u32);
         let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
+        let eight = crate::project::render_depth(stage) == bae_render::BitDepth::Bpc8;
         let (size, bytes) = if number("bits")? as u32 == 8 {
             let image = self.drawn(stage, &comp, time, resolution, |engine, frame| {
                 let straight = bae_render::OutputAlpha::Straight;
@@ -521,6 +522,12 @@ impl Desktop {
                 for [r, g, b, a] in pixels {
                     let by = if a > 0.0 { 1.0 / a } else { 0.0 };
                     for v in [r * by, g * by, b * by, a] {
+                        // (What is drawn in 8 bits has their steps.)
+                        let v = if eight {
+                            (v * 255.0).round() / 255.0
+                        } else {
+                            v
+                        };
                         bytes.extend(v.to_le_bytes());
                     }
                 }
