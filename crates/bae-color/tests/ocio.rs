@@ -235,3 +235,85 @@ fn the_tables_of_aces12_are_computed() {
     }
     assert!(worst[0].0 < 0.001, "{:?}", worst[0]);
 }
+
+/// Colours of files as After Effects 26.2.1 has them in the working space, measured once
+/// (`sampleImage` at 32 bits per channel): configuration, working space, the file's space (empty:
+/// the one AE gives it), the file, eight colours.
+#[test]
+fn files_reach_the_working_space_as_in_after_effects() {
+    use bae_color::interpret::Samples;
+    use bae_color::{Interpretation, LinearLight, SourceTags, WorkingSpace};
+    const WHOLE: [[f64; 3]; 8] = [
+        [0.18, 0.18, 0.18],
+        [1.0, 1.0, 1.0],
+        [0.9, 0.2, 0.05],
+        [0.05, 0.5, 0.8],
+        [0.35, 0.6, 0.25],
+        [0.0, 0.0, 0.0],
+        [0.5, 0.5, 0.5],
+        [1.0, 0.0, 0.0],
+    ];
+    const FLOAT: [[f64; 3]; 8] = [
+        [0.18, 0.18, 0.18],
+        [1.0, 1.0, 1.0],
+        [4.0, 0.5, 0.1],
+        [0.02, 0.3, 2.5],
+        [0.35, 0.6, 0.25],
+        [0.0, 0.0, 0.0],
+        [-0.1, 0.5, 0.2],
+        [16.0, 16.0, 16.0],
+    ];
+    let measured = std::fs::read_to_string(data_dir().join("ae.txt")).unwrap();
+    let mut worst = (0.0, String::new());
+    let mut not_drawn = Vec::new();
+    for line in measured.lines() {
+        let fields: Vec<&str> = line.split('|').collect();
+        let [config, working, space, file, colours] = fields[..] else {
+            panic!("{line}");
+        };
+        let working = WorkingSpace::of_ocio(config, working);
+        let id = match working.is_managed() {
+            true => bae_color::ocio::config(config)
+                .unwrap()
+                .id_of_file(space, file),
+            false => String::new(),
+        };
+        let how = Interpretation::from_footage_attr(&id).with_linear_light(LinearLight::Off);
+        let whole = matches!(file, "a.png" | "a.tif");
+        let (inputs, samples) = match whole {
+            true => (WHOLE, Samples::Whole),
+            false => (FLOAT, Samples::Linear),
+        };
+        let resolve = bae_color::ae_working_space;
+        let to = bae_color::interpret::input_transform(
+            &SourceTags::srgb(),
+            &how,
+            &working,
+            samples,
+            resolve,
+        );
+        let Ok(to) = to else {
+            not_drawn.push(space.to_owned());
+            continue;
+        };
+        for (input, ae) in inputs.iter().zip(colours.split(';')) {
+            let input = input.map(|v| match whole {
+                true => (v * 255.0).round() / 255.0,
+                false => v,
+            });
+            let got = to.apply_f64(input);
+            for (got, ae) in got.iter().zip(ae.split(' ')) {
+                let ae: f64 = ae.parse().unwrap();
+                let off = (got - ae).abs() / ae.abs().max(1.0);
+                if off > worst.0 {
+                    worst = (off, format!("{line}: {input:?} is {got}, AE {ae}"));
+                }
+            }
+        }
+    }
+    eprintln!("most {worst:?}, not drawn {not_drawn:?}");
+    // (AE's PNG reader has 16 bits: 0.0005.)
+    assert!(worst.0 < 0.0015, "{worst:?}");
+    not_drawn.dedup();
+    assert_eq!(not_drawn, ["Output - sRGB"]);
+}

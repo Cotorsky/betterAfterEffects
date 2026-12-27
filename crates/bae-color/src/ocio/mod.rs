@@ -423,9 +423,14 @@ impl Config {
     /// The colour space a project calls `label`: its [`Self::label`], its name, an alias or a
     /// role.
     pub fn labelled(&self, label: &str) -> Option<&OcioColorSpace> {
+        let own = |c: &OcioColorSpace, name: &str| {
+            // (A file's rule may name a role: `family of what it stands for/role`.)
+            c.name == name || self.space(name).is_ok_and(|of| std::ptr::eq(of, c))
+        };
         let whole = |c: &&OcioColorSpace| {
             let rest = label.strip_prefix(c.family.as_str());
-            !c.family.is_empty() && rest.and_then(|r| r.strip_prefix('/')) == Some(&*c.name)
+            let rest = rest.and_then(|r| r.strip_prefix('/'));
+            !c.family.is_empty() && rest.is_some_and(|name| own(c, name))
         };
         let of_family = self.colorspaces.iter().find(whole);
         of_family.or_else(|| self.space(label).ok())
@@ -436,6 +441,19 @@ impl Config {
     pub fn space_of_file(&self, path: &str) -> Option<&str> {
         let ruled = self.colorspace_for_path(path);
         ruled.or_else(|| self.role("default"))
+    }
+
+    /// What After Effects writes down for a file no space was chosen for: the first rule's space
+    /// after its family, or what the `default` role stands for.
+    pub fn label_of_file(&self, path: &str) -> Option<String> {
+        if let Some(ruled) = self.colorspace_for_path(path) {
+            let space = self.space(ruled).ok()?;
+            return Some(match space.family.as_str() {
+                "" => ruled.to_owned(),
+                family => format!("{family}/{ruled}"),
+            });
+        }
+        self.role("default").map(str::to_owned)
     }
 
     /// The id ([`space`]) of the colour space of the file `path` in a project: the one the

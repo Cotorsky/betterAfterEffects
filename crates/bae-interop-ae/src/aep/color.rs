@@ -5,9 +5,10 @@
 //! what BAE knows of the space.
 
 use super::{Chunk, PrimTree, Value, pard};
-use bae_color::ocio::base64;
+use bae_color::ocio::{self, Config, Management, base64};
 use bae_color::primaries::white;
 use bae_color::{Adaptation, TransferFunction};
+use std::sync::Arc;
 
 /// Where `/project` keeps AE's JSON of its working space, deflated.
 const KEPT: &str = "ae:color_profile";
@@ -46,6 +47,27 @@ pub(super) fn profile(root: &[Chunk<'_>]) -> Option<(String, Value)> {
     Some((KEPT.to_owned(), Value::Bytes(pard::deflate(json)?)))
 }
 
+/// The configuration of a project OCIO manages the colors of; `Some(None)`: it cannot be read.
+pub(super) fn configuration(project: Option<&PrimTree>) -> Option<Option<Arc<Config>>> {
+    let json = super::write::string(project?, super::settings::MANAGEMENT)?;
+    let colors = Management::of(json);
+    let is = colors.is_ocio();
+    is.then(|| ocio::config(colors.configuration()).ok())
+}
+
+/// Leaves the colour space of footage `t` to `config` where it is the one a file has that none
+/// was chosen for.
+pub(super) fn automatic(t: &mut PrimTree, config: Option<&Config>) {
+    t.children.iter_mut().for_each(|c| automatic(c, config));
+    let Some(space) = super::write::string(t, "color_space") else {
+        return;
+    };
+    let file = super::write::string(t, "file:original").unwrap_or_default();
+    if config.is_some_and(|c| c.label_of_file(file).as_deref() == Some(space)) {
+        t.spec.attrs.remove("color_space");
+    }
+}
+
 /// `cpid` and the JSON after `PwCs` for the project's working space; `None`
 /// when BAE has no profile of it.
 pub(super) fn written(project: Option<&PrimTree>) -> Option<([u8; 16], Vec<u8>)> {
@@ -67,6 +89,9 @@ pub(super) fn written(project: Option<&PrimTree>) -> Option<([u8; 16], Vec<u8>)>
     let Some(name) = name else {
         return Some((NONE.0, NONE.1.to_vec()));
     };
+    if let Some(config) = configuration(project) {
+        return Some((NONE.0, config?.space_json(name)?.into_bytes()));
+    }
     let json = serde_json::json!({
         "baseColorProfile": {"colorProfileData": base64(&made(name)?), "colorProfileName": name},
         "baseProfileType": 2,

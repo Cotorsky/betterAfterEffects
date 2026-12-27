@@ -76,6 +76,22 @@ pub fn management(stage: &Stage) -> Management {
     text(stage, COLORS).map_or_else(Management::default, |json| Management::of(&json))
 }
 
+/// The names a project's working space can have: [`WORKING_SPACES`], or with OCIO the
+/// configuration's color spaces, by themselves and after their family.
+pub fn working_spaces(stage: &Stage) -> Vec<String> {
+    let colors = management(stage);
+    if !colors.is_ocio() {
+        return WORKING_SPACES.map(str::to_owned).to_vec();
+    }
+    let mut out = vec![String::new()];
+    if let Ok(config) = ocio::config(colors.configuration()) {
+        for space in &config.colorspaces {
+            out.extend([config.label(&space.name), space.name.clone()]);
+        }
+    }
+    out
+}
+
 /// The display and view (`display/view`) the composition is seen through with OCIO; empty: none.
 pub fn display_color_space(stage: &Stage) -> String {
     let json = text(stage, DISPLAY);
@@ -237,6 +253,9 @@ impl Command for SetProjectSettings {
                 set(tx, &path, attr, v)?;
             }
         }
+        if colors.other {
+            spaces_of_files(tx, &colors.now)?;
+        }
         // (Of the space before.)
         if is_new
             && tx
@@ -260,9 +279,31 @@ impl Command for SetProjectSettings {
 struct Colors {
     /// What the project then has.
     now: Management,
+    /// Another engine or configuration than before.
+    other: bool,
     /// [`COLORS`] and [`DISPLAY`], where they change.
     json: Option<String>,
     display: Option<String>,
+}
+
+/// Color spaces that were chosen for files and are not of `now` are given up.
+fn spaces_of_files(tx: &mut Transaction<'_>, now: &Management) -> Result<(), CommandError> {
+    let config = match now.is_ocio() {
+        true => ocio::config(now.configuration()).ok(),
+        false => None,
+    };
+    let stage = tx.stage();
+    let gone = |path: &PrimPath| {
+        let view = stage.prim(path);
+        let space = view.as_ref().and_then(|v| v.value("color_space")?.as_str());
+        let space = space.filter(|s| !s.is_empty());
+        space.is_some_and(|s| config.as_ref().is_none_or(|c| c.labelled(s).is_none()))
+    };
+    let files: Vec<PrimPath> = stage.traverse().into_iter().filter(gone).collect();
+    for file in files {
+        tx.clear_attr(&file, "color_space")?;
+    }
+    Ok(())
 }
 
 /// Checks the engine, the configuration and its spaces, and fills in what an engine or a
@@ -293,6 +334,7 @@ fn colors(stage: &Stage, p: &mut ProjectSettingsParams) -> Result<Colors, Comman
             Err(_) if same => {
                 return Ok(Colors {
                     now,
+                    other,
                     json: None,
                     display: None,
                 });
@@ -337,7 +379,12 @@ fn colors(stage: &Stage, p: &mut ProjectSettingsParams) -> Result<Colors, Comman
         display = Some("{}".to_owned());
     }
     let json = (now != before).then(|| now.json());
-    Ok(Colors { now, json, display })
+    Ok(Colors {
+        now,
+        other,
+        json,
+        display,
+    })
 }
 
 #[cfg(test)]
@@ -387,6 +434,45 @@ mod tests {
             assert_eq!(working_gamma(&stage), gamma);
         }
         assert!(stage.can_undo(&author));
+
+        // OCIO: what a project begins with, and what it does not take.
+        let text = |stage: &Stage, attr: &str| super::text(stage, attr).unwrap_or_default();
+        let mut run = |stage: &mut Stage, settings: serde_json::Value| {
+            reg.execute(stage, &author, "project.set_settings", settings)
+        };
+        run(&mut stage, json!({"color_engine": "ocio"})).unwrap();
+        assert!(management(&stage).is_ocio());
+        assert_eq!(management(&stage).configuration(), "ACES 1.2");
+        assert_eq!(text(&stage, "working_space"), "ACES - ACEScg");
+        assert_eq!(display_color_space(&stage), "ACES/sRGB");
+        for wrong in [
+            json!({"working_space": "sRGB IEC61966-2.1"}),
+            json!({"display_color_space": "ACES/Nowhere"}),
+            json!({"ocio_configuration": "/nowhere/config.ocio"}),
+        ] {
+            assert!(run(&mut stage, wrong).is_err());
+        }
+        run(
+            &mut stage,
+            json!({"display_color_space": "", "working_space": ""}),
+        )
+        .unwrap();
+        assert_eq!(display_color_space(&stage), "");
+        let studio = json!({"ocio_configuration": "ACES 1.3 Studio v1.0"});
+        run(&mut stage, studio).unwrap();
+        assert_eq!(text(&stage, "working_space"), "ACEScg");
+        assert_eq!(
+            display_color_space(&stage),
+            "sRGB - Display/ACES 1.0 - SDR Video"
+        );
+        // Back, in one step.
+        run(&mut stage, json!({"color_engine": "adobe"})).unwrap();
+        assert!(!management(&stage).is_ocio());
+        assert_eq!(
+            text(&stage, "working_space") + &display_color_space(&stage),
+            ""
+        );
+
         assert!(!software_only(&stage));
         for gpu in [false, true, true, false] {
             let choice = json!({"gpu_acceleration": gpu});

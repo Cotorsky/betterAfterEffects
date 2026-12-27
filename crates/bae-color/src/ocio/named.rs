@@ -37,6 +37,16 @@ impl Config {
         })
     }
 
+    /// The JSON of the space a file has that none was chosen for ([`Self::label_of_file`]).
+    pub fn json_of_file(&self, path: &str) -> Option<String> {
+        let label = self.label_of_file(path)?;
+        let Some(ruled) = self.colorspace_for_path(path) else {
+            return self.space_json(&label);
+        };
+        // (Picked itself, even where the rule names a role.)
+        Some(written(&label, json!({"colorSpace1": ruled})))
+    }
+
     /// The JSON of `display/view`.
     pub fn view_json(&self, view: &str) -> Option<String> {
         let (display, name) = self.view_called(view)?;
