@@ -214,8 +214,18 @@ const FACTS: &str = "function (l) { if (!l) return ''; var c = l.containingComp;
     l.nullLayer, l.autoOrient, l.label]); }";
 
 /// A handle to the layer the ExtendScript expression `layer` gives (`c`
-/// is comp `comp` in it, `None` for none); null if it gives no layer.
+/// is comp `comp` in it, `None` for none); null if it gives no layer. One of the frame that is
+/// open while the user works with the plug-in keeps the handle it has: plug-ins compare them.
 pub(super) fn layer_handle(comp: Option<u32>, layer: &str) -> Result<ae::AEGP_LayerH, ae::A_Err> {
+    let made = idle_handle(comp, layer)?;
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let frame = unsafe { running() }.and_then(|c| c.frame.as_mut());
+    let of_frame = known(made).and_then(|l| frame?.layer_handle(l.when.layer.id));
+    Ok(of_frame.unwrap_or(made))
+}
+
+/// [`layer_handle`], of idle time whatever is open.
+fn idle_handle(comp: Option<u32>, layer: &str) -> Result<ae::AEGP_LayerH, ae::A_Err> {
     let c = comp.map_or(String::new(), |id| format!("var c = {};", comp_expr(id)));
     let source = format!("(function () {{ {TO_JSON} {c} return ({FACTS})({layer}); }})()");
     let text = run(&source)?;
@@ -341,9 +351,28 @@ fn read_again(layer: ae::AEGP_LayerH) -> Option<ae::AEGP_LayerH> {
     if let Some((_, at)) = again.1.iter().find(|(l, _)| *l == id) {
         return Some(*at as ae::AEGP_LayerH);
     }
-    let read = layer_handle(None, &format!("app.project.layerByID({id})")).ok()?;
+    let read = idle_handle(None, &format!("app.project.layerByID({id})")).ok()?;
     again.1.push((id, read as usize));
     Some(read)
+}
+
+/// The frame's layer `layer` was changed: its times and switches are now others.
+fn changed(layer: ae::AEGP_LayerH) {
+    let Some(now) = read_again(layer).and_then(known) else {
+        return;
+    };
+    // SAFETY: a frame's layer handle is its `When`, which nobody else reads meanwhile.
+    if let Some(when) = unsafe { layer.cast::<When>().as_mut() } {
+        when.layer = LayerInfo {
+            start: now.when.layer.start,
+            in_point: now.when.layer.in_point,
+            out_point: now.when.layer.out_point,
+            stretch: now.when.layer.stretch,
+            adjustment: now.when.layer.adjustment,
+            three_d: now.when.layer.three_d,
+            ..when.layer
+        };
+    }
 }
 
 /// The idle layer the handle `layer` is of.
@@ -397,11 +426,16 @@ pub(super) fn change_layer(layer: ae::AEGP_LayerH, body: &str) -> Result<String,
         // One of the frame that is open while the user works with the plug-in.
         // SAFETY: layer handles are `When`s first.
         let when = unsafe { running().and(layer.cast::<When>().as_ref()) };
-        return ask_layer_of(when.ok_or_else(bad)?.layer.id, body);
+        let out = ask_layer_of(when.ok_or_else(bad)?.layer.id, body)?;
+        changed(layer);
+        return Ok(out);
     };
     let out = ask_layer(l, body)?;
-    let expr = layer_expr(l);
-    layer_handle(None, &expr)?;
+    if known(layer).is_some() {
+        idle_handle(None, &layer_expr(l))?;
+    } else {
+        changed(layer);
+    }
     Ok(out)
 }
 

@@ -248,11 +248,16 @@ pub(super) unsafe extern "C" fn set_working(
     let (Some(id), Some(p)) = (id_of(comp), of(profile)) else {
         return bad();
     };
+    // (BAE names the linear one of a space so: [`WorkingColors::name`].)
+    let (name, linear) = match p.name.strip_suffix(" (Linear)") {
+        Some(name) => (name, true),
+        None => (p.name.as_str(), false),
+    };
     let body = format!(
-        "var n = {}, all = app.project.listColorProfiles(); \
-         for (var i = 0; i < all.length; i++) if (all[i] === n) {{ app.project.workingSpace = n; return 'set'; }} \
-         return '';",
-        idle::quoted(&p.name)
+        "var p = app.project, n = {}, all = p.listColorProfiles(); \
+         for (var i = 0; i < all.length; i++) if (all[i] === n) {{ p.workingSpace = n; \
+         p.linearizeWorkingSpace = {linear}; return 'set'; }} return '';",
+        idle::quoted(name)
     );
     match idle::on_comp(id, &body) {
         Ok(set) if set == "set" => ok(),

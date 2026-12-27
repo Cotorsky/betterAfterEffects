@@ -171,8 +171,7 @@ fn change(p: ae::AEGP_ProjectH, set: &str) -> ae::A_Err {
     if !is_project(p) {
         return bad();
     }
-    // SAFETY: called while the plug-in runs a command or an idle hook.
-    if unsafe { running() }.is_some() {
+    if draws() {
         return locked();
     }
     idle::run(&format!("(function () {{ {set} }})()")).map_or_else(|e| e, |_| ok())
