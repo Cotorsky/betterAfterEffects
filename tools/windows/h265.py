@@ -179,7 +179,12 @@ def main():
     time.sleep(3)
     results.add(now() != was, f"it plays: from {was} to {now()} s")
     press("Ctrl+Shift+S")
-    me.pick(clips, ["Film.bae"])
+    # (All at once: this window keeps the folder in the name.)
+    assert until(me.bae.dialog, 40, "window to save in"), "no window"
+    time.sleep(2)
+    write(project)
+    time.sleep(1)
+    press("Enter")
     until(lambda: os.path.exists(project), 40, "saved project")
     time.sleep(3)
     home = me.bae.home
