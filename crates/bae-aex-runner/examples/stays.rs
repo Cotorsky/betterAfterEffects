@@ -99,14 +99,16 @@ fn typed(key: char) -> bool {
     }
     let name = std::mem::take(&mut *name);
     match apply(&name) {
-        Some((effect, failed)) => say(&format!("applied {effect} {failed}")),
+        Some((effect, Some(failed))) => say(&format!("applied {effect} {failed}")),
+        Some((_, None)) => say("no layer is selected"),
         None => say(&format!("nothing is called {name}")),
     }
     true
 }
 
-/// Puts the first effect with `part` in its name on the selected layer.
-fn apply(part: &str) -> Option<(String, ae::A_Err)> {
+/// Puts the first effect with `part` in its name on the selected layer, if there is one: which
+/// effect, and whether it failed.
+fn apply(part: &str) -> Option<(String, Option<ae::A_Err>)> {
     let text = |buffer: &[c_char]| {
         // SAFETY: the host ended it with NUL.
         let text = unsafe { std::ffi::CStr::from_ptr(buffer.as_ptr()) };
@@ -133,13 +135,16 @@ fn apply(part: &str) -> Option<(String, ae::A_Err)> {
         effects.AEGP_GetEffectMatchName?(found, match_name.as_mut_ptr());
         let mut layer = std::ptr::null_mut();
         let mut failed = layers.AEGP_GetActiveLayer?(&mut layer);
-        if failed == 0 && !layer.is_null() {
+        if failed == 0 && layer.is_null() {
+            return Some((text(&match_name), None));
+        }
+        if failed == 0 {
             utility.AEGP_StartUndoGroup?(c"Put On".as_ptr());
             let mut effect = std::ptr::null_mut();
             failed = effects.AEGP_ApplyEffect?(0, layer, found, &mut effect);
             utility.AEGP_EndUndoGroup?();
         }
-        Some((text(&match_name), failed))
+        Some((text(&match_name), Some(failed)))
     }
 }
 
