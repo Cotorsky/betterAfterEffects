@@ -1,6 +1,7 @@
 //! The parameters' JSON Schemas of the commands and the agent tools as a release build has
 //! them: `command-schemas.txt` of this crate, deflated by `build.rs`. `cargo xtask schemas`
-//! writes the file anew after the parameters of a command changed.
+//! writes the file anew after the parameters of a command changed; `tools/ci/merge_schemas.py`
+//! settles a conflict in it, without compiling.
 //!
 //! A line is an ID, a tab and the schema; the lines are in the order of the IDs. A type that
 //! commands have in common is a line of its own, `$defs/<name>`, and in the `$defs` of a
