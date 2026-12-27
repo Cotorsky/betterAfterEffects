@@ -500,9 +500,7 @@ unsafe extern "C" fn set_solid_size(
     if width <= 0 || height <= 0 {
         return bad();
     }
-    let body = format!(
-        "{SOLID} var n = i.name; i.replaceWithSolid(s.color, n, {width}, {height}, i.pixelAspect); i.name = n;"
-    );
+    let body = format!("{SOLID} i.width = {width}; i.height = {height};");
     done(change(item, proxy != 0, &body))
 }
 

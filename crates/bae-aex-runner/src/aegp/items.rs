@@ -104,8 +104,13 @@ fn facts(item: ae::AEGP_ItemH) -> Option<Facts> {
     if id == ROOT {
         return Some(Facts::root());
     }
-    if let Some(s) = source.filter(|_| super::draws()) {
-        return Some(Facts::of_source(&s));
+    if super::draws() {
+        if let Some(s) = source {
+            return Some(Facts::of_source(&s));
+        }
+    } else if let Some(facts) = super::library::facts(id) {
+        // As it is in the project now.
+        return Some(facts);
     }
     // SAFETY: called while the plug-in runs a command or an idle hook.
     match unsafe { running() }.and_then(|c| c.frame.as_ref()) {
@@ -118,7 +123,7 @@ fn facts(item: ae::AEGP_ItemH) -> Option<Facts> {
                 false => frame.nested_item(id).map(|n| Facts::of_comp(&n.info)),
             }
         }
-        None => super::library::facts(id),
+        None => None,
     }
 }
 

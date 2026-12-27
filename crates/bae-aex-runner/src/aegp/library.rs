@@ -38,9 +38,11 @@ pub(super) fn all() -> Result<Vec<u32>, E> {
 pub(super) fn facts(id: u32) -> Option<Facts> {
     let source = format!(
         "(function () {{ {} var i = app.project.itemByID({id}); if (!i) return ''; \
+         function sound(i) {{ if (!(i instanceof CompItem)) return !!i.hasAudio; \
+         for (var k = 1; k <= i.numLayers; k++) if (i.layer(k).hasAudio) return true; return false; }} \
          var folder = i instanceof FolderItem, up = i.parentFolder, root = app.project.rootFolder; \
          return j([folder ? 'folder' : i instanceof CompItem ? 'comp' : 'footage', i.name, i.width || 0, i.height || 0, \
-         i.duration || 0, i.frameRate || 0, i.pixelAspect || 1, !!i.hasVideo, !!i.hasAudio, i.label, i.comment, \
+         i.duration || 0, i.frameRate || 0, i.pixelAspect || 1, !!i.hasVideo, sound(i), i.label, i.comment, \
          up && up.name !== undefined && !(up._p === root._p) ? up.id : 0, !!i.selected, !!i.footageMissing, \
          !!i.proxySource, !!i.useProxy, i.time || 0]); }})()",
         idle::TO_JSON

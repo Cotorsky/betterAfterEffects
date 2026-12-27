@@ -84,6 +84,11 @@ fn the_examiner_is_answered_while_the_user_works() {
     let woken = std::sync::Mutex::new(woken);
     scripts::run_here(move || woken.lock().unwrap().send(()).unwrap());
     let h = gui_with(gui);
+    // (For the frames the plug-in asks for.)
+    let desktop = (h.state().app).resource::<bae_ui_motion::script_services::Desktop>();
+    if let (Some(desktop), Some(gpu)) = (desktop, gpu()) {
+        desktop.use_gpu(&gpu);
+    }
     let mut scene_now = Scene { h, wakes };
     let begins = "var SAID = []; function say(t) { SAID.push(t); } function DRAW() {}";
     scene_now.script("scene", begins).unwrap();
