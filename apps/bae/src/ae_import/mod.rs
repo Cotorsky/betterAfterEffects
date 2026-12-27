@@ -73,6 +73,10 @@ pub fn contents(ae: &AfterEffects) -> Contents {
         unread,
         ..Contents::default()
     };
+    contents.templates = AeTemplates::read(&values);
+    let recent = values.recent_projects().into_iter();
+    let recent = recent.map(|(path, at)| (PathBuf::from(path), at));
+    contents.recent = recent.filter(|(path, _)| path.is_file()).collect();
     contents.values = values;
     if ae.here {
         contents.open = bae_aex::ae_is_open();
