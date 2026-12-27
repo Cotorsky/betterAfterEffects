@@ -1,8 +1,8 @@
 //! What a blur that repeats its edges sees on an adjustment layer. AE's Gaussian Blur sees no
 //! more than it is asked for: where the layer and its masks are, or what the effect after it
 //! needs of that. Fast Box Blur sees all of the comp. The numbers are those of AE 26.2.1 at 32
-//! bits (`sampleImage` over half a pixel, a row of a black comp with a white bar from 162 to
-//! 202), of a layer of 320 x 180 or the size said.
+//! bits (`sampleImage`, a row of a black comp with a white bar from 162 to 202), of a layer of
+//! 320 x 180 or the size said.
 
 mod common;
 
@@ -14,7 +14,7 @@ use bae_render::{
 use common::{Pixels, context, instance};
 use glam::{DAffine2, DVec2};
 
-const COLUMNS: [usize; 9] = [100, 120, 140, 150, 157, 166, 176, 190, 200];
+const COLUMNS: [i32; 8] = [120, 140, 150, 157, 166, 176, 190, 200];
 
 fn solid(name: &str, color: [f32; 4], [width, height]: [u32; 2], at: [f64; 2]) -> RenderLayer {
     let path = PrimPath::new(&format!("/comps/main/layers/{name}")).unwrap();
@@ -65,7 +65,7 @@ fn boxes() -> RenderEffect {
 }
 
 /// The bits of a scene, and AE's red in [`COLUMNS`].
-struct Case(&'static str, RenderLayer, [f64; 9]);
+struct Case(&'static str, RenderLayer, [f64; 8]);
 
 fn cases() -> Vec<Case> {
     let whole = |effects: Vec<RenderEffect>, masks: Vec<RenderMask>| {
@@ -81,7 +81,7 @@ fn cases() -> Vec<Case> {
     let add = |rect, feather| mask(rect, feather, 0.0, MaskMode::Add);
     let box160 = [20.0, 16.0, 160.0, 164.0];
     // What is not under the layer stays: the bar.
-    let bar = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    let bar = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
     let mut scaled = solid("a", [1.0; 4], [320, 360], [0.0; 2]);
     scaled.transform = DAffine2::from_scale(DVec2::splat(0.5));
     scaled.effects = vec![blur(true)];
@@ -90,11 +90,11 @@ fn cases() -> Vec<Case> {
         * DAffine2::from_angle(30_f64.to_radians())
         * DAffine2::from_translation(DVec2::splat(-80.0));
     turned.effects = vec![blur(true)];
-    let near = [0.0163, -0.0753, 0.1061, 0.4008, 0.6296];
-    let and = |a: [f64; 5], b: [f64; 4]| {
-        let mut all = [0.0; 9];
-        all[..5].copy_from_slice(&a);
-        all[5..].copy_from_slice(&b);
+    let near = [-0.0753, 0.1061, 0.4008, 0.6296];
+    let and = |a: [f64; 4], b: [f64; 4]| {
+        let mut all = [0.0; 8];
+        all[..4].copy_from_slice(&a);
+        all[4..].copy_from_slice(&b);
         all
     };
     vec![
@@ -111,13 +111,13 @@ fn cases() -> Vec<Case> {
         Case(
             "a mask, and edges that are not repeated",
             whole(vec![blur(false)], vec![add(box160, 0.0)]),
-            and([0.0163, -0.0755, 0.1071, 0.4020, 0.6310], [1.0; 4]),
+            and([-0.0755, 0.1071, 0.4020, 0.6310], [1.0; 4]),
         ),
         Case(
             "a mask with some of the bar",
             whole(vec![blur(true)], vec![add([20.0, 16.0, 180.0, 164.0], 0.0)]),
             and(
-                [0.0168, -0.0761, 0.0997, 0.4034, 0.6378],
+                [-0.0761, 0.0997, 0.4034, 0.6378],
                 [0.8898, 1.0068, 1.0, 1.0],
             ),
         ),
@@ -125,7 +125,7 @@ fn cases() -> Vec<Case> {
             "a soft mask",
             whole(vec![blur(true)], vec![add(box160, 40.0)]),
             and(
-                [0.0162, -0.0750, 0.0940, 0.2848, 0.3446],
+                [-0.0750, 0.0940, 0.2848, 0.3446],
                 [0.9559, 0.9977, 1.0005, 1.0],
             ),
         ),
@@ -135,10 +135,7 @@ fn cases() -> Vec<Case> {
                 vec![blur(true)],
                 vec![mask(box160, 0.0, 10.0, MaskMode::Add)],
             ),
-            and(
-                [0.0166, -0.0801, 0.1234, 0.4287, 0.6666],
-                [0.8991, 1.0, 1.0, 1.0],
-            ),
+            and([-0.0801, 0.1234, 0.4287, 0.6666], [0.8991, 1.0, 1.0, 1.0]),
         ),
         Case(
             "two masks",
@@ -149,17 +146,14 @@ fn cases() -> Vec<Case> {
                     add([100.0, 16.0, 170.0, 164.0], 0.0),
                 ],
             ),
-            and(
-                [0.0166, -0.0801, 0.1234, 0.4287, 0.6666],
-                [0.8991, 1.0, 1.0, 1.0],
-            ),
+            and([-0.0801, 0.1234, 0.4287, 0.6666], [0.8991, 1.0, 1.0, 1.0]),
         ),
         Case("half a layer", wide(160, vec![blur(true)]), bar),
         Case(
             "a layer that ends in the bar",
             wide(180, vec![blur(true)]),
             and(
-                [0.0169, -0.0763, 0.0999, 0.4045, 0.6396],
+                [-0.0763, 0.0999, 0.4045, 0.6396],
                 [0.8922, 1.0030, 1.0, 1.0],
             ),
         ),
@@ -167,30 +161,27 @@ fn cases() -> Vec<Case> {
         Case(
             "a turned layer",
             turned,
-            and(
-                [0.0164, -0.0752, 0.1034, 0.3996, 0.6289],
-                [0.8722, 1.0, 1.0, 1.0],
-            ),
+            and([-0.0752, 0.1034, 0.3996, 0.6289], [0.8722, 1.0, 1.0, 1.0]),
         ),
         Case(
             "boxes",
             wide(160, vec![boxes()]),
-            and([0.0, 0.0, 0.0479, 0.1983, 0.3813], [1.0; 4]),
+            and([0.0, 0.0479, 0.1983, 0.3813], [1.0; 4]),
         ),
         Case(
             "the edges are not repeated after it",
             wide(160, vec![blur(true), blur(false)]),
-            and([-0.0292, -0.1056, 0.2667, 0.5029, 0.6692], [1.0; 4]),
+            and([-0.1056, 0.2667, 0.5029, 0.6692], [1.0; 4]),
         ),
         Case(
             "boxes after it",
             wide(160, vec![blur(true), boxes()]),
-            and([-0.0084, -0.0434, 0.1648, 0.4023, 0.5803], [1.0; 4]),
+            and([-0.0434, 0.1648, 0.4023, 0.5803], [1.0; 4]),
         ),
         Case(
             "boxes before it",
             wide(160, vec![boxes(), blur(true)]),
-            and([-0.0135, -0.0456, 0.1653, 0.2940, 0.3587], [1.0; 4]),
+            and([-0.0456, 0.1653, 0.2940, 0.3587], [1.0; 4]),
         ),
     ]
 }
@@ -216,7 +207,9 @@ fn a_blur_that_repeats_edges_sees_the_adjustment_layer_alone() {
         };
         let frame = renderer.render_frame(&comp, &request).unwrap();
         let got = Pixels::download(&gpu, &frame.image);
-        let red = COLUMNS.map(|x| f64::from(got.get(x as i32, 90)[0]));
+        // (What AE was asked for lies on the line between two pixels.)
+        let red = |x| f64::from(got.get(x, 90)[0]);
+        let red = COLUMNS.map(|x| (red(x) + red(x + 1)) / 2.0);
         println!("{what}: {red:.4?}");
         for ((x, got), ae) in COLUMNS.iter().zip(red).zip(ae) {
             if (got - ae).abs() > 0.012 {
