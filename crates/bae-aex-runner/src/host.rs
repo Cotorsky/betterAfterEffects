@@ -4955,18 +4955,41 @@ unsafe extern "C" fn get_platform_data(
         }
     };
     // NUL-terminated, in the plug-in's buffer of AEFX_MAX_PATH units (260
-    // on Windows, the smallest): UTF-16, or the bytes of the path.
+    // on Windows, the smallest).
     let path = path.to_string_lossy();
-    if wide {
-        let units: Vec<u16> = path.encode_utf16().take(259).chain(Some(0)).collect();
+    let given = if wide {
+        let units: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
         // SAFETY: the plug-in passes a buffer of at least 260 UTF-16 units.
-        unsafe { std::ptr::copy_nonoverlapping(units.as_ptr(), data.cast::<u16>(), units.len()) };
+        (units.len() <= 260).then(|| unsafe {
+            std::ptr::copy_nonoverlapping(units.as_ptr(), data.cast::<u16>(), units.len());
+        })
     } else {
-        let bytes: Vec<u8> = path.bytes().take(259).chain(Some(0)).collect();
         // SAFETY: the plug-in passes a buffer of at least 260 bytes.
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), data.cast::<u8>(), bytes.len()) };
+        narrow_path(&path, CP_ACP).map(|bytes| unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), data.cast::<u8>(), bytes.len());
+        })
+    };
+    match given {
+        Some(()) => ae::PF_Err_NONE as ae::PF_Err,
+        None => {
+            eprintln!("bae-aex-runner: the plug-in cannot be told its path: {path}");
+            // SAFETY: as above: an empty one, of either kind.
+            unsafe { data.cast::<u8>().write_bytes(0, 2) };
+            crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err)
+        }
     }
-    ae::PF_Err_NONE as ae::PF_Err
+}
+
+/// `path` in `code_page` (UTF-8 but on Windows), with a NUL, if that has all its characters and
+/// it is no longer than a plug-in has room for: some go by their file's name, and another one
+/// makes them another plug-in (Continuum).
+fn narrow_path(path: &str, code_page: u32) -> Option<Vec<u8>> {
+    let mut bytes = encoded(path, code_page);
+    if bytes.len() > 259 || decoded(&bytes, code_page) != path {
+        return None;
+    }
+    bytes.push(0);
+    Some(bytes)
 }
 
 // The C library's own: AE gives plug-ins these through `utils->ansi`.
@@ -6966,24 +6989,41 @@ pub(crate) fn c_text(chars: &[c_char]) -> String {
 fn text(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_owned(),
-        #[cfg(windows)]
-        Err(_) => ansi(bytes),
-        #[cfg(not(windows))]
-        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+        Err(_) => from_platform_text(bytes),
     }
 }
 
 /// Text in the platform's encoding (AEGP's `platform_encodingB`): the
 /// system's ANSI code page on Windows, UTF-8 on macOS.
 pub(crate) fn from_platform_text(bytes: &[u8]) -> String {
-    #[cfg(windows)]
-    return ansi(bytes);
-    #[cfg(not(windows))]
-    String::from_utf8_lossy(bytes).into_owned()
+    decoded(bytes, CP_ACP)
 }
 
 /// `text` in the platform's encoding (see [`from_platform_text`]).
 pub(crate) fn to_platform_text(text: &str) -> Vec<u8> {
+    encoded(text, CP_ACP)
+}
+
+/// As much of `text` in the platform's encoding as goes into `room` bytes with its NUL: no part
+/// of a character.
+pub(crate) fn platform_text_in(text: &str, room: usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for c in text.chars() {
+        let c = to_platform_text(c.encode_utf8(&mut [0; 4]));
+        if bytes.len() + c.len() >= room {
+            break;
+        }
+        bytes.extend(c);
+    }
+    bytes.push(0);
+    bytes
+}
+
+/// The system's ANSI code page on Windows.
+const CP_ACP: u32 = 0;
+
+/// `text` in a code page of Windows'; elsewhere in UTF-8.
+fn encoded(text: &str, code_page: u32) -> Vec<u8> {
     #[cfg(windows)]
     {
         #[link(name = "kernel32")]
@@ -6999,7 +7039,6 @@ pub(crate) fn to_platform_text(text: &str) -> Vec<u8> {
                 used_default: *mut i32,
             ) -> i32;
         }
-        const CP_ACP: u32 = 0;
         let wide: Vec<u16> = text.encode_utf16().collect();
         let wide_len = wide.len() as i32;
         let none = std::ptr::null_mut();
@@ -7007,7 +7046,7 @@ pub(crate) fn to_platform_text(text: &str) -> Vec<u8> {
         // length.
         let len = unsafe {
             WideCharToMultiByte(
-                CP_ACP,
+                code_page,
                 0,
                 wide.as_ptr(),
                 wide_len,
@@ -7021,7 +7060,7 @@ pub(crate) fn to_platform_text(text: &str) -> Vec<u8> {
         // SAFETY: `out` holds `len` bytes.
         let got = unsafe {
             WideCharToMultiByte(
-                CP_ACP,
+                code_page,
                 0,
                 wide.as_ptr(),
                 wide_len,
@@ -7035,33 +7074,41 @@ pub(crate) fn to_platform_text(text: &str) -> Vec<u8> {
         out
     }
     #[cfg(not(windows))]
-    text.as_bytes().to_vec()
+    {
+        let _ = code_page;
+        text.as_bytes().to_vec()
+    }
 }
 
-/// `bytes` in the system's ANSI code page.
-#[cfg(windows)]
-fn ansi(bytes: &[u8]) -> String {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn MultiByteToWideChar(
-            code_page: u32,
-            flags: u32,
-            text: *const u8,
-            len: i32,
-            wide: *mut u16,
-            wide_len: i32,
-        ) -> i32;
+/// `bytes` in a code page of Windows'; elsewhere in UTF-8.
+fn decoded(bytes: &[u8], code_page: u32) -> String {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn MultiByteToWideChar(
+                code_page: u32,
+                flags: u32,
+                text: *const u8,
+                len: i32,
+                wide: *mut u16,
+                wide_len: i32,
+            ) -> i32;
+        }
+        let (text, len, none) = (bytes.as_ptr(), bytes.len() as i32, std::ptr::null_mut());
+        // SAFETY: `bytes` holds `len` bytes; a null buffer asks for the length.
+        let wide_len = unsafe { MultiByteToWideChar(code_page, 0, text, len, none, 0) };
+        let mut wide = vec![0u16; wide_len.max(0) as usize];
+        // SAFETY: `wide` holds `wide_len` units.
+        let got =
+            unsafe { MultiByteToWideChar(code_page, 0, text, len, wide.as_mut_ptr(), wide_len) };
+        String::from_utf16_lossy(&wide[..got.max(0) as usize])
     }
-    const CP_ACP: u32 = 0;
-    let len = bytes.len() as i32;
-    // SAFETY: `bytes` holds `len` bytes; a null buffer asks for the length.
-    let wide_len =
-        unsafe { MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0) };
-    let mut wide = vec![0u16; wide_len.max(0) as usize];
-    // SAFETY: `wide` holds `wide_len` units.
-    let got =
-        unsafe { MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), wide_len) };
-    String::from_utf16_lossy(&wide[..got.max(0) as usize])
+    #[cfg(not(windows))]
+    {
+        let _ = code_page;
+        String::from_utf8_lossy(bytes).into_owned()
+    }
 }
 
 /// Pixels the plug-in reads or writes: rows of ARGB (`u8`, or `u16` in AE's
@@ -10165,6 +10212,7 @@ pub(crate) mod tests {
         let path =
             PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\kernel32.dll");
         let dll = Library::open_already_loaded(&path).unwrap();
+        let _one = ONE_CALL.lock().unwrap_or_else(|e| e.into_inner());
         let old = PLUGIN_PATHS.lock().unwrap().replace((path.clone(), path));
         let mut instance: *mut c_void = std::ptr::null_mut();
         // SAFETY: this query only needs the loaded module and an HINSTANCE slot.
@@ -10181,6 +10229,79 @@ pub(crate) mod tests {
         let _dll = unsafe { Library::from_raw(expected) };
         assert_eq!(err, ae::PF_Err_NONE as ae::PF_Err);
         assert_eq!(instance as isize, expected);
+    }
+
+    /// A plug-in's own path in the system's text (some go by their file's name): all of it, or
+    /// none, never another one.
+    #[test]
+    fn a_narrow_path_is_the_systems_text() {
+        let ends = |mut bytes: Vec<u8>| {
+            bytes.push(0);
+            Some(bytes)
+        };
+        let glow = r"C:\Plug-ins\发光FG.aex";
+        if cfg!(windows) {
+            // Simplified Chinese (its names as they are in Continuum's library), and Western
+            // European, whatever this system has.
+            let mut chinese = br"C:\Plug-ins\".to_vec();
+            chinese.extend([0xb7, 0xa2, 0xb9, 0xe2]);
+            chinese.extend(b"FG.aex");
+            assert_eq!(narrow_path(glow, 936), ends(chinese));
+            assert_eq!(narrow_path(glow, 1252), None);
+            let western = [b"C:\\Fl".as_slice(), &[0xfc], b"ssig.aex"].concat();
+            assert_eq!(narrow_path("C:\\Flüssig.aex", 1252), ends(western));
+            // (Windows would put an "o" there.)
+            assert_eq!(narrow_path("C:\\Glōw.aex", 1252), None);
+            assert_eq!(narrow_path("C:\\Glow 🌟.aex", 936), None);
+        } else {
+            assert_eq!(narrow_path(glow, CP_ACP), ends(glow.as_bytes().to_vec()));
+        }
+        let long = "x".repeat(259);
+        assert_eq!(narrow_path(&long, CP_ACP), ends(long.clone().into_bytes()));
+        assert_eq!(narrow_path(&format!("{long}x"), CP_ACP), None);
+
+        // As plug-ins ask for it.
+        let _one = ONE_CALL.lock().unwrap_or_else(|e| e.into_inner());
+        let ask = |path: &str, which: ae::PF_PlatDataID| {
+            let path = PathBuf::from(path);
+            let old = PLUGIN_PATHS.lock().unwrap().replace((path.clone(), path));
+            let mut said = [0xaa55_u16; 260];
+            // SAFETY: a buffer of 260 units.
+            let err =
+                unsafe { get_platform_data(std::ptr::null_mut(), which, said.as_mut_ptr().cast()) };
+            *PLUGIN_PATHS.lock().unwrap() = old;
+            (err == ae::PF_Err_NONE as ae::PF_Err)
+                .then_some(())
+                .ok_or(said[0])?;
+            Ok(said)
+        };
+        let which = [
+            ae::PF_PlatData_EXE_FILE_PATH_DEPRECATED,
+            ae::PF_PlatData_RES_FILE_PATH_DEPRECATED,
+        ];
+        for which in which.map(|w| w as ae::PF_PlatDataID) {
+            let said: [u16; 260] = ask("/Glow Darks.aex", which).unwrap();
+            let bytes: Vec<u8> = said.iter().flat_map(|u| u.to_ne_bytes()).collect();
+            assert!(bytes.starts_with(b"/Glow Darks.aex\0"));
+            assert_eq!(ask(&format!("{long}x"), which), Err(0));
+        }
+        let wide = ae::PF_PlatData_EXE_FILE_PATH_W as ae::PF_PlatDataID;
+        let said: [u16; 260] = ask(glow, wide).unwrap();
+        let units: Vec<u16> = glow.encode_utf16().chain([0]).collect();
+        assert!(said.starts_with(&units));
+        assert_eq!(ask(&format!("{long}x"), wide), Err(0));
+    }
+
+    /// Names are cut where a character ends.
+    #[test]
+    fn text_that_is_too_long_ends_with_a_whole_character() {
+        assert_eq!(platform_text_in("Glow", 5), b"Glow\0");
+        assert_eq!(platform_text_in("Glow", 4), b"Glo\0");
+        let name = "é".repeat(20);
+        let said = platform_text_in(&name, 32);
+        let kept = from_platform_text(&said[..said.len() - 1]);
+        assert!(said.len() <= 32 && kept.len() >= 2 * 10, "{kept}");
+        assert!(name.starts_with(&kept));
     }
 
     /// A handle of nothing has no address, and grows and goes like others.

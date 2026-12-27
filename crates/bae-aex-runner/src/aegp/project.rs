@@ -91,7 +91,7 @@ unsafe extern "C" fn project_path(p: ae::AEGP_ProjectH, out: *mut ae::AEGP_MemHa
     unsafe { put(out, utf16_handle(&path())) }
 }
 
-/// AEGP_GetProjectName: the name of its file, in UTF-8. (Before it is saved AE has one in
+/// AEGP_GetProjectName: the name of its file, in the system's text. (Before it is saved AE has one in
 /// its language, and none where it renders.)
 unsafe extern "C" fn project_name(p: ae::AEGP_ProjectH, out: *mut std::ffi::c_char) -> ae::A_Err {
     if !is_project(p) || out.is_null() {
@@ -99,15 +99,9 @@ unsafe extern "C" fn project_name(p: ae::AEGP_ProjectH, out: *mut std::ffi::c_ch
     }
     let path = path();
     let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
-    let most = ae::AEGP_MAX_PROJ_NAME_SIZE as usize - 1;
-    let end = (0..=name.len().min(most)).rev();
-    let end = end.into_iter().find(|n| name.is_char_boundary(*n));
-    let name = &name.as_bytes()[..end.unwrap_or(0)];
+    let name = crate::host::platform_text_in(name, ae::AEGP_MAX_PROJ_NAME_SIZE as usize);
     // SAFETY: the plug-in's buffer of AEGP_MAX_PROJ_NAME_SIZE bytes.
-    unsafe {
-        std::ptr::copy_nonoverlapping(name.as_ptr().cast(), out, name.len());
-        *out.add(name.len()) = 0;
-    }
+    unsafe { std::ptr::copy_nonoverlapping(name.as_ptr().cast(), out, name.len()) };
     ok()
 }
 

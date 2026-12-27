@@ -460,7 +460,7 @@ unsafe extern "C" fn mask_mode(
     }
 }
 
-/// PF_PathGetName: at most PF_MAX_PATH_NAME_LEN bytes and a NUL.
+/// PF_PathGetName: at most PF_MAX_PATH_NAME_LEN bytes of the system's text, and a NUL.
 unsafe extern "C" fn path_name(
     effect_ref: ae::PF_ProgPtr,
     id: ae::PF_PathID,
@@ -473,17 +473,10 @@ unsafe extern "C" fn path_name(
     if name.is_null() {
         return bad();
     }
-    let max = ae::PF_MAX_PATH_NAME_LEN as usize;
-    let mut end = m.name.len().min(max);
-    while !m.name.is_char_boundary(end) {
-        end -= 1;
-    }
-    let bytes = &m.name.as_bytes()[..end];
+    let room = ae::PF_MAX_PATH_NAME_LEN as usize + 1;
+    let bytes = crate::host::platform_text_in(&m.name, room);
     // SAFETY: the plug-in's buffer holds PF_MAX_PATH_NAME_LEN + 1 bytes.
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), name.cast::<u8>(), bytes.len());
-        *name.add(bytes.len()) = 0;
-    }
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), name.cast(), bytes.len()) };
     ok()
 }
 
