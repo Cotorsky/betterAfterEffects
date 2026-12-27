@@ -184,7 +184,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod layer_tests {
     use bae_model::{AuthorId, CommandRegistry, PrimPath, Stage, Value};
     use serde_json::json;
 
