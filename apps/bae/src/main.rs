@@ -31,6 +31,7 @@ mod i18n;
 mod illustrator_link;
 mod last_line;
 mod mcp_cli;
+mod misplaced;
 mod model_cli;
 mod pack_cli;
 mod plugin_failures;

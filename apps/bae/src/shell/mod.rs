@@ -238,6 +238,8 @@ enum UserEvent {
     /// The default app for After Effects projects was read (Preferences ▸
     /// File Association).
     AepDefault(crate::file_association::AepDefault),
+    /// Plug-ins and scripts lie where BAE does not look for them.
+    Misplaced(crate::misplaced::Misplaced),
     AexDialog(Box<Result<bae_aex::effect::dialog::Changes, String>>),
     /// An AE plug-in waits for a script to be run ([`bae_aex::effect::scripts`]): that is
     /// done with the idle time after every event.
@@ -292,6 +294,21 @@ fn measure_cache_volume(proxy: Proxy, dir: std::path::PathBuf) {
                 let _ = proxy.send_event(UserEvent::CacheVolume { dir, free });
             }
         });
+}
+
+/// Looks for plug-ins and scripts in the wrong place, once BAE has started.
+fn look_for_misplaced(proxy: Proxy, dirs: AppDirs) {
+    let looked = std::thread::Builder::new()
+        .name("bae-misplaced".into())
+        .spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            if let Some(found) = crate::misplaced::Misplaced::find_untold(&dirs) {
+                let _ = proxy.send_event(UserEvent::Misplaced(found));
+            }
+        });
+    if let Err(e) = looked {
+        tracing::warn!("not looked for plug-ins in the wrong place: {e}");
+    }
 }
 
 /// A smoke test stops as failed if no frame completes for this long.
@@ -665,6 +682,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         editing_told: crate::collab::EditingTold::default(),
         editing_notice_at: None,
         plugin_failures: Default::default(),
+        misplaced: None,
         unlike_illustrator: Default::default(),
         collab_client: None,
         #[cfg(any(target_os = "macos", windows))]
@@ -696,6 +714,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             let _ = proxy.lock().unwrap().send_event(UserEvent::Sync);
         }));
         crate::file_association::register_open_with();
+        if let Some(dirs) = shell.app.resource::<AppDirs>() {
+            look_for_misplaced(shell.proxy.clone(), dirs.clone());
+        }
         shell.start_agent_endpoint();
         shell.start_illustrator_link();
         shell.emergency = Some(crate::emergency::Emergency::install(
@@ -820,6 +841,8 @@ struct Shell {
     editing_notice_at: Option<Instant>,
     /// Plug-ins that could not be loaded and the user has not looked at.
     plugin_failures: crate::plugin_failures::PluginFailures,
+    /// Plug-ins and scripts in the wrong place that the user was not told of yet.
+    misplaced: Option<crate::misplaced::Misplaced>,
     unlike_illustrator: crate::unlike_illustrator::UnlikeIllustrator,
     /// This installation's ID in shared folders (read when first sharing).
     collab_client: Option<bae_sync::ClientId>,
@@ -1277,6 +1300,16 @@ impl Shell {
                 self.set_notice(String::new());
                 if let Some(alert) = self.plugin_failures.take_alert() {
                     self.workspace.alert(PendingAlert::new(alert));
+                }
+            }
+            crate::misplaced::SHOW => {
+                self.set_notice(String::new());
+                if let Some(folder) = inv.params.get("path").and_then(|p| p.as_str()) {
+                    let folder = std::path::Path::new(folder);
+                    if let Err(e) = std::fs::create_dir_all(folder) {
+                        tracing::warn!("{}: {e}", folder.display());
+                    }
+                    bae_platform::reveal(folder);
                 }
             }
             crate::unlike_illustrator::SHOW => {
@@ -2718,6 +2751,26 @@ impl Shell {
         }
     }
 
+    /// Plug-ins and scripts in the wrong place, once nothing else is said and neither Home nor a
+    /// dialog covers it: it is said only once.
+    fn show_misplaced(&mut self) {
+        let free = self.view.as_ref().is_some_and(|v| v.status.is_free())
+            && !self.workspace.modal_open(self.app.resources());
+        let Some(found) = self.misplaced.take_if(|_| free) else {
+            return;
+        };
+        let (text, action) = found.notice();
+        tracing::info!("{text}");
+        self.set_notice(text);
+        if let Some(view) = &mut self.view {
+            view.status.notice_action = Some(action);
+        }
+        if let Some(dirs) = self.app.resource::<AppDirs>().cloned() {
+            std::thread::spawn(move || found.told(&dirs));
+        }
+        self.request_redraw();
+    }
+
     /// A GPU allocation failed (once per run): caches already gave memory
     /// back, BAE goes on; the user learns why frames may have gone missing.
     fn show_gpu_memory_notice(&mut self) {
@@ -3618,6 +3671,7 @@ impl Shell {
             locks.set_caps_lock(caps_lock::on());
         }
         self.show_plugin_notices();
+        self.show_misplaced();
         self.show_undrawn_layer();
         self.show_gpu_memory_notice();
         self.show_storage_notice();
@@ -4782,6 +4836,8 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::Illustrator(ask) => self.answer_illustrator(ask),
             // `about_to_wait` is next: once, also after several of these.
             UserEvent::Sync | UserEvent::AexScript => {}
+            // Said by the idle time that is next, or when nothing else is.
+            UserEvent::Misplaced(found) => self.misplaced = Some(found),
             UserEvent::AepDefault(state) => {
                 self.workspace.set_aep_default(&state);
                 self.request_redraw();
