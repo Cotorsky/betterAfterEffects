@@ -38,6 +38,7 @@ mod free_transform;
 mod gizmo3d;
 mod group_edit;
 pub(crate) mod guides;
+pub(crate) mod layer_masks;
 mod layout;
 mod look_at;
 mod menu;
@@ -973,6 +974,17 @@ pub(crate) fn live_evaluator<'a>(
     let eval = eval.get(cx.stage);
     eval.set_overrides(overrides);
     eval
+}
+
+/// The layers of `selected` whose own layers are framed and snapped to, whether they are
+/// hidden or not: collapsed pre-comps.
+fn framed_inside(stage: &bae_model::Stage, selected: &[PrimPath]) -> Vec<PrimPath> {
+    let collapsed = |layer: &&PrimPath| {
+        let on = stage.prim(layer);
+        let on = on.and_then(|l| l.value("collapse_transformation")?.as_bool());
+        on == Some(true)
+    };
+    selected.iter().filter(collapsed).cloned().collect()
 }
 
 /// Arrow-key nudges held down: the drag they add up to and its total offset
@@ -1965,6 +1977,8 @@ impl Panel for CompositionViewer {
         let with_edits = follow::merged(&live, &edits);
         let mut follow = self.followers.follow();
         let eval = self.eval.get(cx.stage);
+        eval.set_only_seen(Some(bae_render::effect::only_seen(true)));
+        eval.set_seen_too(framed_inside(cx.stage, &session.lock().selected_layers));
         eval.set_overrides(match follow {
             true => with_edits.clone(),
             false => live,
@@ -2710,6 +2724,7 @@ impl Panel for CompositionViewer {
             &view,
             effective,
             self.mask_start_color,
+            None,
         );
         if let Some(d) = &self.shape {
             d.paint(&painter, &view);
@@ -2732,6 +2747,7 @@ impl Panel for CompositionViewer {
             &view,
             effective,
             &painter,
+            None,
         );
         feather_tool::frame(
             &mut self.feather,
@@ -2744,6 +2760,7 @@ impl Panel for CompositionViewer {
             &view,
             effective,
             &painter,
+            None,
         );
         let type_cursor = type_tool::frame(
             &mut self.type_tool,

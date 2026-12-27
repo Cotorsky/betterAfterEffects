@@ -774,7 +774,7 @@ fn mbps(rate: f64) -> String {
 
 /// The line under Format Options... (AE: "VBR, Target 15 Mbps", the
 /// QuickTime codec).
-fn format_summary(format: ExportFormat, bit_rate: f64) -> String {
+fn format_summary(format: ExportFormat, bit_rate: f64, constant: bool) -> String {
     if format.is_quicktime() {
         qt_codecs()
             .into_iter()
@@ -782,6 +782,8 @@ fn format_summary(format: ExportFormat, bit_rate: f64) -> String {
             .find(|(f, _)| *f == format)
             .map(|(_, name)| tr(name).to_owned())
             .unwrap_or_default()
+    } else if constant && render_queue::has_bitrate_encoding(format) {
+        tr("CBR, Target {rate} Mbps").replace("{rate}", &mbps(bit_rate))
     } else if render_queue::has_bit_rate(format) {
         tr("VBR, Target {rate} Mbps").replace("{rate}", &mbps(bit_rate))
     } else {
@@ -874,6 +876,11 @@ pub struct OutputModule {
     /// The project item Import & Replace Usage and Set Proxy act on (AE's
     /// pick whip; the rendered comp by default).
     post_target: Option<PrimPath>,
+    /// Color: the Output Color Space (empty: the working space) and Show all.
+    color_space: String,
+    all_spaces: bool,
+    /// The configuration and the working space of a project OCIO manages the colors of.
+    ocio: Option<(String, String)>,
     /// Main Options / Color.
     tab: usize,
     /// The open Format Options dialog and what it edits, kept apart until
@@ -891,6 +898,8 @@ pub struct OutputModule {
 struct Opts {
     format: ExportFormat,
     bit_rate: f64,
+    /// Bitrate Encoding: CBR instead of VBR, 1 pass.
+    constant_bit_rate: bool,
     pcm_audio: bool,
     /// Bits per channel (OpenEXR: its 32-bit float option).
     bits: u8,
@@ -941,6 +950,7 @@ impl OutputModule {
             o: Opts {
                 format: out.format,
                 bit_rate: out.bit_rate_mbps,
+                constant_bit_rate: out.constant_bit_rate,
                 pcm_audio: out.pcm_audio,
                 bits: out.bits,
                 compression: out.compression.clone(),
@@ -957,6 +967,9 @@ impl OutputModule {
                 PostRender::ImportReplace(t) | PostRender::SetProxy(t) => Some(t.clone()),
                 _ => None,
             },
+            color_space: out.color_space.clone(),
+            all_spaces: false,
+            ocio: None,
             tab: 0,
             sub: None,
             queue: queue.clone(),
@@ -978,6 +991,11 @@ impl OutputModule {
         session: &crate::session::SharedSession,
     ) -> bool {
         let id = Id::new("bae-ui-motion.output-module");
+        let working = bae_render::project_working_space(cx.stage);
+        let space = working
+            .space
+            .map_or_else(String::new, |s| s.name.into_owned());
+        self.ocio = working.ocio.map(|config| (config, space));
         let there = query::comp_info(cx.stage, &self.comp);
         let info = self.template.clone().or(there);
         self.comp_size = info.as_ref().map_or([0; 2], |i| [i.width, i.height]);
@@ -1040,6 +1058,7 @@ impl OutputModule {
                         };
                         it.pcm_audio = o.pcm_audio;
                         it.bit_rate_mbps = o.bit_rate;
+                        it.constant_bit_rate = o.constant_bit_rate;
                         it.bits = if render_queue::depths(o.format).contains(&o.bits) {
                             o.bits
                         } else {
@@ -1047,6 +1066,7 @@ impl OutputModule {
                         };
                         it.compression = o.compression.clone();
                         it.straight = self.straight;
+                        it.color_space.clone_from(&self.color_space);
                         it.start_number = self.start.filter(|_| o.format.is_image());
                         it.geometry = self.geo.clone();
                         it.audio = o.audio;
@@ -1214,7 +1234,11 @@ impl OutputModule {
                 }
             }
             dialog::at_x(ui, 372.0);
-            ui.label(format_summary(format, self.o.bit_rate));
+            ui.label(format_summary(
+                format,
+                self.o.bit_rate,
+                self.o.constant_bit_rate,
+            ));
         });
         ui.add_space(5.0);
         dialog::line(ui, 24.0, |ui| {
@@ -1535,8 +1559,9 @@ impl OutputModule {
         }
     }
 
-    fn color_tab(&self, ui: &mut Ui) {
-        // BAE has no color management: AE's text for a project with it off.
+    fn color_tab(&mut self, ui: &mut Ui) {
+        // Without OCIO BAE has no color management here: AE's text for a project with it off.
+        let ocio = self.ocio.clone();
         dialog::group_box(ui, GroupTitle::Text(tr("Color Space")), |ui| {
             dialog::enabled_ui(ui, false, |ui| {
                 dialog::line(ui, 24.0, |ui| {
@@ -1547,14 +1572,35 @@ impl OutputModule {
                         tr("Preserve RGB (disable color management conversions for this item)"),
                     );
                 });
-                ui.add_space(12.0);
-                dialog::line(ui, 24.0, |ui| {
-                    dialog::label_to(ui, 118.0, tr("Output Color Space:"));
-                    dialog::at_x(ui, 128.0);
-                    dialog::fixed_dropdown(ui, "om-ocs", tr("Working Color Space - None"), 200.0);
-                    dialog::at_x(ui, 333.0);
-                    dialog::fixed_check(ui, false, tr("Show all"));
-                });
+            });
+            ui.add_space(12.0);
+            dialog::line(ui, 24.0, |ui| {
+                dialog::label_to(ui, 118.0, tr("Output Color Space:"));
+                dialog::at_x(ui, 128.0);
+                let config = ocio
+                    .as_ref()
+                    .and_then(|(name, _)| bae_color::ocio::config(name).ok());
+                let (Some((_, working)), Some(config)) = (&ocio, config) else {
+                    dialog::enabled_ui(ui, false, |ui| {
+                        let none = tr("Working Color Space - None");
+                        dialog::fixed_dropdown(ui, "om-ocs", none, 200.0);
+                        dialog::at_x(ui, 333.0);
+                        dialog::fixed_check(ui, false, tr("Show all"));
+                    });
+                    return;
+                };
+                let offers = super::project_settings::offered(&config, self.all_spaces, working);
+                let label = "Output Color Space:";
+                let shown = &self.color_space;
+                let picked =
+                    super::project_settings::menu(ui, label, &offers.outputs, shown, 200.0);
+                if let Some(space) = picked {
+                    self.color_space = space;
+                }
+                dialog::at_x(ui, 333.0);
+                bae_ui::widgets::checkbox(ui, &mut self.all_spaces, tr("Show all"));
+            });
+            dialog::enabled_ui(ui, false, |ui| {
                 ui.add_space(13.0);
                 dialog::line(ui, 24.0, |ui| {
                     dialog::label_to(ui, 118.0, tr("Convert To Linear Light:"));
@@ -1573,9 +1619,25 @@ impl OutputModule {
             || self.o.format.is_quicktime();
         dialog::group_box(ui, GroupTitle::Text(tr("Description")), |ui| {
             ui.set_min_height(374.0);
+            let working = self.ocio.as_ref().map(|(_, working)| working.as_str());
+            let converted = match working {
+                Some(working) if !self.color_space.is_empty() => {
+                    tr("Color values are converted from {from} to {to}.")
+                        .replace("{from}", working)
+                        .replace("{to}", &self.color_space)
+                }
+                Some(_) => {
+                    tr("Color values are written as the working color space has them.").into()
+                }
+                None => tr("Color values will not be converted because color management is off.")
+                    .to_owned(),
+            };
             for (i, text) in [
-                tr("Color management is off. To turn color management on, go to Project Settings."),
-                tr("Color values will not be converted because color management is off."),
+                match working {
+                    Some(_) => tr("Color management is on, by OCIO."),
+                    None => tr("Color management is off. To turn color management on, go to Project Settings."),
+                },
+                &converted,
                 if embeds {
                     tr("The output color space will not be embedded.")
                 } else {
@@ -1721,6 +1783,7 @@ fn sub_dialog(
                 let Opts {
                     format,
                     bit_rate: rate,
+                    constant_bit_rate: constant,
                     pcm_audio: pcm,
                     bits,
                     ..
@@ -1728,9 +1791,14 @@ fn sub_dialog(
                 let h264 = !format.is_quicktime();
                 ui.set_width(430.0);
                 let video = if h264 {
-                    tr("VBR, 1 pass, Target {rate} Mbps").replace("{rate}", &format!("{rate:.2}"))
+                    let text = if *constant {
+                        tr("CBR, Target {rate} Mbps")
+                    } else {
+                        tr("VBR, 1 pass, Target {rate} Mbps")
+                    };
+                    text.replace("{rate}", &format!("{rate:.2}"))
                 } else {
-                    format_summary(*format, *rate)
+                    format_summary(*format, *rate, false)
                 };
                 let audio = if h264 {
                     "AAC, 192 kbps, 48 kHz, Stereo".to_owned()
@@ -1766,7 +1834,7 @@ fn sub_dialog(
                 ui.vertical(|ui| {
                     ui.set_min_height(PAGE_H);
                     match (h264, *tab) {
-                        (true, 0) => h264_video(ui, *format, rate, bits),
+                        (true, 0) => h264_video(ui, *format, rate, constant, bits),
                         (true, 1) => h264_audio(ui),
                         (true, _) => h264_multiplexer(ui),
                         (false, 0) => quicktime_video(ui, format, rate, bits),
@@ -1817,7 +1885,13 @@ fn option_row(ui: &mut Ui, label_w: f32, label: &str, add: impl FnOnce(&mut Ui))
     });
 }
 
-fn h264_video(ui: &mut Ui, format: ExportFormat, rate: &mut f64, bits: &mut u8) {
+fn h264_video(
+    ui: &mut Ui,
+    format: ExportFormat,
+    rate: &mut f64,
+    constant: &mut bool,
+    bits: &mut u8,
+) {
     dialog::group_box(ui, GroupTitle::Text(tr("Encoding Settings")), |ui| {
         dialog::enabled_ui(ui, false, |ui| {
             option_row(ui, 140.0, tr("Performance:"), |ui| {
@@ -1848,12 +1922,10 @@ fn h264_video(ui: &mut Ui, format: ExportFormat, rate: &mut f64, bits: &mut u8) 
     });
     ui.add_space(12.0);
     dialog::group_box(ui, GroupTitle::Text(tr("Bitrate Settings")), |ui| {
-        dialog::enabled_ui(ui, false, |ui| {
-            option_row(ui, 140.0, tr("Bitrate Encoding:"), |ui| {
-                let _ = bae_ui::widgets::radio(ui, false, "CBR");
-                dialog::at_x(ui, 270.0);
-                let _ = bae_ui::widgets::radio(ui, true, tr("VBR, 1 pass"));
-            });
+        option_row(ui, 140.0, tr("Bitrate Encoding:"), |ui| {
+            bae_ui::widgets::radio_value(ui, constant, true, "CBR");
+            dialog::at_x(ui, 270.0);
+            bae_ui::widgets::radio_value(ui, constant, false, tr("VBR, 1 pass"));
         });
         ui.add_space(14.0);
         option_row(ui, 140.0, tr("Target Bitrate [Mbps]:"), |ui| {
@@ -2189,6 +2261,7 @@ pub(crate) const STRINGS: &[&str] = &[
     "Use Comp Frame Number",
     "Format Options...",
     "VBR, Target {rate} Mbps",
+    "CBR, Target {rate} Mbps",
     "om:Lock Aspect Ratio to {w}:{h} ({ratio})",
     "Rendering at:",
     "Resize to:",
@@ -2213,6 +2286,9 @@ pub(crate) const STRINGS: &[&str] = &[
     "Preserve RGB (disable color management conversions for this item)",
     "Output Color Space:",
     "Working Color Space - None",
+    "Color management is on, by OCIO.",
+    "Color values are converted from {from} to {to}.",
+    "Color values are written as the working color space has them.",
     "Show all",
     "Convert To Linear Light:",
     "On for 32 bpc",
@@ -2273,6 +2349,87 @@ pub(crate) const STRINGS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// H.264 Options ▸ Bitrate Encoding: a click on CBR picks it, a click on
+    /// VBR, 1 pass picks that again, and the summary line says which.
+    #[test]
+    fn bitrate_encoding_is_picked_with_a_click() {
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        ctx.enable_accesskit();
+        let mut sub = SubDialog::H264 { tab: 0 };
+        let mut opts = Opts {
+            format: ExportFormat::H264,
+            bit_rate: 15.0,
+            constant_bit_rate: false,
+            pcm_audio: true,
+            bits: 8,
+            compression: None,
+            audio: render_queue::QueueAudio::for_format(ExportFormat::H264),
+        };
+        let mut run = |opts: &mut Opts, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400.0, 1100.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                sub_dialog(ui.ctx(), &mut sub, opts, Some([1920, 1080]), Some(30.0));
+            });
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.expect("accesskit on")
+        };
+        // The circle of the radio button labeled `label`, and whether it is
+        // the one picked.
+        let radio = |update: &egui::accesskit::TreeUpdate, label: &str| {
+            let (_, node) = update
+                .nodes
+                .iter()
+                .find(|(_, n)| {
+                    n.role() == egui::accesskit::Role::RadioButton && n.label() == Some(label)
+                })
+                .unwrap_or_else(|| panic!("no radio button {label}"));
+            let b = node.bounds().expect("bounds");
+            let at = egui::pos2(b.x0 as f32 + 6.0, ((b.y0 + b.y1) / 2.0) as f32);
+            let picked = node.toggled() == Some(egui::accesskit::Toggled::True);
+            (at, picked, !node.is_disabled())
+        };
+        let shows = |update: &egui::accesskit::TreeUpdate, text: &str| {
+            update
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label() == Some(text) || n.value() == Some(text))
+        };
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut update = run(&mut opts, Vec::new());
+        for _ in 0..3 {
+            update = run(&mut opts, Vec::new());
+        }
+        let (_, picked, enabled) = radio(&update, "VBR, 1 pass");
+        assert!(picked && enabled);
+        assert!(shows(&update, "VBR, 1 pass, Target 15.00 Mbps"));
+        for (label, constant, summary) in [
+            ("CBR", true, "CBR, Target 15.00 Mbps"),
+            ("VBR, 1 pass", false, "VBR, 1 pass, Target 15.00 Mbps"),
+        ] {
+            let (at, _, enabled) = radio(&update, label);
+            assert!(enabled, "{label}");
+            run(&mut opts, vec![egui::Event::PointerMoved(at)]);
+            run(&mut opts, vec![press(at, true)]);
+            run(&mut opts, vec![press(at, false)]);
+            update = run(&mut opts, Vec::new());
+            assert_eq!(opts.constant_bit_rate, constant, "{label}");
+            assert!(radio(&update, label).1, "{label}");
+            assert!(shows(&update, summary), "{summary}");
+        }
+    }
 
     /// Post-Render Action: every entry can be picked (Import and Import &
     /// Replace Usage too) and shows the action it sets; Import & Replace
