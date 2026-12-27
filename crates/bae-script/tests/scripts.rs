@@ -205,6 +205,12 @@ fn script_windows_have_sizes() {
         fill.size = [400, 300];
         fill.layout.resize();
         r.push(String(a.size), String(b.location), String(b.size));
+        var help = new Window("palette", "Help"), long = "";
+        for (var i = 0; i < 30; i++) long += "The quick brown fox ";
+        var text = help.add("statictext", undefined, long, {multiline: true}), given = help.add("statictext", [15, 15, 315, 95], long, {multiline: true});
+        var two = help.add("statictext", undefined, "one\ntwo", {multiline: true}), one = help.add("statictext", undefined, "one\ntwo");
+        help.layout.layout(true);
+        r.push(text.size.width, text.size.height > 300, String(given.size), two.size.height, one.size.height);
         r
     "#);
     assert_eq!(
@@ -230,7 +236,12 @@ fn script_windows_have_sizes() {
             "click false",
             "370,128",
             "0,97",
-            "370,31"
+            "370,31",
+            200,
+            true,
+            "300,80",
+            54,
+            19
         ]))
     );
 }

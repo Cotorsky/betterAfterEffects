@@ -810,12 +810,22 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     response = Some(r);
                 }
                 "statictext" => {
-                    // One line, unless the script asks for more (AE).
+                    // One line, unless the script asks for more: then as wide as it says, or 200
+                    // (AE 26).
                     let label = egui::Label::new(rich(text));
-                    response = Some(ui.add(match node["multiline"] == true {
-                        true => label,
-                        false => label.extend(),
-                    }));
+                    response = Some(if node["multiline"] == true {
+                        let size = size.unwrap_or_default();
+                        let width = if size.x > 0. { size.x } else { 200. };
+                        let lines = egui::Layout::top_down(egui::Align::Min);
+                        ui.allocate_ui_with_layout(egui::vec2(width, size.y), lines, |ui| {
+                            ui.set_max_width(width);
+                            ui.set_min_height(size.y);
+                            ui.add(label)
+                        })
+                        .inner
+                    } else {
+                        ui.add(label.extend())
+                    });
                 }
                 "edittext" => {
                     let mut value = text.to_owned();

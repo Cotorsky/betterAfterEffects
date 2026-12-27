@@ -326,9 +326,20 @@
     });
     return Math.round(most);
   }
+  function lines(text, width) {
+    return String(text).split("\n").reduce(function (n, line) {
+      var at = 0;
+      (line.match(/[^ ]+ */g) || []).forEach(function (word) {
+        var w = textWidth(word);
+        if (at && at + w > width) { n++; at = 0; }
+        at += w;
+      });
+      return n + 1;
+    }, 0);
+  }
   // [width, height] of a control by itself.
   function natural(c) {
-    var w = textWidth(c.text), lines = String(c.text).split("\n").length;
+    var w = textWidth(c.text);
     switch (c.type) {
       case "button": return [Math.max(80, w + 28), 31];
       case "iconbutton": return [37, 37];
@@ -342,7 +353,9 @@
       case "dropdownlist": return [Math.max(42, 33 + Math.max.apply(null, [0].concat(c.items.map(function (i) { return textWidth(i.text); })))), 27];
       case "listbox": case "treeview":
         return [Math.max(20, 14 + Math.max.apply(null, [0].concat(c.items.map(function (i) { return textWidth(i.text); })))), Math.max(35, 26 + 20 * c.items.length)];
-      default: return [w, 19 * lines];
+      default:
+        // Several lines are 200 wide at most, broken between words.
+        return c.properties.multiline ? [Math.min(200, w), 18 * (1 + lines(c.text, 200))] : [w, 19];
     }
   }
   function edges(node) { return Array.isArray(node.margins) ? node.margins : [node.margins, node.margins, node.margins, node.margins]; }
