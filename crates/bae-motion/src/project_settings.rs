@@ -443,7 +443,7 @@ mod tests {
 
         // OCIO: what a project begins with, and what it does not take.
         let text = |stage: &Stage, attr: &str| super::text(stage, attr).unwrap_or_default();
-        let mut run = |stage: &mut Stage, settings: serde_json::Value| {
+        let run = |stage: &mut Stage, settings: serde_json::Value| {
             reg.execute(stage, &author, "project.set_settings", settings)
         };
         run(&mut stage, json!({"color_engine": "ocio"})).unwrap();

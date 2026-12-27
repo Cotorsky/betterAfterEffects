@@ -181,7 +181,7 @@ impl ProjectSettings {
         }
     }
 
-    fn body(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) -> Outcome {
+    fn body(&mut self, ui: &mut Ui, cx: &PanelContext<'_>) -> Outcome {
         fields::rows(ui);
         ui.set_width(630.0);
         dialog::tabs(ui, &mut self.tab, &TABS.map(tr));
@@ -289,7 +289,7 @@ impl ProjectSettings {
         self.view = view.map_or_else(String::new, |(display, view)| format!("{display}/{view}"));
     }
 
-    fn color(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+    fn color(&mut self, ui: &mut Ui, cx: &PanelContext<'_>) {
         let labels = [
             "Color Engine:",
             "OCIO Configuration:",
@@ -396,7 +396,7 @@ impl ProjectSettings {
         self.start();
     }
 
-    fn custom(&mut self, ui: &mut Ui, column: f32, cx: &mut PanelContext<'_>) {
+    fn custom(&mut self, ui: &mut Ui, column: f32, cx: &PanelContext<'_>) {
         let label = tr("Custom OCIO Configuration:");
         let file = match self.colors.configuration() {
             NO_FILE => "",
@@ -528,7 +528,7 @@ pub(crate) fn display_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, width: f32) {
 }
 
 /// Says that the project's configuration `name` cannot be read: once in a box, then in the bar.
-fn lost(ui: &mut Ui, cx: &mut PanelContext<'_>, name: &str, why: &str) {
+fn lost(ui: &mut Ui, cx: &PanelContext<'_>, name: &str, why: &str) {
     static SAID: Mutex<Option<String>> = Mutex::new(None);
     let text = tr(
         "The OCIO configuration of this project cannot be read. Colors are shown as they are in the files until it is there again, or another is chosen in Project Settings.",
