@@ -80,6 +80,8 @@ fn bae_goes_on_while_an_idle_hook_takes_long() {
     };
     let began = Instant::now();
     assert_eq!(idle(7), 0);
+    // (Before the hook begins a frame is drawn as ever.)
+    std::thread::sleep(TAKES / 5);
     // It would wait for the plug-in, which waits for this thread: not drawn yet.
     let took = comp(0.4, false);
     assert!(took < TAKES / 3, "{took:?}");
