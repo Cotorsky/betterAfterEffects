@@ -108,13 +108,12 @@ fn main() -> ExitCode {
         }
         // The window.
         _ => {
-            let log = PathBuf::from(std::env::var_os("PROBE_LOG").unwrap());
             let product = product(&exe, "", "");
             let start = bae_update::at_start(&product, &exe, &arguments);
-            say(
-                &log,
-                &format!("{} {start:?} {arguments:?}", product.version),
-            );
+            if let Some(log) = std::env::var_os("PROBE_LOG") {
+                let said = format!("{} {start:?} {arguments:?}", product.version);
+                say(Path::new(&log), &said);
+            }
             if start == Start::End {
                 return ExitCode::SUCCESS;
             }
