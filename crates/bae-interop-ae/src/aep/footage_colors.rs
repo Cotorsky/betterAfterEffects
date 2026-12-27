@@ -157,7 +157,7 @@ pub(super) fn mended(pin: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The file a source is (not a sequence, which has its folder there).
-fn file_of(alias: &Chunk<'_>) -> Option<String> {
+pub(super) fn file_of(alias: &Chunk<'_>) -> Option<String> {
     let json: serde_json::Value = bae_model::read_json(alias.child(b"alas")?.data).ok()?;
     let file = json["target_is_folder"] != true;
     json["fullpath"]

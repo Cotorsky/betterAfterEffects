@@ -285,15 +285,24 @@ fn what_an_older_ae_does_not_know_of_meshes_is_left_out_and_said() {
     assert!(kinds(&copy).iter().all(|k| *k == 4));
     assert_eq!(kinds(&copy).len(), kinds(&file).len());
     assert_eq!(renderer(&copy), b"ADBE Escher");
-    let newer = [
-        Newer::InvertSlice,
-        Newer::Materials,
-        Newer::Mesh,
-        Newer::Advanced3d,
-    ];
-    lost(&newer, &not_there);
+    // What those layers had is not told besides.
+    lost(&[Newer::Mesh, Newer::Advanced3d], &not_there);
     let doc = aep::read_aep(&file, "x.aep").unwrap();
     assert_eq!(aep::missing(&doc, &copy, true), None);
+}
+
+/// A 3D model nobody gave a name is told by its file's.
+#[test]
+fn a_model_is_an_empty_layer_before_24_and_told_by_its_file() {
+    let file = fixture("model_layer");
+    let (copy, not_there) = aep::for_older(&file, Older::V23).unwrap();
+    lost(&[Newer::Model, Newer::Advanced3d], &not_there);
+    let model = not_there.iter().find(|l| l.what == Newer::Model).unwrap();
+    assert!(model.place.contains(".gl"), "{}", model.place);
+    // The layer has the name now, as it has no source any more.
+    let name = model.place.rsplit(" › ").next().unwrap();
+    assert!(of(&copy, "Utf8").contains(&name.as_bytes().to_vec()));
+    assert!(of(&copy, "sspc").iter().all(|s| s[112] == 0));
 }
 
 /// A text a comp publishes had another name in the layers that show the comp until 25,

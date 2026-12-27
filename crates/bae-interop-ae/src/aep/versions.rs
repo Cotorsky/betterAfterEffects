@@ -269,6 +269,7 @@ pub fn for_older(file: &[u8], to: Older) -> Result<(Vec<u8>, Vec<NotThere>), Err
         managed: find(b"cpid").is_some_and(|id| id.iter().any(|b| *b != 255)),
         item: String::new(),
         layer: None,
+        replaced: false,
         lost: Vec::new(),
     };
     copy.name(&chunks);
@@ -297,6 +298,8 @@ struct OlderCopy {
     /// The item and the layer the chunks are of.
     item: String,
     layer: Option<String>,
+    /// The layer is an empty one in the copy: what it had is not told one by one.
+    replaced: bool,
     lost: Vec<NotThere>,
 }
 
@@ -305,8 +308,7 @@ impl OlderCopy {
         for c in chunks.iter().filter(|c| c.list.is_some()) {
             if c.is_list(b"Item") {
                 let id = c.child(b"idta").and_then(|d| Fields(d.data).u32(16));
-                self.names
-                    .extend(id.map(|id| (id, c.utf8().unwrap_or_default())));
+                self.names.extend(id.map(|id| (id, name_of(c))));
             }
             if matches!(c.list.as_ref(), Some(b"Fold" | b"Item" | b"Sfdr")) {
                 self.name(&c.children);
@@ -331,13 +333,14 @@ impl OlderCopy {
             None => return out.leaf(&c.id, c.data),
             Some(b"btdk") => inside.0.extend_from_slice(c.data),
             Some(b"Item") => {
-                let around = std::mem::replace(&mut self.item, c.utf8().unwrap_or_default());
+                let around = std::mem::replace(&mut self.item, name_of(c));
                 self.write_all(&c.children, &mut inside);
                 self.item = around;
             }
             Some(b"Layr") => self.layer(c, &mut inside),
             Some(b"tdgp") => self.group(&c.children, &mut inside),
             Some(b"CLRS") if self.to <= Older::V24 => self.colors(c, &mut inside),
+            Some(b"Pin ") if self.to <= Older::V24 => self.source(c, &mut inside),
             Some(b"PRin") if self.to <= Older::V23 && is_advanced_3d(c) => {
                 self.loses(Newer::Advanced3d);
                 inside = classic_3d();
@@ -382,6 +385,7 @@ impl OlderCopy {
         } else if newer == Some(Newer::Mesh) {
             self.loses(Newer::MeshKept);
         }
+        self.replaced = replaced.is_some();
         let mut named = false;
         for c in &layer.children {
             if replaced.is_some() && c.is(b"ldta") && record.len() > 139 {
@@ -400,6 +404,7 @@ impl OlderCopy {
             }
         }
         self.layer = None;
+        self.replaced = false;
     }
 
     /// A property group: each name (`tdmn`) and what follows it.
@@ -415,9 +420,10 @@ impl OlderCopy {
             let after = &chunks[at..];
             let len = after.iter().take_while(|c| !c.is(b"tdmn")).count();
             if let Some(what) = self.to.lacks(&name) {
-                // In a layer of a kind that is not there, that is said.
-                let said = what == Newer::EnvironmentLight;
-                if self.layer.is_some() && !said && after[..len].iter().any(|c| is_set(&name, c)) {
+                let of_layer = self.layer.is_some() && !self.replaced;
+                // (Only an environment light has something in these.)
+                let told = of_layer && what != Newer::EnvironmentLight;
+                if told && after[..len].iter().any(|c| is_set(&name, c)) {
                     self.loses(what);
                 }
                 at += len;
@@ -428,6 +434,19 @@ impl OlderCopy {
                 let mut name = [0; 40];
                 name[..18].copy_from_slice(b"ADBE Text Document");
                 out.leaf(b"tdmn", &name);
+            } else {
+                self.write(c, out);
+            }
+        }
+    }
+
+    /// A source. In its record a byte says 8 since 25 of what the importer reads itself.
+    fn source(&mut self, source: &Chunk<'_>, out: &mut Chunks) {
+        for c in &source.children {
+            if c.is(b"sspc") && c.data.get(112) == Some(&8) {
+                let mut record = c.data.to_vec();
+                record[112] = 0;
+                out.leaf(b"sspc", &record);
             } else {
                 self.write(c, out);
             }
@@ -478,6 +497,17 @@ impl OlderCopy {
             }
         }
     }
+}
+
+/// What an item is called: a file nobody gave another name, by its own.
+fn name_of(item: &Chunk<'_>) -> String {
+    let own = item.utf8().filter(|name| !name.is_empty());
+    own.or_else(|| {
+        let alias = item.list_child(b"Pin ")?.list_child(b"Als2")?;
+        let file = footage_colors::file_of(alias)?;
+        Some(file.rsplit(['/', '\\']).next()?.to_owned())
+    })
+    .unwrap_or_default()
 }
 
 fn is_advanced_3d(renderer: &Chunk<'_>) -> bool {
