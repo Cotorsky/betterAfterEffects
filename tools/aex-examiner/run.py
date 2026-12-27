@@ -171,18 +171,21 @@ def bae(library, program, runner):
     counted(folder)
 
 
-def read(path):
+def read(path, last=False):
+    """Everything that was answered, by question; `last`: only what was answered last."""
     said = collections.defaultdict(set)
     for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
             name, about, when, err, value = (line.split("\t") + [""] * 5)[:5]
             for one in when.split(", "):
+                if last:
+                    said[name, about, one].clear()
                 said[name, about, one].add((err, value))
     return said
 
 
 def diff(*parts):
-    ours = read(work / "bae/answers.tsv")
+    ours = read(work / "bae/answers.tsv", last=True)
     theirs = read(work / "ae/answers.tsv" if (work / "ae/answers.tsv").exists() else kept)
     same = collections.Counter()
     different = collections.defaultdict(list)
