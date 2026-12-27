@@ -249,7 +249,8 @@ impl bae_ui::DialogHost for Host {
             }
             let root = shown(&window);
             let title = label(root);
-            let id = egui::Id::new(("scriptui", window.id));
+            // (A script opens one window after another, each with a size of its own.)
+            let id = egui::Id::new(("scriptui", window.id, root["id"].as_u64()));
             match root["type"].as_str() {
                 Some("dialog") => {
                     let result =
@@ -786,7 +787,12 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     response = Some(r);
                 }
                 "statictext" => {
-                    response = Some(ui.label(rich(text)));
+                    // One line, unless the script asks for more (AE).
+                    let label = egui::Label::new(rich(text));
+                    response = Some(ui.add(match node["multiline"] == true {
+                        true => label,
+                        false => label.extend(),
+                    }));
                 }
                 "edittext" => {
                     let mut value = text.to_owned();
