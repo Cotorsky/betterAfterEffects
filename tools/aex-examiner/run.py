@@ -90,16 +90,17 @@ def scene(window, draw):
     source = f"var WAVE = {json.dumps(str(sound))};\n"
     # In a window the hook for idle time runs between two scripts; there each change is one.
     source += "function CHANGE(fx, n) { try { fx.property(2).setValue(n); } catch (e) { say(e.message); } say('change ' + n); }\n"
+    source += """function DRAW(name, c, times) {
+    for (var t = 0; t < times.length; t += 1) {
+        var f = new File(OUT + name + t + ".png"), w = 0;
+        try { c.saveFrameToPng(times[t], f); while (!f.exists && w < 100) { $.sleep(50); w += 1; } say(name + times[t] + (f.exists ? " drawn" : " not drawn")); }
+        catch (e) { say(e.message); }
+    }
+}
+""" if draw else "function DRAW() {}\n"
     source += (here / "scene.js").read_text()
     if draw:
-        source += """
-for (var i = 0; i < scenes.length; i += 1) for (var t = 0; t < scenes[i].times.length; t += 1) {
-    var c = { first: first, drop: drop, moving: moving }[scenes[i].name], f = new File(OUT + scenes[i].name + t + ".png"), w = 0;
-    try { c.saveFrameToPng(c.displayStartTime + scenes[i].times[t], f); while (!f.exists && w < 100) { $.sleep(50); w += 1; } say(f.exists ? "drawn" : "not drawn"); }
-    catch (e) { say(e.message); }
-}
-$.sleep(1000);
-"""
+        source += "\n$.sleep(1000);\n"
     return source
 
 

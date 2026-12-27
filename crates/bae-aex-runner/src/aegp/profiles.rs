@@ -15,16 +15,16 @@ use super::script::{idle_comp, new_block, utf16_handle};
 use super::{bad, fresh, idle, ok, script};
 use crate::host::{When, running};
 
-/// sRGB, which AE says a project without a working space has.
-fn srgb() -> WorkingColors {
+/// What AE (26.2.1) says a new project without a working space works in.
+fn rec709() -> WorkingColors {
     WorkingColors {
-        name: "sRGB IEC61966-2.1".into(),
+        name: "Rec.709 Gamma 2.4".into(),
         colorants: [
             [0.4360747, 0.2225045, 0.0139322],
             [0.3850649, 0.7168786, 0.0971045],
             [0.1430804, 0.0606169, 0.7141733],
         ],
-        curve: ToneCurve::Srgb,
+        curve: ToneCurve::Power(2.4),
     }
 }
 
@@ -59,11 +59,11 @@ fn of<'a>(profile: ae::AEGP_ConstColorProfileP) -> Option<&'a Profile> {
     known.then(|| unsafe { &*profile.cast::<Profile>() })
 }
 
-/// The gamma AE says a curve has about (26.2.1: of sRGB that of its bent part).
+/// The gamma AE says a curve has about.
 fn gamma(curve: &ToneCurve) -> f32 {
     match curve {
         ToneCurve::Power(g) => *g as f32,
-        ToneCurve::Srgb => 2.399_993_7,
+        ToneCurve::Srgb => 2.2,
         ToneCurve::Points(points) => {
             let half = points.get(points.len() / 2).copied().unwrap_or(0);
             let at = (points.len() / 2) as f64 / (points.len().max(2) - 1) as f64;
@@ -95,9 +95,10 @@ pub(super) unsafe extern "C" fn working(
         // (AE's profile of an OCIO project is that of Rec. 709, whatever it works in.)
         let ocio = frame.is_some_and(|f| f.ocio.is_some());
         let colors = frame.and_then(|f| f.comp_info.as_ref()?.colors.clone());
-        (colors.filter(|_| !ocio), when.linear && !ocio)
+        (colors, when.linear && !ocio)
     };
-    let mut colors = known.unwrap_or_else(srgb);
+    let linear = linear && known.is_none();
+    let mut colors = known.unwrap_or_else(rec709);
     if linear {
         colors.curve = ToneCurve::Power(1.0);
     }
@@ -411,16 +412,16 @@ mod tests {
     fn a_profile_and_back() {
         let table = (0..256u32).map(|i| (i * i) as u16);
         for (curve, want) in [
-            (ToneCurve::Srgb, 2.399_993_7),
+            (ToneCurve::Srgb, 2.2),
             (ToneCurve::Power(1.0), 1.0),
             (ToneCurve::Power(1.8), 1.8),
             (ToneCurve::Points(table.collect()), 2.0),
         ] {
-            let colors = WorkingColors { curve, ..srgb() };
+            let colors = WorkingColors { curve, ..rec709() };
             let bytes = written(&colors);
             assert_eq!(number(&bytes, 0), Some(bytes.len()));
             let back = read(&bytes).unwrap();
-            assert_eq!((back.name.as_str(), back.rgb), ("sRGB IEC61966-2.1", true));
+            assert_eq!((back.name.as_str(), back.rgb), ("Rec.709 Gamma 2.4", true));
             assert!((back.gamma - want).abs() < 0.02, "{} {want}", back.gamma);
         }
         assert!(read(&[0; 128]).is_none());
@@ -430,7 +431,7 @@ mod tests {
     /// A handle is known until it is disposed of, once.
     #[test]
     fn handles_are_disposed_of_once() {
-        let bytes = written(&srgb());
+        let bytes = written(&rec709());
         let mut p = std::ptr::null_mut();
         // SAFETY: live bytes and locals.
         unsafe {

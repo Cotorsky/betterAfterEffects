@@ -1,5 +1,6 @@
 // The scenes the examiner is asked in, for After Effects and for BAE alike. `WAVE`: a sound
-// file; `CHANGE(effect, n)`: sets the slider the examiner is told of.
+// file; `CHANGE(effect, n)`: sets the slider the examiner is told of; `DRAW(name, comp,
+// times)`: saves frames (BAE draws them afterwards).
 var W = 320, H = 180;
 app.project.bitsPerChannel = 8;
 
@@ -22,6 +23,11 @@ function examined(c, n) {
     var fx = all.property(1);
     fx.property(1).setValue(n);
     return fx;
+}
+
+// (BAE has not all of the ways to show time.)
+function SET(name, value) {
+    try { app.project[name] = value; } catch (e) { say(e.message); }
 }
 
 var first = comp("first", 25, 4);
@@ -87,18 +93,19 @@ function box(x) {
 mask.setValueAtTime(0, box(10));
 mask.setValueAtTime(2, box(110));
 
+DRAW("drop", drop, [0.5]);
 first.openInViewer();
 CHANGE(fx, 1);
 app.project.timeDisplayType = TimeDisplayType.FRAMES;
-app.project.displayStartFrame = 1;
+SET("displayStartFrame", 1);
 CHANGE(fx, 2);
-app.project.displayStartFrame = 0;
-app.project.framesUseFeetFrames = true;
-app.project.feetFramesFilmType = FeetFramesFilmType.MM35;
+SET("displayStartFrame", 0);
+SET("framesUseFeetFrames", true);
+SET("feetFramesFilmType", FeetFramesFilmType.MM35);
 CHANGE(fx, 3);
-app.project.feetFramesFilmType = FeetFramesFilmType.MM16;
+SET("feetFramesFilmType", FeetFramesFilmType.MM16);
 CHANGE(fx, 4);
-app.project.framesUseFeetFrames = false;
+SET("framesUseFeetFrames", false);
 app.project.timeDisplayType = TimeDisplayType.TIMECODE;
 CHANGE(other, 5);
 drop.dropFrame = false;
@@ -122,4 +129,6 @@ app.project.bitsPerChannel = 8;
 // What changes the project comes last.
 CHANGE(fx, 20);
 CHANGE(fx, 21);
-var scenes = [{ name: "first", times: [0, 1] }, { name: "drop", times: [0.5] }, { name: "moving", times: [1] }];
+drop.dropFrame = true;
+DRAW("first", first, [0, 1]);
+DRAW("moving", moving, [1]);

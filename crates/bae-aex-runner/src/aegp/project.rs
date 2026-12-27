@@ -215,7 +215,7 @@ unsafe extern "C" fn time_display(
     let shown = ae::AEGP_TimeDisplay3 {
         display_mode: mode as ae::AEGP_TimeDisplayMode,
         footage_display_mode: source as ae::AEGP_SourceTimecodeDisplayMode,
-        display_dropframeB: 1,
+        display_dropframeB: 0,
         use_feet_framesB: 0,
         timebaseC: 30,
         frames_per_footC: ae::AEGP_FramesPerFoot_35MM as ae::A_char,
@@ -253,7 +253,7 @@ unsafe extern "C" fn time_display8(
     let shown = ae::AEGP_TimeDisplay2 {
         time_display_type: kind as ae::AEGP_TimeDisplayType,
         timebaseC: 30,
-        non_drop_30B: 0,
+        non_drop_30B: 1,
         frames_per_footC: ae::AEGP_FramesPerFoot_35MM as ae::A_char,
         starting_frameL: 0,
         auto_timecode_baseB: 1,

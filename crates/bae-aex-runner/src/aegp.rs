@@ -752,10 +752,10 @@ unsafe extern "C" fn lut_method(_: ae::AEGP_PluginID, out: *mut ae::A_u_short) -
     unsafe { tell(out, 0) }
 }
 
-/// AEGPD_GetGraphicsWhiteLuminance: that of a new project, in cd/m².
+/// AEGPD_GetGraphicsWhiteLuminance: that of a new project, in cd/m² (AE 26.2.1).
 unsafe extern "C" fn graphics_white(_: ae::AEGP_PluginID, out: *mut ae::A_u_short) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
-    unsafe { tell(out, 203) }
+    unsafe { tell(out, 100) }
 }
 
 static COLOR_TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());

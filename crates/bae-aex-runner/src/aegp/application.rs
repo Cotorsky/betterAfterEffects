@@ -120,7 +120,22 @@ unsafe extern "C" fn fill_in_front(out: *mut ae::A_Boolean) -> ae::A_Err {
     unsafe { yes(out) }
 }
 
-/// AEGP_IsScriptingAvailable, AEGP_HostIsActivated: it is.
+/// AEGP_IsScriptingAvailable: not while it draws (AE 26.2.1).
+unsafe extern "C" fn scripting(out: *mut ae::A_Boolean) -> ae::A_Err {
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let call = unsafe { crate::host::running() };
+    let draws = call.is_some_and(|c| c.frame.is_some() && c.dialog.is_none());
+    // SAFETY: the plug-in's out value.
+    match unsafe { fresh(out) } {
+        Some(out) => {
+            *out = (!draws).into();
+            ok()
+        }
+        None => bad(),
+    }
+}
+
+/// AEGP_HostIsActivated: it is.
 unsafe extern "C" fn yes(out: *mut ae::A_Boolean) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     match unsafe { fresh(out) } {
@@ -250,7 +265,7 @@ pub(super) fn given() -> Vec<(&'static str, Stub)> {
         f!("AEGP_CauseIdleRoutinesToBeCalled", cause_idle),
         f!("AEGP_WriteToOSConsole", write_console, Text),
         f!("AEGP_WriteToDebugLog", write_log, Text, Text, Text),
-        f!("AEGP_IsScriptingAvailable", yes, Is),
+        f!("AEGP_IsScriptingAvailable", scripting, Is),
         f!("AEGP_HostIsActivated", yes, Is),
         f!("AEGP_UpdateFontList", fonts),
     ]

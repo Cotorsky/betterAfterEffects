@@ -11,14 +11,15 @@ use after_effects_sys as ae;
 
 use super::{bad, fresh, ok};
 
-/// The interface's font.
+/// The interface's font, by its PostScript name.
 const FONT: &str = if cfg!(windows) {
-    "Segoe UI"
+    "SegoeUI"
 } else {
-    "Lucida Grande"
+    "LucidaGrande"
 };
 
-/// PF_GetFontStyleSheet: the font, size and style (1 bold, 2 italic) of a kind of text.
+/// PF_GetFontStyleSheet: the font, size and style (1 bold, 2 italic) of a kind of text, as
+/// large and as heavy as AE 26.2.1 says. Of a kind there is not: nothing, and no error.
 pub(super) unsafe extern "C" fn font(
     sheet: ae::PF_FontStyleSheet,
     name: *mut ae::PF_FontName,
@@ -26,16 +27,16 @@ pub(super) unsafe extern "C" fn font(
     size: *mut ae::A_short,
     style: *mut ae::A_short,
 ) -> ae::PF_Err {
-    let sheet = sheet as i32;
-    if !(0..=8).contains(&sheet) {
-        return bad();
-    }
-    let is = |kinds: &[i32]| kinds.contains(&sheet);
-    let [bold, italic] = [is(&[2, 5, 7]), is(&[3, 8])];
+    let (text, points, drawn) = match sheet as i32 {
+        0 => (FONT, 11, 0),
+        kind @ 1..=6 => (FONT, 11, (kind - 1) % 3),
+        kind @ 7..=9 => (FONT, 12, kind - 7),
+        _ => ("", 0, 0),
+    };
     // SAFETY: the plug-in's out values, or null.
     unsafe {
         if let Some(name) = fresh(name) {
-            for (to, from) in name.font_nameAC.iter_mut().zip(FONT.bytes().chain([0])) {
+            for (to, from) in name.font_nameAC.iter_mut().zip(text.bytes().chain([0])) {
                 *to = from as std::ffi::c_char;
             }
         }
@@ -43,10 +44,10 @@ pub(super) unsafe extern "C" fn font(
             *number = 0;
         }
         if let Some(size) = fresh(size) {
-            *size = if is(&[0]) { 13 } else { 11 };
+            *size = points;
         }
         if let Some(style) = fresh(style) {
-            *style = i16::from(bold) + 2 * i16::from(italic);
+            *style = drawn as ae::A_short;
         }
     }
     ok()

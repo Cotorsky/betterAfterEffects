@@ -23,75 +23,72 @@ fn comp() -> Option<CompInfo> {
     }
 }
 
-/// Frames in a second of timecode: 30 at 29.97.
-fn base([num, den]: [u32; 2]) -> i64 {
-    let fps = f64::from(num) / f64::from(den.max(1));
-    (fps.round() as i64).max(1)
+/// How many frames a second the source of the effect's layer has: AE counts a still's as
+/// 30. `None`: there is no layer.
+fn layers_rate() -> Option<[u32; 2]> {
+    // SAFETY: called while the plug-in runs a command.
+    let frame = unsafe { running() }?.frame.as_ref()?;
+    let slot = frame.slot(frame.when.layer.id);
+    let source = slot.and_then(|s| s.facts.as_ref()?.source.as_ref());
+    let moves = source.filter(|s| s.duration > 0.0 && s.frame_rate[0] > 0);
+    Some(moves.map_or([30, 1], |s| s.frame_rate))
 }
 
-/// `value`/`scale` seconds as frames, whole ones that have begun.
-fn frame_at(value: i64, scale: u32, [num, den]: [u32; 2]) -> i64 {
+/// `value`/`scale` seconds as frames: whole ones that have begun, of a length all that it
+/// has a part of.
+fn frames(value: i64, scale: u32, [num, den]: [u32; 2], lasts: bool) -> i64 {
     let parts = i128::from(scale.max(1)) * i128::from(den.max(1));
-    (i128::from(value) * i128::from(num)).div_euclid(parts) as i64
+    let all = i128::from(value) * i128::from(num);
+    let n = match lasts {
+        true => all.signum() * ((all.abs() + parts - 1) / parts),
+        false => all.div_euclid(parts),
+    };
+    n as i64
 }
 
-/// Frame `frame` as text: a number of five digits, or hours to frames. Drop-frame timecode
-/// leaves out the first numbers of each minute but every tenth.
-fn written(frame: i64, rate: [u32; 2], frames: bool, drop: bool) -> String {
-    if frames {
+/// Frame `frame` as text: a number of five digits, or hours to frames. (AE leaves out no
+/// numbers here, whatever the comp does.)
+fn written(frame: i64, [num, den]: [u32; 2], in_frames: bool) -> String {
+    if in_frames {
         return format!("{frame:05}");
     }
-    let base = base(rate);
-    let whole = base * i64::from(rate[1]) == i64::from(rate[0]);
-    let drop = (drop && !whole && [30, 60].contains(&base)).then_some(base / 15);
-    let mut f = frame.abs();
-    if let Some(d) = drop {
-        let minute = base * 60 - d;
-        let ten = minute * 10 + d;
-        let rest = f % ten;
-        f += 9 * d * (f / ten) + d * ((rest - d).max(0) / minute);
-    }
-    let sep = if drop.is_some() { ';' } else { ':' };
-    let s = f / base;
+    let base = (f64::from(num) / f64::from(den.max(1))).round().max(1.0) as i64;
     let sign = if frame < 0 { "-" } else { "" };
-    format!(
-        "{sign}{}{sep}{:02}{sep}{:02}{sep}{:02}",
-        s / 3600,
-        s / 60 % 60,
-        s % 60,
-        f % base
-    )
+    let f = frame.abs();
+    let s = f / base;
+    let (hours, minutes) = (s / 3600, s / 60 % 60);
+    format!("{sign}{hours}:{minutes:02}:{:02}:{:02}", s % 60, f % base)
 }
 
-/// Writes the time into the plug-in's buffer (of PF_MAX_TIME_LEN bytes, 32).
+/// Writes the time into the plug-in's buffer (of PF_MAX_TIME_LEN bytes, 32). `start`:
+/// where the display begins, in seconds.
 fn write(
-    comp: Option<CompInfo>,
-    value: ae::A_long,
-    scale: ae::A_u_long,
+    rate: [u32; 2],
+    start: f64,
+    (value, scale): (ae::A_long, ae::A_u_long),
     lasts: bool,
     out: *mut c_char,
 ) -> ae::PF_Err {
     if out.is_null() || scale == 0 {
         return bad();
     }
-    let comp = comp.unwrap_or_else(|| CompInfo {
-        frame_rate: [30, 1],
-        ..CompInfo::default()
-    });
-    let rate = comp.frame_rate;
-    // (A length does not begin where the comp's display does.)
-    let first = match lasts {
-        true => 0.0,
-        false => (comp.display_start * f64::from(rate[0]) / f64::from(rate[1].max(1))).round(),
-    };
-    let frame = frame_at(i64::from(value), scale as u32, rate) + first as i64;
-    let text = written(frame, rate, comp.display.frames, comp.display.drop_frame);
+    let first = start * f64::from(rate[0]) / f64::from(rate[1].max(1));
+    let first = if lasts { 0 } else { first.round() as i64 };
+    let frame = frames(i64::from(value), scale as u32, rate, lasts) + first;
+    let in_frames = comp().is_some_and(|c| c.display.frames);
+    let text = written(frame, rate, in_frames);
     // SAFETY: the plug-in's buffer; the text is ASCII and shorter.
     unsafe {
         std::ptr::copy_nonoverlapping(text.as_ptr().cast(), out, text.len());
         *out.add(text.len()) = 0;
     }
     ok()
+}
+
+/// How the comp counts, and where it begins.
+fn of_comp() -> ([u32; 2], f64) {
+    let comp = comp().filter(|c| c.frame_rate[0] > 0);
+    comp.map_or(([30, 1], 0.0), |c| (c.frame_rate, c.display_start))
 }
 
 /// PF_FormatTimeActiveItem.
@@ -101,10 +98,11 @@ unsafe extern "C" fn of_the_active(
     lasts: ae::PF_Boolean,
     out: *mut c_char,
 ) -> ae::PF_Err {
-    write(comp(), value, scale, lasts != 0, out)
+    let (rate, start) = of_comp();
+    write(rate, start, (value, scale), lasts != 0, out)
 }
 
-/// PF_FormatTime: a time of the layer the effect is on, as its comp counts.
+/// PF_FormatTime: a time of the layer the effect is on, as its source counts.
 unsafe extern "C" fn of_the_layer(
     in_data: *mut ae::PF_InData,
     world: *mut ae::PF_EffectWorld,
@@ -117,36 +115,36 @@ unsafe extern "C" fn of_the_layer(
     unsafe { of_either(in_data, world, value, scale, 0, lasts, out) }
 }
 
-/// PF_FormatTimePlus: the same, of the layer or of the comp.
+/// PF_FormatTimePlus: the same, or of the comp.
 unsafe extern "C" fn of_either(
     _: *mut ae::PF_InData,
     _: *mut ae::PF_EffectWorld,
     value: ae::A_long,
     scale: ae::A_u_long,
-    of_comp: ae::PF_Boolean,
+    of_the_comp: ae::PF_Boolean,
     lasts: ae::PF_Boolean,
     out: *mut c_char,
 ) -> ae::PF_Err {
-    let _ = of_comp;
-    write(comp(), value, scale, lasts != 0, out)
-}
-
-/// How the project shows times: whether as frames, and the timecode's frames a second.
-fn shown() -> (bool, i64, bool) {
-    let comp = comp().unwrap_or_default();
-    let rate = match comp.frame_rate {
-        [0, _] => [30, 1],
-        rate => rate,
+    let Some(layers) = layers_rate() else {
+        return crate::gaps::refused(ae::PF_Err_INTERNAL_STRUCT_DAMAGED as ae::PF_Err);
     };
-    (comp.display.frames, base(rate), !comp.display.drop_frame)
+    let (rate, start) = match of_the_comp {
+        0 => (layers, 0.0),
+        _ => of_comp(),
+    };
+    write(rate, start, (value, scale), lasts != 0, out)
 }
 
 /// (AE's modes: timecode, frames.)
 const TIMECODE: c_char = 0;
 const FRAMES: c_char = 1;
+/// A foot of film of 35 mm.
 const PER_FOOT: i32 = 16;
+/// What AE says of every project, whatever its comps are like.
+const BASE: i32 = 30;
 
-fn mode(frames: bool) -> c_char {
+fn mode() -> c_char {
+    let frames = comp().is_some_and(|c| c.display.frames);
     if frames { FRAMES } else { TIMECODE }
 }
 
@@ -159,12 +157,11 @@ unsafe extern "C" fn display(
     let (Some(out), Some(first)) = (unsafe { fresh(out) }, unsafe { fresh(first) }) else {
         return bad();
     };
-    let (frames, base, straight) = shown();
-    out.display_mode = mode(frames);
-    out.framemax = base as ae::A_long;
+    out.display_mode = mode();
+    out.framemax = BASE as ae::A_long;
     out.frames_per_foot = PER_FOOT as ae::A_long;
     out.frames_start = 0;
-    out.nondrop30B = straight.into();
+    out.nondrop30B = 1;
     out.honor_source_timecodeB = 1;
     out.use_feet_framesB = 0;
     *first = 0;
@@ -180,12 +177,11 @@ unsafe extern "C" fn display2(
     let (Some(out), Some(first)) = (unsafe { fresh(out) }, unsafe { fresh(first) }) else {
         return bad();
     };
-    let (frames, base, straight) = shown();
-    out.display_mode = mode(frames);
-    out.framemax = base.min(127) as ae::A_char;
+    out.display_mode = mode();
+    out.framemax = BASE as ae::A_char;
     out.frames_per_foot = PER_FOOT as ae::A_char;
     out.frames_start = 0;
-    out.nondrop30B = straight.into();
+    out.nondrop30B = 1;
     out.honor_source_timecodeB = 1;
     out.use_feet_framesB = 0;
     *first = 0;
@@ -201,17 +197,19 @@ unsafe extern "C" fn display1(
     let (Some(out), Some(first)) = (unsafe { fresh(out) }, unsafe { fresh(first) }) else {
         return bad();
     };
-    let (frames, base, straight) = shown();
-    out.time_display_format = mode(frames);
-    out.framemax = base.min(127) as ae::A_char;
-    out.nondrop30 = straight.into();
+    out.time_display_format = mode();
+    out.framemax = BASE as ae::A_char;
+    out.nondrop30 = 1;
     out.frames_per_foot = PER_FOOT as ae::A_char;
     *first = 0;
     ok()
 }
 
-/// PF_TimeCountFrames: how many steps go into a time; a begun one counts when it is asked
-/// for.
+/// What AE answers where something is divided by nothing.
+const BY_NOTHING: ae::PF_Err = 4358;
+
+/// PF_TimeCountFrames: how many steps go into a time (one before 0 as far after it); a
+/// begun one counts when it is asked for.
 unsafe extern "C" fn count(
     start: *const ae::A_Time,
     step: *const ae::A_Time,
@@ -224,16 +222,13 @@ unsafe extern "C" fn count(
     else {
         return bad();
     };
-    let whole = i128::from(start.value) * i128::from(step.scale);
-    let one = i128::from(step.value) * i128::from(start.scale);
-    if one <= 0 {
-        return bad();
+    let whole = (i128::from(start.value) * i128::from(step.scale)).abs();
+    let one = (i128::from(step.value) * i128::from(start.scale)).abs();
+    if one == 0 {
+        return crate::gaps::refused(BY_NOTHING);
     }
-    let mut n = whole.div_euclid(one);
-    if partial != 0 && whole.rem_euclid(one) != 0 {
-        n += 1;
-    }
-    *out = n as ae::A_long;
+    let begun = i128::from(partial != 0 && whole % one != 0);
+    *out = (whole / one + begun) as ae::A_long;
     ok()
 }
 
@@ -288,18 +283,22 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
 mod tests {
     use super::*;
 
+    /// As AE 26.2.1 writes them.
     #[test]
-    fn times_are_written_as_the_comp_counts() {
-        let ntsc = [30000, 1001];
-        assert_eq!(written(250, [25, 1], false, false), "0:00:10:00");
-        assert_eq!(written(250, [25, 1], true, false), "00250");
-        assert_eq!(written(1799, ntsc, false, true), "0;00;59;29");
-        assert_eq!(written(1800, ntsc, false, true), "0;01;00;02");
-        assert_eq!(written(17982, ntsc, false, true), "0;10;00;00");
-        assert_eq!(written(1800, ntsc, false, false), "0:01:00:00");
-        assert_eq!(frame_at(-1, 1, [25, 1]), -25);
-        assert_eq!(frame_at(1001, 1000, ntsc), 30);
-        assert_eq!(frame_at(3, 50, [25, 1]), 1);
+    fn times_are_written_as_ae_writes_them() {
+        let (pal, ntsc) = ([25, 1], [30000, 1001]);
+        let one =
+            |value, scale, rate, lasts| written(frames(value, scale, rate, lasts), rate, false);
+        assert_eq!(one(-1, 1, pal, false), "-0:00:01:00");
+        assert_eq!(one(1001, 30000, pal, false), "0:00:00:00");
+        assert_eq!(one(1001, 30000, pal, true), "0:00:00:01");
+        assert_eq!(one(7, 3, pal, false), "0:00:02:08");
+        assert_eq!(one(7, 3, pal, true), "0:00:02:09");
+        assert_eq!(one(59, 1, ntsc, true), "0:00:58:29");
+        assert_eq!(one(3600, 1, ntsc, true), "0:59:56:12");
+        assert_eq!(one(-1, 1, ntsc, true), "-0:00:01:00");
+        assert_eq!(written(-24, pal, true), "-0024");
+        assert_eq!(written(2_500_000, pal, true), "2500000");
     }
 
     #[test]
@@ -307,6 +306,7 @@ mod tests {
         let t = |value, scale| ae::A_Time { value, scale };
         for (start, step, partial, want) in [
             (t(1, 1), t(1, 25), 0, 25),
+            (t(-1, 1), t(1, 25), 0, 25),
             (t(3, 50), t(1, 25), 0, 1),
             (t(3, 50), t(1, 25), 1, 2),
         ] {
@@ -315,5 +315,9 @@ mod tests {
             assert_eq!(unsafe { count(&start, &step, partial, &mut n) }, ok());
             assert_eq!(n, want);
         }
+        let mut n = -7;
+        // SAFETY: as above.
+        let e = unsafe { count(&t(1, 1), &t(0, 1), 0, &mut n) };
+        assert_eq!(e, BY_NOTHING);
     }
 }

@@ -1053,15 +1053,27 @@ fn markers(stage: &Stage, owner: &PrimPath) -> Vec<crate::effect::MarkerFacts> {
     all
 }
 
-/// The project's working space, where an ICC profile can say it, and AE's name of it.
+/// The project's working space, where an ICC profile can say it, and AE's name of it. `None`:
+/// Rec. 709 with a gamma of 2.4, which AE says a new project works in that has none.
 fn named_working_space(stage: &Stage) -> Option<(String, bae_color::ColorSpace)> {
     let working = crate::input::project_working_space(stage);
-    let space = working.space.filter(|_| working.ocio.is_none())?;
+    if working.ocio.is_some() {
+        return None;
+    }
+    if working.space.is_none() {
+        let older = working.effects_at_gamma_22();
+        let srgb = bae_color::builtin::SRGB;
+        return older.then(|| ("sRGB IEC61966-2.1".to_owned(), srgb));
+    }
+    let space = working.buffer_space()?;
     if !matches!(space.kind, bae_color::ColorSpaceKind::Rgb { .. }) {
         return None;
     }
     let project = stage.prim(&PrimPath::new("/project").ok()?)?;
-    let name = string(&project, "working_space", Time::ZERO)?;
+    let mut name = string(&project, "working_space", Time::ZERO)?;
+    if working.linearize {
+        name.push_str(" (Linear)");
+    }
     Some((name, space))
 }
 
