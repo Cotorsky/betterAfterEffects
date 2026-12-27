@@ -193,14 +193,12 @@ impl Writer {
                     eAVEncH265VProfile_Main_420_10.0 as u32,
                 )?;
             }
-            output.SetUINT32(
-                &MF_MT_AVG_BITRATE,
-                settings
-                    .bit_rate
-                    .unwrap_or(16_000_000)
-                    .try_into()
-                    .map_err(|_| MediaError::Unsupported("MP4 bitrate exceeds UINT32".into()))?,
-            )?;
+            let bit_rate: u32 = settings
+                .bit_rate
+                .unwrap_or(16_000_000)
+                .try_into()
+                .map_err(|_| MediaError::Unsupported("MP4 bitrate exceeds UINT32".into()))?;
+            output.SetUINT32(&MF_MT_AVG_BITRATE, bit_rate)?;
             let params = platform.attributes()?;
             if let Some(interval) = settings.effective_keyframe_interval() {
                 // Hardware encoders read the codec API value, Microsoft's
@@ -214,24 +212,53 @@ impl Writer {
                     (100.0 * q.clamp(0.0, 1.0)).round() as u32,
                 )?;
             }
+            // AE's Bitrate Encoding ▸ CBR. With the media type's average
+            // alone the encoders vary the rate (Microsoft's H.264:
+            // unconstrained VBR), which is AE's VBR, 1 pass.
+            let constant = if settings.constant_bit_rate && settings.bit_rate.is_some() {
+                let constant = platform.attributes()?;
+                params.CopyAllItems(&constant)?;
+                constant.SetUINT32(
+                    &CODECAPI_AVEncCommonRateControlMode,
+                    eAVEncCommonRateControlMode_CBR.0 as u32,
+                )?;
+                constant.SetUINT32(&CODECAPI_AVEncCommonMeanBitRate, bit_rate)?;
+                Some(constant)
+            } else {
+                None
+            };
             if let Some(dir) = settings.path.parent().filter(|p| !p.as_os_str().is_empty()) {
                 std::fs::create_dir_all(dir).map_err(|e| MediaError::io(dir, e))?;
             }
             let writer: IMFSinkWriter = platform
                 .open_url(&CLSID_MFSinkWriter, &settings.path, &attrs)
                 .map_err(|e| write_error(&settings.path, e))?;
-            let start = || -> windows::core::Result<(u32, Option<u32>)> {
+            let start = || -> windows::core::Result<(u32, Option<u32>, bool)> {
                 let stream = writer.AddStream(&output)?;
-                writer.SetInputMediaType(stream, &input, &params)?;
+                let constant = constant.as_ref().and_then(|constant| {
+                    writer
+                        .SetInputMediaType(stream, &input, constant)
+                        .inspect_err(|error| {
+                            // An encoder without it still writes the movie.
+                            tracing::warn!(
+                                "{:?}: no constant bit rate here ({error}), variable instead",
+                                settings.codec
+                            );
+                        })
+                        .ok()
+                });
+                if constant.is_none() {
+                    writer.SetInputMediaType(stream, &input, &params)?;
+                }
                 let audio = settings
                     .audio
                     .as_ref()
                     .map(|settings| add_audio(&platform, &writer, settings))
                     .transpose()?;
                 writer.BeginWriting()?;
-                Ok((stream, audio))
+                Ok((stream, audio, constant.is_some()))
             };
-            let (stream, audio_stream) = match start() {
+            let (stream, audio_stream, constant) = match start() {
                 Ok(stream) => stream,
                 Err(error) => {
                     drop(writer);
@@ -244,7 +271,11 @@ impl Writer {
                 stream,
                 audio_stream,
                 audio_frames: 0,
-                settings: settings.clone(),
+                settings: EncodeSettings {
+                    // What the encoder took.
+                    constant_bit_rate: constant,
+                    ..settings.clone()
+                },
                 video_input,
                 frames: 0,
                 platform,

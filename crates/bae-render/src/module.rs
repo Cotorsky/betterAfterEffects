@@ -251,6 +251,17 @@ fn args(cmd: clap::Command) -> clap::Command {
             ),
     )
     .arg(
+        Arg::new("bitrate-mode")
+            .long("bitrate-mode")
+            .value_name("MODE")
+            .value_parser(["vbr", "cbr"])
+            .requires("bitrate")
+            .help(
+                "With --bitrate: vbr (default), the rate on average, or cbr, the rate held all \
+                 the time",
+            ),
+    )
+    .arg(
         Arg::new("threads")
             .long("threads")
             .value_name("N")
@@ -621,6 +632,9 @@ fn run(
             .get_one::<String>("bits")
             .map(|b| b.parse().expect("checked by clap")),
         bit_rate: m.get_one::<u64>("bitrate").copied(),
+        constant_bit_rate: m
+            .get_one::<String>("bitrate-mode")
+            .is_some_and(|m| m == "cbr"),
         threads: m.get_one::<u32>("threads").map(|n| *n as usize),
         alpha: match m.get_one::<String>("alpha").map(String::as_str) {
             Some("premultiplied") => ExportAlpha::Premultiplied,
@@ -737,6 +751,7 @@ fn run(
                     "compression": compression,
                     "bits": settings.bits,
                     "bit_rate": settings.bit_rate,
+                    "constant_bit_rate": settings.constant_bit_rate,
                     "pattern": out_pattern.to_string_lossy(),
                     "files": s.files,
                     "bytes": s.bytes,
@@ -892,6 +907,23 @@ mod tests {
             lookup_error(&stage, "{list} {name}", &chinese()),
             "找不到合成“{list} {name}”。项目中的合成：“v”（/comps/v）、“片头 ✨”（/comps/Opening）"
         );
+    }
+
+    #[test]
+    fn bitrate_mode_goes_with_a_bitrate() {
+        let parse = |options: &[&str]| {
+            let mut line = vec!["render", "p.bae", "--comp", "main", "-o", "out.mp4"];
+            line.extend(options);
+            args(clap::Command::new("render")).try_get_matches_from(line)
+        };
+        let m = parse(&["--bitrate", "8", "--bitrate-mode", "cbr"]).unwrap();
+        assert_eq!(
+            m.get_one::<String>("bitrate-mode").map(String::as_str),
+            Some("cbr")
+        );
+        assert!(parse(&["--bitrate", "8"]).is_ok());
+        assert!(parse(&["--bitrate-mode", "cbr"]).is_err());
+        assert!(parse(&["--bitrate", "8", "--bitrate-mode", "2pass"]).is_err());
     }
 
     #[test]

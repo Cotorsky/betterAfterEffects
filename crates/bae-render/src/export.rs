@@ -1318,6 +1318,9 @@ pub struct ExportSettings {
     /// Movies: average bit rate in bits per second (AE's H.264 "target
     /// bitrate"); `None`: the encoder's default. Ignored for image sequences.
     pub bit_rate: Option<u64>,
+    /// H.264 / HEVC with a `bit_rate`: AE's Bitrate Encoding ▸ CBR, the
+    /// rate held all the time, instead of VBR, 1 pass (the average).
+    pub constant_bit_rate: bool,
     /// Write uncompressed audio to QuickTime instead of AAC.
     pub pcm_audio: bool,
     /// Sound: output, rate, bits and channels.
@@ -1357,6 +1360,7 @@ impl ExportSettings {
             frames_in_flight: READBACK_DEPTH,
             alpha: ExportAlpha::default(),
             bit_rate: None,
+            constant_bit_rate: false,
             pcm_audio: format.is_quicktime(),
             audio: ExportAudioFormat {
                 output: if format == ExportFormat::Wav {
@@ -1654,6 +1658,7 @@ fn encode_settings(
     encode.threads = settings.threads;
     if !format.is_image() {
         encode.bit_rate = settings.bit_rate;
+        encode.constant_bit_rate = settings.constant_bit_rate;
     }
     encode.start_number = start_number;
     encode.validate().map_err(media_error)?;
