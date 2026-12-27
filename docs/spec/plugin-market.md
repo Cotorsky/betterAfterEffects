@@ -183,21 +183,21 @@ https://github.com/owner/repo/tree/v1.2.0           这一版
 
 不认识的字段，老版本跳过；不认识的种类，老版本不列那一个，别的照常。
 
-**东西放哪**：单独一个分支 `market`，BAE 从这里读，没有人手工改它。现在的地址在 `dev` 上，每小时收一次新版就要往 `dev` 提交一次，会把它搅乱，还会带起一堆检查。
+**东西放哪**：单独一个分支 `market-catalog`，BAE 从这里读，没有人手工改它。（不能叫 `market`：git 里有了 `market/…` 开头的分支，就建不出叫 `market` 的。）现在的地址在 `dev` 上，每小时收一次新版就要往 `dev` 提交一次，会把它搅乱，还会带起一堆检查。
 
 ```text
-dev     market/entries/<ID>.json     人交的、我们审过的：登记、说明、停用名单
-market  entries/ pictures/ packages/ 合起来的全部，机器写
-        catalog.signed               签过名的，BAE 只认它
-        waiting.json                 等人看的新版
-        state.json                   每个仓库上次看到哪、失败几次
+dev             market/entries/<ID>.json     人交的、我们审过的：登记、说明、停用名单
+market-catalog  entries/ pictures/ packages/ 合起来的全部，机器写
+                catalog.signed               签过名的，BAE 只认它
+                waiting.json                 等人看的新版
+                state.json                   每个仓库上次看到哪、失败几次
 ```
 
 **每小时一次**（`.github/workflows/market-follow.yml`，在 GitHub 上跑）：
 
 1. 对每个登记的仓库问一次最新的标签，和上次一样就过。
 2. 有新的：下载，跑上架那一套检查，在 Windows 和 Mac 上各装一次、画一帧，和上架用的是同一个脚本。
-3. 下面全部满足，写进 `market` 分支：
+3. 下面全部满足，写进 `market-catalog` 分支：
 
    | 要满足的 | 说明 |
    |---|---|
@@ -216,16 +216,16 @@ market  entries/ pictures/ packages/ 合起来的全部，机器写
 
 **签名只在这台 Mac**：私钥不上 GitHub，那边做出来的只是没签名的。Mac 上一个小命令每小时跑一次，不信 GitHub 那份结果，自己重来：
 
-1. 从 `market` 分支取回新的几版，自己下载安装包，自己查上面那张表，自己重写一遍登记。
+1. 从 `market-catalog` 分支取回新的几版，自己下载安装包，自己查上面那张表，自己重写一遍登记。
 2. 和 GitHub 写的一字不差才算；差一个字，这一版就不进目录，留着原来的，并说出来。
 3. 人审过的（`dev` 里有的）照 `dev` 的来。
-4. 合成目录，加一号，签名，推回 `market` 分支。没有新东西就什么都不做。
+4. 合成目录，加一号，签名，推回 `market-catalog` 分支。没有新东西就什么都不做。
 5. 推之前先看远端的 `catalog.signed` 是不是它自己上次推的那一份，不是就停下来，告诉领导。
 6. **不装、不运行任何插件。**下载的东西放进新建的空文件夹，只核对大小、指纹，读清单和文件名单，验完就删。“装上画一帧”只在 GitHub 的机器上做。
 
 命令是 `cargo xtask market --publish`，领导来装、来跑，用法见 `tools/market/README.md`。定时任务只在默认分支上跑，所以要等它随 0.2.7 进 `main` 才开始。
 
-`market` 分支不用加保护：目录有签名，安装包和图有 sha256，别人改了什么 BAE 都不认。
+`market-catalog` 分支不用加保护：目录有签名，安装包和图有 sha256，别人改了什么 BAE 都不认。
 
 ## 11. 用户这边自动更新（0.2.7）
 
@@ -260,7 +260,7 @@ GitHub 上很多好用的 `.jsx` 没有 `bae-plugin.toml`。可以由我们替�
 | 步 | 做完能干什么 |
 |---|---|
 | 1（0.2.7） | 不带代码的和脚本插件：发现、装、更新、停用、卸载，从文件装，命令行，签名的目录，撤下来，第一批 19 个 |
-| 2（0.2.7） | 直接装 GitHub 仓库；自动更新和退回上一版；目录放到 `market` 分支 |
+| 2（0.2.7） | 直接装 GitHub 仓库；自动更新和退回上一版；目录放到 `market-catalog` 分支 |
 | 3（跟着 0.2.7 进 `main` 就开始） | 作者发新版，市场自己收 |
 | 4 | `.jsx` 脚本和面板，开源的 AE 脚本 |
 | 5 | 三个包的那一页（等它们能发布） |

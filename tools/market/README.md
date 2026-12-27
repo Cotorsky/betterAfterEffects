@@ -14,10 +14,10 @@
 
 ```sh
 cargo xtask market --publish --look   # 只看：有哪些新的、哪些不收、为什么。什么都不推
-cargo xtask market --publish          # 重新核对、签名、推到 `market` 分支；要人看的新版开 PR
+cargo xtask market --publish          # 重新核对、签名、推到 `market-catalog` 分支；要人看的新版开 PR
 ```
 
-- 在自己的 clone 里跑，不碰工作区里的文件。取的是 GitHub 上的 `dev` 和 `market`，不是本机的。
+- 在自己的 clone 里跑，不碰工作区里的文件。取的是 GitHub 上的 `dev` 和 `market-catalog`，不是本机的。
 - 要 0.2.7 或更新的 BAE，默认用 `/Applications/BAE.app`，别处的加 `--bae <程序>`。它只拆开安装包、读清单，不安装也不运行插件。
 - 签名用 `~/.config/bae-release/market-ed25519`。上次推的目录留在旁边的 `market-last.signed`，和远端对不上就停下来：先弄清是谁推的，再决定删掉哪一份。
 - 没有新东西就什么都不做，可以放进定时任务，一小时一次。

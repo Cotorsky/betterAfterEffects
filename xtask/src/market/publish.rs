@@ -1,5 +1,5 @@
 //! `cargo xtask market --publish`: makes what `dev` lists and what GitHub's job found
-//! (`.github/workflows/market-follow.yml`) the catalog on the branch `market`, which BAE reads.
+//! (`.github/workflows/market-follow.yml`) the catalog on the branch `market-catalog`, which BAE reads.
 //!
 //! The job is not believed. A version it found is downloaded here again and entered again from
 //! the package alone, and only where the result is the job's to the letter is it signed. Nothing
@@ -20,7 +20,8 @@ use crate::sign::signature::measure;
 
 /// What was pushed the last time, beside the key.
 const LAST: &str = ".config/bae-release/market-last.signed";
-const BRANCH: &str = "market";
+/// (Not `market`: git has no branch of that name beside `market/new-…`.)
+const BRANCH: &str = "market-catalog";
 const LARGEST: &str = "67108864";
 /// What only a person changes in an entry: another one waits for them.
 const FIXED: [&str; 5] = ["id", "kind", "license", "name", "category"];
@@ -50,7 +51,7 @@ fn attempt(options: &Options) -> Result<bool> {
     let (dev, out) = (folder.path().join("dev"), folder.path().join("out"));
     git(&["fetch", "--quiet", remote, "dev"])?;
     unpack("FETCH_HEAD:market", &dev)?;
-    let there = git(&["ls-remote", "--heads", remote, BRANCH])?;
+    let there = git(&["ls-remote", remote, &format!("refs/heads/{BRANCH}")])?;
     let there = there.split_whitespace().next().map(str::to_owned);
     match &there {
         Some(commit) => {
@@ -116,9 +117,12 @@ fn attempt(options: &Options) -> Result<bool> {
         // (Written down before it is pushed: whatever ends this in between, it is known as ours.)
         fs::create_dir_all(last.parent().context("no folder")?)?;
         fs::write(&note, text)?;
-        if !push(&out, remote, there.as_deref())? {
-            return Ok(false);
-        }
+    }
+    // (Without a new one, too: what was not taken goes, and is not looked at every hour.)
+    if !push(&out, remote, there.as_deref())? {
+        return Ok(false);
+    }
+    if text.is_some() {
         fs::rename(&note, &last)?;
         println!("published on the branch {BRANCH}");
     }
@@ -399,7 +403,8 @@ fn put(dev: &Path, out: &Path, entry: &Value) -> Result<()> {
     Ok(())
 }
 
-/// `out` as the next commit of the branch. `false`: somebody else pushed first.
+/// `out` as the next commit of the branch, if it is not what is there. `false`: somebody else
+/// pushed first.
 fn push(out: &Path, remote: &str, parent: Option<&str>) -> Result<bool> {
     // (What the last entries had and these do not is not served any more.)
     let mut used = BTreeMap::new();
@@ -422,6 +427,12 @@ fn push(out: &Path, remote: &str, parent: Option<&str>) -> Result<bool> {
         }
     }
     let commit = commit(out, parent, "market: a new catalog")?;
+    let tree = |commit: &str| git(&["rev-parse", &format!("{commit}^{{tree}}")]);
+    if let Some(parent) = parent
+        && tree(parent)? == tree(&commit)?
+    {
+        return Ok(true);
+    }
     // (Not forced: a commit that does not follow the newest one is refused.)
     let done = Command::new("git")
         .args(["push", "--quiet", remote])
@@ -494,7 +505,7 @@ fn ask(options: &Options, ours: &Value, version: &Value, name: &str) -> Result<(
     let remote = options.remote.as_str();
     semver::Version::parse(name).context("not a version")?;
     let (branch, title) = (format!("market/new-{id}"), format!("market: {id} {name}"));
-    let there = git(&["ls-remote", "--heads", remote, &branch])?;
+    let there = git(&["ls-remote", remote, &format!("refs/heads/{branch}")])?;
     if let Some(commit) = there.split_whitespace().next() {
         git(&["fetch", "--quiet", remote, commit])?;
         // (Asked already. Whoever closed that does not want it.)
