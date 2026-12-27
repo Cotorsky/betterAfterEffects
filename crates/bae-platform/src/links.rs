@@ -3,8 +3,20 @@
 
 /// The project: its code, issues and releases.
 pub const REPOSITORY: &str = "https://github.com/FELIXDAD/betterAfterEffects";
-/// The downloads at the maker's own site.
-pub const DOWNLOADS: &str = "https://rimlight.studio/docs/bae/#download";
+/// Whether rimlight.studio has the downloads. With `false` nothing in BAE names it as a place
+/// to get BAE from, and nobody asks it for new versions: this is all there is to change.
+const SITE_HAS_DOWNLOADS: bool = true;
+/// The downloads at the maker's own site, where it has them.
+pub const DOWNLOADS: Option<&str> = match SITE_HAS_DOWNLOADS {
+    true => Some("https://rimlight.studio/docs/bae/#download"),
+    false => None,
+};
+/// The same releases as at GitHub, for a BAE that brings itself up to date where GitHub cannot
+/// be reached.
+pub const OTHER_RELEASES: Option<&str> = match SITE_HAS_DOWNLOADS {
+    true => Some("https://rimlight.studio/bae/releases"),
+    false => None,
+};
 /// What BAE is, shown in a few minutes (Bilibili, in Chinese).
 pub const VIDEO: &str = "https://www.bilibili.com/video/BV1cbSGz1EgS";
 /// The group of users on QQ: its name, its number, and what its picture

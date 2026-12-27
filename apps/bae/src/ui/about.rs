@@ -276,17 +276,19 @@ mod tests {
             h.get_by_label(label).click();
             h.run_steps(3);
         };
+        let places = crate::ui::downloads::places(None);
         for (label, address) in [
             (short(links::REPOSITORY), links::REPOSITORY.to_owned()),
             (
                 tr("What's New"),
                 links::github_downloads(Some(bae_platform::VERSION)),
             ),
-            (tr("GitHub Downloads"), links::github_downloads(None)),
-            (tr("rimlight.studio Downloads"), links::DOWNLOADS.to_owned()),
             (short(links::VIDEO), links::VIDEO.to_owned()),
             (tr("Join the QQ Group"), links::JOIN_QQ_GROUP.to_owned()),
-        ] {
+        ]
+        .into_iter()
+        .chain(places.into_iter().map(|place| (tr(place.name), place.page)))
+        {
             click(&mut h, label);
             assert_eq!(
                 bae_platform::take_launches(),

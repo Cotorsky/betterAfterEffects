@@ -363,6 +363,8 @@ pub struct SettingsDialog {
     host_buttons: Vec<String>,
     /// Host buttons the host greys for now ([`Self::set_button_enabled`]).
     greyed_buttons: Vec<String>,
+    /// Buttons that are not drawn.
+    left_out: Vec<String>,
     /// Values the host fills in for `<…>` placeholders ([`Self::set_info`]).
     infos: Vec<(String, String)>,
     /// The rows of the tables the host fills, by the table's label; and which row of which
@@ -425,6 +427,12 @@ impl SettingsDialog {
     /// is drawn disabled.
     pub fn with_host_buttons(mut self, ids: &[&str]) -> Self {
         self.host_buttons = ids.iter().map(|s| (*s).to_owned()).collect();
+        self
+    }
+
+    /// Buttons of the pages that this host has no use for: they are not drawn.
+    pub fn without_buttons(mut self, ids: &[&str]) -> Self {
+        self.left_out = ids.iter().map(|s| (*s).to_owned()).collect();
         self
     }
 
@@ -840,6 +848,7 @@ impl SettingsDialog {
                 });
                 ui.add_space(8.0);
             }
+            Item::Button(id, _) if self.left_out.iter().any(|out| out == id) => {}
             Item::Button(id, label) => {
                 if *id == "scripting_expressions.expr_save_theme" {
                     if dialog::button(ui, tr(label), 0.0).clicked() {

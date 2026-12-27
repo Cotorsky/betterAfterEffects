@@ -476,6 +476,7 @@ impl Workspace {
                     crate::folders::AGAIN,
                 ])
                 .with_row_buttons(crate::folders::ROW_BUTTONS)
+                .without_buttons(&super::downloads::unused_buttons())
                 .with_about(super::about::page()),
         }
         .with_file_association_unknown()
