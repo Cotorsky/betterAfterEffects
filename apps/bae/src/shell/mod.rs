@@ -2707,14 +2707,13 @@ impl Shell {
                 }
             } else if request == bae_ui::settings::IMPORT_SKIN {
                 self.import_skin();
-            } else if request == crate::ui::ae_workspaces::CHOOSE_FILES {
-                let mut dialog =
-                    rfd::FileDialog::new().add_filter(tr("After Effects Workspace"), &["xml"]);
+            } else if request == crate::ae_import::CHOOSE_FOLDER {
+                let mut dialog = rfd::FileDialog::new();
                 if let Some(view) = &self.view {
                     dialog = dialog.set_parent(&*view.window);
                 }
-                if let Some(files) = dialog.pick_files() {
-                    self.workspace.add_ae_workspace_files(&files);
+                if let Some(folder) = dialog.pick_folder() {
+                    self.workspace.add_ae_folder(&folder);
                 }
                 self.request_redraw();
             } else if request == bae_ui::settings::EXPORT_SKIN {

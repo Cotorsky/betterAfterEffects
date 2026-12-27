@@ -14,8 +14,6 @@
 // builds everywhere: the AE shortcut sweep runs on both CI platforms.
 #[cfg(test)]
 mod acceptance;
-// (The window that calls it comes next.)
-#[allow(dead_code)]
 mod ae_import;
 mod agent_feed;
 mod agent_host;

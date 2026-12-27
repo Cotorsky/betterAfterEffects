@@ -65,8 +65,8 @@ fn all_in(adobe: &Path) -> Vec<AfterEffects> {
     all
 }
 
-/// The settings in `chosen`, a folder copied from another computer: that of a version, or
-/// one with those of several.
+/// The settings in `chosen`, a folder copied from another computer: that of a version, one
+/// with those of several, or one with nothing but files of workspaces.
 pub fn in_folder(chosen: &Path) -> Vec<AfterEffects> {
     let mut level = vec![chosen.to_owned()];
     for _ in 0..4 {
@@ -78,7 +78,29 @@ pub fn in_folder(chosen: &Path) -> Vec<AfterEffects> {
         }
         level = level.iter().flat_map(|f| folders(f)).collect();
     }
-    Vec::new()
+    let has_workspaces = |folder: &PathBuf| {
+        let mut files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        files.any(|f| f.file_name().to_string_lossy().starts_with("UserWorkspace"))
+    };
+    let mut there = vec![chosen.to_owned()];
+    there.extend(folders(chosen));
+    let only = AfterEffects {
+        name: chosen
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into(),
+        version: String::new(),
+        folder: chosen.to_owned(),
+        here: false,
+        files: Vec::new(),
+    };
+    there
+        .iter()
+        .any(has_workspaces)
+        .then_some(only)
+        .into_iter()
+        .collect()
 }
 
 fn folders(of: &Path) -> Vec<PathBuf> {
@@ -169,6 +191,11 @@ impl AfterEffects {
             here: self.here,
             cache_disk: folder.and_then(|f| bae_platform::disk::total_bytes(Path::new(f))),
         }
+    }
+
+    /// The name of the workspace that was in use when it wrote its preferences.
+    pub fn workspace_in_use(values: &Values) -> Option<&str> {
+        values.text("Workspace Preference Section 4", "Current Workspace3")
     }
 
     /// The name of the keyboard shortcuts in use and what is different in them from AE's
@@ -310,6 +337,12 @@ mod tests {
         assert_eq!(names(&in_folder(&root.join("After Effects/26.2"))), one);
         assert_eq!(names(&in_folder(&root.join("After Effects"))).len(), 4);
         assert!(in_folder(&root.join("After Effects/26.2/none")).is_empty());
+        // Only workspaces.
+        let some = root.join("copied");
+        std::fs::create_dir_all(some.join("ModifiedWorkspaces")).unwrap();
+        assert!(in_folder(&some).is_empty());
+        std::fs::write(some.join("ModifiedWorkspaces/UserWorkspace_1.xml"), "").unwrap();
+        assert_eq!(names(&in_folder(&some)), [is("copied", false)]);
     }
 
     #[test]

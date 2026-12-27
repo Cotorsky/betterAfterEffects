@@ -38,10 +38,10 @@ use crate::toolbar::Toolbar;
 use crate::workspace::WorkspacePreset;
 use crate::{titlebar, widgets};
 
+pub use shortcuts::CommandEntry;
 pub(crate) use shortcuts::ZH as SHORTCUTS_ZH;
 /// Folder of the Keyboard Shortcuts presets in the config folder.
 pub use shortcuts::presets::FOLDER as SHORTCUT_PRESETS_FOLDER;
-pub use shortcuts::{CommandEntry, ShortcutsInUse};
 
 /// Height of the status strip at the bottom of the window.
 pub const STATUS_H: f32 = 0.0;
@@ -1170,6 +1170,23 @@ impl Workbench {
         let near = self.home_of(&id);
         self.dock.open_near(id.clone(), &near);
         self.dock.focus_panel(&id);
+    }
+
+    /// Opens the panel `id` as a tab with the first of `beside` that is open; whether it
+    /// was closed before.
+    pub fn open_panel_beside(&mut self, id: PanelId, beside: &[PanelId]) -> bool {
+        let opened = self.dock.frame_of(&id).is_none();
+        match beside.iter().any(|b| self.dock.frame_of(b).is_some()) {
+            true => self.dock.open_near(id, beside),
+            false => self.open_panel(id),
+        }
+        opened
+    }
+
+    /// Takes the panel `id` out of the dock.
+    pub fn take_out_panel(&mut self, id: &PanelId) {
+        self.dock.close(id);
+        self.panels.remove(id);
     }
 
     /// Panels whose frame a closed panel `id` opens into (in order): the tabs

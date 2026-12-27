@@ -1,21 +1,14 @@
-//! Window ▸ Workspace ▸ Import AE Workspaces…: the workspaces After Effects
-//! keeps on this computer, of every version, become workspaces of BAE.
+//! The workspaces After Effects keeps, as BAE's.
 //!
 //! AE keeps one file for each workspace the user made or changed, in folders
 //! named in the user's language next to its preferences (measured in 26.2.1).
 //! A window is a tree of splitters (`Orient`: side by side, `Place`: the first
 //! part's share) with panel groups (`Frame`) at its ends.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use bae_ui::dialog::{self, Outcome};
 use bae_ui::dock::{Axis, FloatingFrame, Frame, Layout, Node};
 use roxmltree::Node as Xml;
-
-use crate::i18n::tr;
-
-/// The dialog's request to the shell: files are to be chosen.
-pub const CHOOSE_FILES: &str = "workspace.choose_ae_files";
 
 /// AE's panels and BAE's. Not here: extensions and scripts, which are found by
 /// their own names, and [`OF_AE_ONLY`].
@@ -201,7 +194,58 @@ pub fn read(text: &str) -> Option<AeWorkspace> {
     })
 }
 
+/// The panel of a script in a workspace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScriptPanel {
+    /// Its file: `Motion Tools 2.jsxbin`.
+    pub script: String,
+    /// BAE's panel for it, if it has the script.
+    pub panel: String,
+    /// The panels of BAE's it is a tab with.
+    pub beside: Vec<String>,
+}
+
 impl AeWorkspace {
+    /// The panels of scripts in it.
+    pub fn script_panels(&self) -> Vec<ScriptPanel> {
+        fn groups<'a>(area: &'a Area, out: &mut Vec<&'a Group>) {
+            match area {
+                Area::Split { parts, .. } => parts.iter().for_each(|p| groups(p, out)),
+                Area::Group(group) => out.push(group),
+            }
+        }
+        let mut all = Vec::new();
+        for window in std::iter::once(&self.main).chain(&self.floating) {
+            groups(&window.area, &mut all);
+        }
+        let mut found: Vec<ScriptPanel> = Vec::new();
+        for group in all {
+            for panel in &group.panels {
+                let Some(script) = panel.strip_prefix(SCRIPT) else {
+                    continue;
+                };
+                let Some(id) = panel_id(panel).filter(|id| found.iter().all(|f| f.panel != *id))
+                else {
+                    continue;
+                };
+                let others = group.panels.iter().filter(|p| *p != panel);
+                found.push(ScriptPanel {
+                    script: script.to_owned(),
+                    panel: id,
+                    beside: others.filter_map(|p| panel_id(p)).collect(),
+                });
+            }
+        }
+        found
+    }
+
+    /// The names of the panels in it that BAE does not have (`known`).
+    pub fn left_out(&self, known: &dyn Fn(&str) -> bool) -> Vec<String> {
+        let mut left_out = Vec::new();
+        self.layout(known, &mut left_out);
+        left_out
+    }
+
     /// It as BAE's. A panel that is not there (`known`) is left out, and its
     /// name goes to `left_out`.
     pub fn layout(&self, known: &dyn Fn(&str) -> bool, left_out: &mut Vec<String>) -> Layout {
@@ -326,68 +370,53 @@ impl Made<'_> {
     }
 }
 
-/// A workspace in the list, and whether it is to be imported.
-pub struct Row {
-    pub workspace: AeWorkspace,
-    /// `After Effects 26.2`, or the file's name.
-    pub from: String,
-    pub chosen: bool,
+/// Whose a workspace is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Whose {
+    /// The one in use when AE wrote its preferences.
+    InUse,
+    /// One the user made.
+    Users,
+    /// One of AE's own, changed: only of those there are files.
+    AesOwn,
 }
 
-/// Every workspace the AEs of this computer keep, the newest AE's first.
-/// `root`: where Adobe's programs have their preferences.
-pub fn on_this_computer(root: &Path) -> Vec<Row> {
-    let folders = |of: &Path| {
-        let there = std::fs::read_dir(of).into_iter().flatten().flatten();
-        there.map(|f| f.path()).filter(|p| p.is_dir())
-    };
-    let name = |p: &Path| {
-        p.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    };
-    let mut versions = Vec::new();
-    // (`After Effects` and `After Effects (Beta)`.)
-    for program in folders(root).filter(|p| name(p).starts_with("After Effects")) {
-        for version in folders(&program) {
-            let numbers = name(&version);
-            let numbers = numbers.split(['.', 'x']).map(|n| n.parse().unwrap_or(0));
-            let numbers: Vec<u32> = numbers.collect();
-            let title = format!("{} {}", name(&program), name(&version));
-            versions.push((numbers, title, version));
+/// The workspaces in `folder`, the settings of an After Effects: the one `in_use`, the
+/// user's own, then what the user changed of AE's.
+pub fn all_in(folder: &Path, in_use: Option<&str>) -> Vec<(AeWorkspace, Whose)> {
+    let of_ae = built_in(folder);
+    let there = |of: &Path| std::fs::read_dir(of).into_iter().flatten().flatten();
+    // (The folder itself: somebody can have copied only these files.)
+    let folders = there(folder).map(|f| f.path()).filter(|p| p.is_dir());
+    let mut files: Vec<_> = folders
+        .chain([folder.to_owned()])
+        .flat_map(|f| there(&f))
+        .map(|f| f.path())
+        .filter(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("UserWorkspace") && name.ends_with(".xml")
+        })
+        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).ok(), p))
+        .collect();
+    // One as it was made and as it is now are two files: the later one.
+    files.sort_by(|a, b| b.cmp(a));
+    let mut found: Vec<(AeWorkspace, Whose)> = Vec::new();
+    for (_, file) in files {
+        if let Some(workspace) = std::fs::read_to_string(file).ok().and_then(|t| read(&t))
+            && !found.iter().any(|(f, _)| f.name == workspace.name)
+        {
+            let whose = if in_use == Some(&*workspace.name) {
+                Whose::InUse
+            } else if of_ae.contains(&workspace.name) {
+                Whose::AesOwn
+            } else {
+                Whose::Users
+            };
+            found.push((workspace, whose));
         }
     }
-    versions.sort_by(|a, b| b.cmp(a));
-    let mut rows: Vec<Row> = Vec::new();
-    for (_, title, version) in versions {
-        let of_ae = built_in(&version);
-        let mut files: Vec<_> = folders(&version)
-            .flat_map(|f| std::fs::read_dir(f).into_iter().flatten().flatten())
-            .map(|f| f.path())
-            .filter(|p| name(p).starts_with("UserWorkspace") && name(p).ends_with(".xml"))
-            .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).ok(), p))
-            .collect();
-        // One as it was made and as it is now are two files: the later one.
-        files.sort_by(|a, b| b.cmp(a));
-        let mut found: Vec<AeWorkspace> = Vec::new();
-        for (_, file) in files {
-            if let Some(workspace) = std::fs::read_to_string(file).ok().and_then(|t| read(&t))
-                && !found.iter().any(|f| f.name == workspace.name)
-            {
-                found.push(workspace);
-            }
-        }
-        // The user's own first; of AE's there is only what was changed.
-        found.sort_by_key(|w| (of_ae.contains(&w.name), w.name.clone()));
-        let newest = rows.is_empty();
-        rows.extend(found.into_iter().map(|workspace| Row {
-            chosen: newest && !of_ae.contains(&workspace.name),
-            from: title.clone(),
-            workspace,
-        }));
-    }
-    rows
+    found.sort_by(|(a, whose_a), (b, whose_b)| (whose_a, &a.name).cmp(&(whose_b, &b.name)));
+    found
 }
 
 /// The names of AE's own workspaces, in the language it runs in.
@@ -406,92 +435,6 @@ fn built_in(version: &Path) -> Vec<String> {
         }
     }
     names
-}
-
-/// The dialog.
-pub struct ImportWorkspaces {
-    rows: Vec<Row>,
-}
-
-/// What the dialog was closed with, or asks for while it is open.
-pub enum Answer {
-    Import(Vec<Row>),
-    ChooseFiles,
-    Cancel,
-}
-
-impl ImportWorkspaces {
-    pub fn new(rows: Vec<Row>) -> Self {
-        ImportWorkspaces { rows }
-    }
-
-    /// Adds the workspaces in `files`, chosen; the names of those that are none.
-    pub fn add_files(&mut self, files: &[PathBuf]) -> Vec<String> {
-        let mut none = Vec::new();
-        for file in files {
-            let name = file.file_name().unwrap_or_default().to_string_lossy();
-            match std::fs::read_to_string(file).ok().and_then(|t| read(&t)) {
-                Some(workspace) => self.rows.insert(
-                    0,
-                    Row {
-                        workspace,
-                        from: name.into_owned(),
-                        chosen: true,
-                    },
-                ),
-                None => none.push(name.into_owned()),
-            }
-        }
-        none
-    }
-
-    pub fn show(&mut self, ctx: &egui::Context) -> Option<Answer> {
-        let id = egui::Id::new("bae.import-ae-workspaces");
-        let shown = dialog::window(ctx, id, tr("Import AE Workspaces"), |ui| {
-            ui.set_width(420.0);
-            if self.rows.is_empty() {
-                ui.label(tr(
-                    "There are no After Effects workspaces on this computer. Choose a workspace file (UserWorkspace.xml) from another one.",
-                ));
-            }
-            let list = egui::ScrollArea::vertical().max_height(320.0);
-            list.show(ui, |ui| {
-                let mut from = String::new();
-                for row in &mut self.rows {
-                    if from != row.from {
-                        ui.label(egui::RichText::new(&row.from).weak());
-                        from.clone_from(&row.from);
-                    }
-                    ui.checkbox(&mut row.chosen, &row.workspace.name);
-                }
-            });
-            ui.add_space(9.0);
-            let any = self.rows.iter().any(|r| r.chosen);
-            let mut answer = None;
-            ui.horizontal(|ui| {
-                if dialog::button(ui, tr("Choose File..."), 0.0).clicked() {
-                    answer = Some(Answer::ChooseFiles);
-                }
-                let right = egui::Layout::right_to_left(egui::Align::Center);
-                ui.with_layout(right, |ui| {
-                    match dialog::buttons_labeled(ui, any, tr("Import"), tr("Cancel")) {
-                        Outcome::Ok => {
-                            let rows = std::mem::take(&mut self.rows).into_iter();
-                            answer = Some(Answer::Import(rows.filter(|r| r.chosen).collect()));
-                        }
-                        Outcome::Cancel => answer = Some(Answer::Cancel),
-                        Outcome::None => {}
-                    }
-                });
-            });
-            answer
-        });
-        match shown {
-            Some(answer) => answer,
-            None if dialog::closed_by_title_bar(ctx, id) => Some(Answer::Cancel),
-            None => None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -643,7 +586,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_workspaces_of_every_ae_are_listed_the_newest_first() {
+    fn the_workspaces_of_an_ae_are_listed() {
         let dir = tempfile::tempdir().unwrap();
         let put = |path: &str, text: &str| {
             let path = dir.path().join(path);
@@ -652,31 +595,39 @@ pub(crate) mod tests {
         };
         let own = list(&[("BuiltIns", array("ustring", &["默认", "标准"]))]);
         let own = format!("<?xml version='1.0'?><prop.map version='4'>{own}</prop.map>");
-        put("After Effects/26.2/Workspaces-CN.xml", &own);
-        let changed = "After Effects/26.2/修改后的工作区";
-        put(&format!("{changed}/UserWorkspace.xml"), &file("默认"));
-        put(&format!("{changed}/UserWorkspace_1.xml"), &file("剪辑"));
-        put(&format!("{changed}/UserWorkspace_2.xml"), "<prop.map/>");
-        put(
-            "After Effects/26.2/原始用户工作区/UserWorkspace.xml",
-            &file("剪辑"),
+        put("26.2/Workspaces-CN.xml", &own);
+        put("26.2/修改后的工作区/UserWorkspace.xml", &file("默认"));
+        put("26.2/修改后的工作区/UserWorkspace_1.xml", &file("剪辑"));
+        put("26.2/修改后的工作区/UserWorkspace_2.xml", "<prop.map/>");
+        put("26.2/修改后的工作区/UserWorkspace_3.xml", &file("标准"));
+        put("26.2/原始用户工作区/UserWorkspace.xml", &file("剪辑"));
+        put("copied/UserWorkspace.xml", &file("Mine"));
+        let all = |folder: &str, in_use| -> Vec<_> {
+            let all = all_in(&dir.path().join(folder), in_use).into_iter();
+            all.map(|(w, whose)| (w.name, whose)).collect()
+        };
+        let is = |name: &str, whose| (name.to_owned(), whose);
+        let (users, aes) = (is("剪辑", Whose::Users), is("默认", Whose::AesOwn));
+        let used = [is("标准", Whose::InUse), users.clone(), aes.clone()];
+        assert_eq!(all("26.2", Some("标准")), used);
+        let changed = [users, is("标准", Whose::AesOwn), aes];
+        assert_eq!(all("26.2", None), changed);
+        assert_eq!(all("copied", None), [is("Mine", Whose::Users)]);
+        assert!(all("none", None).is_empty());
+    }
+
+    #[test]
+    fn the_panels_of_scripts_are_found_with_their_neighbours() {
+        let text = file("a").replacen(
+            "<string>AEGP_Info</string>",
+            "<string>Adobe Scripting-Motion Tools 2.jsxbin</string>",
+            1,
         );
-        put(
-            "After Effects/24.6/ModifiedWorkspaces/UserWorkspace.xml",
-            &file("Mine"),
-        );
-        put("Color/9.0/x/UserWorkspace.xml", &file("Not of AE"));
-        let rows = on_this_computer(dir.path());
-        let rows = rows
-            .iter()
-            .map(|r| (&*r.from, &*r.workspace.name, r.chosen));
-        assert_eq!(
-            rows.collect::<Vec<_>>(),
-            [
-                ("After Effects 26.2", "剪辑", true),
-                ("After Effects 26.2", "默认", false),
-                ("After Effects 24.6", "Mine", false),
-            ]
-        );
+        let panels = read(&text).unwrap().script_panels();
+        assert_eq!(panels.len(), 1);
+        assert_eq!(panels[0].script, "Motion Tools 2.jsxbin");
+        assert!(panels[0].panel.starts_with("scriptui."));
+        assert_eq!(panels[0].beside, ["properties", "character"]);
+        assert!(read(&file("a")).unwrap().script_panels().is_empty());
     }
 }

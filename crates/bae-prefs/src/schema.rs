@@ -356,6 +356,12 @@ pub static HIDDEN: &[Pref] = &[
         "Allow Agents to Connect (MCP)",
         true,
     ),
+    // BAE: Home offers to import After Effects' settings, until the user has or says no.
+    b(
+        crate::keys::OFFER_AE_IMPORT,
+        "Offer to Import from After Effects",
+        true,
+    ),
     // BAE: the folders added on the page Plug-in & Script Folders, one on each line.
     text(crate::keys::ADDED_FOLDERS, "Added Folders", ""),
 ];

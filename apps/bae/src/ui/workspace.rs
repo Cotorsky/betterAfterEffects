@@ -283,16 +283,6 @@ pub fn register_panels(app: &mut bae_app::AppBuilder) {
         let kind = PanelKind::new("Composition", |_| Box::new(CompositionViewer));
         let _ = registry.replace(app.current_owner(), "composition", Arc::new(kind));
     }
-    // Below AE's own items of the submenu.
-    let id = bae_ui::action::ids::IMPORT_AE_WORKSPACES;
-    let path = ["Window", "Workspace"];
-    let item = bae_ui::MenuItemSpec::new(&path, "Import AE Workspaces...", id);
-    let (submenu, at) = (
-        bae_ui::menu::MenuPos::new(0, 1),
-        bae_ui::menu::MenuPos::new(2, 100),
-    );
-    let name = "menu.window.workspace.import_ae_workspaces";
-    let _ = app.register(name, item.at(vec![submenu, at]));
 }
 
 /// A row of the Keyboard Shortcuts window (tests).
@@ -360,6 +350,9 @@ pub(crate) fn hardware_information(
     }
 }
 
+/// Preferences ▸ Startup & Repair ▸ Import from After Effects....
+const IMPORT_FROM_AE: &str = "startup_repair.import_from_ae";
+
 /// The workbench plus shell-owned windows.
 pub struct Workspace {
     workbench: Workbench,
@@ -377,12 +370,16 @@ pub struct Workspace {
     start_after_crash_repair: bool,
     /// Home's Recent list, read when Home opens.
     home_rows: Option<Vec<super::home::Row>>,
+    /// The After Effects whose settings Home offers to import, once looked for.
+    ae_to_offer: Option<Option<String>>,
     /// A project is open or being opened / imported: Home no longer shows.
     project_requested: bool,
     /// AE's Clear Disk Cache / Clear 3D Cache question before a purge.
     clear_cache: Option<super::clear_cache::ClearCache>,
-    /// Import AE Workspaces.
-    ae_workspaces: Option<super::ae_workspaces::ImportWorkspaces>,
+    /// Import from After Effects.
+    ae_import: Option<crate::ae_import::Window>,
+    /// It is to be opened in the next frame.
+    ae_import_asked: bool,
     /// Requests for the shell from the workspace's own dialogs (answered with
     /// the Preferences buttons' requests).
     host_requests: Vec<String>,
@@ -452,9 +449,11 @@ impl Workspace {
             crash_repair: None,
             start_after_crash_repair: false,
             home_rows: None,
+            ae_to_offer: None,
             project_requested: false,
             clear_cache: None,
-            ae_workspaces: None,
+            ae_import: None,
+            ae_import_asked: false,
             host_requests: Vec::new(),
             aep_query: false,
             settings_page: None,
@@ -482,6 +481,7 @@ impl Workspace {
                     crate::file_association::SET_BAE,
                     crate::file_association::RESTORE_AE,
                     bae_ui::settings::IMPORT_SKIN,
+                    IMPORT_FROM_AE,
                     bae_ui::settings::EXPORT_SKIN,
                     crate::updates::CHECK_NOW,
                     crate::folders::ADD,
@@ -568,6 +568,10 @@ impl Workspace {
                 self.workbench.reset_coachmarks();
                 return false;
             }
+            if id == IMPORT_FROM_AE {
+                self.ae_import_asked = true;
+                return false;
+            }
             if id == crate::updates::CHECK_NOW {
                 self.check_for_updates();
                 return false;
@@ -623,7 +627,7 @@ impl Workspace {
             || !self.alerts.is_empty()
             || self.crash_repair.is_some()
             || self.clear_cache.is_some()
-            || self.ae_workspaces.is_some()
+            || self.ae_import.is_some()
             || self.workbench.modal_open(resources)
             || self.settings.is_open()
     }
@@ -663,76 +667,104 @@ impl Workspace {
         pending.then.get_mut(chosen).and_then(Option::take)
     }
 
-    /// The Import AE Workspaces dialog, while it is open.
-    fn ask_ae_workspaces(&mut self, ctx: &egui::Context) {
-        use super::ae_workspaces::Answer;
-        let Some(dialog) = &mut self.ae_workspaces else {
+    /// Opens "Import from After Effects".
+    fn open_ae_import(&mut self, ctx: &egui::Context, resources: &Resources) {
+        if self.ae_import.is_some() {
+            return;
+        }
+        // (A test does not depend on the AE of the computer it runs on.)
+        let all = match cfg!(test) {
+            true => Vec::new(),
+            false => bae_host::ae_prefs::on_this_computer(),
+        };
+        let last = Self::ae_imports(resources).and_then(|r| r.last());
+        let kind = crate::ae_import::Kind::Workspaces;
+        let window = crate::ae_import::Window::new(all, kind, last.map(|i| i.from), ctx);
+        self.ae_import = Some(window);
+        self.dismiss_home();
+    }
+
+    fn ae_imports(resources: &Resources) -> Option<crate::ae_import::Records> {
+        let dirs = resources.get::<bae_platform::AppDirs>()?;
+        Some(crate::ae_import::Records::new(dirs))
+    }
+
+    /// "Import from After Effects", while it is open.
+    fn show_ae_import(&mut self, ctx: &egui::Context, resources: &Resources) {
+        use crate::ae_import::{self, Answer};
+        if std::mem::take(&mut self.ae_import_asked) {
+            self.open_ae_import(ctx, resources);
+        }
+        let Some(window) = &mut self.ae_import else {
             return;
         };
-        match dialog.show(ctx) {
-            None => return,
-            Some(Answer::ChooseFiles) => {
-                let choose = super::ae_workspaces::CHOOSE_FILES.to_owned();
-                self.host_requests.push(choose);
-                return;
+        let known = |id: &str| self.workbench.has_panel(id);
+        let Some(answer) = window.show(ctx, &known) else {
+            return;
+        };
+        let records = Self::ae_imports(resources);
+        let last = || Some(records.as_ref()?.last()?.from);
+        match answer {
+            Answer::Close => self.ae_import = None,
+            Answer::ChooseFolder => self.host_requests.push(ae_import::CHOOSE_FOLDER.to_owned()),
+            Answer::Import => {
+                let done = ae_import::run(window, &mut self.workbench, records.as_ref());
+                window.finish(done, last());
+                self.no_ae_offer();
             }
-            Some(Answer::Cancel) => {}
-            Some(Answer::Import(rows)) => self.import_ae_workspaces(rows),
+            Answer::PutBack => {
+                let Some(records) = &records else {
+                    return;
+                };
+                let put_back = ae_import::put_back(&mut self.workbench, records);
+                window.was_put_back(last());
+                use bae_ui::dialog::{Alert, AlertKind};
+                self.alert(PendingAlert::new(match put_back {
+                    Ok(()) => Alert::ok(AlertKind::Info, tr("BAE is as it was before the import.")),
+                    Err(error) => {
+                        let text = tr("Not everything could be put back: {why}");
+                        let text = text.replace("{why}", &error.to_string());
+                        Alert::ok(AlertKind::Error, text)
+                    }
+                }));
+            }
         }
-        self.ae_workspaces = None;
         ctx.request_repaint();
     }
 
-    /// Workspace files the user chose in the dialog.
-    pub fn add_ae_workspace_files(&mut self, files: &[std::path::PathBuf]) {
-        let Some(dialog) = &mut self.ae_workspaces else {
+    /// The folder the user chose in "Import from After Effects".
+    pub fn add_ae_folder(&mut self, folder: &std::path::Path) {
+        let Some(window) = &mut self.ae_import else {
             return;
         };
-        let none = dialog.add_files(files);
-        if !none.is_empty() {
-            let text = tr("Not an After Effects workspace: {files}.");
-            let text = text.replace("{files}", &none.join(", "));
+        if !window.add_folder(folder) {
+            let text = tr(
+                "There are no settings of After Effects in this folder. The right one has files like “Adobe After Effects 26.2 Prefs.txt” in it, or folders named for versions.",
+            );
             let alert = bae_ui::dialog::Alert::ok(bae_ui::dialog::AlertKind::Warning, text);
             self.alert(PendingAlert::new(alert));
         }
     }
 
-    /// Makes `rows` workspaces of the user's, goes to the first, and says which
-    /// panels BAE does not have.
-    fn import_ae_workspaces(&mut self, rows: Vec<super::ae_workspaces::Row>) {
-        let mut left_out = Vec::new();
-        let mut first = None;
-        for row in rows {
-            let known = |id: &str| self.workbench.has_panel(id);
-            let layout = row.workspace.layout(&known, &mut left_out);
-            let taken = |title: &str| {
-                let mut there = self.workbench.workspaces();
-                there.any(|(_, w)| w.title == title || tr(&w.title) == title)
-            };
-            let mut title = row.workspace.name.clone();
-            if taken(&title) {
-                title = format!("{title} ({})", row.from);
-            }
-            let named = title.clone();
-            let mut n = 2;
-            while taken(&title) {
-                title = format!("{named} {n}");
-                n += 1;
-            }
-            let keymap = bae_ui::presets::AE_KEYMAP.to_owned();
-            let id = self.workbench.add_workspace(&title, keymap, layout);
-            first.get_or_insert(id);
-        }
-        if let Some(first) = first {
-            self.workbench.switch_workspace(&first);
-            self.workbench.save_soon();
-        }
-        if !left_out.is_empty() {
-            let text =
-                tr("Imported. BAE does not have these panels, so they were left out: {panels}.");
-            let text = text.replace("{panels}", &left_out.join(", "));
-            let alert = bae_ui::dialog::Alert::ok(bae_ui::dialog::AlertKind::Info, text);
-            self.alert(PendingAlert::new(alert));
+    /// The window "Import from After Effects" (tests).
+    #[cfg(test)]
+    pub fn ae_import(&mut self) -> Option<&mut crate::ae_import::Window> {
+        self.ae_import.as_mut()
+    }
+
+    /// Home offers to import from `ae` (tests: as if it were on this computer).
+    #[cfg(test)]
+    pub fn offer_ae(&mut self, ae: &str) {
+        self.ae_to_offer = Some(Some(ae.to_owned()));
+    }
+
+    /// Home does not offer the import from After Effects again.
+    fn no_ae_offer(&mut self) {
+        let mut prefs = (*self.prefs.current()).clone();
+        if prefs.set(bae_prefs::keys::OFFER_AE_IMPORT, false)
+            && let Err(error) = self.prefs.set(prefs)
+        {
+            tracing::warn!("cannot save preferences: {error}");
         }
     }
 
@@ -799,7 +831,7 @@ impl Workspace {
                     || !self.alerts.is_empty()
                     || self.crash_repair.is_some()
                     || self.clear_cache.is_some()
-                    || self.ae_workspaces.is_some(),
+                    || self.ae_import.is_some(),
             );
         }
     }
@@ -1060,7 +1092,7 @@ impl Workspace {
                 || !self.alerts.is_empty()
                 || self.crash_repair.is_some()
                 || self.clear_cache.is_some()
-                || self.ae_workspaces.is_some(),
+                || self.ae_import.is_some(),
         );
         // AE 26.2.1: Home covers the panels, and the keys that open, start or
         // import something still work; it goes.
@@ -1131,8 +1163,24 @@ impl Workspace {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
-            if let Some(choice) = home::show(ui.ctx(), area, rows, now) {
+            let offer = self.prefs.current().bool(bae_prefs::keys::OFFER_AE_IMPORT);
+            if offer && self.ae_to_offer.is_none() {
+                // (A test does not depend on the AE of the computer it runs on.)
+                let all = match cfg!(test) {
+                    true => Vec::new(),
+                    false => bae_host::ae_prefs::on_this_computer(),
+                };
+                self.ae_to_offer = Some(all.into_iter().next().map(|ae| ae.name));
+            }
+            let ae = self.ae_to_offer.iter().flatten().next().filter(|_| offer);
+            if let Some(choice) = home::show(ui.ctx(), area, rows, now, ae.map(String::as_str)) {
+                let mut stays = false;
                 match choice {
+                    Choice::ImportFromAe => self.ae_import_asked = true,
+                    Choice::NoAeOffer => {
+                        self.no_ae_offer();
+                        stays = true;
+                    }
                     Choice::NewProject => {
                         out.push(Invocation::new(bae_ui::action::ids::NEW_PROJECT))
                     }
@@ -1145,7 +1193,9 @@ impl Workspace {
                     )),
                     Choice::Close => {}
                 }
-                self.dismiss_home();
+                if !stays {
+                    self.dismiss_home();
+                }
             }
             if over_page {
                 let corner = screen.left_bottom() + egui::vec2(8.0, -28.0);
@@ -1157,7 +1207,7 @@ impl Workspace {
                 out.extend(notice.inner);
             }
         }
-        self.ask_ae_workspaces(ui.ctx());
+        self.show_ae_import(ui.ctx(), resources);
         // Over Preferences when a button there opened it: drawn first, it
         // takes Enter and Esc before the Preferences window sees them.
         if let Some(dialog) = &mut self.clear_cache
@@ -1246,12 +1296,8 @@ impl Workspace {
             title: &title,
             dirty: false,
         };
-        if inv.id == bae_ui::action::ids::IMPORT_AE_WORKSPACES {
-            // (A test does not depend on the AE of the computer it runs on.)
-            let rows = (!cfg!(test)).then(bae_host::ae_prefs::root).flatten();
-            let rows = rows.map(|root| super::ae_workspaces::on_this_computer(&root));
-            let rows = rows.unwrap_or_default();
-            self.ae_workspaces = Some(super::ae_workspaces::ImportWorkspaces::new(rows));
+        if inv.id == bae_ui::action::ids::IMPORT_FROM_AE {
+            self.ae_import_asked = true;
             return None;
         }
         if self.workbench.handle(&inv, &cx) {
@@ -1362,6 +1408,13 @@ impl Workspace {
     /// Id of the active workspace.
     pub fn active_workspace(&self) -> &str {
         self.workbench.active_workspace()
+    }
+
+    /// The titles of all workspaces.
+    #[cfg(test)]
+    pub fn workspace_titles(&self) -> Vec<String> {
+        let all = self.workbench.workspaces();
+        all.map(|(_, w)| w.title.clone()).collect()
     }
 
     /// English title of the active workspace.

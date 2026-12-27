@@ -904,7 +904,7 @@ mod tests {
             .replace("(Option+;)", "()")
             .replace("(F10)", "(F10)(F10)")
             .replace("\t\"Clear\" = \"(Delete)(FwdDel)\"\r", "");
-        assert_eq!(shortcuts(same.as_bytes(), default.as_bytes()), []);
+        assert!(shortcuts(same.as_bytes(), default.as_bytes()).is_empty());
         let own = same
             .replace("(PadMultiply)(macControl+8)", "(macControl+8)")
             .replace(

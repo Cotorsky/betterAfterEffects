@@ -161,17 +161,6 @@ impl Preferences {
         out
     }
 
-    /// These of this computer with the values `data`, as [`Self::to_json`] gives them.
-    pub fn with_values(&self, data: &Map<String, Value>) -> Self {
-        let (prefs, _) = Self::from_json(data);
-        Self {
-            ram_default: self.ram_default.clone(),
-            disk_default: self.disk_default.clone(),
-            ram_max: self.ram_max,
-            ..prefs
-        }
-    }
-
     /// Raw value of `key` (`None` for an unknown key).
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.values.get(key).or(match key {
@@ -433,6 +422,8 @@ pub mod keys {
     pub const LEVELS_OF_UNDO: &str = "general.levels_of_undo";
     /// BAE: more folders with plug-ins and scripts, one on each line.
     pub const ADDED_FOLDERS: &str = "folders.added";
+    /// Home offers to import After Effects' settings (no control).
+    pub const OFFER_AE_IMPORT: &str = "home.offer_ae_import";
     /// Character panel menu ▸ Show Font Names in English (AE keeps it with
     /// its preferences; off: localized family names in the Chinese UI).
     pub const SHOW_ENGLISH_FONT_NAMES: &str = "type.show_english_font_names";
