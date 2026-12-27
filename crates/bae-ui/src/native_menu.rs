@@ -668,7 +668,7 @@ mod tests {
 
     #[test]
     fn a_list_checks_its_selected_line_and_keeps_separators() {
-        let items = list(&[Some("Normal"), None, Some("Add")], Some(2));
+        let items = list(&[Some("Normal"), None, Some("Add")], Some(2), |_| true);
         assert_eq!(items[1], Item::Separator);
         assert_eq!(
             items[2],

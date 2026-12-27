@@ -570,8 +570,8 @@ fn lost(ui: &mut Ui, cx: &mut PanelContext<'_>, name: &str, why: &str) {
         super::alert(cx, tr("OCIO color managed"), format!("{text}\n{name}"));
     }
     drop(said);
-    let warning =
-        egui::RichText::new(tr("No OCIO configuration")).color(bae_ui::theme::color::WARNING);
+    const WARNING: egui::Color32 = egui::Color32::from_rgb(0xf2, 0xc2, 0x2e);
+    let warning = egui::RichText::new(tr("No OCIO configuration")).color(WARNING);
     let button = ui.add(egui::Label::new(warning).sense(egui::Sense::click()));
     if button.on_hover_text(format!("{name}\n{why}")).clicked() {
         super::project_settings(cx);
