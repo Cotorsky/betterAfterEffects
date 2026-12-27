@@ -95,7 +95,7 @@ def main():
     print(bae.tool("script_run", source=COMP)[:200], flush=True)
     time.sleep(5)
     mouse = Mouse(bae, "")
-    mouse.hand.click(mouse.middle("^Info · Panel Menu$"))
+    mouse.hand.click(mouse.middle("^Preview · Panel Menu$"))
     mouse.settle()
     mouse.hand.click(mouse.middle("^Undock Panel$"))
     time.sleep(8)
