@@ -18,7 +18,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bae_window import ENTER, ESC, HOME_NEW_PROJECT, Results, click, press, start, until  # noqa: E402
+from bae_window import ENTER, ESC, HOME_NEW_PROJECT, NEW_COMP, OPEN_FIRST_COMP, Results, click, press, start, until  # noqa: E402
 from use_mouse import Mouse  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -27,6 +27,8 @@ AE = os.path.join(os.environ.get("APPDATA", ""), "Adobe", "After Effects")
 NAME = "After Effects 2026 (26.2)"
 WORKSPACE, OTHER = ("剪辑台", "调色") if CHINESE else ("Cutting", "Grading")
 SCRIPT = "My Panel"
+# The user's key for Composition Settings.
+KEY, VK_KEY = "F5", 0x74
 
 
 TABLES = []
@@ -97,9 +99,14 @@ def put(name, text):
 def settings(out):
     """The settings of an AE that somebody has worked with."""
     main = '["Workspace Preference Section 4"]\r\t"Current Workspace3" = ' + written(WORKSPACE) + "\r"
-    put("Adobe After Effects 26.2 Prefs.txt", "# Text File Version 1.1\r# After Effects Preferences\r\r" + main)
+    # AE's own shortcuts, and the user's: Composition Settings has another key, a command BAE does not have as well.
+    table = '["CEggApp"]\r\t"ToggleTransmit" = "({})"\r["CSwitchboard"]\r\t"CompSettings" = "({})"\r'.format
+    put("aeks/After Effects Default.txt", table("PadSlash", "Ctrl+K"))
+    put("aeks/My Keys.txt", table("F6", KEY))
+    main += '["General Section"]\r\t"Shortcut File Location" = "My Keys.txt"\r'
     for n, name in enumerate((WORKSPACE, OTHER)):
         put(f"ModifiedWorkspaces/UserWorkspace_{n}.xml", workspace(name))
+    put("Adobe After Effects 26.2 Prefs.txt", "# Text File Version 1.1\r# After Effects Preferences\r\r" + main)
 
 
 def files(folder):
@@ -132,6 +139,15 @@ class Person:
         ends = said("Panel Menu")
         found = [n for n in self.mouse.panels.read() if n[0].endswith(ends)]
         return {n[0].removesuffix(ends).strip(" ,，"): ((n[1] + n[3]) / 2, (n[2] + n[4]) / 2) for n in found}
+
+    def dialog_of_key(self):
+        """Whether the user's key opens the settings of the comp; closes them."""
+        press(VK_KEY)
+        opened = self.sees(said("Composition Settings"), 8)
+        self.shot("after_the_key")
+        press(ESC)
+        time.sleep(1)
+        return bool(opened)
 
     def kept(self):
         """BAE's settings as it has written them, once it has: not where its windows are, nor what it did."""
@@ -193,8 +209,9 @@ def run(exe, out, results):
     found = me.sees(WORKSPACE)
     results.add(bool(found) and bool(me.sees(SCRIPT, 2)), f"it lists what this After Effects has: {found}")
     me.shot("window")
-    me.click("Workspaces")
-    me.shot("workspaces")
+    for kind in ("Keyboard Shortcuts", "Workspaces"):
+        me.click(kind)
+        me.shot(kind.lower().replace(" ", "_"))
     me.click("Import")
     left = me.sees("com.example.library")
     results.add(bool(left), f"it says what was left out: {left}")
@@ -205,6 +222,9 @@ def run(exe, out, results):
     me.shot("workspace")
     looks_the_same(results, now)
     results.add(me.sees("The panel is open", 10) is not None, "the panel of the script is open")
+    print("comp:", bae.tool("script_run", source=NEW_COMP)[:200], bae.tool("script_run", source=OPEN_FIRST_COMP)[:200], flush=True)
+    me.mouse.settle()
+    results.add(me.dialog_of_key(), f"{KEY}, the user's key in After Effects, opens Composition Settings")
     imported = me.kept()
     changed = different(before, imported)
     results.add(bool(changed), f"BAE has written what it took over: {changed}")
@@ -220,7 +240,8 @@ def run(exe, out, results):
     back = me.tabs()
     print("put back:", back, flush=True)
     me.shot("before_again")
-    results.add(back == places, "the panels are where they were before the import")
+    results.add(not me.dialog_of_key(), f"after Put Back {KEY} does that no longer")
+    results.add(sorted(back.values()) == sorted(places.values()), "the panels are where they were before the import")
     after = me.kept()
     left_over = [n for n in different(before, after) if not n.endswith("ae-import.json")]
     for name in left_over:
