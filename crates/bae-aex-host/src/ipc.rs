@@ -1721,6 +1721,8 @@ pub struct Runner {
     plugin: Option<PathBuf>,
     /// Nobody sees its windows.
     unseen: bool,
+    /// [`Self::is_for_user`].
+    for_user: bool,
     /// When the user is to see a window it opens.
     shows: crate::windows::Shows,
     windows: crate::windows::Open,
@@ -1750,7 +1752,9 @@ impl Runner {
     /// [`Runner::start_for`] for something of the plug-in's that the user clicked on: its
     /// windows are for them.
     pub fn start_for_user(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
-        Self::started(program, Some(plugin), false)
+        let mut runner = Self::started(program, Some(plugin), false)?;
+        runner.for_user = true;
+        Ok(runner)
     }
 
     fn started(program: &Path, plugin: Option<&Path>, unseen: bool) -> Result<Runner, RunnerError> {
@@ -1843,6 +1847,7 @@ impl Runner {
             starting: None,
             plugin: None,
             unseen,
+            for_user: false,
             shows: Default::default(),
             windows: Default::default(),
         })
@@ -1883,6 +1888,11 @@ impl Runner {
     /// export).
     pub fn set_wanted(&mut self, wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) {
         self.wanted = wanted;
+    }
+
+    /// It was started for something the user clicked on ([`Runner::start_for_user`]).
+    pub fn is_for_user(&self) -> bool {
+        self.for_user
     }
 
     /// Whether nobody sees its windows.
