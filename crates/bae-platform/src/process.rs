@@ -78,6 +78,82 @@ pub fn program_name(pid: u32) -> Option<String> {
     }
 }
 
+/// The programs that run from `folder` or below it, as far as this user may see them: the
+/// process and its program's file. Without this process.
+pub fn run_from(folder: &std::path::Path) -> Vec<(u32, std::path::PathBuf)> {
+    let me = std::process::id();
+    #[cfg(windows)]
+    let found = {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::ProcessStatus::EnumProcesses;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        };
+        let mut pids = vec![0_u32; 16_384];
+        let mut bytes = 0;
+        // SAFETY: the buffer has that many bytes.
+        let done =
+            unsafe { EnumProcesses(pids.as_mut_ptr(), size_of_val(&pids[..]) as u32, &mut bytes) };
+        pids.truncate(if done == 0 { 0 } else { bytes as usize / 4 });
+        // (Paths are the same whatever the case, and the slashes.)
+        let same = |p: &std::path::Path| p.to_string_lossy().to_lowercase().replace('/', r"\");
+        let within = same(folder) + r"\";
+        let mut name = vec![0_u16; 32_768];
+        let mut found = Vec::new();
+        for pid in pids {
+            let mut length = name.len() as u32;
+            // SAFETY: a handle that is closed here; the call writes at most `length` characters.
+            let done = unsafe {
+                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if handle.is_null() {
+                    continue;
+                }
+                let done = QueryFullProcessImageNameW(handle, 0, name.as_mut_ptr(), &mut length);
+                CloseHandle(handle);
+                done
+            };
+            let program =
+                std::path::PathBuf::from(String::from_utf16_lossy(&name[..length as usize]));
+            if done != 0 && same(&program).starts_with(&within) {
+                found.push((pid, program));
+            }
+        }
+        found
+    };
+    #[cfg(target_os = "macos")]
+    let found = {
+        let mut pids = vec![0 as libc::pid_t; 16_384];
+        // SAFETY: the buffer has that many bytes.
+        let count = unsafe {
+            libc::proc_listallpids(
+                pids.as_mut_ptr().cast(),
+                size_of_val(&pids[..]) as libc::c_int,
+            )
+        };
+        pids.truncate(count.max(0) as usize);
+        let mut name = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let mut found = Vec::new();
+        for pid in pids {
+            // SAFETY: the buffer has that many bytes.
+            let length =
+                unsafe { libc::proc_pidpath(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+            let Ok(program) = std::str::from_utf8(&name[..length.max(0) as usize]) else {
+                continue;
+            };
+            if std::path::Path::new(program).starts_with(folder) {
+                found.push((pid as u32, program.into()));
+            }
+        }
+        found
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let found: Vec<(u32, std::path::PathBuf)> = {
+        let _ = folder;
+        Vec::new()
+    };
+    found.into_iter().filter(|(pid, _)| *pid != me).collect()
+}
+
 /// [`memory`] of the process `pid`, one of this user's; none once it ended.
 pub fn memory_of_pid(pid: u32) -> Option<u64> {
     held_by(pid).map(|(now, _)| now)
