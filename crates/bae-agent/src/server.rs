@@ -348,6 +348,19 @@ fn revert_target(
     None
 }
 
+/// What was written in the place of numbers that cannot be, in words.
+fn adjusted(notes: &[bae_model::EditNote]) -> Vec<String> {
+    /// A script may give a thousand of them.
+    const MOST: usize = 20;
+    let mut said: Vec<String> = notes.iter().filter_map(|n| n.adjusted()).collect();
+    if said.len() > MOST {
+        let more = said.len() - MOST;
+        said.truncate(MOST);
+        said.push(format!("… and {more} more"));
+    }
+    said
+}
+
 fn changed_paths(event: &StageEvent) -> Vec<&PrimPath> {
     let mut paths: Vec<&PrimPath> = Vec::new();
     for c in &event.changes {
@@ -1064,6 +1077,10 @@ impl BaeMcpServer {
         } else {
             reply["outputs"] = json!(outcome.outputs);
         }
+        let adjusted = adjusted(&outcome.event.notes);
+        if !adjusted.is_empty() {
+            reply["adjusted"] = json!(adjusted);
+        }
         if let Some(saved) = self.autosave(ws) {
             reply["saved"] = saved;
         }
@@ -1136,6 +1153,7 @@ impl BaeMcpServer {
                 }
             }
             so_far.changes.extend(next.event.changes);
+            so_far.notes.extend(next.event.notes);
             if let Some(next) = next.outputs.into_iter().next() {
                 join_reports(report, next);
             }
