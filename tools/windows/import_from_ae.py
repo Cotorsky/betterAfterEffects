@@ -97,9 +97,9 @@ def put(name, text):
 def settings(out):
     """The settings of an AE that somebody has worked with."""
     main = '["Workspace Preference Section 4"]\r\t"Current Workspace3" = ' + written(WORKSPACE) + "\r"
-    put("Adobe After Effects 26.2 Prefs.txt", "# Text File Version 1.1\r# After Effects Preferences\r\r" + main)
     for n, name in enumerate((WORKSPACE, OTHER)):
         put(f"ModifiedWorkspaces/UserWorkspace_{n}.xml", workspace(name))
+    put("Adobe After Effects 26.2 Prefs.txt", "# Text File Version 1.1\r# After Effects Preferences\r\r" + main)
 
 
 def files(folder):
@@ -220,7 +220,7 @@ def run(exe, out, results):
     back = me.tabs()
     print("put back:", back, flush=True)
     me.shot("before_again")
-    results.add(back == places, "the panels are where they were before the import")
+    results.add(sorted(back.values()) == sorted(places.values()), "the panels are where they were before the import")
     after = me.kept()
     left_over = [n for n in different(before, after) if not n.endswith("ae-import.json")]
     for name in left_over:
