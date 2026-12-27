@@ -29,6 +29,7 @@
 //!   curve's 0.7354).
 
 use std::hash::{Hash, Hasher};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -175,6 +176,35 @@ impl WorkingSpace {
             unmanaged_gamma: UnmanagedGamma::default(),
             ocio: None,
         })
+    }
+
+    /// Of a project with the JSON of its colour engine ([`crate::ocio::Management`]) and working
+    /// space, where OCIO is the engine. Asked for each layer of a frame: the last answer is kept.
+    pub fn of_management(json: &str, working_space: &str) -> Option<Self> {
+        type Last = (String, String, u64, WorkingSpace);
+        static LAST: Mutex<Option<Last>> = Mutex::new(None);
+        // (As After Effects and BAE write it. A project of Adobe's engine ends here.)
+        if !json.contains(r#""colorManagementSystem":1"#) {
+            return None;
+        }
+        let read = |config: &str| {
+            // (Reads a file again that has changed.)
+            let _ = crate::ocio::config(config);
+            crate::ocio::times_read()
+        };
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((of, name, times, space)) = &*last
+            && of == json
+            && name == working_space
+            && space.ocio.as_deref().map(read) == Some(*times)
+        {
+            return Some(space.clone());
+        }
+        let colors = crate::ocio::Management::of(json);
+        let space = Self::of_ocio(colors.configuration(), working_space);
+        let times = crate::ocio::times_read();
+        *last = Some((json.into(), working_space.into(), times, space.clone()));
+        Some(space)
     }
 
     /// Of a project whose colours OCIO manages by `config`: its working space as After Effects

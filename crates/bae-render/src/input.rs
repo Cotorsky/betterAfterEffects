@@ -95,11 +95,10 @@ pub fn project_working_space(stage: &bae_model::Stage) -> bae_color::WorkingSpac
         Some(Value::String(s) | Value::Enum(s)) => s,
         _ => String::new(),
     };
-    if let Some(Value::String(json)) = value("ae:colorManagement") {
-        let colors = bae_color::ocio::Management::of(&json);
-        if colors.is_ocio() {
-            return bae_color::WorkingSpace::of_ocio(colors.configuration(), &name);
-        }
+    if let Some(Value::String(json)) = value("ae:colorManagement")
+        && let Some(space) = bae_color::WorkingSpace::of_management(&json, &name)
+    {
+        return space;
     }
     let mut space = bae_color::WorkingSpace::from_ae_project(
         &name,
@@ -1040,9 +1039,9 @@ impl FootageColor {
                 .as_ref()
                 .and_then(bae_model::asset::AssetFile::from_prim);
             let file = file.as_ref().map_or("", |f| f.original.as_str());
-            space = match bae_color::ocio::config(config) {
-                Ok(config) if working.is_managed() => config.id_of_file(&space, file),
-                _ => String::new(),
+            space = match working.is_managed() {
+                true => bae_color::ocio::id_of_file(config, &space, file),
+                false => String::new(),
             };
             linear_light = bae_color::LinearLight::Off;
         }

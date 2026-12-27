@@ -30,7 +30,17 @@ pub(super) fn stand_in(file: &str, interpolation: Interpolation) -> Option<Color
 /// What the table called `file` was made from.
 pub(super) fn transform(file: &str) -> Option<ColorTransform> {
     let ops = match file.strip_suffix(".spi1d") {
-        Some(name) => curve(name)?,
+        // The ends of the file: beyond them it has nothing, and stays.
+        Some(name) => {
+            let (min, max) = match name {
+                "ACEScc_to_linear" => (-0.3584, 1.468),
+                "ACEScct_to_linear" => (-0.249_136_11, 1.468),
+                _ => (0.0, 1.0),
+            };
+            let mut ops = vec![ColorOp::Clamp { min, max }];
+            ops.extend(curve(name)?);
+            ops
+        }
         None => shown(file.strip_suffix(".spi3d")?)?,
     };
     Some(ColorTransform::from_ops(ops))

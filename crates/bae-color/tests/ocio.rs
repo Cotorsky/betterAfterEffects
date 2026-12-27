@@ -214,10 +214,6 @@ fn the_tables_of_aces12_are_computed() {
                         let scale = if to { 0.25 } else { 1.0 };
                         let rgb = [r * scale, g * scale, b * scale];
                         let (w, g) = (want.apply_f64(rgb), got.apply_f64(rgb));
-                        // A table has nothing beyond its ends: colours a space does not have.
-                        if !to && w.iter().any(|v| *v < 1e-3 || *v > 0.999) {
-                            continue;
-                        }
                         for c in 0..3 {
                             most = most.max((w[c] - g[c]).abs() / w[c].abs().max(1.0));
                         }

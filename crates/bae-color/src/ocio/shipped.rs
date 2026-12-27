@@ -98,6 +98,25 @@ pub fn forget(name: &str) {
     }
 }
 
+/// [`Config::id_of_file`] of the configuration `name`, kept: it is asked for with each frame.
+pub fn id_of_file(name: &str, chosen: &str, path: &str) -> String {
+    type Ids = (u64, HashMap<[String; 3], String>);
+    static IDS: Mutex<Option<Ids>> = Mutex::new(None);
+    let Ok(config) = config(name) else {
+        return String::new();
+    };
+    let mut ids = IDS.lock().unwrap_or_else(PoisonError::into_inner);
+    let (times, ids) = ids.get_or_insert_default();
+    if *times != times_read() || ids.len() > 10_000 {
+        *times = times_read();
+        ids.clear();
+    }
+    let asked = [name, chosen, path].map(str::to_owned);
+    ids.entry(asked)
+        .or_insert_with(|| config.id_of_file(chosen, path))
+        .clone()
+}
+
 /// The colour space with the id [`Config::color_space`] gives one of a project's configuration.
 pub fn space(id: &str) -> Option<ColorSpace> {
     let (name, space) = id.strip_prefix("ocio:")?.rsplit_once('|')?;
