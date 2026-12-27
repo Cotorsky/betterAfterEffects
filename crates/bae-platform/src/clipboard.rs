@@ -162,6 +162,7 @@ pub struct Saved {
 const SAVED: &[u8; 8] = b"BAECLIP1";
 
 /// Whether a kind is worth saving beside the others.
+#[cfg(any(target_os = "macos", windows, test))]
 fn worth(kind: &str, all: &[String]) -> bool {
     let own = |k: &str| {
         k.starts_with("com.adobe.illustrator.pgf") || k.starts_with("Adobe Illustrator PGF")
