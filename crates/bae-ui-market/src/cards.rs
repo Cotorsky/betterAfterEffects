@@ -363,20 +363,21 @@ fn address_ui(ui: &mut Ui, service: &Arc<Service>, address: &Address) {
         }
     };
     strip(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if offer_button(ui, offer, &address.to_string()) {
-                    match offer {
-                        Offer::Working(_) => service.stop(&address.repository.key()),
-                        _ => service.install_from(address),
-                    }
+        // (Two lines high: the button is in the middle of both.)
+        let size = vec2(ui.available_width(), 34.0);
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(size, layout, |ui| {
+            if offer_button(ui, offer, &address.to_string()) {
+                match offer {
+                    Offer::Working(_) => service.stop(&address.repository.key()),
+                    _ => service.install_from(address),
                 }
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    let title = egui::RichText::new(title).font(bold);
-                    ui.add(egui::Label::new(title.color(color::TEXT_STRONG)).truncate());
-                    ui.add(egui::Label::new(egui::RichText::new(about).color(ink)).wrap());
-                });
+            }
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let title = egui::RichText::new(title).font(bold);
+                ui.add(egui::Label::new(title.color(color::TEXT_STRONG)).truncate());
+                ui.add(egui::Label::new(egui::RichText::new(about).color(ink)).wrap());
             });
         });
     });

@@ -445,6 +445,10 @@ impl Service {
                 (staged, found.origin())
             }
         };
+        // (All of it is here. Where nobody said how much that is, it is what came.)
+        if job.size.load(Ordering::Relaxed) == 0 {
+            is(job.done.load(Ordering::Relaxed).max(1));
+        }
         at(job.size.load(Ordering::Relaxed));
         Ok(staged)
     }
