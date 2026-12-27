@@ -70,7 +70,9 @@ rust-motion-psd = { version = "1.1.0", default-features = false }
 bae-actions = { path = "crates/bae-actions" }
 bae-app = { path = "crates/bae-app" }
 bae-catalog = { path = "crates/bae-catalog" }
+bae-delta = { path = "crates/bae-delta" }
 bae-host = { path = "crates/bae-host" }
+bae-import = { path = "crates/bae-import" }
 bae-i18n = { path = "crates/bae-i18n" }
 bae-platform = { path = "crates/bae-platform" }
 bae-prefs = { path = "crates/bae-prefs" }
@@ -83,6 +85,7 @@ bae-media = { path = "crates/bae-media" }
 bae-sync = { path = "crates/bae-sync" }
 bae-ui-collab = { path = "crates/bae-ui-collab" }
 bae-render = { path = "crates/bae-render", default-features = false }
+bae-update = { path = "crates/bae-update" }
 bae-ui = { path = "crates/bae-ui" }
 bae-color = { path = "crates/bae-color" }
 bae-plugin = { path = "crates/bae-plugin" }
@@ -95,6 +98,7 @@ bae-script = { path = "crates/bae-script" }
 bae-cep = { path = "crates/bae-cep" }
 bae-package = { path = "crates/bae-package" }
 bae-motion = { path = "crates/bae-motion" }
+bae-track = { path = "crates/bae-track" }
 bae-vision = { path = "crates/bae-vision" }
 bae-vector = { path = "crates/bae-vector" }
 bae-ui-motion = { path = "crates/bae-ui-motion" }
@@ -235,6 +239,8 @@ ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 # The zlib-rs backend zip already uses (bae-interop-ai: PDF streams); no new code.
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 blake3 = "1.8.7"
+# Signatures of the packages BAE updates itself with (bae-update; xtask signs).
+ed25519-compact = { version = "2.8.0", default-features = false, features = ["opt_size"] }
 # WGSL front end and validator for declarative plugin shaders: the exact naga that
 # wgpu 30.0.2 already links (only `wgsl-in`, which wgpu enables), so no new code.
 naga = { version = "30.0.2", default-features = false, features = ["wgsl-in"] }
@@ -306,6 +312,10 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
+# It compares pictures on the CPU.
+[profile.dev.package.bae-track]
+opt-level = 2
+
 # Release: maximum performance and minimum size. `panic = "abort"` (Windows
 # -16 MiB of landing pads and unwind tables, macOS about -7 MiB): the panic hook
 # (bae-platform) still runs first, writes the crash report and the project's
@@ -350,6 +360,9 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.bae-motion]
 opt-level = "s"
+# (The mask tracker compares pictures on the CPU.)
+[profile.release.package.bae-track]
+opt-level = 3
 # Scripts: one run per user action, never in the frame path.
 [profile.release.package.bae-script]
 opt-level = "s"
@@ -358,6 +371,8 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.bae-platform]
 opt-level = "s"
+[profile.release.package.bae-update]
+opt-level = "s"
 # Preferences: schema, validation and storage, read once per change.
 [profile.release.package.bae-prefs]
 opt-level = "s"
@@ -365,6 +380,8 @@ opt-level = "s"
 [profile.release.package.bae-i18n]
 opt-level = "s"
 [profile.release.package.bae-actions]
+opt-level = "s"
+[profile.release.package.bae-import]
 opt-level = "s"
 # AE plug-ins: which there are, their dialogs, what each frame hands them. The pixels are
 # moved by the GPU and drawn by the plug-in, in a process of its own.

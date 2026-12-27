@@ -442,6 +442,9 @@ pub struct CompositionViewer {
     last_picture: LastPicture,
     /// The project ([`crate::session::Session::project`]) and comp it shows.
     pictured: Option<(u64, PrimPath)>,
+    /// A stroke is being drawn here with a tool of the Layer panel: on this
+    /// layer, or beside every one.
+    paint_drag: Option<Option<PrimPath>>,
     /// Space is held over the viewer (temporary Hand tool): whether the comp was
     /// playing and its time when Space went down, so a Space-drag that pans does
     /// not leave the playback Space started behind.
@@ -970,6 +973,17 @@ pub(crate) fn live_evaluator<'a>(
     let eval = eval.get(cx.stage);
     eval.set_overrides(overrides);
     eval
+}
+
+/// The layers of `selected` whose own layers are framed and snapped to, whether they are
+/// hidden or not: collapsed pre-comps.
+fn framed_inside(stage: &bae_model::Stage, selected: &[PrimPath]) -> Vec<PrimPath> {
+    let collapsed = |layer: &&PrimPath| {
+        let on = stage.prim(layer);
+        let on = on.and_then(|l| l.value("collapse_transformation")?.as_bool());
+        on == Some(true)
+    };
+    selected.iter().filter(collapsed).cloned().collect()
 }
 
 /// Arrow-key nudges held down: the drag they add up to and its total offset
@@ -1962,6 +1976,8 @@ impl Panel for CompositionViewer {
         let with_edits = follow::merged(&live, &edits);
         let mut follow = self.followers.follow();
         let eval = self.eval.get(cx.stage);
+        eval.set_only_seen(Some(bae_render::effect::only_seen(true)));
+        eval.set_seen_too(framed_inside(cx.stage, &session.lock().selected_layers));
         eval.set_overrides(match follow {
             true => with_edits.clone(),
             false => live,
@@ -2611,14 +2627,27 @@ impl Panel for CompositionViewer {
         };
         // AE: paint and Roto Brush work in the Layer panel. Here a click
         // selects the layer under the pointer (or nothing) and a drag warns
-        // (once a session); a double-click opens the layer (below).
+        // (once a session); a double-click opens the layer (below). AE lets the
+        // later drags pass in silence; here they open the layer and say so.
         if effective.is_layer_paint() {
             if resp.clicked_by(egui::PointerButton::Primary) {
                 let hit =
                     pointer.and_then(|pos| select_tool::hit_layer(cx.stage, &comp, &view, pos));
                 session.lock().selected_layers = hit.into_iter().collect();
             } else if resp.drag_started_by(egui::PointerButton::Primary) {
-                crate::dialogs::warn_layer_panel_tools(cx.resources);
+                let hit = ui
+                    .input(|i| i.pointer.press_origin())
+                    .and_then(|pos| select_tool::hit_layer(cx.stage, &comp, &view, pos))
+                    .filter(|l| !crate::layer_panel::camera_or_light(cx.stage, l));
+                if !crate::dialogs::warn_layer_panel_tools(cx.resources, hit.clone()) {
+                    self.paint_drag = Some(hit);
+                }
+            } else if resp.drag_stopped_by(egui::PointerButton::Primary)
+                && let Some(hit) = self.paint_drag.take()
+            {
+                // (Not while the button is down: the pointer would be in the
+                // middle of a stroke in the panel that comes to the front.)
+                crate::layer_panel::open_for_painting(cx, &session, hit.as_ref());
             }
         }
         if bae_ui::clicks::double_clicked(&resp)

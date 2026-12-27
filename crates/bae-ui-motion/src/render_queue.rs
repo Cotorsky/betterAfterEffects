@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
 use bae_anim::LayerQuality;
@@ -38,11 +38,10 @@ mod filenames;
 mod item_menu;
 pub(crate) use filenames::add as add_to_queue;
 pub(crate) mod scripting;
-mod templates;
+pub(crate) mod templates;
 use item_menu::{ItemAction, LogMode, RenderLog};
-pub(crate) use templates::Span;
-pub(crate) use templates::Store;
 use templates::{Library, NameDialog, Template};
+pub(crate) use templates::{Purpose, Span, Store};
 
 /// Formats offered in the panel and by `bae render --format`.
 /// WAV comes last, as in AE's Format menu.
@@ -209,6 +208,69 @@ const OM_TEMPLATES: [(&str, Option<OmSettings>); 12] = [
     ),
 ];
 
+/// What `item`'s Render Settings are, line by line: a label and its value.
+pub(crate) fn render_summary(item: &QueueItem) -> Vec<(&'static str, String)> {
+    let layers = item.layers;
+    let of = |set: SwitchUse| label_of(&SWITCH_USES, &set);
+    let span = match item.time_span() {
+        Span::WorkArea => tr("Work Area Only").to_owned(),
+        Span::Composition => tr("Length of Comp").to_owned(),
+        Span::Custom(..) => format!("{} – {}", item.start, item.end),
+    };
+    let mut lines = vec![
+        (
+            "Quality:",
+            tr(label_of(&QUALITIES, &layers.quality)).to_owned(),
+        ),
+        ("Resolution:", tr(item.resolution.label()).to_owned()),
+        (
+            "Proxy Use:",
+            tr(label_of(&PROXY_USES, &item.proxy_use)).to_owned(),
+        ),
+        (
+            "Effects:",
+            tr(label_of(&EFFECT_USES, &layers.effects)).to_owned(),
+        ),
+        (
+            "Solo Switches:",
+            tr(label_of(&LAYER_USES, &layers.solo)).to_owned(),
+        ),
+        (
+            "Guide Layers:",
+            tr(label_of(&LAYER_USES, &layers.guides)).to_owned(),
+        ),
+        ("Frame Blending:", tr(of(item.frame_blending)).to_owned()),
+        ("Motion Blur:", tr(of(item.motion_blur)).to_owned()),
+        ("Time Span:", span),
+    ];
+    if let Some(rate) = item.frame_rate {
+        let rate = crate::dialogs::fields::trimmed(rate.as_f64(), 2);
+        lines.push(("Frame Rate:", rate));
+    }
+    lines
+}
+
+/// The same of an output module.
+pub(crate) fn output_summary(module: &QueueOutput) -> Vec<(&'static str, String)> {
+    let mut lines = vec![
+        ("Format:", tr(format_label(module.format)).to_owned()),
+        ("Channels:", channels_label(module.channels).to_owned()),
+    ];
+    if has_bit_rate(module.format) {
+        lines.push(("Target Bitrate:", format!("{} Mbps", module.bit_rate_mbps)));
+    }
+    if module.geometry.resize
+        && let Some([w, h]) = module.geometry.size
+    {
+        lines.push(("Size:", format!("{w} x {h}")));
+    }
+    if !module.format.is_image() {
+        let audio = module.audio;
+        lines.push(("Audio:", format!("{} kHz", f64::from(audio.rate) / 1000.0)));
+    }
+    lines
+}
+
 /// AE's Pre-Render Default output module (Edit ▸ Templates ▸ Output
 /// Module), what Composition ▸ Pre-render… queues: Lossless in AE 26.2.1
 /// (its preferences' "Pre-render OM Index" names 无损, and a Pre-render
@@ -229,7 +291,7 @@ fn pre_render_settings() -> OmSettings {
 /// [`RenderQueue::add_pre_render`]. Cancel queues nothing (AE 26.2.1).
 /// Returns whether it queued.
 pub(crate) fn pre_render(cx: &PanelContext<'_>, comp: &CompInfo) -> bool {
-    let (format, ..) = pre_render_settings();
+    let format = shared(cx.resources).lock().format_for(Purpose::PreRender);
     let request = bae_ui::files::SaveRequest {
         title: tr("Output Movie To").to_owned(),
         filters: vec![(
@@ -772,6 +834,9 @@ pub struct QueueOutput {
     pub compression: Option<String>,
     /// Starting # of an image sequence; `None`: Use Comp Frame Number.
     pub start_number: Option<i64>,
+    /// Output Color Space, in a project OCIO manages the colors of
+    /// ([`bae_render::export::ExportSettings::color_space`]); empty: the working space.
+    pub color_space: String,
     /// Resize and Crop.
     pub geometry: OutputGeometry,
     /// Output Audio, sample rate, bit depth and channels.
@@ -905,6 +970,7 @@ impl QueueOutput {
             straight: false,
             compression: None,
             start_number: None,
+            color_space: String::new(),
             geometry: OutputGeometry::default(),
             audio: QueueAudio::for_format(format),
             replace_agreed: None,
@@ -930,6 +996,7 @@ impl QueueOutput {
             && !self.straight
             && self.compression.is_none()
             && self.start_number.is_none()
+            && self.color_space.is_empty()
             && !self.geometry.resize
             && !self.geometry.crop
             && (self.format.is_image() || self.audio == QueueAudio::for_format(self.format))
@@ -1014,9 +1081,46 @@ pub struct RenderQueue {
     selected: Vec<u64>,
     /// Why Render did not start.
     error: Option<String>,
+    /// The saved templates, with those new items begin with.
+    templates: Arc<OnceLock<Arc<Store>>>,
 }
 
 impl RenderQueue {
+    /// Gives the item `id` the templates chosen for `purpose` in Edit ▸ Templates, else
+    /// AE's Render Settings; `spans`: its time span stays.
+    fn begin_with(&mut self, id: u64, comp: &CompInfo, purpose: Purpose, spans: bool) {
+        let library = self.templates.get().and_then(|s| s.snapshot());
+        let library = library.as_deref();
+        let Some(item) = self.item_mut(id) else {
+            return;
+        };
+        let span = item.time_span();
+        let chosen = library.and_then(|l| l.render_defaults.get(&purpose));
+        if !chosen.is_some_and(|name| templates::apply_render(item, comp, library, name)) {
+            templates::apply_render(item, comp, None, purpose.render_settings());
+        }
+        if spans {
+            item.set_time_span(span, comp);
+        }
+        if let Some(name) = library.and_then(|l| l.output_defaults.get(&purpose)) {
+            templates::apply_output(&mut item.outputs[0], library, name);
+        }
+    }
+
+    /// The format a new item for `purpose` is written in.
+    pub(crate) fn format_for(&self, purpose: Purpose) -> ExportFormat {
+        let library = self.templates.get().and_then(|s| s.snapshot());
+        let chosen = library.as_ref().and_then(|l| {
+            let name = l.output_defaults.get(&purpose)?;
+            templates::output_format(Some(l), name)
+        });
+        chosen.unwrap_or(match purpose {
+            Purpose::Movie | Purpose::Preview => DEFAULT_FORMAT,
+            Purpose::PreRender => pre_render_settings().0,
+            Purpose::Frame | Purpose::MovieProxy | Purpose::StillProxy => ExportFormat::Png,
+        })
+    }
+
     /// The render items selected in the Render Queue panel.
     pub fn selected(&self) -> &[u64] {
         &self.selected
@@ -1125,7 +1229,9 @@ impl RenderQueue {
     /// Queues `comp` over its work area with AE's default output module, in a folder
     /// named after the comp under `output_dir`. Returns the item id.
     pub fn add(&mut self, comp: &CompInfo, output_dir: &Path) -> u64 {
-        self.add_with_format(comp, output_dir, DEFAULT_FORMAT)
+        let id = self.add_with_format(comp, output_dir, DEFAULT_FORMAT);
+        self.begin_with(id, comp, Purpose::Movie, false);
+        id
     }
 
     fn add_with_format(&mut self, comp: &CompInfo, output_dir: &Path, format: ExportFormat) -> u64 {
@@ -1174,8 +1280,15 @@ impl RenderQueue {
     }
 
     /// Composition ▸ Save Frame As ▸ File… (Cmd/Ctrl+Alt+S): `comp`'s frame
-    /// `frame` as one still, named like AE's ("Comp 1 (0;00;01;00).png").
+    /// `frame` as one still at Current Settings, named like AE's ("Comp 1
+    /// (0;00;01;00).png").
     pub fn add_frame(&mut self, comp: &CompInfo, output_dir: &Path, frame: i64) -> u64 {
+        let id = self.add_still(comp, output_dir, frame);
+        self.begin_with(id, comp, Purpose::Frame, true);
+        id
+    }
+
+    fn add_still(&mut self, comp: &CompInfo, output_dir: &Path, frame: i64) -> u64 {
         let id = self.add_with_format(comp, output_dir, ExportFormat::Png);
         let base = comp.frame_rate.as_f64().round().max(1.0) as i64;
         let f = frame.max(0);
@@ -1203,14 +1316,14 @@ impl RenderQueue {
         id
     }
 
-    /// File ▸ Create Proxy ▸ Still… / Movie…: `comp` at Draft Settings (half
-    /// resolution, Current Settings proxies) into `output`, lossless with alpha (PNG; a numbered
+    /// File ▸ Create Proxy ▸ Still… / Movie…: `comp` at Best Settings, a movie at Draft
+    /// Settings, into `output`, lossless with alpha (PNG; a numbered
     /// sequence for a movie, the whole comp); once rendered it becomes the
     /// comp's proxy (AE's Post-Render Action: Set Proxy). `still`: the frame.
     pub(crate) fn add_proxy(&mut self, comp: &CompInfo, output: &Path, still: Option<i64>) -> u64 {
         let dir = output.parent().unwrap_or(Path::new(""));
         let id = match still {
-            Some(frame) => self.add_frame(comp, dir, frame),
+            Some(frame) => self.add_still(comp, dir, frame),
             None => self.add_with_format(comp, dir, ExportFormat::Png),
         };
         let output = match still {
@@ -1225,18 +1338,17 @@ impl RenderQueue {
             if still.is_none() {
                 item.set_time_span(Span::Composition, comp);
             }
-            // Draft Settings: half resolution, Current Settings proxies, draft
-            // quality, no motion blur or frame blending.
-            item.resolution = QueueResolution::Half;
-            item.proxy_use = ProxyUse::Current;
-            (item.motion_blur, item.frame_blending) = (SwitchUse::Off, SwitchUse::Off);
-            item.layers = LayerSwitchUse::DRAFT;
             item.post_render = PostRender::SetProxy(comp.path.clone());
             let module = &mut item.outputs[0];
             module.set_picked(&output);
             module.naming.pattern = None;
             module.channels = Channels::RgbAlpha;
         }
+        let purpose = match still {
+            Some(_) => Purpose::StillProxy,
+            None => Purpose::MovieProxy,
+        };
+        self.begin_with(id, comp, purpose, true);
         id
     }
 
@@ -1255,7 +1367,19 @@ impl RenderQueue {
             module.naming.pattern = None;
             item.post_render = PostRender::ImportReplace(comp.path.clone());
         }
+        self.begin_with(id, comp, Purpose::PreRender, false);
+        self.keep_picked(id, output);
         id
+    }
+
+    /// `output` was picked for the item `id`, whose module may have another format now.
+    fn keep_picked(&mut self, id: u64, output: &Path) {
+        let module = self.item_mut(id).map(|item| &mut item.outputs[0]);
+        if let Some(module) = module
+            && Path::new(&module.output) == output
+        {
+            module.set_picked(output);
+        }
     }
 
     /// Composition ▸ Save Current Preview…: `comp`'s frames `start..=end`
@@ -1269,7 +1393,9 @@ impl RenderQueue {
         (start, end): (i64, i64),
         resolution: QueueResolution,
     ) -> u64 {
-        let id = self.add(comp, output.parent().unwrap_or(Path::new("")));
+        let dir = output.parent().unwrap_or(Path::new(""));
+        let id = self.add_with_format(comp, dir, DEFAULT_FORMAT);
+        self.begin_with(id, comp, Purpose::Preview, true);
         if let Some(item) = self.item_mut(id) {
             let span = Span::frames(comp.frame_rate, (start, end.max(start)));
             item.set_time_span(span, comp);
@@ -1544,10 +1670,23 @@ pub(crate) fn panel_progress(resources: &Resources, stage: &Stage) -> Option<Str
 }
 
 /// The queue as an app resource.
-#[derive(Clone, Debug, Default)]
-pub struct SharedRenderQueue(Arc<Mutex<RenderQueue>>);
+#[derive(Clone, Debug)]
+pub struct SharedRenderQueue(Arc<Mutex<RenderQueue>>, Arc<OnceLock<Arc<Store>>>);
+
+impl Default for SharedRenderQueue {
+    fn default() -> Self {
+        let queue = RenderQueue::default();
+        let templates = queue.templates.clone();
+        Self(Arc::new(Mutex::new(queue)), templates)
+    }
+}
 
 impl SharedRenderQueue {
+    /// New items begin with the templates chosen in `store`.
+    pub(crate) fn use_templates(&self, store: &Arc<Store>) {
+        self.1.get_or_init(|| store.clone());
+    }
+
     /// Locks the queue.
     pub fn lock(&self) -> MutexGuard<'_, RenderQueue> {
         self.0.lock().unwrap()
@@ -1556,15 +1695,17 @@ impl SharedRenderQueue {
 
 /// The app's queue (a per-thread one where the app has none: tests).
 pub(crate) fn shared(resources: &Resources) -> SharedRenderQueue {
-    resources
-        .get::<SharedRenderQueue>()
-        .cloned()
-        .unwrap_or_else(|| {
-            thread_local! {
-                static LOCAL: SharedRenderQueue = SharedRenderQueue::default();
-            }
-            LOCAL.with(Clone::clone)
-        })
+    let queue = resources.get::<SharedRenderQueue>().cloned();
+    let queue = queue.unwrap_or_else(|| {
+        thread_local! {
+            static LOCAL: SharedRenderQueue = SharedRenderQueue::default();
+        }
+        LOCAL.with(Clone::clone)
+    });
+    if let Some(store) = resources.get::<Arc<Store>>() {
+        queue.use_templates(store);
+    }
+    queue
 }
 
 /// Where new items write: the user's Movies (macOS) / Videos (Windows)
@@ -1727,6 +1868,7 @@ fn export_settings(
     if job.format.is_image() {
         settings.start_number = job.start_number;
     }
+    settings.color_space.clone_from(&job.color_space);
     let g = &job.geometry;
     if g.resize
         && let Some(size) = g.size
@@ -1934,7 +2076,10 @@ pub(crate) fn render_job(
     let mut first = None;
     let mut done = 0;
     let mut files = 0;
-    let mut warnings: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = crate::fonts_used::missing_fonts(stage, &job.comp)
+        .iter()
+        .map(|font| missing_font(stage, font))
+        .collect();
     let gpu = renderer.gpu().clone();
     if !gpu_runs_work(&gpu) {
         return Err(gpu_stopped());
@@ -2111,6 +2256,19 @@ pub(crate) fn failed_footage(stage: &Stage, failed: &bae_render::FailedFootage) 
         .replace("{frames}", &bae_render::frame_spans(&failed.frames))
 }
 
+/// The warning for text drawn with another font.
+fn missing_font(stage: &Stage, font: &bae_package::FontUse) -> String {
+    let names = font.users.iter();
+    let layers: Vec<String> = names
+        .map(|layer| bae_motion::query::display_name_of(stage, layer))
+        .collect();
+    tr(FONT_MISSING)
+        .replace("{font}", &font.name)
+        .replace("{layers}", &layers.join(", "))
+}
+
+const FONT_MISSING: &str =
+    "The font “{font}” is not on this computer: another one was drawn (layer {layers})";
 const BARS_MISSING: &str =
     "The file of “{file}” is missing: colour bars were rendered (layer {layers}, frames {frames})";
 const BARS_UNREADABLE: &str = "“{file}” could not be read: colour bars were rendered (layer {layers}, frames {frames}): {why}";
@@ -2395,7 +2553,8 @@ pub fn start(
             // No text goes to a file in another font because the fonts are still looked for.
             bae_text::read_font_names();
             let evaluator = AnimEvaluator::new(None)
-                .with_assets(bae_render::AssetFiles::open(project.as_deref()));
+                .with_assets(bae_render::AssetFiles::open(project.as_deref()))
+                .only_seen();
             run_worker(
                 &worker_queue,
                 &snapshot,
@@ -2946,7 +3105,7 @@ impl RenderQueuePanel {
         let project = cx
             .resources
             .get::<bae_ui::files::ProjectFile>()
-            .and_then(|p| p.get());
+            .and_then(|p| p.named());
         if let Some((id, module, dialog)) = &mut self.naming
             && let Some(store) = store
             && dialog.show(ui, store)
@@ -3800,6 +3959,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         NO_CONSTANT_BIT_RATE,
         "这台电脑的编码器没有固定码率，已按 VBR 导出",
     ),
+    (
+        FONT_MISSING,
+        "这台电脑没有字体“{font}”，用别的字体画的（图层 {layers}）",
+    ),
     ("Duplicate (Render Item)", "复制"),
     ("Duplicate With File Name", "与文件名一起复制"),
     ("Remove Output Module", "移除输出模块"),
@@ -4131,6 +4294,16 @@ mod tests {
             project: None,
         };
         assert!(!ctx.apply(module, "[projectFolder]/[compName].[extension]"));
+        // One of an older After Effects has a name before it has a file.
+        ctx.project = Some(Path::new("Film (converted).aep"));
+        assert!(!ctx.apply(module, "[projectFolder]/[compName].[extension]"));
+        assert!(ctx.apply(module, "[projectName].[extension]"));
+        assert!(
+            module.output.contains("Film (converted)"),
+            "{}",
+            module.output
+        );
+        ctx.project = None;
         assert!(ctx.apply(module, "[compName]/[width]x[height].[extension]"));
         let named = module.output.clone();
         assert_eq!(
@@ -4343,6 +4516,9 @@ mod tests {
         let id = q.add_frame(&comp_info("/comps/a", "Main"), Path::new("/renders"), 45);
         let item = q.item_mut(id).unwrap();
         assert_eq!((item.start, item.end), (45, 45));
+        assert_eq!(item.resolution, QueueResolution::Current);
+        assert_eq!(item.motion_blur, SwitchUse::Current);
+        assert_eq!(item.layers, LayerSwitchUse::CURRENT);
         assert!(
             item.outputs[0].output.ends_with("Main (0;00;01;15).png"),
             "{}",

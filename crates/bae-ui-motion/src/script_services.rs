@@ -760,7 +760,7 @@ impl Desktop {
                     let name = path.as_str().ok_or("expected a file")?;
                     *path = json!(self.output(Path::new(name)));
                 }
-                let project = self.0.project.get();
+                let project = self.0.project.named();
                 let item = (id, module);
                 scripting::set(
                     &mut queue,
@@ -988,6 +988,17 @@ impl bae_script::ScriptApplication for Desktop {
         serves.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    fn parameter_set(
+        &self,
+        stage: &Stage,
+        effect: &PrimPath,
+        attr: &str,
+        time: bae_model::Time,
+    ) -> Result<Vec<Value>> {
+        let folder = || Some(self.0.project.get()?.parent()?.to_owned());
+        bae_aex::effect::dialog::answer_script(stage, effect, attr, time, folder)
+    }
+
     fn render_samples(
         &self,
         stage: &Stage,
@@ -1144,7 +1155,7 @@ impl bae_script::ScriptApplication for Desktop {
             }
             "guessAlpha" => {
                 let (_, found) = self.asset_file(stage, args)?;
-                let library = crate::media_library::own();
+                let library = bae_import::own_library();
                 let alpha = found.and_then(|path| crate::import::guess_alpha(&library, &path));
                 Ok(match alpha {
                     Some(bae_media::AlphaMode::Premultiplied) => json!("premultiplied"),
@@ -1155,7 +1166,7 @@ impl bae_script::ScriptApplication for Desktop {
             "photoshop" => {
                 let kind =
                     serde_json::from_value(args["kind"].clone()).map_err(|e| e.to_string())?;
-                crate::dialogs::photoshop::script_photoshop(&self.path(args)?, kind)
+                bae_import::photoshop::script_photoshop(&self.path(args)?, kind)
             }
             "import" => {
                 let layer = bae_model::psd::LayerImage::KEY;

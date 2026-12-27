@@ -157,6 +157,7 @@ const MAC_SETTINGS: &[Node] = &[
     SEP,
     it(0, "3D...", "app.settings", r#"{"page":"3d"}"#, D, Done),
     it(0, "Scripting & Expressions...", "app.settings", r#"{"page":"scripting_expressions"}"#, D, Done),
+    it(super::BAE_ONLY, "Plug-in & Script Folders...", "app.settings", r#"{"page":"folders"}"#, D, Done),
 ];
 
 /// File.
@@ -189,8 +190,9 @@ const FILE: &[Node] = &[
             it(21889025, "Save As...", "file.save_as", "", B, Done),
             it(21889026, "Save a Copy...", "file.save_a_copy", "", B, Done),
             it(21889027, "Save a Copy As XML...", "motion.file.save_a_copy_as_xml", "", B, Adobe),
-            it(21889028, "Save a Copy As 25.x...", "motion.file.save_a_copy_as_25_x", "", B, Adobe),
-            it(21889029, "Save a Copy As 24.x...", "motion.file.save_a_copy_as_24_x", "", B, Adobe),
+            it(21889028, "Save a Copy As 25.x...", "file.save_a_copy", r#"{"for":"25.x"}"#, B, Partial),
+            it(21889029, "Save a Copy As 24.x...", "file.save_a_copy", r#"{"for":"24.x"}"#, B, Partial),
+            it(super::BAE_ONLY, "Save a Copy As 23.x...", "file.save_a_copy", r#"{"for":"23.x"}"#, B, Partial),
         ],
     ),
     it(131082, "Increment and Save", "file.increment_and_save", "", B, Done),
@@ -317,7 +319,7 @@ const FILE: &[Node] = &[
         "Replace Footage",
         &[
             it(11141121, "File...", "motion.file.replace_footage_file", "", E, Done),
-            it(11141122, "With Layered Comp", "motion.file.replace_footage_with_layered_comp", "", B, Adobe),
+            it(11141122, "With Layered Comp", "motion.file.replace_footage_with_layered_comp", "", B, Done),
             SEP,
             it(11141124, "Placeholder...", "motion.file.replace_footage_placeholder", "", E, Done),
             it(11141125, "Solid...", "motion.file.replace_footage_solid", "", E, Done),
@@ -426,8 +428,8 @@ const EDIT: &[Node] = &[
     sub(
         "Templates",
         &[
-            it(16252929, "Render Settings...", "motion.edit.templates_render_settings", "", E, Later),
-            it(16252930, "Output Module...", "motion.edit.templates_output_module", "", E, Later),
+            it(16252929, "Render Settings...", "motion.edit.templates_render_settings", "", E, Done),
+            it(16252930, "Output Module...", "motion.edit.templates_output_module", "", E, Done),
         ],
     ),
     win_sub(
@@ -453,6 +455,7 @@ const EDIT: &[Node] = &[
             SEP,
             it(24182803, "3D...", "app.settings", r#"{"page":"3d"}"#, D, Done),
             it(24182804, "Scripting & Expressions...", "app.settings", r#"{"page":"scripting_expressions"}"#, D, Done),
+            it(super::BAE_ONLY, "Plug-in & Script Folders...", "app.settings", r#"{"page":"folders"}"#, D, Done),
         ],
     ),
     it(196643, "Keyboard Shortcuts", "app.keyboard_shortcuts", "", B, Done),
@@ -1024,8 +1027,8 @@ const VIEW: &[Node] = &[
             it(12517384, "Kodak 5218 to Kodak 2383", "motion.view.simulate_output", r#"{"profile":"kodak_5218_2383"}"#, B, Later),
             it(12517385, "Universal Camera Film to Kodak 2383", "motion.view.simulate_output", r#"{"profile":"camera_film_2383"}"#, B, Later),
             SEP,
-            it(12517387, "My Custom RGB", "motion.view.simulate_output", r#"{"profile":"custom_rgb"}"#, B, Later),
-            it(12517388, "Custom...", "motion.view.simulate_output_custom", "", B, Later),
+            it(12517387, "My Custom RGB", "motion.view.simulate_output", r#"{"profile":"custom_rgb"}"#, B, Done),
+            it(12517388, "Custom...", "motion.view.simulate_output_custom", "", B, Done),
         ],
     ),
     SEP,

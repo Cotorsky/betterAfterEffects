@@ -11,9 +11,9 @@ use bae_render::effect::{AtTime, LayerDependency, LayerDetail, LayerStage, MaskS
 use bae_render::fixture::rect_path;
 use bae_render::graph::CompFrames;
 use bae_render::{
-    Effect, EffectParams, EncodeContext, GpuImage, IRect, LayerContent, MaskMode, OutputAlpha,
-    RenderComp, RenderEffect, RenderError, RenderLayer, RenderMask, RenderRequest, Renderer,
-    TrackMatte, TrackMatteMode,
+    Effect, EffectParams, EncodeContext, GpuImage, IRect, ImageAlpha, LayerContent, MaskMode,
+    OutputAlpha, RenderComp, RenderEffect, RenderError, RenderLayer, RenderMask, RenderRequest,
+    Renderer, TrackMatte, TrackMatteMode,
 };
 
 fn gpu() -> Option<Arc<GpuContext>> {
@@ -182,6 +182,23 @@ fn solid(name: &str, color: [f32; 4]) -> RenderLayer {
     )
 }
 
+/// Shape layers: an opaque card.
+struct Cards;
+
+impl bae_render::source::SourceProvider for Cards {
+    fn id(&self) -> &str {
+        bae_render::anim::SHAPE_PROVIDER
+    }
+
+    fn source(
+        &self,
+        content: &bae_render::CustomContent,
+    ) -> Result<Arc<dyn bae_render::LayerSource>, RenderError> {
+        let size = content.size.unwrap();
+        Ok(Arc::new(bae_render::bars::ColorBars::new(size, None)))
+    }
+}
+
 /// A mask over the left half of a layer.
 fn left_half(layer: &str) -> RenderMask {
     RenderMask {
@@ -326,6 +343,37 @@ fn a_whole_surface_is_shared_by_the_tiles() {
     assert_eq!(renders.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
+/// Text and shapes are read where they are in the comp, at every stage, before their
+/// time and hidden or not (AE 26.2.1); a solid is read as it is.
+#[test]
+fn a_shape_is_read_where_it_is_in_the_comp() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    r.providers_mut().register(Arc::new(Cards));
+    let mut comp = scene(RED, read("a", 0, 0.0, false));
+    // 24 by 24 pixels, from 36 on: over the right point only.
+    let a = &mut comp.layers[1];
+    a.content = LayerContent::Custom(bae_render::CustomContent {
+        provider: bae_render::anim::SHAPE_PROVIDER.into(),
+        prim: a.path.clone(),
+        size: Some([24, 24]),
+        hash: 7,
+        data: Arc::new(()),
+    });
+    a.transform = glam::DAffine2::from_translation(glam::DVec2::new(36.0, 4.0));
+    a.active = false;
+    let alpha = |r: &mut Renderer, comp: &RenderComp| pixel(r, comp, None).map(|p| p[3]);
+    // Its source: the mask (over its left 32 pixels, inverted: over all of it) is not on.
+    comp.layers[1].masks[0].inverted = true;
+    assert_eq!(alpha(&mut r, &comp), [0, 255]);
+    comp.layers[0].effects = vec![read("a", 1, 0.0, false)];
+    assert_eq!(alpha(&mut r, &comp), [0, 0]);
+    comp.layers[1].masks[0].inverted = false;
+    assert_eq!(alpha(&mut r, &comp), [0, 255]);
+    comp.layers[0].effects = vec![read("a", 2, 0.0, false)];
+    assert_eq!(alpha(&mut r, &comp), [0, 255]);
+}
+
 #[test]
 fn stages_follow_ae_layer_popup() {
     let Some(gpu) = gpu() else { return };
@@ -396,6 +444,38 @@ impl CompFrames for Later {
         comp.time = time;
         Ok(Some(comp))
     }
+}
+
+/// Frames in which a layer goes on before its in point and after its out point.
+struct GoesOn(RenderComp);
+
+impl CompFrames for GoesOn {
+    fn comp_at(&mut self, _: &PrimPath, _: Time) -> Result<Option<RenderComp>, RenderError> {
+        Ok(None)
+    }
+
+    fn comp_beyond(
+        &mut self,
+        _: &PrimPath,
+        _: Time,
+        layer: &PrimPath,
+    ) -> Result<Option<RenderComp>, RenderError> {
+        assert_eq!(layer.name(), "a");
+        Ok(Some(self.0.clone()))
+    }
+}
+
+/// A layer that is over, or has not begun, is read all the same (AE 26.2.1).
+#[test]
+fn a_layer_is_read_outside_its_time() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let all = scene(RED, read("a", 0, 0.0, false));
+    let mut over = all.clone();
+    over.layers[1].active = false;
+    over.layers[1].content = LayerContent::None;
+    let read = pixel(&mut r, &over, Some(&mut GoesOn(all)));
+    assert_eq!(read, [[255, 0, 0, 255]; 2]);
 }
 
 #[test]
@@ -499,9 +579,13 @@ impl Effect for Asked {
     }
 }
 
-/// Like an AE plug-in; `1`: it asks for the colours under transparent pixels. `2`: what it
-/// got, and what it was told the layer covers.
-struct Plugin(EffectDef, bool, Arc<std::sync::Mutex<Vec<[IRect; 2]>>>);
+/// What a [`Plugin`] got, what it was told the layer covers, and whether hidden colours are
+/// in it.
+type Got = ([IRect; 2], bool);
+
+/// Like an AE plug-in; `1`: it asks for the colours under transparent pixels. Its picture is
+/// its input, and with those colours all of them, opaque.
+struct Plugin(EffectDef, bool, Arc<std::sync::Mutex<Vec<Got>>>);
 
 impl Effect for Plugin {
     fn def(&self) -> &EffectDef {
@@ -516,6 +600,10 @@ impl Effect for Plugin {
         self.1
     }
 
+    fn takes_hidden_colors(&self) -> bool {
+        self.1
+    }
+
     fn render(
         &self,
         _ctx: &mut EncodeContext<'_>,
@@ -524,25 +612,30 @@ impl Effect for Plugin {
         _output_roi: IRect,
     ) -> Result<GpuImage, RenderError> {
         let all = params.input_all.unwrap();
-        self.2.lock().unwrap().push([input.rect, all]);
-        Ok(input.clone())
+        let got = ([input.rect, all], params.hidden_colors);
+        self.2.lock().unwrap().push(got);
+        let mut out = input.clone();
+        if params.hidden_colors {
+            out.alpha = ImageAlpha::Opaque;
+        }
+        Ok(out)
     }
 }
 
 /// A plug-in gets what the masks leave of a layer, with a pixel around it; one that asks
-/// for the colours under transparent pixels all of the layer (AE 26.2.1). Without masks
-/// it is the same to both.
+/// for the colours under transparent pixels all of the layer, with those the masks hide
+/// (AE 26.2.1). Without masks it is the same to both.
 #[test]
 fn a_plug_in_that_asks_for_hidden_colors_gets_all_of_a_masked_layer() {
     let Some(gpu) = gpu() else { return };
-    let got: Arc<std::sync::Mutex<Vec<[IRect; 2]>>> = Arc::default();
+    let got: Arc<std::sync::Mutex<Vec<Got>>> = Arc::default();
     let mut renderer = renderer(gpu);
     for (name, whole) in [("test.plain", false), ("test.whole", true)] {
         let plugin = Plugin(def(name), whole, Arc::clone(&got));
         renderer.effects_mut().register(Arc::new(plugin));
     }
     let mut draw = |effect: &str, masked: bool| {
-        let mut layer = solid("a", RED);
+        let mut layer = solid("a", [1.0, 0.5, 0.0, 1.0]);
         if masked {
             layer.masks = vec![RenderMask {
                 shape: rect_path(10.0, 8.0, 30.0, 20.0),
@@ -560,19 +653,21 @@ fn a_plug_in_that_asks_for_hidden_colors_gets_all_of_a_masked_layer() {
         let request = RenderRequest::default();
         let frame = renderer.render_frame(&comp, &request).unwrap();
         let image = renderer.read_rgba8(&frame, OutputAlpha::Straight).unwrap();
-        let at = |x: u32, y: u32| image.data[((y * image.width + x) * 4 + 3) as usize];
-        // What shows is the same: the plug-in hands on what it gets.
-        assert_eq!(
-            (at(20, 14), at(50, 14)),
-            (255, if masked { 0 } else { 255 })
-        );
-        got.lock().unwrap().pop().unwrap()
+        let at = |x: u32, y: u32| {
+            let i = ((y * image.width + x) * 4) as usize;
+            <[u8; 4]>::try_from(&image.data[i..i + 4]).unwrap()
+        };
+        let (rects, hidden) = got.lock().unwrap().pop().unwrap();
+        (rects, hidden, [at(20, 14), at(50, 14)])
     };
     let layer = IRect::from_size(64, 32);
-    assert_eq!(draw("test.plain", false), [layer; 2]);
-    assert_eq!(draw("test.whole", false), [layer; 2]);
-    assert_eq!(draw("test.plain", true), [IRect::new(9, 7, 31, 21), layer]);
-    assert_eq!(draw("test.whole", true), [layer; 2]);
+    let (orange, nothing) = ([255, 128, 0, 255], [0; 4]);
+    let shown = ([layer; 2], false, [orange; 2]);
+    assert_eq!(draw("test.plain", false), shown);
+    assert_eq!(draw("test.whole", false), shown);
+    let part = [IRect::new(9, 7, 31, 21), layer];
+    assert_eq!(draw("test.plain", true), (part, false, [orange, nothing]));
+    assert_eq!(draw("test.whole", true), ([layer; 2], true, [orange; 2]));
 }
 
 /// What AE 26.2.1 asks a plug-in for of a 960×540 layer in a 320×180 comp

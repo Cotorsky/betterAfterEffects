@@ -107,13 +107,39 @@ pub struct RenderSettings {
     /// The open Custom Time Span dialog and the span to go back to on its
     /// Cancel.
     custom: Option<(CustomSpan, Span)>,
+    /// The queue of the item, and for a template's the composition it is shown on.
+    queue: SharedRenderQueue,
+    template: Option<CompInfo>,
+    /// Closed with OK.
+    pub(crate) accepted: bool,
 }
 
 impl RenderSettings {
     pub(crate) fn new(stage: &Stage, queue: &SharedRenderQueue, item: u64) -> Option<Self> {
+        let comp = queue
+            .lock()
+            .items()
+            .iter()
+            .find(|i| i.id == item)?
+            .comp
+            .clone();
+        query::comp_info(stage, &comp)?;
+        Self::of(queue, item)
+    }
+
+    /// The settings of a template, which are those of `item` in a queue of its own.
+    pub(crate) fn of_template(
+        queue: &SharedRenderQueue,
+        item: u64,
+        comp: &CompInfo,
+    ) -> Option<Self> {
+        let template = Some(comp.clone());
+        Self::of(queue, item).map(|d| Self { template, ..d })
+    }
+
+    fn of(queue: &SharedRenderQueue, item: u64) -> Option<Self> {
         let q = queue.lock();
         let it = q.items().iter().find(|i| i.id == item)?;
-        query::comp_info(stage, &it.comp)?;
         let span = match it.time_span() {
             render_queue::Span::WorkArea => Span::WorkArea,
             render_queue::Span::Composition => Span::Comp,
@@ -135,11 +161,15 @@ impl RenderSettings {
             start: it.start,
             end: it.end,
             custom: None,
+            queue: queue.clone(),
+            template: None,
+            accepted: false,
         })
     }
 
     pub(crate) fn ui(&mut self, ctx: &egui::Context, cx: &PanelContext<'_>) -> bool {
-        let Some(info) = query::comp_info(cx.stage, &self.comp) else {
+        let there = query::comp_info(cx.stage, &self.comp);
+        let Some(info) = self.template.clone().or(there) else {
             return false;
         };
         let id = Id::new("bae-ui-motion.render-settings");
@@ -172,8 +202,8 @@ impl RenderSettings {
                     Span::WorkArea => render_queue::Span::WorkArea,
                     Span::Custom => render_queue::Span::frames(info.frame_rate, self.range(&info)),
                 };
-                let queue = render_queue::shared(cx.resources);
-                if let Some(it) = queue.lock().item_mut(self.item) {
+                self.accepted = true;
+                if let Some(it) = self.queue.lock().item_mut(self.item) {
                     it.set_time_span(span, &info);
                     it.resolution = self.resolution;
                     it.proxy_use = self.proxy_use;
@@ -216,7 +246,10 @@ impl RenderSettings {
     fn body(&mut self, ui: &mut Ui, info: &CompInfo, comp_factor: u32) -> Outcome {
         ui.set_width(601.0);
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        let title = tr("Composition \"{name}\"").replace("{name}", &self.title);
+        let title = match self.template {
+            Some(_) => tr("Render Settings").to_owned(),
+            None => tr("Composition \"{name}\"").replace("{name}", &self.title),
+        };
         dialog::group_box(ui, GroupTitle::Text(&title), |ui| {
             let [w, h] = self
                 .resolution
@@ -843,11 +876,21 @@ pub struct OutputModule {
     /// The project item Import & Replace Usage and Set Proxy act on (AE's
     /// pick whip; the rendered comp by default).
     post_target: Option<PrimPath>,
+    /// Color: the Output Color Space (empty: the working space) and Show all.
+    color_space: String,
+    all_spaces: bool,
+    /// The configuration and the working space of a project OCIO manages the colors of.
+    ocio: Option<(String, String)>,
     /// Main Options / Color.
     tab: usize,
     /// The open Format Options dialog and what it edits, kept apart until
     /// its OK.
     sub: Option<(SubDialog, Opts)>,
+    /// The queue of the item, and for a template's the composition it is shown on.
+    queue: SharedRenderQueue,
+    template: Option<CompInfo>,
+    /// Closed with OK.
+    pub(crate) accepted: bool,
 }
 
 /// What the Format Options dialogs edit.
@@ -924,9 +967,21 @@ impl OutputModule {
                 PostRender::ImportReplace(t) | PostRender::SetProxy(t) => Some(t.clone()),
                 _ => None,
             },
+            color_space: out.color_space.clone(),
+            all_spaces: false,
+            ocio: None,
             tab: 0,
             sub: None,
+            queue: queue.clone(),
+            template: None,
+            accepted: false,
         })
+    }
+
+    /// Its settings are a template's.
+    pub(crate) fn of_template(self, comp: &CompInfo) -> Self {
+        let template = Some(comp.clone());
+        Self { template, ..self }
     }
 
     pub(crate) fn ui(
@@ -936,7 +991,13 @@ impl OutputModule {
         session: &crate::session::SharedSession,
     ) -> bool {
         let id = Id::new("bae-ui-motion.output-module");
-        let info = query::comp_info(cx.stage, &self.comp);
+        let working = bae_render::project_working_space(cx.stage);
+        let space = working
+            .space
+            .map_or_else(String::new, |s| s.name.into_owned());
+        self.ocio = working.ocio.map(|config| (config, space));
+        let there = query::comp_info(cx.stage, &self.comp);
+        let info = self.template.clone().or(there);
         self.comp_size = info.as_ref().map_or([0; 2], |i| [i.width, i.height]);
         self.roi = session
             .lock()
@@ -977,8 +1038,8 @@ impl OutputModule {
         }
         match shown {
             Some(Outcome::Ok) => {
-                let queue = render_queue::shared(cx.resources);
-                let mut q = queue.lock();
+                self.accepted = true;
+                let mut q = self.queue.lock();
                 if let Some(item) = q.item_mut(self.item) {
                     item.post_render = post_action(self.post, || {
                         self.post_target
@@ -1005,6 +1066,7 @@ impl OutputModule {
                         };
                         it.compression = o.compression.clone();
                         it.straight = self.straight;
+                        it.color_space.clone_from(&self.color_space);
                         it.start_number = self.start.filter(|_| o.format.is_image());
                         it.geometry = self.geo.clone();
                         it.audio = o.audio;
@@ -1497,8 +1559,9 @@ impl OutputModule {
         }
     }
 
-    fn color_tab(&self, ui: &mut Ui) {
-        // BAE has no color management: AE's text for a project with it off.
+    fn color_tab(&mut self, ui: &mut Ui) {
+        // Without OCIO BAE has no color management here: AE's text for a project with it off.
+        let ocio = self.ocio.clone();
         dialog::group_box(ui, GroupTitle::Text(tr("Color Space")), |ui| {
             dialog::enabled_ui(ui, false, |ui| {
                 dialog::line(ui, 24.0, |ui| {
@@ -1509,14 +1572,35 @@ impl OutputModule {
                         tr("Preserve RGB (disable color management conversions for this item)"),
                     );
                 });
-                ui.add_space(12.0);
-                dialog::line(ui, 24.0, |ui| {
-                    dialog::label_to(ui, 118.0, tr("Output Color Space:"));
-                    dialog::at_x(ui, 128.0);
-                    dialog::fixed_dropdown(ui, "om-ocs", tr("Working Color Space - None"), 200.0);
-                    dialog::at_x(ui, 333.0);
-                    dialog::fixed_check(ui, false, tr("Show all"));
-                });
+            });
+            ui.add_space(12.0);
+            dialog::line(ui, 24.0, |ui| {
+                dialog::label_to(ui, 118.0, tr("Output Color Space:"));
+                dialog::at_x(ui, 128.0);
+                let config = ocio
+                    .as_ref()
+                    .and_then(|(name, _)| bae_color::ocio::config(name).ok());
+                let (Some((_, working)), Some(config)) = (&ocio, config) else {
+                    dialog::enabled_ui(ui, false, |ui| {
+                        let none = tr("Working Color Space - None");
+                        dialog::fixed_dropdown(ui, "om-ocs", none, 200.0);
+                        dialog::at_x(ui, 333.0);
+                        dialog::fixed_check(ui, false, tr("Show all"));
+                    });
+                    return;
+                };
+                let offers = super::project_settings::offered(&config, self.all_spaces, working);
+                let label = "Output Color Space:";
+                let shown = &self.color_space;
+                let picked =
+                    super::project_settings::menu(ui, label, &offers.outputs, shown, 200.0);
+                if let Some(space) = picked {
+                    self.color_space = space;
+                }
+                dialog::at_x(ui, 333.0);
+                bae_ui::widgets::checkbox(ui, &mut self.all_spaces, tr("Show all"));
+            });
+            dialog::enabled_ui(ui, false, |ui| {
                 ui.add_space(13.0);
                 dialog::line(ui, 24.0, |ui| {
                     dialog::label_to(ui, 118.0, tr("Convert To Linear Light:"));
@@ -1535,9 +1619,25 @@ impl OutputModule {
             || self.o.format.is_quicktime();
         dialog::group_box(ui, GroupTitle::Text(tr("Description")), |ui| {
             ui.set_min_height(374.0);
+            let working = self.ocio.as_ref().map(|(_, working)| working.as_str());
+            let converted = match working {
+                Some(working) if !self.color_space.is_empty() => {
+                    tr("Color values are converted from {from} to {to}.")
+                        .replace("{from}", working)
+                        .replace("{to}", &self.color_space)
+                }
+                Some(_) => {
+                    tr("Color values are written as the working color space has them.").into()
+                }
+                None => tr("Color values will not be converted because color management is off.")
+                    .to_owned(),
+            };
             for (i, text) in [
-                tr("Color management is off. To turn color management on, go to Project Settings."),
-                tr("Color values will not be converted because color management is off."),
+                match working {
+                    Some(_) => tr("Color management is on, by OCIO."),
+                    None => tr("Color management is off. To turn color management on, go to Project Settings."),
+                },
+                &converted,
                 if embeds {
                     tr("The output color space will not be embedded.")
                 } else {
@@ -2186,6 +2286,9 @@ pub(crate) const STRINGS: &[&str] = &[
     "Preserve RGB (disable color management conversions for this item)",
     "Output Color Space:",
     "Working Color Space - None",
+    "Color management is on, by OCIO.",
+    "Color values are converted from {from} to {to}.",
+    "Color values are written as the working color space has them.",
     "Show all",
     "Convert To Linear Light:",
     "On for 32 bpc",
