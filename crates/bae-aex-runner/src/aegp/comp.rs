@@ -21,7 +21,7 @@ use bae_aex_host::ipc::{CompInfo, LayerDetail};
 use super::collections::{layer_item, layers, new_collection};
 use super::idle::{self, give, quoted};
 use super::script::{idle_comp, item_handle, item_id};
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, fresh, locked, ok};
 use crate::host::{When, running, unsupported};
 
 /// What `comp` is, or `None` for no comp handle this call knows.
@@ -373,7 +373,7 @@ unsafe extern "C" fn drop_frame(comp: ae::AEGP_CompH, on: *mut ae::A_Boolean) ->
 unsafe fn change(comp: ae::AEGP_CompH, set: &str) -> ae::A_Err {
     // SAFETY: called in a command or idle hook.
     if unsafe { running() }.is_some() {
-        return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
+        return locked();
     }
     match item_id(comp.cast()).map(|id| idle::on_comp(id, &format!("{set};"))) {
         Some(Ok(_)) => ok(),
@@ -528,7 +528,7 @@ unsafe extern "C" fn set_drop_frame(comp: ae::AEGP_CompH, on: ae::A_Boolean) -> 
 unsafe fn create(comp: ae::AEGP_CompH, make: &str, out: *mut ae::AEGP_LayerH) -> ae::A_Err {
     // SAFETY: called in a command or idle hook.
     if unsafe { running() }.is_some() {
-        return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
+        return locked();
     }
     match item_id(comp.cast()) {
         // SAFETY: as the caller accepts.
@@ -747,7 +747,7 @@ unsafe extern "C" fn create_comp<const WIDE: bool>(
 ) -> ae::A_Err {
     // SAFETY: called in a command or idle hook.
     if unsafe { running() }.is_some() {
-        return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
+        return locked();
     }
     // SAFETY: the plug-in's name, ratios, duration and out value.
     unsafe {
@@ -780,7 +780,7 @@ unsafe extern "C" fn duplicate_comp(comp: ae::AEGP_CompH, out: *mut ae::AEGP_Com
     let Some(id) = item_id(comp.cast()) else {
         // SAFETY: called in a command or idle hook.
         return match unsafe { running() } {
-            Some(_) => crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err),
+            Some(_) => locked(),
             None => bad(),
         };
     };
@@ -1349,10 +1349,7 @@ mod tests {
                 assert_eq!(shutter_range(handle, &now, &mut start, &mut span), ok());
                 assert!((s(start) - 3.0).abs() < 1e-6 && (s(span) - frame_s).abs() < 1e-4);
                 // Changing the comp while rendering is refused.
-                assert_eq!(
-                    set_blur_samples(handle, 8),
-                    crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err)
-                );
+                assert_eq!(set_blur_samples(handle, 8), locked());
             }
         });
     }

@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use after_effects_sys as ae;
 
 use super::script::{idle_comp, item_handle, item_of, source_handle, utf16_handle};
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, idle, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, fresh, idle, locked, ok};
 use crate::host::running;
 
 /// The project's handle: the address of this, the one project there is.
@@ -158,9 +158,12 @@ unsafe extern "C" fn bit_depth(p: ae::AEGP_ProjectH, out: *mut ae::AEGP_ProjBitD
 /// Changes the project with the ExtendScript statements `set` in idle time; AE refuses that
 /// while it renders.
 fn change(p: ae::AEGP_ProjectH, set: &str) -> ae::A_Err {
-    // SAFETY: called while the plug-in runs a command or an idle hook.
-    if !is_project(p) || unsafe { running() }.is_some() {
+    if !is_project(p) {
         return bad();
+    }
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    if unsafe { running() }.is_some() {
+        return locked();
     }
     idle::run(&format!("(function () {{ {set} }})()")).map_or_else(|e| e, |_| ok())
 }

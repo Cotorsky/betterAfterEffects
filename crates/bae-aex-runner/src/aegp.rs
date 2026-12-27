@@ -495,7 +495,7 @@ unsafe extern "C" fn effect_layer(
             *out = std::ptr::from_mut(when).cast();
             ae::A_Err_NONE as ae::A_Err
         }
-        _ => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::A_Err),
+        _ => bad(),
     }
 }
 
@@ -530,7 +530,7 @@ unsafe extern "C" fn layer_in_point(
             });
             ae::A_Err_NONE as ae::A_Err
         }
-        _ => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::A_Err),
+        _ => bad(),
     }
 }
 
@@ -564,7 +564,7 @@ unsafe extern "C" fn layer_duration(
             });
             ae::A_Err_NONE as ae::A_Err
         }
-        _ => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::A_Err),
+        _ => bad(),
     }
 }
 
@@ -616,7 +616,7 @@ unsafe extern "C" fn layer_parent_comp(
             };
             ae::A_Err_NONE as ae::A_Err
         }
-        _ => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::A_Err),
+        _ => bad(),
     }
 }
 
@@ -651,7 +651,7 @@ unsafe fn tell<T>(to: *mut T, value: T) -> ae::A_Err {
             *out = value;
             ok()
         }
-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::A_Err),
+        None => bad(),
     }
 }
 
@@ -1161,9 +1161,16 @@ pub(crate) fn ok() -> ae::A_Err {
     ae::A_Err_NONE as ae::A_Err
 }
 
+/// What AE's suites answer to an argument that is none.
 #[track_caller]
 pub(crate) fn bad() -> ae::A_Err {
-    crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::A_Err)
+    crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err)
+}
+
+/// Changes to the project: AE (26.2.1) refuses them with this while a frame is drawn.
+#[track_caller]
+fn locked() -> ae::A_Err {
+    crate::gaps::refused(ae::A_Err_CONST_PROJECT_MODIFICATION as ae::A_Err)
 }
 
 // ---------------------------------------------------------------- layers

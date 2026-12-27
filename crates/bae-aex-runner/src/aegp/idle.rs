@@ -14,7 +14,7 @@ use bae_aex_host::ipc::{CompInfo, FrameTime, LayerInfo, LayerKind, Marker, TimeD
 use serde_json::Value as Json;
 
 use super::script::{idle_comp, idle_stamp, item_handle, run_script};
-use super::{bad, fresh, ok};
+use super::{bad, fresh, locked, ok};
 use crate::host::{When, running};
 
 /// A layer handle given out in idle time.
@@ -353,7 +353,7 @@ pub(super) fn layer_expr(l: &IdleLayer) -> String {
 /// refuses changes while it renders. What the body returns.
 pub(super) fn change_layer(layer: ae::AEGP_LayerH, body: &str) -> Result<String, ae::A_Err> {
     if rendering() {
-        return Err(crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err));
+        return Err(locked());
     }
     let l = self::layer(layer).ok_or_else(bad)?;
     let out = ask_layer(l, body)?;
@@ -377,7 +377,7 @@ pub(super) fn ask_layer(l: &IdleLayer, body: &str) -> Result<String, ae::A_Err> 
 /// `id` in idle time: what it returns. AE refuses changes while it renders.
 pub(super) fn on_comp(id: u32, body: &str) -> Result<String, ae::A_Err> {
     if rendering() {
-        return Err(crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err));
+        return Err(locked());
     }
     let source = format!(
         "(function () {{ var c = {}; if (!(c instanceof CompItem)) throw new Error('not a comp'); {body} }})()",

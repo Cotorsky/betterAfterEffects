@@ -19,7 +19,7 @@ use bae_aex_host::ipc::{LayerDetail, LayerInfo, LayerKind, LayerStream, Marker, 
 use super::dynamic;
 use super::masks::{free_outline, mask, new_outline};
 use super::script::utf16_handle;
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, is_now, layer_seconds, ok, own_effect};
+use super::{STUB_SLOTS, Stub, bad, by_name, fresh, is_now, layer_seconds, locked, ok, own_effect};
 use crate::host::tree::TreeEntry;
 use crate::host::{FrameCall, When, running};
 
@@ -804,7 +804,7 @@ fn not_given(what: &str) -> ae::A_Err {
 fn no_change() -> ae::A_Err {
     // SAFETY: called in a command or idle hook.
     match unsafe { running() } {
-        Some(_) => crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err),
+        Some(_) => locked(),
         None => bad(),
     }
 }
