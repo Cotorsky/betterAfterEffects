@@ -49,7 +49,12 @@ fn a_plug_in_is_taken_once_what_it_needs_is_there() {
     );
 
     // The one next to it needs one more, which only that says.
-    let beside = |needs| std::fs::write(folder.join("bae-test-beside.dll"), dll("needed", needs, &[]));
+    let beside = |needs| {
+        std::fs::write(
+            folder.join("bae-test-beside.dll"),
+            dll("needed", needs, &[]),
+        )
+    };
     glow(&["bae-test-beside.dll"]);
     beside(&["vcruntime999.dll"]).unwrap();
     let (done, said) = start(root);

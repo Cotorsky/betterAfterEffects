@@ -2832,7 +2832,9 @@ fn missing_effects_are_named_and_revealed_by_ff() {
     let says_why = |fx: &Fx| {
         let texts = drawn_texts(fx, &mut crate::EffectControlsPanel::default());
         let page = ["Plug-in & Script Folders", "插件和脚本文件夹"];
-        texts.iter().any(|t| page.iter().any(|page| t.contains(page)))
+        texts
+            .iter()
+            .any(|t| page.iter().any(|page| t.contains(page)))
     };
     assert!(says_why(&fx));
     // Cineware and mocha shape are not missing: BAE does not support them, and
