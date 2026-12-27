@@ -55,6 +55,35 @@ drop.displayStartTime = 3600;
 solid(drop, "changed layer", [1, 0.5, 0]);
 var other = examined(drop, 2);
 
+// Layers that move by expressions, and what plug-ins ask of other times.
+var moving = comp("moving", 25, 4);
+var led = solid(moving, "led layer", [1, 0, 0]);
+led.position.expression = "[40 + 60 * time * time, 90 - 20 * time]";
+led.rotation.setValueAtTime(0, 0);
+led.rotation.setValueAtTime(2, 90);
+var child = solid(moving, "child layer", [0, 1, 1]);
+child.parent = led;
+child.opacity.expression = "value - 10 * time";
+var words = moving.layers.addText("AV");
+words.name = "moving text";
+words.scale.setValueAtTime(0, [50, 50]);
+words.scale.setValueAtTime(2, [150, 150]);
+var view = moving.layers.addCamera("moving camera", [W / 2, H / 2]);
+view.zoom.expression = "300 + 100 * time";
+view.position.expression = "[160 + 10 * time, 90, -400]";
+var seen = examined(moving, 3);
+var own = seen.propertyGroup(2);
+own.threeDLayer = true;
+var mask = own.property("ADBE Mask Parade").addProperty("ADBE Mask Atom").property("ADBE Mask Shape");
+function box(x) {
+    var s = new Shape();
+    s.vertices = [[x, 20], [x + 80, 20], [x + 80, 120], [x, 120]];
+    s.closed = true;
+    return s;
+}
+mask.setValueAtTime(0, box(10));
+mask.setValueAtTime(2, box(110));
+
 first.openInViewer();
 CHANGE(fx, 1);
 app.project.timeDisplayType = TimeDisplayType.FRAMES;
@@ -87,4 +116,4 @@ CHANGE(fx, 12);
 app.project.workingSpace = "";
 app.project.linearizeWorkingSpace = false;
 app.project.bitsPerChannel = 8;
-var scenes = [{ name: "first", times: [0, 1] }, { name: "drop", times: [0.5] }];
+var scenes = [{ name: "first", times: [0, 1] }, { name: "drop", times: [0.5] }, { name: "moving", times: [1] }];

@@ -93,7 +93,7 @@ def scene(window, draw):
     if draw:
         source += """
 for (var i = 0; i < scenes.length; i += 1) for (var t = 0; t < scenes[i].times.length; t += 1) {
-    var c = scenes[i].name === "first" ? first : drop, f = new File(OUT + scenes[i].name + t + ".png"), w = 0;
+    var c = { first: first, drop: drop, moving: moving }[scenes[i].name], f = new File(OUT + scenes[i].name + t + ".png"), w = 0;
     try { c.saveFrameToPng(scenes[i].times[t], f); while (!f.exists && w < 100) { $.sleep(50); w += 1; } say(f.exists ? "drawn" : "not drawn"); }
     catch (e) { say(e.message); }
 }
@@ -161,7 +161,7 @@ def bae(library, program, runner):
     print(json.dumps(call("tools/call", {"name": "script_run", "arguments": {"source": source}}), ensure_ascii=False)[:2500])
     p.stdin.close()
     p.wait(60)
-    for comp, times in (("first", (0, 1)), ("drop", (0.5,))):
+    for comp, times in (("first", (0, 1)), ("drop", (0.5,)), ("moving", (1,))):
         for t in times:
             out = folder / f"{comp}{t}.png"
             q = subprocess.run([program, "render", project, "--comp", comp, "--time", str(t), "-o", out], capture_output=True, text=True, env=env, encoding="utf-8", errors="replace")

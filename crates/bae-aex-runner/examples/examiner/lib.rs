@@ -9,6 +9,7 @@
 
 mod log;
 mod markers;
+mod moments;
 mod pixels;
 mod project;
 mod small;
@@ -124,6 +125,7 @@ fn ask(a: &Ask) {
         pixels::ask(a);
         project::ask(a);
         versions::ask(a);
+        moments::ask(a);
     }
     log::at("done");
 }
