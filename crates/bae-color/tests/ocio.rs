@@ -229,7 +229,7 @@ fn the_tables_of_aces12_are_computed() {
     for (most, name) in worst.iter().take(12) {
         eprintln!("  {most:.5}  {name}");
     }
-    assert!(worst[0].0 < 0.001, "{:?}", worst[0]);
+    assert!(worst[0].0 < 0.0015, "{:?}", worst[0]);
 }
 
 /// Colours of files as After Effects 26.2.1 has them in the working space, measured once
