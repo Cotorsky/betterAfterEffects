@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash as _, Hasher as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -69,7 +69,7 @@ fn make(job: &Job) -> Option<Small> {
 }
 
 /// What a picture is of: a file as it is now, or a layer in it.
-fn key_of(files: &Snapshot, file: &PathBuf, layer: Option<&LayerImage>) -> u64 {
+fn key_of(files: &Snapshot, file: &Path, layer: Option<&LayerImage>) -> u64 {
     let mut hasher = std::hash::DefaultHasher::new();
     file.hash(&mut hasher);
     files.stamps.get(file).hash(&mut hasher);
@@ -106,17 +106,17 @@ impl RowPictures {
     /// Before the rows of a frame.
     pub(crate) fn begin(&mut self, ctx: &Context, cx: &PanelContext<'_>) {
         self.frame += 1;
+        let Some(thumbnails) = cx.resources.get::<Arc<Thumbnails>>() else {
+            return;
+        };
         let project = crate::common::session(cx.resources).lock().project;
         if project != self.project {
-            // (What is still being made is of rows that are not there.)
+            thumbnails.rows.wanted.lock().unwrap().clear();
             *self = Self {
                 project,
                 ..Self::default()
             };
         }
-        let Some(thumbnails) = cx.resources.get::<Arc<Thumbnails>>() else {
-            return;
-        };
         let mut made = thumbnails.rows.made.lock().unwrap();
         let now = made.len().min(AT_ONCE);
         let now: Vec<_> = made.drain(..now).collect();
@@ -285,6 +285,12 @@ impl RowPictures {
     #[cfg(test)]
     pub(crate) fn bytes(&self) -> usize {
         self.pages.len() * OF_PAGE * CELL[0] * CELL[1] * 4
+    }
+
+    /// How many there are, and whether a row that is seen still has none.
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.of.values().filter(|of| of.cell.is_some()).count()
     }
 
     #[cfg(test)]

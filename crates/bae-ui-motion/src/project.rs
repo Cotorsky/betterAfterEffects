@@ -131,6 +131,8 @@ pub struct ProjectPanel {
     picks: crate::pick::Picks<PrimPath>,
     /// The pictures at the top, of the items that were selected.
     pictures: crate::thumbnails::Pictures,
+    /// The very small ones before the names.
+    pub(crate) row_pictures: crate::thumbnails::RowPictures,
     /// Layer ▸ Reveal … in Project: the row to scroll to.
     scroll_to: Option<PrimPath>,
     /// Where the New Composition button was drawn (tests drop items on it).
@@ -282,6 +284,31 @@ pub(crate) fn item_kind(stage: &Stage, path: &PrimPath) -> Option<ItemKind> {
     } else {
         None
     }
+}
+
+/// The small picture of the footage `item` around `center`, with what it is in its corner; where
+/// it is. `None`: it is not there, or there will be none.
+fn picture_in_row(
+    pictures: &mut crate::thumbnails::RowPictures,
+    p: &egui::Painter,
+    center: egui::Pos2,
+    stage: &Stage,
+    item: &PrimPath,
+    files: &crate::footage_status::Snapshot,
+) -> Option<Rect> {
+    use crate::item_icon::Media;
+    let item = stage.prim(item)?;
+    let media = Media::of(&item);
+    if !matches!(media, Media::Video | Media::Picture | Media::Sequence) {
+        return None;
+    }
+    let (texture, uv, size) = pictures.picture(&item, files)?;
+    let place = Rect::from_center_size(center, size);
+    p.image(texture, place, uv, egui::Color32::WHITE);
+    let corner = Rect::from_min_size(place.left_bottom() - vec2(0.0, 8.0), vec2(8.0, 8.0));
+    p.rect_filled(corner, 0.0, egui::Color32::from_black_alpha(190));
+    media.paint(p, corner.shrink(0.5));
+    Some(place)
 }
 
 /// The icon of what an item is.
@@ -925,6 +952,10 @@ impl Panel for ProjectPanel {
             })
         };
         let rows = self.rows(stage, effects.as_ref());
+        let small = !crate::prefs::current(cx.resources)
+            .bool("appearance.disable_thumbnails_in_project_panel");
+        let files = crate::footage_status::FootageStatus::shared(ui.ctx()).latest();
+        self.row_pictures.begin(ui.ctx(), cx);
         let footer_h = 25.0;
         // The 20 pt header (with its lines) above the list, the column
         // scroll bar and the footer below it.
@@ -1079,16 +1110,23 @@ impl Panel for ProjectPanel {
                     }
                     x += 14.0;
                     let p = ui.painter();
-                    let icon_rect = Rect::from_center_size(pos2(x + 9.5, rect.center().y), vec2(15.0, 15.0));
+                    // (Wider with pictures, the same for every row: the names begin at one line.)
+                    let room = if small { crate::thumbnails::ROOM.x + 4.0 } else { 19.0 };
+                    let mut icon_rect = Rect::from_center_size(pos2(x + room / 2.0, rect.center().y), vec2(15.0, 15.0));
                     // AE: footage that cannot be shown has the colour-bars
                     // icon and an italic name.
                     let unavailable = unavailable.get(&row.path);
                     if unavailable.is_some() {
                         crate::footage_status::paint_icon(p, icon_rect);
                     } else {
-                        paint_kind(p, icon_rect, stage, &row.path, row.kind);
+                        let seen = (small && row.kind == ItemKind::Footage)
+                            .then(|| picture_in_row(&mut self.row_pictures, p, icon_rect.center(), stage, &row.path, &files));
+                        match seen.flatten() {
+                            Some(place) => icon_rect = place,
+                            None => paint_kind(p, icon_rect, stage, &row.path, row.kind),
+                        }
                     }
-                    x += 21.0;
+                    x += room + 2.0;
                     // The outline a drag carries (AE): the icon and the name column.
                     let name_rect = Rect::from_min_max(
                         pos2(x - 2.0, rect.top() + 2.0),
@@ -1243,6 +1281,8 @@ impl Panel for ProjectPanel {
             });
 
         });
+
+        self.row_pictures.end(ui.ctx(), cx, &files);
 
         // egui identifies its native scroll bars by axis (horizontal is zero).
         if let Some(bar) = ui.ctx().read_response(scroll.id.with(0_usize)) {

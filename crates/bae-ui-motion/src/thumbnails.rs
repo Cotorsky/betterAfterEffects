@@ -94,7 +94,8 @@ impl bae_gpu::WarmUp for Thumbnails {
 }
 
 fn thumbnail(path: &Path) -> Option<ColorImage> {
-    let small = decoded(path, None, [96, 64])?;
+    const ROOM: [u32; 2] = [96, 64];
+    let small = bae_media::small::of(path, ROOM).or_else(|| decoded(path, None, ROOM))?;
     let size = small.size.map(|side| side as usize);
     Some(ColorImage::from_rgba_premultiplied(size, &small.rgba))
 }
