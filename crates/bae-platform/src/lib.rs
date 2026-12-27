@@ -33,6 +33,8 @@ pub mod single_instance;
 pub mod sound;
 mod stack;
 mod time;
+#[cfg(windows)]
+pub mod unseen;
 pub use awake::KeepAwake;
 
 pub use cli::{CliSubcommand, GlobalOptions, Invocation};

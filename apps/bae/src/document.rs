@@ -776,9 +776,33 @@ impl Document {
         self.agent_touch.take()
     }
 
-    /// Active file or project folder. Untitled projects have no location.
+    /// Active file or project folder. Untitled projects have no location, nor
+    /// has one of an older After Effects until it is saved ([`Document::converted`]).
     pub fn location(&self) -> Option<&Path> {
-        self.origin().or_else(|| self.project.location())
+        match self.converted() {
+            Some(_) => None,
+            None => self.origin().or_else(|| self.project.location()),
+        }
+    }
+
+    /// The project's file, or the one it was opened from while it has none of its own
+    /// ([`Document::converted`]): its auto-saved copies are there, by that name.
+    pub fn kept_at(&self) -> Option<&Path> {
+        self.origin().or(self.location())
+    }
+
+    /// Tells the panels and scripts where the project is and what it is called.
+    pub fn tell(&self, file: &bae_ui::files::ProjectFile) {
+        file.set(self.location().map(Path::to_owned));
+        let name = self.converted().map(|_| self.save_name().0);
+        file.set_name(name.map(PathBuf::from));
+    }
+
+    /// The older After Effects the open project's file is of ("18.4"). As in
+    /// After Effects 26, the project is one of 26 from then on: it counts as
+    /// changed, and is saved to another file (Save asks for one).
+    pub fn converted(&self) -> Option<&str> {
+        self.aep.as_ref()?.converted()
     }
 
     /// A top-level field of `project.json` that is not project data (e.g. the
@@ -812,7 +836,12 @@ impl Document {
     /// Nobody else is there ([`Document::is_private`]): what is not in the
     /// project's file, as in any other program.
     pub fn is_dirty(&self) -> bool {
-        let unsaved = || self.lost_on_close || self.project_changed() || self.versions_changed();
+        let unsaved = || {
+            self.lost_on_close
+                || self.converted().is_some()
+                || self.project_changed()
+                || self.versions_changed()
+        };
         if self.is_private() {
             return unsaved();
         }
@@ -1001,12 +1030,26 @@ impl Document {
     }
 
     /// Project name: the file name (the `.aep` it was opened from until it is
-    /// saved), or "Untitled Project".
+    /// saved), or "Untitled Project". One of an older After Effects says that it
+    /// is converted, as there.
     pub fn display_name(&self) -> String {
+        if let Some(source) = self.aep.as_ref().filter(|s| s.converted().is_some()) {
+            return source.converted_name();
+        }
         self.location()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| tr("Untitled Project").to_owned())
+    }
+
+    /// The name and the folder Save As starts with.
+    pub fn save_name(&self) -> (String, Option<&Path>) {
+        let mut name = self.display_name();
+        if self.location().is_none() {
+            let own = self.converted().map_or("bae", |_| "aep");
+            name = format!("{name}.{own}");
+        }
+        (name, self.kept_at().and_then(Path::parent))
     }
 
     /// The active AE project, if any.
@@ -2129,6 +2172,24 @@ impl Document {
         }
         self.leave_ae()?;
         self.begin_save(path, Kind::Copy)
+    }
+
+    /// Save a Copy As 25.x, 24.x, 23.x: an AE project the older After Effects `to`
+    /// opens; the open project stays what it is.
+    pub fn save_older_copy(
+        &mut self,
+        path: &Path,
+        to: bae_interop_ae::aep::Older,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !path.exists(),
+            "{}",
+            tr("“{file}” already exists. Choose another name.")
+                .replace("{file}", &path.display().to_string())
+        );
+        let notes = self.write_older_copy(path, to)?;
+        self.save_notes.extend(notes);
+        Ok(())
     }
 
     /// Save As over another existing `.bae` project folder (issue #126): the
