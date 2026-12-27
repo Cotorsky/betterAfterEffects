@@ -31,6 +31,7 @@ fn commands() -> CommandRegistry {
 }
 
 /// What the file has to say of these.
+#[cfg(debug_assertions)]
 fn written(schemas: &BTreeMap<String, Value>) -> String {
     let mut lines: BTreeMap<String, Value> = BTreeMap::new();
     for (id, schema) in schemas {
@@ -53,12 +54,8 @@ fn written(schemas: &BTreeMap<String, Value>) -> String {
     lines.iter().map(|(id, s)| format!("{id}\t{s}\n")).collect()
 }
 
-#[test]
-fn the_text_says_what_the_types_say() {
-    // A release build has only the text.
-    if !cfg!(debug_assertions) {
-        return;
-    }
+/// What each tool and command says it takes.
+fn schemas() -> BTreeMap<String, Value> {
     let mut schemas: BTreeMap<String, Value> = BTreeMap::new();
     for tool in bae_agent::tools::builtin_tools() {
         let schema = Value::Object((*tool.input_schema).clone());
@@ -68,6 +65,25 @@ fn the_text_says_what_the_types_say() {
         let twice = schemas.insert(info.id.clone(), (*info.params_schema).clone());
         assert_eq!(twice, None, "{} is a command and a tool", info.id);
     }
+    schemas
+}
+
+/// A release build has only the text: what it says is what the file says, of every command.
+/// (`cargo test --release -p bae-agent --test command_schemas`)
+#[cfg(not(debug_assertions))]
+#[test]
+fn a_release_build_says_what_the_text_says() {
+    let text = std::fs::read_to_string(FILE).unwrap();
+    for (id, schema) in schemas() {
+        let read = bae_model::schema_in(&text, &id).map(|s| s.to_string());
+        assert_eq!(read, Some(schema.to_string()), "{id}");
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_text_says_what_the_types_say() {
+    let schemas = schemas();
     let want = written(&schemas);
     if std::env::var_os("BAE_WRITE_SCHEMAS").is_some() {
         std::fs::write(FILE, &want).unwrap();
