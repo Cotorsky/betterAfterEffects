@@ -14,7 +14,7 @@
 //! * consecutive clamps intersect.
 
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rustc_hash::FxHasher;
 
@@ -238,15 +238,27 @@ fn merge(a: &ColorOp, b: &ColorOp) -> Option<Option<ColorOp>> {
 }
 
 /// An optimized chain of colour ops. Cheap to clone (LUTs are shared).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct ColorTransform {
     ops: Vec<ColorOp>,
+    /// [`Self::content_hash`], once asked for: a frame asks for it over and over, and a table
+    /// has a quarter of a million points.
+    hash: OnceLock<u64>,
+}
+
+impl PartialEq for ColorTransform {
+    fn eq(&self, other: &Self) -> bool {
+        self.ops == other.ops
+    }
 }
 
 impl ColorTransform {
     /// The identity transform.
     pub const fn identity() -> Self {
-        ColorTransform { ops: Vec::new() }
+        ColorTransform {
+            ops: Vec::new(),
+            hash: OnceLock::new(),
+        }
     }
 
     /// Builds a transform from ops (optimized).
@@ -273,6 +285,7 @@ impl ColorTransform {
         if op.is_noop() {
             return;
         }
+        self.hash.take();
         let mut pending = Some(op);
         while let Some(op) = pending.take() {
             match self.ops.last().and_then(|last| merge(last, &op)) {
@@ -375,12 +388,14 @@ impl ColorTransform {
 
     /// Hash of everything that affects the output pixels (frame cache keys).
     pub fn content_hash(&self) -> u64 {
-        let mut h = FxHasher::default();
-        self.ops.len().hash(&mut h);
-        for op in &self.ops {
-            op.hash_content(&mut h);
-        }
-        h.finish()
+        *self.hash.get_or_init(|| {
+            let mut h = FxHasher::default();
+            self.ops.len().hash(&mut h);
+            for op in &self.ops {
+                op.hash_content(&mut h);
+            }
+            h.finish()
+        })
     }
 }
 

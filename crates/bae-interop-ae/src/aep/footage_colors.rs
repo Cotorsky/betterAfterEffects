@@ -6,9 +6,10 @@
 //! taken for linear light, and with a working space every picture and movie
 //! looked different.
 
-use super::color::{base64, made};
+use super::color::made;
 use super::write::Chunks;
 use super::{Chunk, parse_chunks};
+use bae_color::ocio::base64;
 use std::io::{Error, ErrorKind, Read, Seek, SeekFrom};
 
 /// What AE takes a picture for that has no profile.

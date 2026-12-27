@@ -87,6 +87,7 @@ pub fn ae_working_space(name: &str) -> Option<ColorSpace> {
             TransferFunction::Gamma(1.8),
         ),
         n if n.starts_with("ACEScg") => builtin::ACESCG,
+        n if n.starts_with("ocio:") => return crate::ocio::space(n),
         other => return builtin::by_id(other),
     })
 }
@@ -120,6 +121,8 @@ pub struct WorkingSpace {
     pub blend_gamma_1: bool,
     /// Working gamma when unmanaged.
     pub unmanaged_gamma: UnmanagedGamma,
+    /// The configuration of a project whose colours OCIO manages ([`crate::ocio::config`]).
+    pub ocio: Option<String>,
 }
 
 impl WorkingSpace {
@@ -170,7 +173,25 @@ impl WorkingSpace {
             linearize,
             blend_gamma_1: blend_colors_using_gamma_1,
             unmanaged_gamma: UnmanagedGamma::default(),
+            ocio: None,
         })
+    }
+
+    /// Of a project whose colours OCIO manages by `config`: its working space as After Effects
+    /// calls it (empty = None). Numbers are blended as they are. Without the configuration, or
+    /// without such a space in it, files' numbers are the picture's.
+    pub fn of_ocio(config: &str, working_space: &str) -> Self {
+        let found = crate::ocio::config(config).ok();
+        let space = found.and_then(|c| {
+            let space = c.labelled(working_space)?;
+            c.color_space(&space.name).ok()
+        });
+        WorkingSpace {
+            space: space.filter(|_| !working_space.is_empty()),
+            unmanaged_gamma: UnmanagedGamma::Ocio,
+            ocio: Some(config.to_owned()),
+            ..Self::default()
+        }
     }
 
     /// From an AE project's settings: the working space by AE's name

@@ -169,17 +169,23 @@ pub fn expand(style: &str) -> Result<ColorTransform, ColorError> {
         "CURVE - HLG-OETF" => vec![ColorOp::Encode(T::Hlg)],
         "CURVE - HLG-OETF-INVERSE" => vec![ColorOp::Decode(T::Hlg)],
         s if s.starts_with("ACES-OUTPUT - ACES2065-1_to_CIE-XYZ-D65 - ") => {
-            use crate::aces::{Surround, output};
-            return Ok(
-                match &s["ACES-OUTPUT - ACES2065-1_to_CIE-XYZ-D65 - ".len()..] {
-                    "SDR-VIDEO_1.0" => output(Surround::Dim, None),
-                    "SDR-VIDEO-REC709lim_1.1" => output(Surround::Dim, Some(&C::REC709)),
-                    "SDR-VIDEO-P3lim_1.1" => output(Surround::Dim, Some(&C::P3_D65)),
-                    "SDR-CINEMA_1.0" => output(Surround::Dark, None),
-                    "SDR-CINEMA-REC709lim_1.1" => output(Surround::Dark, Some(&C::REC709)),
-                    _ => return Err(ColorError::Unsupported(format!("OCIO builtin `{style}`"))),
-                },
-            );
+            use crate::aces::{Device, output};
+            let device = |dim, limit, own_white| Device {
+                dim,
+                limit,
+                own_white,
+            };
+            let device = match &s["ACES-OUTPUT - ACES2065-1_to_CIE-XYZ-D65 - ".len()..] {
+                "SDR-VIDEO_1.0" => device(true, None, None),
+                "SDR-VIDEO-REC709lim_1.1" => device(true, Some(C::REC709), None),
+                "SDR-VIDEO-P3lim_1.1" => device(true, Some(C::P3_D65), None),
+                "SDR-VIDEO-D60sim-D65_1.0" => device(true, None, Some(0.955)),
+                "SDR-CINEMA_1.0" => device(false, None, None),
+                "SDR-CINEMA-REC709lim_1.1" => device(false, Some(C::REC709), None),
+                "SDR-CINEMA-D60sim-D65_1.1" => device(false, None, Some(0.964)),
+                _ => return Err(ColorError::Unsupported(format!("OCIO builtin `{style}`"))),
+            };
+            return Ok(output(device));
         }
         s if s.starts_with("DISPLAY - CIE-XYZ-D65_to_") => {
             let rest = &s["DISPLAY - CIE-XYZ-D65_to_".len()..];

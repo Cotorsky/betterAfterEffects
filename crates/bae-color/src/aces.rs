@@ -4,7 +4,7 @@
 //! Rendering Transform and Output Device Transforms), which OpenColorIO's built-in transforms
 //! `ACES-OUTPUT - …_1.0` and `_1.1` follow.
 
-use crate::math::{Affine, Mat3};
+use crate::math::{Affine, Mat3, diag};
 use crate::ops::LuminanceGammaOp;
 use crate::primaries::Chromaticities;
 use crate::transform::{ColorOp, ColorTransform};
@@ -295,47 +295,57 @@ fn saturation(by: f64) -> ColorOp {
     })
 }
 
-/// An output transform's device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Surround {
-    /// A cinema.
-    Dark,
-    /// A monitor in a room.
-    Dim,
+/// What an output transform is for: a device of 48 nits (a cinema) or 100 (a monitor).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Device {
+    /// It stands in a room, not in a dark cinema.
+    pub dim: bool,
+    /// Only colours of these primaries.
+    pub limit: Option<Chromaticities>,
+    /// The scene's white, warmer than the display's, stays what it is ("D60 simulation"):
+    /// everything is as much darker as makes room for it.
+    pub own_white: Option<f64>,
 }
 
 /// ACES2065-1 → light of the display as CIE XYZ (D65), white 1: the Reference Rendering
-/// Transform and an Output Device Transform of 48 or 100 nits. `limit`: only colours of these
-/// primaries.
-pub fn output(surround: Surround, limit: Option<&Chromaticities>) -> ColorTransform {
-    use crate::ocio::builtin::{ap_to_xyz, xyz_to};
-    let positive = ColorOp::Clamp {
-        min: 0.0,
-        max: f64::INFINITY,
-    };
-    let to_xyz = ap_to_xyz(&Chromaticities::ACES_AP1);
+/// Transform and the Output Device Transform of `device`.
+pub fn output(device: Device) -> ColorTransform {
+    use crate::ocio::builtin::{ap_to_xyz, ap0_to_ap1, xyz_to};
+    let clamp = |max: f64| ColorOp::Clamp { min: 0.0, max };
     let mut ops = vec![
         ColorOp::Aces(AcesOp::Look),
-        positive.clone(),
-        crate::ocio::builtin::ap0_to_ap1(),
-        positive,
+        clamp(f64::INFINITY),
+        ap0_to_ap1(),
+        clamp(f64::INFINITY),
         saturation(RRT_SATURATION),
         ColorOp::Aces(AcesOp::Tone48),
     ];
-    if surround == Surround::Dim {
+    if let Some(by) = device.own_white {
+        ops.push(ColorOp::Clamp {
+            min: f64::NEG_INFINITY,
+            max: 1.0,
+        });
+        ops.push(ColorOp::Matrix(Affine {
+            m: diag([by; 3]),
+            offset: [0.0; 3],
+        }));
+    }
+    if device.dim {
         ops.push(ColorOp::LuminanceGamma(LuminanceGammaOp {
             weights: LUMINANCE,
             gamma: DIM_GAMMA,
         }));
         ops.push(saturation(DIM_SATURATION));
     }
-    ops.push(to_xyz);
-    if let Some(primaries) = limit {
-        let to = xyz_to(primaries);
+    let primaries = &Chromaticities::ACES_AP1;
+    ops.push(match device.own_white {
+        Some(_) => ColorOp::Matrix(Affine::from_mat3(primaries.rgb_to_xyz())),
+        None => ap_to_xyz(primaries),
+    });
+    if let Some(primaries) = device.limit {
+        let to = xyz_to(&primaries);
         let back = to.inverse().expect("primaries that are a triangle");
-        ops.push(to);
-        ops.push(ColorOp::Clamp { min: 0.0, max: 1.0 });
-        ops.push(back);
+        ops.extend([to, clamp(1.0), back]);
     }
     ColorTransform::from_ops(ops)
 }

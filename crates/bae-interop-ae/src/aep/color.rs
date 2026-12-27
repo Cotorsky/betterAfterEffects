@@ -5,6 +5,7 @@
 //! what BAE knows of the space.
 
 use super::{Chunk, PrimTree, Value, pard};
+use bae_color::ocio::base64;
 use bae_color::primaries::white;
 use bae_color::{Adaptation, TransferFunction};
 
@@ -74,18 +75,6 @@ pub(super) fn written(project: Option<&PrimTree>) -> Option<([u8; 16], Vec<u8>)>
 }
 
 const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-pub(super) fn base64(data: &[u8]) -> String {
-    let mut out = String::new();
-    for c in data.chunks(3) {
-        let n = c.iter().fold(0, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - c.len()));
-        for i in 0..4 {
-            let digit = DIGITS[(n >> (18 - 6 * i)) as usize & 63] as char;
-            out.push(if i <= c.len() { digit } else { '=' });
-        }
-    }
-    out
-}
 
 /// The id in a profile's header (bytes 84–99), of the profile in base64.
 fn profile_id(data: &str) -> Option<[u8; 16]> {

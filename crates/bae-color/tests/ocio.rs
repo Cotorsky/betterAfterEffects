@@ -177,3 +177,61 @@ fn after_effects_aces12_config_matches_ocio() {
         assert!(r.compared >= 100, "{}", r.compared);
     }
 }
+
+/// What BAE computes for the tables of ACES 1.2, which it does not have, against After Effects'
+/// own: how far apart they are, table by table. Skipped when After Effects is not installed.
+#[test]
+fn the_tables_of_aces12_are_computed() {
+    let folder = ae_ocio::directory().join("ACES 1.2");
+    if !folder.try_exists().unwrap() {
+        return;
+    }
+    let own = Config::load(&folder.join("config.ocio")).unwrap();
+    let computed = bae_color::ocio::config("ACES 1.2").unwrap();
+    let levels = [0.002, 0.03, 0.18, 0.5, 1.0, 4.0];
+    let mut missing = 0;
+    let mut worst: Vec<(f64, String)> = Vec::new();
+    // (Each is there again under a short name.)
+    for space in own.colorspaces.iter().filter(|s| s.name.contains(" - ")) {
+        for to in [true, false] {
+            let pair = |config: &Config| match to {
+                true => config.processor(&space.name, "ACES - ACES2065-1"),
+                false => config.processor("ACES - ACES2065-1", &space.name),
+            };
+            let Ok(want) = pair(&own) else { continue };
+            let Ok(got) = pair(&computed) else {
+                missing += 1;
+                if to {
+                    eprintln!("  not computed: {}", space.name);
+                }
+                continue;
+            };
+            let mut most = 0.0f64;
+            for r in levels {
+                for g in levels {
+                    for b in levels {
+                        // (Numbers of pictures end at 1.)
+                        let scale = if to { 0.25 } else { 1.0 };
+                        let rgb = [r * scale, g * scale, b * scale];
+                        let (w, g) = (want.apply_f64(rgb), got.apply_f64(rgb));
+                        // A table has nothing beyond its ends: colours a space does not have.
+                        if !to && w.iter().any(|v| *v < 1e-3 || *v > 0.999) {
+                            continue;
+                        }
+                        for c in 0..3 {
+                            most = most.max((w[c] - g[c]).abs() / w[c].abs().max(1.0));
+                        }
+                    }
+                }
+            }
+            let way = if to { "to" } else { "from" };
+            worst.push((most, format!("{way} {}", space.name)));
+        }
+    }
+    worst.sort_by(|a, b| b.0.total_cmp(&a.0));
+    eprintln!("{} compared, {missing} not computed", worst.len());
+    for (most, name) in worst.iter().take(12) {
+        eprintln!("  {most:.5}  {name}");
+    }
+    assert!(worst[0].0 < 0.001, "{:?}", worst[0]);
+}
