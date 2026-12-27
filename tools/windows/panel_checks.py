@@ -1,6 +1,6 @@
 """What extension panels do with Node, in the real BAE with the system's WebView (Windows; macOS too).
 
-    python tools/windows/panel_checks.py path/to/bae.exe out_folder [project.aep]
+    python tools/windows/panel_checks.py path/to/bae.exe out_folder [project.aep] [name of a check]...
 
 Puts the extension crates/bae-cep/tests/panel into BAE's folder for them. It starts with BAE, without a window,
 and does what panels do: programs, files, ciphers, HTTP. What came of it is compared with what After Effects
@@ -48,7 +48,8 @@ def main():
         os.makedirs(folder)
     panel = os.path.join(home, "data", "CEP", "extensions", "org.bae.checks")
     shutil.copytree(PANEL, panel)
-    only = sys.argv[3:]
+    # (run_all.py gives a project, too.)
+    only = [name for name in sys.argv[3:] if not name.endswith(".aep")]
     if only:
         with open(os.path.join(panel, "only.js"), "w", encoding="utf-8") as file:
             file.write(f"window.BAE_PANEL_ONLY = {json.dumps(only)};")
