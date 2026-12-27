@@ -2020,6 +2020,7 @@ fn puppet_pins_are_properties() {
         m.name = "net";
         r.push(names(), meshes.property("net").property(5).numProperties, meshes.addProperty("ADBE FreePin3 Mesh Atom").name);
         try { pins.addProperty("ADBE FreePin3 HghtPin Atom"); } catch (x) { r.push("refused"); }
+        r.push(e.arap.mesh("net").deform(2).position.value, e.arap.mesh(1).overlap(1).inFront.value, pins.property(1).pinType.value);
         r
     "#);
     assert_eq!(
@@ -2054,7 +2055,10 @@ fn puppet_pins_are_properties() {
             "tip 2,Puppet Pin 2,Puppet Pin 3",
             3,
             "Mesh 1",
-            "refused"
+            "refused",
+            [20, 60],
+            50,
+            1
         ]))
     );
     let out = fx.ok(r#"

@@ -1765,7 +1765,7 @@
           Object.defineProperty(made, "_range", { get: function () { return Object.assign({}, p.range, { max: made.propertyParameters.length }); } });
         hide(made, "_menu", p.menu);
         return made;
-      }).concat(puppet ? [__lib.puppetGroup(e.path, eg)] : []);
+      }).concat(puppet ? [eg.arap] : []);
     }, {
       // BAE extension: point values are full-resolution pixels in this space.
       get pointSpace() { return effectInfo(e.path).pointSpace; },
@@ -1780,6 +1780,7 @@
       moveTo: mover("effect.reorder", "effects", e.path),
     });
     hide(eg, "_path", e.path);
+    if (puppet) __lib.puppetGroup(e.path, eg);
     return eg;
   };
 

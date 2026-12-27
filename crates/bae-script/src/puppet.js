@@ -35,20 +35,32 @@
     }, more));
   }
 
+  // `pin.position`, `mesh.deform`: the members of `group` in their order by the names AE has for
+  // them in every language (null: none).
+  function named(group, names) {
+    names.forEach(function (name, i) {
+      if (name) Object.defineProperty(group, name, { get: function () { return group.property(i + 1); } });
+    });
+    return group;
+  }
+
   // The number each pin type has in Pin Type, from 1.
   var KINDS = ["position", "starch", "bend", "advanced"];
   // Where a mesh's pins are: the group, its name, the pin's match name, a pin's name, the attributes
-  // a new one starts with, and its properties.
+  // a new one starts with, and its properties with their attributes and short names.
   var LISTS = [
     ["ADBE FreePin3 PosPins", "Deform", "ADBE FreePin3 PosPin", "Puppet Pin", {}, [
-      ["Vtx Offset", "Vertex Offset"], ["Vtx Index", "Vertex Index"], ["Type", "Pin Type", "pin_type"],
-      ["Position", "Position", "position"], ["Scale", "Scale", "scale"], ["Rotation", "Rotation", "rotation"],
+      ["Vtx Offset", "Vertex Offset", null, "vertexOffset"], ["Vtx Index", "Vertex Index", null, "vertexIndex"],
+      ["Type", "Pin Type", "pin_type", "pinType"], ["Position", "Position", "position", "position"],
+      ["Scale", "Scale", "scale", "scale"], ["Rotation", "Rotation", "rotation", "rotation"],
     ]],
     ["ADBE FreePin3 HghtPins", "Overlap", "ADBE FreePin3 HghtPin", "Overlap", { in_front: 50, extent: 25 }, [
-      ["Position", "Position", "position"], ["InFront", "In Front", "in_front"], ["Extent", "Extent", "extent"],
+      ["Position", "Position", "position", "position"], ["InFront", "In Front", "in_front", "inFront"],
+      ["Extent", "Extent", "extent", "extent"],
     ]],
     ["ADBE FreePin3 StarchPins", "Starch", "ADBE FreePin3 StrchPin", "Starch", { amount: 100, extent: 25 }, [
-      ["Position", "Position", "position"], ["Amount", "Amount", "amount"], ["Extent", "Extent", "extent"],
+      ["Position", "Position", "position", "position"], ["Amount", "Amount", "amount", "amount"],
+      ["Extent", "Extent", "extent", "extent"],
     ]],
   ];
   // Which of them a pin is in: Starch pins are the Legacy engine's own, the Advanced one has them
@@ -82,6 +94,7 @@
     });
     hide(self, "_path", path);
     hide(moveTo, "_moves", true);
+    named(self, list[5].map(function (d) { return d[3]; }));
     // Among those of its list; the effect has the pins of them all in one row.
     function moveTo(index) {
       var others = parent._children().map(function (p) { return p._path; }), count = others.length;
@@ -164,7 +177,7 @@
         if (pins.length) run("puppet.delete_pins", { pins: pins.map(function (p) { return p.path; }) });
       },
     });
-    return self;
+    return named(self, ["mesh", "triangles", "density", "expansion", "deform", "overlap", "stiffness"]);
   }
 
   __lib.puppetGroup = function (effect, parent) {
@@ -183,6 +196,7 @@
       });
       return [__lib.valueless(new Property(effect, "param:0006", "Auto-traced Shapes", "ADBE FreePin3 Outlines", arap)), meshes];
     }, __lib.namedGroup);
-    return arap;
+    Object.defineProperty(parent, "arap", { get: function () { return arap; } });
+    return named(arap, ["autoTracedShapes", "mesh"]);
   };
 })(globalThis);
