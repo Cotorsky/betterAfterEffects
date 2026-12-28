@@ -96,7 +96,7 @@ pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. 
 pub(crate) const CROWDED_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.";
 /// The same, where the program that has most is known.
 pub(crate) const CROWDED_BY_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory, {program} the most ({most}). BAE takes less for now and is slower.";
-pub(crate) const GPU_MEMORY_NOTICE: &str = "BAE ran out of GPU memory. Cached frames were dropped so you can keep working. If this happens again, lower Maximum GPU Memory Usage in Preferences > Memory & CPU, or quit other applications that use the GPU.";
+pub(crate) const GPU_MEMORY_NOTICE: &str = "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.";
 use bae_ui::history::HistoryLog;
 use window_state::{WindowState, WorkbenchSettings};
 
@@ -1150,7 +1150,12 @@ impl Shell {
             color: surface_color(&self.prefs.current()),
             ..SurfaceOptions::default()
         };
-        let surface = WindowSurface::new(&gpu, surface, size.width, size.height, options)?;
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut surface = WindowSurface::new(&gpu, surface, size.width, size.height, options)?;
+        #[cfg(windows)]
+        if let Some(hwnd) = dialogs::hwnd(&window) {
+            surface.of_window(hwnd.0 as isize);
+        }
         crash::set_context("gpu", gpu.summary());
         tracing::info!(
             "window surface: {:?}, {:?}",
@@ -2340,6 +2345,31 @@ impl Shell {
         shared.set_solo(solo);
     }
 
+    /// The white and the format of the windows follow their displays: "SDR content brightness"
+    /// in Windows' settings, HDR switched on or off, a window on another display. When to
+    /// look again.
+    fn look_at_displays(&mut self, now: Instant) -> Option<Instant> {
+        if !cfg!(windows) {
+            return None;
+        }
+        let view = self.view.as_mut()?;
+        // (Nobody sees a minimized one.)
+        if view.window.is_minimized() == Some(true) {
+            return None;
+        }
+        let attentive = view.window.has_focus() || self.floats.borrow().any_focused();
+        let changed = view.surface.look_at_display(now, attentive);
+        if changed {
+            tracing::info!("white of the display is now {}", view.surface.white());
+            view.window.request_redraw();
+        }
+        let (float_changed, floats) = self.floats.borrow_mut().look_at_displays(now, attentive);
+        if changed || float_changed {
+            follow_displays(view, &self.floats.borrow());
+        }
+        view.surface.look_again_at().into_iter().chain(floats).min()
+    }
+
     /// Preferences changed (OK in the dialog): apply what the shell owns.
     fn sync_prefs(&mut self) {
         let generation = self.prefs.generation();
@@ -2359,9 +2389,7 @@ impl Shell {
         if let Some(view) = &mut self.view {
             view.surface.set_color(surface_color(&prefs));
             self.floats.borrow_mut().set_color(surface_color(&prefs));
-            view.renderer
-                .set_output(&view.gpu, view.surface.format(), view.surface.color_space());
-            bae_ui_motion::set_extended_display(extended_display(view.surface.color_space()));
+            follow_displays(view, &self.floats.borrow());
         }
         self.document.set_undo_limit(prefs.levels_of_undo());
         // Show Collaborators' Pointers may have changed.
@@ -2742,6 +2770,13 @@ impl Shell {
                     ),
                     then: vec![Some(restart_in_safe_mode()), None],
                 });
+            } else if request == crate::ui::about::REPORT {
+                let report = bae_ui_motion::actions::problem_report(self.app.resources());
+                bae_platform::open(std::path::Path::new(&report));
+            } else if request == crate::ui::about::LOGS {
+                if let Some(dirs) = self.app.resource::<AppDirs>() {
+                    bae_platform::open(&dirs.logs);
+                }
             } else if request == crate::ui::REVEAL_PREFERENCES {
                 if let Some(dirs) = self.app.resource::<AppDirs>() {
                     reveal(&dirs.config_file(bae_prefs::FILE_NAME));
@@ -2987,13 +3022,10 @@ impl Shell {
     }
 
     /// A GPU allocation failed (once per run): caches already gave memory
-    /// back, BAE goes on; the user learns why frames may have gone missing.
+    /// back, BAE goes on with the last picture; the user learns why.
     fn show_gpu_memory_notice(&mut self) {
         if bae_media::memory::take_notice() {
-            self.workspace.alert(PendingAlert::new(Alert::ok(
-                AlertKind::Warning,
-                tr(GPU_MEMORY_NOTICE),
-            )));
+            self.set_notice(tr(GPU_MEMORY_NOTICE).to_owned());
         }
         if let Some(crowded) = bae_media::memory::take_crowded() {
             self.set_notice(crowded_notice(&crowded));
@@ -3142,6 +3174,11 @@ impl Shell {
             }
             WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => {
                 window.request_redraw();
+            }
+            WindowEvent::Moved(_) => {
+                if let Some(f) = floats.get_mut(viewport) {
+                    f.surface.moved();
+                }
             }
             _ => {
                 if response.repaint {
@@ -3883,17 +3920,14 @@ impl Shell {
             let Some(f) = floats.get_mut(id) else {
                 continue;
             };
-            if f.surface.format() != view.surface.format() {
-                tracing::warn!(
-                    "floating window surface is {:?}, the UI draws {:?}",
-                    f.surface.format(),
-                    view.surface.format()
-                );
+            if !view.renderer.draws(f.surface.format()) {
+                tracing::warn!("a floating window's surface is {:?}", f.surface.format());
                 continue;
             }
             match f.surface.acquire() {
                 Ok(Some(frame)) => {
                     let (width, height) = f.surface.size();
+                    view.renderer.set_white(f.surface.white());
                     view.renderer.render(
                         &view.gpu,
                         &view.egui_ctx,
@@ -4186,6 +4220,8 @@ impl Shell {
             );
         }
 
+        // (A new one may be on another display.)
+        follow_displays(view, &self.floats.borrow());
         if let Some(registry) = registry.as_deref() {
             view.renderer.sync_viewports(&view.gpu, registry);
         }
@@ -4220,6 +4256,7 @@ impl Shell {
         let waited = before.elapsed();
         match frame {
             Ok(Some(frame)) => {
+                view.renderer.set_white(view.surface.white());
                 view.renderer.render(
                     &view.gpu,
                     &view.egui_ctx,
@@ -4280,9 +4317,6 @@ impl Shell {
             }
         }
         if native_floating {
-            if let Some(view) = self.view.as_mut() {
-                view.renderer.set_windows(1 + float_frames.len());
-            }
             if !device_lost {
                 device_lost = self.present_floats(float_frames, background);
                 // Nothing presented to a hidden main window paces the frames:
@@ -5115,6 +5149,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => {
                 view.window.request_redraw();
             }
+            WindowEvent::Moved(_) => view.surface.moved(),
             WindowEvent::Focused(true) => {
                 self.workspace.window_focused();
                 view.window.request_redraw();
@@ -5412,7 +5447,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         // Sleep until the earliest pending deadline (egui repaint, end of live
         // resize); with none pending, sleep until the next event.
         let now = Instant::now();
-        let mut deadline: Option<Instant> = None;
+        let mut deadline: Option<Instant> = self.look_at_displays(now);
         if self.workspace.updates.is_some() {
             let busy = self.busy();
             if self.workspace.busy != busy {
@@ -5422,7 +5457,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                 }
             }
             let look = self.workspace.updates.as_mut();
-            deadline = look.and_then(|updates| updates.tick(now));
+            let next = look.and_then(|updates| updates.tick(now));
+            deadline = deadline.into_iter().chain(next).min();
         }
         if let Some(last) = self.last_resize {
             let settle = last + LIVE_RESIZE_SETTLE;
@@ -5532,6 +5568,24 @@ fn surface_color(prefs: &bae_prefs::Preferences) -> SurfaceColorPreference {
         SurfaceColorPreference::Hdr
     } else {
         SurfaceColorPreference::Sdr
+    }
+}
+
+/// One renderer draws all windows, each as the display it is on wants it, and the viewers'
+/// frames are the same in all: in floats as soon as one of the windows can show more than
+/// white. The others show of them what they can.
+fn follow_displays(view: &mut WindowView, floats: &floating::Floats) {
+    let main = (view.surface.format(), view.surface.color_space());
+    let mut extended = std::iter::once(main)
+        .chain(floats.outputs())
+        .filter(|(_, space)| extended_display(*space).is_some());
+    let first = extended.next();
+    let windows = usize::from(first.is_some()) + extended.count();
+    let (format, space) = first.unwrap_or(main);
+    view.renderer.set_output(&view.gpu, format, space);
+    view.renderer.set_windows(windows);
+    if bae_ui_motion::set_extended_display(extended_display(space)) {
+        view.window.request_redraw();
     }
 }
 

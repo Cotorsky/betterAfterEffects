@@ -1314,6 +1314,10 @@ impl AnimEvaluator {
                         .prim(asset)
                         .map_or(0, |v| bae_model::asset::file_revision(&v))
                         .hash(&mut h);
+                    let layer = stage
+                        .prim(asset)
+                        .and_then(|v| bae_model::art_layer::ArtLayer::from_asset(&v));
+                    layer.hash(&mut h);
                     let color = crate::input::FootageColor::of(stage, asset);
                     color.hash(&mut h);
                     LayerContent::Custom(CustomContent {
@@ -1325,6 +1329,7 @@ impl AnimEvaluator {
                         data: Arc::new(crate::input::VectorFootageRef {
                             asset: asset.clone(),
                             file,
+                            layer,
                             color,
                         }),
                     })
