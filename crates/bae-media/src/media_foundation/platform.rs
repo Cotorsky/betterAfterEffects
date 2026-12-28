@@ -563,13 +563,6 @@ pub(super) fn timestamp(index: i64, rate: FrameRate) -> i64 {
     (i128::from(index) * 10_000_000 * i128::from(rate.den) / i128::from(rate.num)) as i64
 }
 
-/// The first frame a picture that comes at `time` is there for, at most [`super::ON_TIME`] late.
-pub(super) fn first_frame(time: i64, rate: FrameRate) -> i64 {
-    let scale = 10_000_000 * i128::from(rate.den);
-    let time = i128::from(time - super::ON_TIME) * i128::from(rate.num);
-    (time + scale - 1).div_euclid(scale) as i64
-}
-
 pub(super) fn frame_index(time: i64, rate: FrameRate) -> i64 {
     let scale = 10_000_000 * i128::from(rate.den);
     ((i128::from(time) * i128::from(rate.num) + scale / 2).div_euclid(scale)) as i64
