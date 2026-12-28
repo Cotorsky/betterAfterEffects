@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use bae_i18n::Lang;
+use bae_model::ColdSort as _;
 use bae_update::signature::{Statement, to_hex};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -253,7 +254,7 @@ impl Catalog {
     /// The JSON alone.
     pub fn parse(json: &str) -> Result<Self, Problem> {
         let wrong = |e: serde_json::Error| Problem::Catalog(e.to_string());
-        let raw: Raw = serde_json::from_str(json).map_err(wrong)?;
+        let raw: Raw = crate::from_json(json.as_bytes()).map_err(wrong)?;
         if raw.format != FORMAT {
             return Err(Problem::NewerCatalog);
         }
@@ -306,7 +307,7 @@ impl Catalog {
             .map(|p| (p.found_by(&words), p))
             .filter(|(score, _)| *score > 0)
             .collect();
-        found.sort_by(|(a, p), (b, q)| b.cmp(a).then_with(|| p.name.get().cmp(q.name.get())));
+        found.cold_sort_by(|(a, p), (b, q)| b.cmp(a).then_with(|| p.name.get().cmp(q.name.get())));
         found.into_iter().map(|(_, p)| p).collect()
     }
 }

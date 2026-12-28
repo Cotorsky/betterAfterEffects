@@ -7,7 +7,7 @@ use bae_ui::theme::{self, color};
 use bae_ui::{Accessible as _, dialog, tr, widgets};
 use egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
-use crate::cards::{Offer, empty, offer, offer_button};
+use crate::cards::{Offer, empty, offer, offer_button, strip_with_button};
 use crate::panel::{MarketPanel, PAD, name_of};
 use crate::service::Service;
 
@@ -208,22 +208,7 @@ fn about(service: &Service, plugin: &Installed) -> String {
 }
 
 fn notice_ui(ui: &mut Ui, service: &Arc<Service>, notice: &str) {
-    egui::Frame::new()
-        .fill(color::FIELD)
-        .corner_radius(4.0)
-        .inner_margin(egui::Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.set_width(ui.available_width() - 10.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if dialog::pill(ui, tr("OK"), false, true).clicked() {
-                        service.state().notice = None;
-                    }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.add(egui::Label::new(notice).wrap());
-                    });
-                });
-            });
-        });
-    ui.add_space(10.0);
+    if strip_with_button(ui, notice, true, tr("OK")) {
+        service.state().notice = None;
+    }
 }

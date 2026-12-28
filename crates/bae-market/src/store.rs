@@ -6,8 +6,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use bae_model::ColdSort as _;
 use bae_platform::AppDirs;
 use bae_platform::settings::{SettingsFile, write_atomic};
 use bae_plugin::manifest::MANIFEST_FILE;
@@ -77,8 +79,8 @@ pub struct Record {
 /// An installed plug-in.
 #[derive(Clone, Debug)]
 pub struct Installed {
-    pub manifest: PluginManifest,
-    pub locale: Locale,
+    pub manifest: Arc<PluginManifest>,
+    pub locale: Arc<Locale>,
     pub record: Record,
     pub path: PathBuf,
     /// The user has it loaded.
@@ -302,7 +304,7 @@ impl Store {
         let mut all: Vec<_> = (fs::read_dir(&self.root).into_iter().flatten().flatten())
             .filter_map(|e| self.read(&e.path(), &disabled))
             .collect();
-        all.sort_by(|a: &Installed, b| a.id().cmp(b.id()));
+        all.cold_sort_by(|a: &Installed, b| a.id().cmp(b.id()));
         all
     }
 
@@ -338,15 +340,15 @@ impl Store {
         }
         Some(Installed {
             enabled: !disabled.contains(&manifest.plugin.id),
-            locale: Locale::read(&DirSource::new(&path)).unwrap_or_default(),
-            manifest,
+            locale: Arc::new(Locale::read(&DirSource::new(&path)).unwrap_or_default()),
+            manifest: Arc::new(manifest),
             record,
             path,
         })
     }
 
     fn record(&self, home: &Path) -> Option<Record> {
-        serde_json::from_slice(&fs::read(home.join(RECORD)).ok()?).ok()
+        crate::from_json(&fs::read(home.join(RECORD)).ok()?).ok()
     }
 
     fn write(&self, home: &Path, record: &Record) -> Result<(), Problem> {

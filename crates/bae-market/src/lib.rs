@@ -40,6 +40,12 @@ pub use problem::Problem;
 pub use staged::Staged;
 pub use store::{Done, Installed, Origin, Record, Store};
 
+/// What `text` says. By way of a [`serde_json::Value`], as everything here: what reads a type is
+/// compiled once then, and not once more for each kind of text.
+pub(crate) fn from_json<T: serde::de::DeserializeOwned>(text: &[u8]) -> serde_json::Result<T> {
+    serde_json::from_value(bae_model::read_json(text)?)
+}
+
 /// Puts the Chinese of what this crate says into the table.
 pub fn register_words() {
     bae_i18n::register(words::ZH);

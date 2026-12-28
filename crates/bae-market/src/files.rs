@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use bae_model::ColdSort as _;
 use bae_update::signature::{measure, to_hex};
 use sha2::{Digest as _, Sha256};
 
@@ -115,7 +116,7 @@ pub fn list(root: &Path) -> Result<Vec<(String, PathBuf)>, Problem> {
             }
         }
     }
-    found.sort();
+    found.cold_sort();
     let mut names = BTreeSet::new();
     for (name, _) in &found {
         if !names.insert(name.to_lowercase()) {
