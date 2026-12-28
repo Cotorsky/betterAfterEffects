@@ -27,8 +27,8 @@ AE = os.path.join(os.environ.get("APPDATA", ""), "Adobe", "After Effects")
 NAME = "After Effects 2026 (26.2)"
 WORKSPACE, OTHER = ("剪辑台", "调色") if CHINESE else ("Cutting", "Grading")
 SCRIPT = "My Panel"
-# The user's key for Composition Settings.
-KEY, VK_KEY = "F5", 0x74
+# The user's key for Composition Settings. (One no panel has: F5 is Show Snapshot where a viewer has the keys.)
+KEY, KEYS = "Ctrl+F7", (CTRL, 0x76)
 
 
 TABLES = []
@@ -225,7 +225,7 @@ def imports(me, results):
     print("comp:", bae.tool("script_run", source=NEW_COMP)[:200], bae.tool("script_run", source=OPEN_FIRST_COMP)[:200], flush=True)
     me.mouse.settle()
     results.add(me.dialog_of_key(CTRL, ord("K")), "Ctrl+K opens Composition Settings before the import")
-    results.add(not me.dialog_of_key(VK_KEY), f"{KEY} does not")
+    results.add(not me.dialog_of_key(*KEYS), f"{KEY} does not")
     before, places = me.kept(), me.tabs()
     print("before:", places, flush=True)
 
@@ -250,7 +250,7 @@ def imports(me, results):
     me.shot("workspace")
     looks_the_same(results, now, me)
     results.add(me.sees("The panel is open", 10) is not None, "the panel of the script is open")
-    results.add(me.dialog_of_key(VK_KEY), f"{KEY}, the user's key in After Effects, opens Composition Settings")
+    results.add(me.dialog_of_key(*KEYS), f"{KEY}, the user's key in After Effects, opens Composition Settings")
     imported = me.kept()
     changed = different(before, imported)
     results.add(bool(changed), f"BAE has written what it took over: {changed}")
@@ -266,7 +266,7 @@ def imports(me, results):
     back = me.tabs()
     print("put back:", back, flush=True)
     me.shot("before_again")
-    results.add(not me.dialog_of_key(VK_KEY), f"after Put Back {KEY} does that no longer")
+    results.add(not me.dialog_of_key(*KEYS), f"after Put Back {KEY} does that no longer")
     results.add(sorted(back.values()) == sorted(places.values()), "the panels are where they were before the import")
     # A new BAE has written nothing before: what it writes then is compared from the first to the second time.
     first = me.kept()

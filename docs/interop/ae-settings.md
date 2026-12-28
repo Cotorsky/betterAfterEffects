@@ -303,6 +303,7 @@ BAE 自己的（AE 没有，导入不碰）：界面语言、皮肤、协作、�
 
 - `aeks/` 里一个预设一个文件，AE 自带的叫 `After Effects Default.txt`（中文版 `After Effects 默认值.txt`）。正在用哪个：主文件的 `General Section` ▸ `Shortcut File Location`。
 - 每个文件都是整张表，不只是改过的：`["CCompCmd"]` 下面 `"AddMarker" = "(PadMultiply)(macControl+8)"`，一个括号一个键，`()` 是没有键。命令和 BAE 动作的对应在 `crates/bae-catalog/src/keys.rs`。
+- 同一个键可以既是整个程序的，又是某个面板的：面板在用的时候，面板自己的优先。例如把 F5 给了“合成设置”，焦点在合成面板上时，F5 还是“显示快照”。
 - AE 只要存一次自己的预设，就会改写整张表：修饰键重新排（`Shift+Cmd+C` 变成 `Cmd+Shift+C`），两个名字的同一条命令合成一个（`PrefsGeneral`、`SwitchTo3DViewFirst` 不见了，键写两遍留在另一条上），没用到的 `ExecuteScriptMenuItem…` 去掉，默认表里重复的 `Option+;`（`CompTimeZoomWorkArea`）两处都清空。一个键都没改过的预设也有 80 处这样的差别，所以按“每条命令有哪些键”比，不按文字比；这几条是 AE 自己改的，不算用户改的。
 
 ## 工作区
