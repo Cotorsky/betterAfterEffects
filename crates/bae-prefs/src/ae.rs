@@ -937,7 +937,7 @@ mod tests {
         let theme = v.text("Expression Editor Theme (v9) - 黑", "a");
         assert_eq!(theme, Some(r"D:\Cache\"));
         // Scripts keep licenses there.
-        assert!(!v.0.keys().any(|(s, _)| s.starts_with("Settings_")));
+        assert!(!v.0.iter().any(|(s, ..)| s.starts_with("Settings_")));
         assert_eq!(
             v.color("General Section", "Levels of Undo v2").as_deref(),
             Some("#000063")
