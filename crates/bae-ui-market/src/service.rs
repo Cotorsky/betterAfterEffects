@@ -131,6 +131,9 @@ pub enum Changed {
     PlugIns,
 }
 
+/// What a thread of the service does.
+type Work = Box<dyn FnOnce(&Arc<Service>) + Send>;
+
 impl Service {
     pub fn start(
         dirs: &bae_platform::AppDirs,
@@ -165,7 +168,7 @@ impl Service {
     }
 
     /// (A thread begins the same for all of them: once in the program.)
-    fn begin_thread(self: &Arc<Self>, name: &str, work: Box<dyn FnOnce(&Arc<Self>) + Send>) {
+    fn begin_thread(self: &Arc<Self>, name: &str, work: Work) {
         let me = self.clone();
         let thread = std::thread::Builder::new().name(name.into());
         if let Err(error) = thread.spawn(move || work(&me)) {
