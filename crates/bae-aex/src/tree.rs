@@ -113,9 +113,12 @@ impl Made<'_> {
             return;
         };
         let holder = group(parent, container);
+        let switch = prim.attrs.iter().find(|a| a.attr == "enabled");
         holder.children.push(StreamNode {
             match_name: name,
+            name: token("name").unwrap_or_default(),
             group: StreamGroup::Named,
+            off: switch.is_some_and(|a| a.value.as_bool() == Some(false)),
             ..StreamNode::default()
         });
         let node = holder.children.last_mut().expect("pushed");
@@ -140,6 +143,9 @@ impl Made<'_> {
         if let Some(effect) = (self.definition)(&node.match_name) {
             let of_path = effect.params.iter().filter(|p| p.kind == ParamKind::Path);
             paths.extend(of_path.map(|p| p.id));
+            if node.name.is_empty() {
+                node.name.clone_from(&effect.name);
+            }
             let effect = Definition::of(effect);
             node.definition = Some(effect.id);
             if !self.effects.contains(&effect) {

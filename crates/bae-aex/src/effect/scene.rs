@@ -32,13 +32,18 @@ pub fn of(
     // (No layer of it needs a picture.)
     let drawn = evaluator.evaluate_around(stage, comp, time, comp);
     let drawn = drawn.map_err(|e| e.to_string())?;
-    let frames = bae_render::eval::EvaluatorFrames {
+    let mut frames = bae_render::eval::EvaluatorFrames {
         stage,
         evaluator: &mut evaluator,
     };
     let mut layers = bae_render::graph::scene_layers(&drawn, Some(&frames), LayerDetail::Trees);
     for l in &mut layers {
         l.active = (l.in_point..l.out_point).contains(&time);
+        for p in &mut l.properties {
+            if let Some(e) = &mut p.expression {
+                e.value = frames.expressed(&l.path, p.attr, time);
+            }
+        }
     }
     let facts = frames.comp_facts(comp).ok_or("no such composition")?;
     let told = told_layers(REGISTRIES.get(), 1.0, &layers, true);

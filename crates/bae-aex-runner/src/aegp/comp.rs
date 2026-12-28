@@ -130,6 +130,11 @@ unsafe extern "C" fn comp_from_item(item: ae::AEGP_ItemH, comp: *mut ae::AEGP_Co
                 *out = std::ptr::from_ref(nested).cast_mut().cast();
                 ok()
             }
+            // (Nothing is drawn: any comp of the project.)
+            None if !super::draws() && idle::comp(id).is_some() => {
+                *out = item.cast();
+                ok()
+            }
             // The comps the layers show come with the layers' properties.
             None if frame.comp.iter().any(|s| s.tree.is_sent()) => bad(),
             None => {

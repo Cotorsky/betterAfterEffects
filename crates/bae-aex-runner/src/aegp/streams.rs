@@ -1758,9 +1758,10 @@ unsafe extern "C" fn expression_state(
     ok()
 }
 
-/// Whether BAE's scripting says what the expression of `s` is: a tree has none.
+/// Whether BAE's scripting says what the expression of `s` is: a tree has none, and what
+/// was sent of a layer only those that are on.
 fn by_script(s: StreamRef) -> bool {
-    matches!(s, StreamRef::Tree { .. }) && !draws()
+    matches!(s, StreamRef::Tree { .. } | StreamRef::Layer { .. }) && !draws()
 }
 
 /// A parameter or layer stream's expression (masks' are not sent).

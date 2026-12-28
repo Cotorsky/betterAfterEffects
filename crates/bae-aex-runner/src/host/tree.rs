@@ -248,7 +248,8 @@ impl Made<'_> {
                 animated: sent.animated,
                 parent,
                 children: Vec::new(),
-                flags: EYE | if named && parent.is_some() { NAMED } else { 0 },
+                flags: if sent.off { 0 } else { EYE }
+                    | if named && parent.is_some() { NAMED } else { 0 },
                 units: "",
                 varies: !group,
                 interpolations: ANY,

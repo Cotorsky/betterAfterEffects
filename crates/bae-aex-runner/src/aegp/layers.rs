@@ -360,7 +360,13 @@ fn set_flag(flag: ae::AEGP_LayerFlags, on: bool) -> Option<String> {
         () if is(ae::AEGP_LayerFlag_LOOK_AT_CAMERA as u32)
             || is(ae::AEGP_LayerFlag_LOOK_AT_POI as u32) =>
         {
-            turned("CAMERA_OR_POINT_OF_INTEREST")
+            // (Which makes a layer 3D: AE 26.2.1.)
+            let first = if on {
+                "if (l.threeDLayer === false) l.threeDLayer = true; "
+            } else {
+                ""
+            };
+            turned("CAMERA_OR_POINT_OF_INTEREST").map(|t| format!("{first}{t}"))
         }
         // (AE says nothing where a layer's time cannot be remapped.)
         () if is(ae::AEGP_LayerFlag_TIME_REMAPPING as u32) => Some(format!(
@@ -558,7 +564,8 @@ unsafe extern "C" fn set_parent(layer: ae::AEGP_LayerH, parent: ae::AEGP_LayerH)
         const ITSELF: ae::A_Err = 6666;
         return crate::gaps::refused(ITSELF);
     }
-    change(layer, &format!("l.parent = {to};"))
+    // (The layer jumps, its values stay: AE 26.2.1.)
+    change(layer, &format!("l.setParentWithJump({to});"))
 }
 
 /// AEGP_DeleteLayer.
