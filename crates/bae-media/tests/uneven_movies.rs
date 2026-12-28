@@ -118,3 +118,13 @@ fn every_way(formats: &MediaFormats) {
 fn each_frame_shows_its_picture_or_the_one_before() {
     every_way(&MediaFormats::builtin());
 }
+
+/// The decoder component, also of files the system reads.
+#[test]
+#[ignore = "needs the decoder component in a BAE_HOME of its own"]
+fn the_decoder_component_does_the_same() {
+    assert!(bae_media::component::installed());
+    let all = MediaFormats::builtin();
+    let only = all.iter().filter(|format| format.id() == "ffmpeg");
+    every_way(&MediaFormats::from_formats(only.cloned()));
+}
