@@ -283,11 +283,23 @@ fn space_on_a_focused_button_presses_it_and_does_not_play() {
 fn position_stopwatch(h: &mut Ui) -> PrimPath {
     let layer = h.state().layers()[0].clone();
     key(h, Modifiers::NONE, Key::P);
+    let at = stopwatch_of_position(h);
+    click_at(h, at);
+    layer
+}
+
+/// Where Position's stopwatch is in the timeline, by its name: between it and the
+/// property's name is the graph's switch once there are keyframes (AE).
+fn stopwatch_of_position(h: &Ui) -> Pos2 {
     let label = timeline_text(h, "Position")
         .unwrap_or_else(|| panic!("P did not reveal Position: {:?}", painted_texts(h)));
-    // The stopwatch is drawn just left of the property name.
-    click_at(h, pos2(label.left() - 12.0, label.center().y));
-    layer
+    h.query_all_by(|n| {
+        n.label()
+            .is_some_and(|l| l.contains("Position") && l.ends_with("Time-Vary Stopwatch"))
+    })
+    .map(|n| n.rect().center())
+    .find(|c| (c.y - label.center().y).abs() < 9.0 && c.x < label.left())
+    .expect("the stopwatch of Position")
 }
 
 fn key_times(h: &Ui, layer: &PrimPath) -> Vec<Time> {
@@ -367,8 +379,8 @@ fn stopwatch_off_removes_all_keyframes_and_undo_restores_them() {
     key(&mut h, Modifiers::ALT | Modifiers::SHIFT, Key::P);
     assert_eq!(key_times(&h, &layer).len(), 2);
     // Clicking the stopwatch again turns animation off (AE: keyframes deleted).
-    let label = timeline_text(&h, "Position").unwrap();
-    click_at(&mut h, pos2(label.left() - 12.0, label.center().y));
+    let at = stopwatch_of_position(&h);
+    click_at(&mut h, at);
     assert!(key_times(&h, &layer).is_empty());
     undo(&mut h);
     assert_eq!(key_times(&h, &layer).len(), 2);
