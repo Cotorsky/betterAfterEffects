@@ -185,7 +185,10 @@ def used(library, program, runner):
 
 
 # What After Effects calls some things in the language it ran in.
-NAMES = {'"根"': '"Root"', '"纯色"': '"solids"', "文件夹": "Folder", "合成": "Composition", "素材": "Footage"}
+NAMES = {'"根"': '"Root"', '"纯色"': '"solids"', "文件夹": "Folder", "合成": "Composition", "素材": "Footage", '"形状图层 1"': '"Shape Layer 1"', '"颜色"': '"Color"',
+         '"<空文本图层> 2"': '"Text 2"', '"<空文本图层>"': '"Text 1"',
+         # (A null of BAE's has no source to carry its name.)
+         '"" kind 0 flags 0x10007': '"a null" kind 0 flags 0x10007'}
 
 
 def read(path, last=False):
@@ -194,7 +197,7 @@ def read(path, last=False):
     for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
             name, about, when, err, value = (line.split("\t") + [""] * 5)[:5]
-            if name in ("AEGP Item Suite", "AEGP Footage Suite"):
+            if name in ("AEGP Item Suite", "AEGP Footage Suite", "AEGP Layer Suite", "AEGP Stream Suite"):
                 for theirs, ours in NAMES.items():
                     about, value = about.replace(theirs, ours), value.replace(theirs, ours)
             for one in when.split(", "):
