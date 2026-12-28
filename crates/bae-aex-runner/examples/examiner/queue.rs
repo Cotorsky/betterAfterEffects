@@ -57,7 +57,7 @@ pub unsafe fn ask(a: &Ask) {
         let e = call!(s.queue, AEGP_AddCompToRenderQueue(comp, path.as_ptr()));
         a.note(Q, "AEGP_AddCompToRenderQueue", e, "");
         count("then");
-        let [mut first, mut none, mut next] = [std::ptr::null_mut(); 3];
+        let [mut first, mut none] = [std::ptr::null_mut(); 2];
         let e = call!(s.item, AEGP_GetRQItemByIndex(0, &mut none));
         a.note(I, "AEGP_GetRQItemByIndex 0", e, !none.is_null());
         let e = call!(s.item, AEGP_GetRQItemByIndex(1, &mut first));
@@ -67,8 +67,6 @@ pub unsafe fn ask(a: &Ask) {
         if first.is_null() {
             return;
         }
-        let e = call!(s.item, AEGP_GetNextRQItem(first, &mut next));
-        a.note(I, "AEGP_GetNextRQItem after the last", e, !next.is_null());
         let mut of = std::ptr::null_mut();
         let e = call!(s.item, AEGP_GetCompFromRQItem(first, &mut of));
         a.note(I, "AEGP_GetCompFromRQItem", e, of == comp);

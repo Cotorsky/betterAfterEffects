@@ -710,7 +710,8 @@ unsafe fn effects(a: &Ask, s: &Suites, layer: ae::AEGP_LayerH) {
 unsafe fn limits(a: &Ask, s: &Suites, layer: ae::AEGP_LayerH) {
     // SAFETY: as in `about`.
     unsafe {
-        for name in [c"ADBE Fill", c"BAE Examiner"] {
+        let known = [c"ADBE Fill", c"CC Toner", c"Keylight 906", c"BAE Examiner"];
+        for name in known {
             let (mut key, mut own) = (0, 9);
             loop {
                 let e = call!(s.effect, AEGP_GetNextInstalledEffect(key, &mut key));

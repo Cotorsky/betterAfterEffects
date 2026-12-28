@@ -225,18 +225,17 @@ pub(super) unsafe extern "C" fn num_masks(
     unsafe { put(n.map(|id| ae::A_u_long::from(id != 0)), out) }
 }
 
-/// AEGP_GetEffectMaskID.
+/// AEGP_GetEffectMaskID: 0 past the last (AE 26.2.1 says nothing then, and no error).
 pub(super) unsafe extern "C" fn mask_id(
     effect: ae::AEGP_EffectRefH,
     index: ae::A_u_long,
     out: *mut ae::AEGP_MaskIDVal,
 ) -> ae::A_Err {
-    let id = changed_effect(effect)
-        .and_then(limit)
-        .and_then(|id| match (index, id) {
-            (0, 1..) => Ok(id as ae::AEGP_MaskIDVal),
-            _ => Err(bad()),
-        });
+    let id = changed_effect(effect).and_then(limit);
+    let id = id.map(|id| match index {
+        0 => id as ae::AEGP_MaskIDVal,
+        _ => 0,
+    });
     // SAFETY: the plug-in's out value.
     unsafe { put(id, out) }
 }
@@ -258,7 +257,7 @@ pub(super) unsafe extern "C" fn add_mask(
     }))
 }
 
-/// AEGP_RemoveEffectMask.
+/// AEGP_RemoveEffectMask: no error for one that is not there (AE 26.2.1).
 pub(super) unsafe extern "C" fn remove_mask(
     effect: ae::AEGP_EffectRefH,
     id: ae::AEGP_MaskIDVal,
@@ -266,7 +265,7 @@ pub(super) unsafe extern "C" fn remove_mask(
     let now = changed_effect(effect).and_then(|n| Ok((n, limit(n)?)));
     done(now.and_then(|(n, now)| match now {
         1.. if now as ae::AEGP_MaskIDVal == id => limit_to(n, 0),
-        _ => Err(bad()),
+        _ => Ok(()),
     }))
 }
 
