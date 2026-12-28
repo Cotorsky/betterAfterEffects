@@ -79,6 +79,8 @@ pub(crate) struct TreeEntry {
     pub(crate) range: Option<(u32, f64, f64)>,
     /// Not as in a new layer.
     pub(crate) modified: bool,
+    /// The AEGP_LayerStream it is.
+    pub(crate) stream: Option<i32>,
 }
 
 /// What BAE sent of a layer's tree, and the tree.
@@ -246,12 +248,14 @@ impl Made<'_> {
                 animated: sent.animated,
                 parent,
                 children: Vec::new(),
-                flags: EYE | if named && parent.is_some() { NAMED } else { 0 },
+                flags: if sent.off { 0 } else { EYE }
+                    | if named && parent.is_some() { NAMED } else { 0 },
                 units: "",
                 varies: !group,
                 interpolations: ANY,
                 range: None,
                 modified: !group,
+                stream: None,
             };
         };
         let stream = k.stream.filter(|_| sent.is_none());
@@ -302,6 +306,7 @@ impl Made<'_> {
             interpolations: k.interpolations,
             range: Some(k.range),
             modified,
+            stream: k.stream,
         }
     }
 }
@@ -385,6 +390,11 @@ pub(super) fn now(layers: &[CompLayer]) {
 /// Keeps the effects a message about `layers` tells of, and the layers' places.
 pub fn receive_effects(layers: &mut [CompLayer]) {
     now(layers);
+    learn(layers);
+}
+
+/// Keeps the effects a message about `layers` tells of.
+pub(super) fn learn(layers: &mut [CompLayer]) {
     each(layers, &mut |d| {
         if let Some(params) = d.params.take() {
             let mut effects = EFFECTS.lock().unwrap_or_else(PoisonError::into_inner);

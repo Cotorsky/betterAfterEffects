@@ -130,6 +130,11 @@ unsafe extern "C" fn comp_from_item(item: ae::AEGP_ItemH, comp: *mut ae::AEGP_Co
                 *out = std::ptr::from_ref(nested).cast_mut().cast();
                 ok()
             }
+            // (Nothing is drawn: any comp of the project.)
+            None if !super::draws() && idle::comp(id).is_some() => {
+                *out = item.cast();
+                ok()
+            }
             // The comps the layers show come with the layers' properties.
             None if frame.comp.iter().any(|s| s.tree.is_sent()) => bad(),
             None => {
@@ -477,10 +482,11 @@ unsafe extern "C" fn set_bg_color(
     // SAFETY: the plug-in's handle and value.
     unsafe {
         match color.as_ref() {
-            Some(c) => change(
-                comp,
-                &format!("c.bgColor = [{}, {}, {}]", c.redF, c.greenF, c.blueF),
-            ),
+            // (AE keeps 8 bits of each.)
+            Some(c) => {
+                let [r, g, b] = [c.redF, c.greenF, c.blueF].map(|v| (v * 255.0).round() / 255.0);
+                change(comp, &format!("c.bgColor = [{r}, {g}, {b}]"))
+            }
             None => bad(),
         }
     }
@@ -621,28 +627,28 @@ unsafe fn duration(d: *const ae::A_Time) -> String {
 }
 
 /// AEGP_CreateSolidInComp (`WIDE`: a UTF-16 name, AEGP_CompSuite7 on; the
-/// system's code page before).
+/// system's code page before). It lasts as long as the comp, whatever the plug-in says (AE
+/// 26.2.1).
 unsafe extern "C" fn create_solid<const WIDE: bool>(
     name: *const c_void,
     width: ae::A_long,
     height: ae::A_long,
     color: *const ae::AEGP_ColorVal,
     comp: ae::AEGP_CompH,
-    length: *const ae::A_Time,
+    _: *const ae::A_Time,
     out: *mut ae::AEGP_LayerH,
 ) -> ae::A_Err {
-    // SAFETY: the plug-in's name, colour, duration, handle and out value.
+    // SAFETY: the plug-in's name, colour, handle and out value.
     unsafe {
         let (Some(name), Some(c)) = (idle::name(name, WIDE), color.as_ref()) else {
             return bad();
         };
         let make = format!(
-            "c.layers.addSolid([{}, {}, {}], {}, {width}, {height}, c.pixelAspect, {})",
+            "c.layers.addSolid([{}, {}, {}], {}, {width}, {height}, c.pixelAspect)",
             c.redF,
             c.greenF,
             c.blueF,
-            quoted(&name),
-            duration(length)
+            quoted(&name)
         );
         create(comp, &make, out)
     }

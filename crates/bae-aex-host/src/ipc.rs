@@ -372,6 +372,11 @@ pub struct FrameContext {
     /// counting layer renders, then as [`OtherFrame::param`] and `at`.
     #[serde(default)]
     pub same: Vec<(u32, u32, LayerTime)>,
+    /// The layer parameters on the effect's own layer whose picture is not its input: the
+    /// layer without its masks or the effects before this one. The plug-in that asks for
+    /// one gets it as another layer's.
+    #[serde(default)]
+    pub apart: Vec<u32>,
     /// What the plug-in keeps of the effect besides its parameters.
     #[serde(default)]
     pub kept: Kept,
@@ -416,6 +421,46 @@ pub struct Moment {
     pub masks: Vec<MaskPath>,
 }
 
+/// A comp of the project while nothing of it is drawn, for a plug-in that asks in idle time:
+/// what the script `CompItem.__scene(time)` gives, as JSON.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Scene {
+    pub comp: CompInfo,
+    /// Comp time, seconds.
+    pub time: f64,
+    /// Its layers with all there is of them, the top one first.
+    pub layers: Vec<CompLayer>,
+    /// The masks of those that have any, by the layer's id.
+    pub masks: Vec<(u32, Vec<SceneMask>)>,
+}
+
+/// The modes of a mask as BAE writes them, in the order of AE's numbers.
+pub const MASK_MODES: [&str; 7] = [
+    "none",
+    "add",
+    "subtract",
+    "intersect",
+    "lighten",
+    "darken",
+    "difference",
+];
+
+/// What a layer's property tree does not say of a mask.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SceneMask {
+    pub name: String,
+    /// The place in [`MASK_MODES`].
+    pub mode: u8,
+    pub inverted: bool,
+    pub locked: bool,
+    pub roto_bezier: bool,
+    /// Of its points for a variable feather.
+    pub linear_falloff: bool,
+    /// Its motion blur: 0 as the layer's, 1 off, 2 on (AEGP_MaskMBlur).
+    pub blur: u8,
+    pub color: [f64; 3],
+}
+
 /// What a plug-in is told of a project OCIO manages the colours of.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OcioNames {
@@ -450,6 +495,7 @@ impl FrameContext {
             comp: self.comp.clone(),
             masks: self.masks.clone(),
             same: self.same.clone(),
+            apart: self.apart.clone(),
             kept: self.kept.clone(),
             shutter: self.shutter,
             sounds: Vec::new(),
@@ -874,6 +920,9 @@ pub struct StreamNode {
     pub text: Option<String>,
     /// Keyframed or driven by an expression.
     pub animated: bool,
+    /// The user switched it off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
     /// Of an effect: which it is, one of [`CompLayer::definitions`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<u64>,

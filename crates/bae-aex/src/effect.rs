@@ -41,6 +41,7 @@ pub mod drawn;
 mod excess;
 mod idle;
 mod moments;
+pub mod scene;
 pub mod scripts;
 
 pub use idle::idle;
@@ -2013,6 +2014,7 @@ impl AexEffect {
             comp: params.comp.map(|c| comp_info(c, params.scale)),
             masks: masks(params),
             same: Vec::new(),
+            apart: self.own_layers(params).iter().map(|(i, _)| *i).collect(),
             kept: Self::kept(params),
             shutter: (params.motion_blur).then_some([params.shutter_angle, params.shutter_phase]),
             sounds: Vec::new(),
@@ -2335,6 +2337,39 @@ impl AexEffect {
             .collect()
     }
 
+    /// The layer parameters on the effect's own layer that get another picture than its
+    /// input: the layer as the menu beside them says, never with effects (AE 26.2.1).
+    fn own_layers(&self, params: &EffectParams<'_>) -> Vec<(u32, LayerDependency)> {
+        let effect = params.effect;
+        let Some(own) = effect.path.parent().and_then(|p| p.parent()) else {
+            return Vec::new();
+        };
+        let after_others = Self::own_place(params).is_some_and(|(_, place)| place > 0);
+        let masked = params
+            .mask_paths
+            .iter()
+            .any(|m| m.mode != bae_render::MaskMode::None);
+        if !after_others && (!masked || params.layer_adjustment) {
+            return Vec::new();
+        }
+        let is_own = |p: &&ParamDescriptor| match (&p.kind, effect.param(p.disk_id.0)) {
+            (ParamKind::Layer { .. }, Some(Value::PrimRef(layer))) => *layer == own,
+            (ParamKind::Layer { default_self }, None) => *default_self,
+            _ => false,
+        };
+        let gets = self.params.iter().filter(is_own).map(|p| {
+            let stage = self.stage_of(params, p.index);
+            let dep = LayerDependency {
+                layer: own.clone(),
+                time: params.comp_time,
+                stage,
+            };
+            (p.index, dep)
+        });
+        gets.filter(|(_, d)| after_others || d.stage == LayerStage::Source)
+            .collect()
+    }
+
     /// Whether the plug-in may read layers at other times: with SmartFX, or without it
     /// when it declared that, or did.
     fn reads_times(&self) -> bool {
@@ -2529,55 +2564,10 @@ impl AexEffect {
     fn comp_layers(
         &self,
         params: &EffectParams<'_>,
-        layers: &[bae_render::effect::SceneLayer],
+        layers: &[SceneLayer],
         placed: bool,
     ) -> Vec<CompLayer> {
-        let one = |l: &bae_render::effect::SceneLayer| {
-            let mut definitions = Vec::new();
-            let tree = l.tree.as_deref().map(|t| {
-                let kind = l.facts.as_deref().map_or("", |f| f.kind.as_str());
-                let definition = |name: &str| {
-                    let registry = &self.registries.as_ref()?.definitions;
-                    registry.get(&bae_render::effect::registry_id(name))
-                };
-                let id = |layer: &PrimPath| ae_layer_id(layers, layer);
-                let (tree, effects) = crate::tree::stream_tree(kind, t, &definition, &id);
-                definitions = effects;
-                Arc::new(tree)
-            });
-            CompLayer {
-                id: l.ae_id.unwrap_or_else(|| layer_id(&l.path)),
-                start: l.start_time.as_seconds(),
-                in_point: l.in_point.as_seconds(),
-                out_point: l.out_point.as_seconds(),
-                stretch: l.time_scale,
-                adjustment: l.adjustment,
-                three_d: l.three_d,
-                kind: match l.facts.as_deref().map(|f| f.kind.as_str()) {
-                    Some("camera") => LayerKind::Camera,
-                    Some("light") => LayerKind::Light,
-                    _ => kind_of(l.kind),
-                },
-                to_world: placed.then(|| l.world.to_cols_array_2d()),
-                effects: l.effects.iter().map(|(_, e)| e.clone()).collect(),
-                streams: l.properties.iter().filter_map(layer_stream).collect(),
-                keys: l.curves.as_deref().map(key_set),
-                facts: l.facts.as_deref().map(|f| layer_facts(layers, l, f)),
-                tree,
-                definitions,
-                text_outlines: l
-                    .text_outlines
-                    .iter()
-                    .flat_map(|paths| paths.iter().map(crate::tree::outline))
-                    .collect(),
-                nested: l.nested.as_ref().map(|n| NestedComp {
-                    info: comp_info(&n.comp, params.scale),
-                    time: n.time.as_seconds(),
-                    layers: self.comp_layers(params, &n.layers, placed),
-                }),
-            }
-        };
-        layers.iter().map(one).collect()
+        told_layers(self.registries.as_ref(), params.scale, layers, placed)
     }
 
     /// What BAE renders for a layer render the plug-in asks for: the
@@ -2626,10 +2616,10 @@ impl AexEffect {
             let effect = params.effect.path.clone();
             return Some(LayerDependency::before_effect(layer, time, effect));
         }
-        let (_, now) = self
-            .param_layers(params)
-            .into_iter()
-            .find(|(p, _)| *p == param)?;
+        let mut layers = self.param_layers(params).into_iter();
+        let mut own = self.own_layers(params).into_iter();
+        let (_, now) =
+            (layers.find(|(p, _)| *p == param)).or_else(|| own.find(|(p, _)| *p == param))?;
         Some(LayerDependency { time, ..now })
     }
 
@@ -3798,6 +3788,62 @@ fn key_set(curves: &bae_render::effect::LayerCurves) -> bae_aex_host::keys::KeyS
         id: curves.hash(),
         streams: Some(streams),
     }
+}
+
+/// The `layers` of a comp as AEGP's layer queries see them; `placed`: with where they are.
+/// `registries`: what the effects on them are; `scale`: of the frame.
+fn told_layers(
+    registries: Option<&bae_plugin::AppEffectRegistries>,
+    scale: f64,
+    layers: &[SceneLayer],
+    placed: bool,
+) -> Vec<CompLayer> {
+    let one = |l: &SceneLayer| {
+        let mut definitions = Vec::new();
+        let tree = l.tree.as_deref().map(|t| {
+            let kind = l.facts.as_deref().map_or("", |f| f.kind.as_str());
+            let definition = |name: &str| {
+                let registry = &registries?.definitions;
+                registry.get(&bae_render::effect::registry_id(name))
+            };
+            let id = |layer: &PrimPath| ae_layer_id(layers, layer);
+            let (tree, effects) = crate::tree::stream_tree(kind, t, &definition, &id);
+            definitions = effects;
+            Arc::new(tree)
+        });
+        CompLayer {
+            id: l.ae_id.unwrap_or_else(|| layer_id(&l.path)),
+            start: l.start_time.as_seconds(),
+            in_point: l.in_point.as_seconds(),
+            out_point: l.out_point.as_seconds(),
+            stretch: l.time_scale,
+            adjustment: l.adjustment,
+            three_d: l.three_d,
+            kind: match l.facts.as_deref().map(|f| f.kind.as_str()) {
+                Some("camera") => LayerKind::Camera,
+                Some("light") => LayerKind::Light,
+                _ => kind_of(l.kind),
+            },
+            to_world: placed.then(|| l.world.to_cols_array_2d()),
+            effects: l.effects.iter().map(|(_, e)| e.clone()).collect(),
+            streams: l.properties.iter().filter_map(layer_stream).collect(),
+            keys: l.curves.as_deref().map(key_set),
+            facts: l.facts.as_deref().map(|f| layer_facts(layers, l, f)),
+            tree,
+            definitions,
+            text_outlines: l
+                .text_outlines
+                .iter()
+                .flat_map(|paths| paths.iter().map(crate::tree::outline))
+                .collect(),
+            nested: l.nested.as_ref().map(|n| NestedComp {
+                info: comp_info(&n.comp, scale),
+                time: n.time.as_seconds(),
+                layers: told_layers(registries, scale, &n.layers, placed),
+            }),
+        }
+    };
+    layers.iter().map(one).collect()
 }
 
 /// The layer's masks. Their numbers: AE's are 1, 2, … on every layer, and plug-ins keep

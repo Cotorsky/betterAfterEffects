@@ -14,7 +14,9 @@ mod markers;
 mod moments;
 mod pixels;
 mod project;
+mod queue;
 mod small;
+mod trees;
 mod versions;
 
 use std::ffi::{CStr, c_char, c_void};
@@ -144,6 +146,15 @@ macro_rules! call {
 fn ask(a: &Ask) {
     // SAFETY: the host's structs and suites, as their bindings say.
     unsafe {
+        // (By then all the others were asked often enough.)
+        if a.is("USER_CHANGED_PARAM 23") || a.is("USER_CHANGED_PARAM 24") {
+            trees::ask(a);
+            return log::at("done");
+        }
+        if a.is("USER_CHANGED_PARAM 25") {
+            queue::ask(a);
+            return log::at("done");
+        }
         small::ask(a);
         markers::ask(a);
         pixels::ask(a);

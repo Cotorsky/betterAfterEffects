@@ -575,6 +575,10 @@
   Object.defineProperty(g.CompItem.prototype, "__frame", {value: function (time, every, bits, path) {
     return host("framePixels", {comp:this._p, time:time, every:every, bits:bits, path:path});
   }});
+  // The composition as an AE plug-in is told of it, as JSON (`bae_aex_host::ipc::Scene`).
+  Object.defineProperty(g.CompItem.prototype, "__scene", {value: function (time) {
+    return host("scene", {comp:this._p, time:time === undefined ? this.time : Number(time)});
+  }});
   // The transform that puts a layer's upper left, upper right and lower left
   // corners at three points (AE 26.2.1).
   g.AVLayer.prototype.calculateTransformFromPoints = function () {

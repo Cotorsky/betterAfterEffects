@@ -538,6 +538,21 @@ impl Desktop {
         Ok(json!(size))
     }
 
+    /// A composition as AE's plug-ins are told of it while nothing of it is drawn.
+    fn scene(&self, stage: &Stage, args: &Value) -> Result<Value> {
+        let comp = PrimPath::new(args["comp"].as_str().ok_or("expected a composition")?)
+            .map_err(|e| e.to_string())?;
+        let time = args["time"].as_f64().ok_or("expected a time")?;
+        let time = bae_model::Time::from_seconds(time);
+        let folder = self
+            .0
+            .project
+            .get()
+            .and_then(|p| Some(p.parent()?.to_owned()));
+        let scene = bae_aex::effect::scene::of(stage, &comp, time, folder)?;
+        serde_json::to_string(&scene).map_or_else(|e| Err(e.to_string()), |s| Ok(json!(s)))
+    }
+
     /// A frame's working values, straight RGBA with 8 bits a channel.
     fn frame(
         &self,
@@ -1111,6 +1126,7 @@ impl bae_script::ScriptApplication for Desktop {
             "memoryInUse" => Ok(json!(bae_platform::memory::resident_bytes().unwrap_or(0))),
             "saveFrameToPng" => self.save_frame(stage, args),
             "framePixels" => self.frame_pixels(stage, args),
+            "scene" => self.scene(stage, args),
             "quit" => self.post(bae_ui::Invocation::new(bae_ui::action::ids::QUIT)),
             // `project.close(options)`: AE's CloseOptions as Close Project's
             // `changes` (discard, save or ask).

@@ -25,7 +25,7 @@ use crate::host::{Call, OtherEffect, When, call, running, unsupported};
 /// Suites AE always has whose functions the runner does not give yet:
 /// plug-ins get them, and every function says which one was called (its
 /// slot in the suite) and fails, so a log shows what to implement next.
-const STUBBED_SUITES: [&[u8]; 37] = [
+const STUBBED_SUITES: [&[u8]; 40] = [
     b"AEGP Stream Suite\0",
     b"AEGP Keyframe Suite\0",
     b"AEGP Dynamic Stream Suite\0",
@@ -63,13 +63,16 @@ const STUBBED_SUITES: [&[u8]; 37] = [
     b"AEGP QueryXform Suite\0",
     b"PF AE App Suite\0",
     b"PF AE Adv Time Suite\0",
+    b"AEGP Render Queue Suite\0",
+    b"AEGP Render Queue Item Suite\0",
+    b"AEGP Output Module Suite\0",
 ];
 
 /// Function slots of a stubbed suite (more than any of them has).
 pub(crate) const STUB_SLOTS: usize = 64;
 /// Tables for suites AE has that the runner does not: a plug-in gets them as
 /// in AE, and is told when it calls one of their functions.
-const SPARE_TABLES: usize = 14;
+const SPARE_TABLES: usize = 11;
 
 /// A suite function slot. Stubs read the first eight integer arguments
 /// (registers or stack slots of the call; those a caller did not pass are
@@ -405,7 +408,7 @@ macro_rules! stub_table {
 
 /// One table per stubbed suite; a table is laid out as a suite of function
 /// pointers.
-static STUB_TABLES: [[Stub; STUB_SLOTS]; 37 + SPARE_TABLES] = [
+static STUB_TABLES: [[Stub; STUB_SLOTS]; 40 + SPARE_TABLES] = [
     stub_table!(0; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
     stub_table!(1; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
     stub_table!(2; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
@@ -1018,8 +1021,10 @@ mod places;
 mod preferences;
 mod profiles;
 mod project;
+mod queue;
 mod register;
 pub(crate) mod render;
+mod scene;
 mod script;
 mod sounds;
 mod streams;
@@ -1031,6 +1036,7 @@ pub(crate) use comp::step;
 pub(crate) use menus::{asked, changed, chosen, commands};
 pub(crate) use panels::float;
 pub use register::over;
+pub(crate) use scene::scene_at;
 pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};
 pub(crate) use script::{hooks, now, with_idle};
 
@@ -1153,6 +1159,9 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             (&raw const *script::MEMORY_SUITE1).cast()
         }
         n if n == ae::kAEGPItemSuite => items::suite(version)?,
+        n if n == ae::kAEGPRenderQueueSuite => queue::queue_suite(version)?,
+        n if n == ae::kAEGPRQItemSuite => queue::item_suite(version)?,
+        n if n == ae::kAEGPOutputModuleSuite => queue::module_suite(version)?,
         n if n == ae::kAEGPFootageSuite => footage::suite(version)?,
         n if n == ae::kAEGPProjSuite => project::suite(version)?,
         n if n == ae::kAEGPTextLayerSuite && (v(1) || v(2)) => {
@@ -1283,6 +1292,22 @@ unsafe extern "C" fn layer_masked_bounds(
     // SAFETY: the layer handle is a `When` from `effect_layer`; `bounds` is
     // the plug-in's out value.
     match unsafe { (layer.cast::<When>().as_ref(), fresh(bounds)) } {
+        (Some(when), Some(out)) if idle::layer(layer).is_some() => {
+            let all = idle::layer(layer).map_or(when.layer.bounds, |l| l.when.layer.bounds);
+            let id = when.layer.id;
+            // SAFETY: called while the plug-in runs a command or an idle hook.
+            let frame = unsafe { scene::frame_of(id) };
+            let masks = frame.map_or_else(Vec::new, |f| f.masks_of(id));
+            let bounds = masks_bounds(&masks).unwrap_or(all);
+            let [left, top, right, bottom] = bounds;
+            *out = ae::A_FloatRect {
+                left,
+                top,
+                right,
+                bottom,
+            };
+            ok()
+        }
         (Some(when), Some(out)) if when.layer.bounds[0].is_nan() => {
             // Another layer without masks: its source.
             let source = layers::sent(layer).and_then(|(_, facts)| facts.source);
@@ -1509,8 +1534,17 @@ unsafe extern "C" fn layer_to_world(
         )
     } {
         (Some(when), Some(t), Some(out)) => {
-            let mut then = None;
-            if !is_now(when, ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode, t) {
+            let (mut then, mut now) = (None, when.layer.to_world);
+            let id = when.layer.id;
+            // SAFETY: the plug-in is in a command or an idle hook, on its thread.
+            let still = idle::layer(layer).and_then(|_| unsafe { scene::frame_of(id) });
+            if let Some(frame) = still {
+                now = frame.slot(id).and_then(|s| s.when.layer.to_world).or(now);
+                let t = f64::from(t.value) / f64::from(t.scale.max(1));
+                if (t - frame.when.comp_seconds()).abs() > 1e-6 {
+                    then = places::matrix_at(frame, id, t);
+                }
+            } else if !is_now(when, ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode, t) {
                 // SAFETY: the plug-in is in a command, on its thread.
                 match unsafe { running() }.and_then(|c| c.frame.as_mut()) {
                     // (Nor is the frame's known.)
@@ -1522,20 +1556,12 @@ unsafe extern "C" fn layer_to_world(
                     None => crate::gaps::as_now("a moving layer's transform"),
                 }
             }
-            let Some(m) = then.or(when.layer.to_world) else {
+            let Some(m) = then.or(now) else {
                 // SAFETY: as above.
                 if let Some(frame) = unsafe { running() }.and_then(|c| c.frame.as_mut()) {
                     frame.tells_of_now();
                 }
-                if idle::layer(layer).is_some() {
-                    eprintln!(
-                        "bae-aex-runner: BAE does not give layer transforms in idle time yet"
-                    );
-                } else {
-                    eprintln!(
-                        "bae-aex-runner: the layer's transform is not provided ahead of time"
-                    );
-                }
+                eprintln!("bae-aex-runner: the layer's transform is not provided ahead of time");
                 return bad();
             };
             // (No zeros below zero, as in AE.)
