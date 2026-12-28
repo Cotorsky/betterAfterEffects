@@ -1762,14 +1762,20 @@ fn installed_for_tests(match_name: &str, name: &str) {
     }
 }
 
+/// The match names of BAE's own effects, which After Effects comes with.
+static OWN: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+
 /// [`INSTALLED`] with every effect BAE has; those that have a key keep it.
 fn every_installed() -> std::sync::MutexGuard<'static, Vec<[String; 3]>> {
     static ASKED: std::sync::Once = std::sync::Once::new();
     ASKED.call_once(|| {
         let every = crate::general::effects();
+        let own = every.iter().filter(|(_, own)| *own);
+        let _ = OWN.set(own.map(|(names, _)| names[0].clone()).collect());
+        let every = every.into_iter().map(|(names, _)| names);
         let mut all = INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
         let known: std::collections::HashSet<String> = all.iter().map(|n| n[0].clone()).collect();
-        all.extend(every.into_iter().filter(|n| !known.contains(&n[0])));
+        all.extend(every.filter(|n| !known.contains(&n[0])));
     });
     INSTALLED.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -1784,8 +1790,7 @@ unsafe extern "C" fn is_internal(
     // SAFETY: the plug-in's out value.
     match (at.and_then(|i| all.get(i)), unsafe { fresh(out) }) {
         (Some([name, ..]), Some(out)) => {
-            let own = ["ADBE ", "CC ", "CS "];
-            *out = own.iter().any(|p| name.starts_with(p)).into();
+            *out = OWN.get().is_some_and(|own| own.contains(name)).into();
             ok()
         }
         _ => crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err),

@@ -65,6 +65,9 @@ pub struct InstalledEffect {
     pub name: String,
     /// Its submenu in the Effect menu.
     pub category: String,
+    /// It is no plug-in's.
+    #[serde(default)]
+    pub own: bool,
 }
 
 /// Lists every effect there is.
@@ -276,6 +279,7 @@ mod tests {
             match_name: "Vendor Glow".into(),
             name: "Glow".into(),
             category: "Vendor".into(),
+            own: false,
         };
         let told = vec![effect.clone()];
         let files = [&far, &near, &other].map(|file| (file.clone(), None));

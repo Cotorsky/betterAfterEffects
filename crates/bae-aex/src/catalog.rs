@@ -602,6 +602,7 @@ fn installed_effects(
             match_name: f.descriptor.match_name.as_str().to_owned(),
             name: f.descriptor.name.clone(),
             category: category(&f.descriptor.category).to_owned(),
+            own: false,
         })
         .collect();
     Box::new(move || {
@@ -610,6 +611,7 @@ fn installed_effects(
             match_name: entry.item().match_name.clone(),
             name: entry.item().name.clone(),
             category: entry.item().category.clone(),
+            own: entry.item().plugin.is_none(),
         });
         let mut all: BTreeMap<String, InstalledEffect> = of_files
             .iter()
