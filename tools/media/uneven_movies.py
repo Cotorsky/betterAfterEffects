@@ -71,11 +71,8 @@ def make(movie, times, clicks, length):
     with open(wav, "wb") as file:
         file.write(b"RIFF" + struct.pack("<I", 36 + len(sound)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, SOUND, SOUND * 2, 2, 16) + b"data" + struct.pack("<I", len(sound)) + sound)
     when = "+".join(f"eq(N,{k})*{t}" for k, t in enumerate(times))
-    script = movie + ".filter"
-    with open(script, "w") as file:
-        file.write(f"settb=1/{SECOND},setpts='{when}',format=yuv420p")
     command = [ffmpeg(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{WIDTH}x{HEIGHT}", "-r", "30", "-i", "-", "-i", wav,
-               "-filter_script:v", script, "-fps_mode", "passthrough", "-enc_time_base:v", f"1/{SECOND}", *(["-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hvc1"] if "--h265" in sys.argv else ["-c:v", "libx264"]), "-crf", "14", "-bf", "2", "-g", "60",
+               "-vf", f"settb=1/{SECOND},setpts='{when}',format=yuv420p", "-fps_mode", "passthrough", "-enc_time_base:v", f"1/{SECOND}", *(["-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hvc1"] if "--h265" in sys.argv else ["-c:v", "libx264"]), "-crf", "14", "-bf", "2", "-g", "60",
                "-c:a", "aac", "-b:a", "128k"]
     if movie.endswith(".mp4"):
         command += ["-video_track_timescale", str(SECOND)]

@@ -46,8 +46,10 @@ fn wrong(source: &mut dyn MediaSource, times: &[i64], asked: &[i64]) -> Option<S
     let mut wrong = Vec::new();
     for &index in asked {
         let due = due(times, rate, index);
+        // (Of two that come at one time Media Foundation gives the second a time of its own.)
+        let right = |shown: i64| times.get(shown as usize) == Some(&times[due as usize]);
         match source.decode_cpu(&FrameRequest::new(index)) {
-            Ok(frame) if number(&frame) == due => {}
+            Ok(frame) if right(number(&frame)) => {}
             Ok(frame) => wrong.push(format!("{index}: {} for {due}", number(&frame))),
             Err(error) => wrong.push(format!("{index}: none for {due} ({error})")),
         }
