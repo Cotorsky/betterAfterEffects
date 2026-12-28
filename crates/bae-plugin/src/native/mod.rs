@@ -128,6 +128,8 @@ pub enum NoticeKind {
     TooMuchMemory,
     /// An effect took too long when it was drawn for the first time ([`crate::trial`]).
     TooSlow,
+    /// The plugin has something to tell the user: the detail.
+    Says,
 }
 
 /// A message about a plugin for the user.
@@ -151,6 +153,7 @@ impl Notice {
             NoticeKind::Disabled => "stopped working and was disabled for this session",
             NoticeKind::TooMuchMemory => "took too much memory and was stopped",
             NoticeKind::TooSlow => "is too slow for this graphics card and was switched off",
+            NoticeKind::Says => "says",
         };
         format!("Plugin {} {what}: {}", self.plugin, self.detail)
     }

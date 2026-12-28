@@ -319,6 +319,7 @@ pub fn plugin_notice_template(kind: bae_plugin::NoticeKind) -> &'static str {
             "“{detail}” takes too long on this graphics card and could hang the computer. Its \
              plug-in was switched off: Window > Plug-in Market > Installed."
         }
+        K::Says => "{plugin} says: {detail}",
     }
 }
 
