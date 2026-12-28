@@ -98,8 +98,8 @@ const ZH: &[(&str, &str)] = &[
         "显卡停止了响应。BAE 已重新连接显卡；工程没有改动，缓存的帧已清空。",
     ),
     (
-        "BAE ran out of GPU memory. Cached frames were dropped so you can keep working. If this happens again, lower Maximum GPU Memory Usage in Preferences > Memory & CPU, or quit other applications that use the GPU.",
-        "BAE 的显存已用完。已丢弃缓存的帧，以便继续工作。如果再次出现，请在“首选项 > 内存和 CPU”中调低“最大显存占用”，或退出其他使用显卡的应用程序。",
+        "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.",
+        "显存不足：分几次画，会慢一些；画不出来的停在上一帧。工程没有受影响，可以照常保存。",
     ),
     (
         "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.",
@@ -514,6 +514,7 @@ const ZH: &[(&str, &str)] = &[
         "Plugin {plugin} stopped working and was disabled for this session: {detail}",
         "插件 {plugin} 多次出错，本次运行中已停用：{detail}",
     ),
+    ("{plugin} says: {detail}", "{plugin} 说：{detail}"),
     (
         "{plugin} took {detail} of memory and was stopped before the computer ran out: try smaller settings.",
         "{plugin} 占了 {detail} 内存，为了不拖垮电脑已被结束。请把参数改小再试。",
@@ -534,6 +535,7 @@ pub fn register_tables() {
     bae_host::register_words();
     i18n::register(crate::collab::ZH);
     i18n::register(crate::updates::ZH);
+    i18n::register(crate::ui::about::ZH);
     i18n::register(crate::ui::downloads::ZH);
     bae_update::register_words();
     i18n::register(bae_ui_collab::ZH);
@@ -673,6 +675,7 @@ mod tests {
                 bae_plugin::NoticeKind::Crashed,
                 bae_plugin::NoticeKind::Disabled,
                 bae_plugin::NoticeKind::TooMuchMemory,
+                bae_plugin::NoticeKind::Says,
             ]
             .map(|kind| crate::ui::plugin_notice_template(kind).to_owned()),
         );
