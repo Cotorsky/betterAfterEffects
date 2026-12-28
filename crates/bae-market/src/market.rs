@@ -82,6 +82,11 @@ pub struct Update {
     pub from: UpdateFrom,
 }
 
+/// Whether new versions out of repositories, which nobody at BAE has looked at, are installed
+/// without a question, too. Only once an effect is tried small before it is drawn: its first
+/// drawing could hang the graphics card.
+const REPOSITORIES_BY_THEMSELVES: bool = false;
+
 impl Update {
     /// Whether it may look otherwise than the installed one: its author says so with another
     /// first number (`1.9` to `2.0`, or `0.2` to `0.3`).
@@ -90,13 +95,15 @@ impl Update {
     }
 
     /// Whether it is installed without a question: it draws what the old one did, has no code
-    /// as far as anybody says, and is not one the user went back from.
+    /// as far as anybody says, is not one the user went back from, and somebody looked at it.
     pub fn comes_by_itself(&self) -> bool {
         let level = match &self.from {
             UpdateFrom::Market(from) => Some(from.1.level),
             UpdateFrom::GitHub(found) => found.note.as_ref().map(|n| n.release.level),
         };
-        !self.is_major()
+        let looked_at = REPOSITORIES_BY_THEMSELVES || matches!(self.from, UpdateFrom::Market(_));
+        looked_at
+            && !self.is_major()
             && level.is_none_or(|l| l == Level::Content)
             && self.installed.record.unwanted.as_ref() != Some(&self.version)
     }
