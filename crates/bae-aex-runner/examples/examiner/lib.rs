@@ -373,6 +373,9 @@ unsafe fn command(
         if log::first(&a.when) || log::is_bae() {
             ask(&a);
         }
+        if a.is("SMART_RENDER 5") {
+            frames::given_back(&a);
+        }
     }
     0
 }
