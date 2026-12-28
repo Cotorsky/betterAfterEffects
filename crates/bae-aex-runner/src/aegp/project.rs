@@ -205,6 +205,8 @@ unsafe extern "C" fn save(p: ae::AEGP_ProjectH, path: *const ae::A_UTF16Char) ->
 
 /// AEGP_NewProject. (BAE asks about what is not saved, as it does for people.)
 unsafe extern "C" fn new_project(out: *mut ae::AEGP_ProjectH) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    let _ = unsafe { fresh(out) };
     match change(project(), "app.newProject();") {
         // SAFETY: the plug-in's out value.
         e if e == ok() => unsafe { put(out, project()) },
@@ -214,6 +216,8 @@ unsafe extern "C" fn new_project(out: *mut ae::AEGP_ProjectH) -> ae::A_Err {
 
 /// AEGP_OpenProjectFromPath.
 unsafe extern "C" fn open(path: *const ae::A_UTF16Char, out: *mut ae::AEGP_ProjectH) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    let _ = unsafe { fresh(out) };
     // SAFETY: the plug-in's text.
     let Some(path) = (unsafe { idle::name(path.cast(), true) }) else {
         return bad();
