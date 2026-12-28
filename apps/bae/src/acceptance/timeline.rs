@@ -811,8 +811,9 @@ fn right_click(h: &mut Ui, at: Pos2) {
     settle(h);
 }
 
-/// Right-click in the timeline: under the layers AE's New menu, on the layer
-/// number and label columns the layer menu (#466).
+/// Right-click in the timeline: under the layers and on a layer's number AE's
+/// New menu, and the selection stays; on its label the label menu, and the layer
+/// is selected (clicked in AE 26 on Windows, 2026-12-28; #466 said otherwise).
 #[test]
 fn timeline_right_click_menus() {
     let mut h = comp_with_solid();
@@ -842,12 +843,33 @@ fn timeline_right_click_menus() {
         .into_iter()
         .find(|r| (r.center().y - row.y).abs() < 6.0)
         .expect("layer number");
+    h.state().session().lock().selected_layers.clear();
     right_click(&mut h, number.center());
     let texts = painted_texts(&h);
     assert!(
-        texts.iter().any(|t| t == "Pre-compose..."),
-        "layer menu on #: {texts:?}"
+        texts.iter().any(|t| t == "New") && !texts.iter().any(|t| t == "Pre-compose..."),
+        "New menu on #: {texts:?}"
     );
+    assert!(h.state().session().lock().selected_layers.is_empty());
+    send(
+        &mut h,
+        Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        },
+    );
+    settle(&mut h);
+    let label = h.get_by_label("Layer 1 “Dark Gray Solid 1” · Label").rect();
+    right_click(&mut h, label.center());
+    let texts = painted_texts(&h);
+    assert!(
+        texts.iter().any(|t| t == "Select Label Group"),
+        "label menu on the label: {texts:?}"
+    );
+    assert_eq!(h.state().session().lock().selected_layers.len(), 1);
 }
 
 /// #2516: the Effect submenu of a layer's right-click menu has the effects of the menu bar,
