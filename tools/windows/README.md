@@ -32,6 +32,7 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 | `solid_color.py` | 图层 ▸ 纯色设置里只改颜色：合成画面马上变，Ctrl+Z 马上回来；外面套着的合成、agent 改的也一样 |
 | `behind_others.py` | 被别的窗口整个盖住或最小化时不画；露出来马上是现在的样子（盖着的时候改了颜色）；露着一部分时照画；盖住时播放不停 |
 | `update_itself.py` | BAE 自己更新：小框自己出来、下载有进度、重启成新版并打开原来的工程、用户放的文件还在；再来一个一启动就退出的新版，换回上一版并说明。要两份用测试公钥编的 BAE（文件开头写着怎么编），所以不在总入口里 |
+| `h265.py` | 没装微软“HEVC 视频扩展”的电脑：导入 8 位和 10 位的 H.265（mp4、mov），点下载，看进度，装好后画面和 ffmpeg 解的一样，能播、能导出；存盘再开不再问。换一个没有解码器的人打开这个工程，自己会提示，装好后不用重开就有画面。要联网，下载两次，每次 82 MB |
 | `panel_checks.py` | 扩展面板里的 Node：打开 `crates/bae-cep/tests/panel` 那个扩展，让它启动程序、读写文件、加密、收发 HTTP，结果和 AE 的（`expected.json`）逐项比。约半分钟 |
 | `covered_panel.py` | 两个扩展面板，一个浮动着盖住另一个的一角（#2273）：数屏幕上两种颜色各剩多少，点被盖住的地方算谁的；菜单、对话框盖上去也一样，开着对话框时页面不收点击 |
 | `test_plug_in.rs` | `own_folders.py`、`found_not_used.py` 用的 AE 插件：把图层涂成一种颜色 |
