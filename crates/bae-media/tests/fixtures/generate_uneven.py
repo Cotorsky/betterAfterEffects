@@ -48,6 +48,8 @@ MOVIES = {
     "gap-b": (even(20, 3000) + even(20, 3000, 150000), 3000, ["-bf", "3", "-g", "24"]),
     "end": (even(30, 3000), 180000, ["-bf", "2", "-g", "15"]),
     "twice": (sorted(even(20, 6000) + even(20, 6000, 1)), 6000, ["-bf", "0", "-g", "10"]),
+    # Without edits: the first picture comes as late as the later ones are reordered (Windows' own writer).
+    "plain": (even(40, 3000), None, ["-bf", "2", "-g", "20", "-use_editlist", "0"]),
     "rest": (even(100, 3000), 60 * 3000, ["-bf", "2", "-g", "50"]),
     "shaky": (shaky(), 3003, ["-bf", "2", "-g", "30"]),
     "phone": (phone(120), 3000, ["-bf", "2", "-g", "30"]),
@@ -114,7 +116,8 @@ def make(name, times, last, options):
                "-video_track_timescale", str(SECOND), "-c:v", "libx264", "-crf", "14", "-x264-params", "scenecut=0", "-threads", "1",
                "-fflags", "+bitexact", "-flags:v", "+bitexact", *options, str(path)]
     subprocess.run(command, input=b"".join(picture(k) for k in range(len(times))), check=True)
-    change(path, last, name == "twice")
+    if last:
+        change(path, last, name == "twice")
     return path
 
 

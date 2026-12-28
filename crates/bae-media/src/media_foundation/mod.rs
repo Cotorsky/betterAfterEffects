@@ -121,6 +121,8 @@ struct Source {
     /// The frame the reader's next sample is due at, at the earliest.
     next: Option<i64>,
     times: Times,
+    /// How much of `start` the first picture is late by its sample table.
+    late: i64,
     /// Only the current decoder output. Released before asking for another
     /// sample of evenly spaced ones; half/full requests for its frames share
     /// the native pixels.
@@ -348,6 +350,12 @@ impl Source {
             // counted from there.
             let wait = fragments.map_or(0, |fragments| fragments.wait(10_000_000));
             let start = start + wait;
+            // Without edits the first picture comes as late as the later ones are reordered. The
+            // sound is placed by it (`sound::after_the_picture`), and so are the frames.
+            let (times, late) = (moov.as_deref())
+                .and_then(|moov| times(moov, rate, count))
+                .unwrap_or((Times::Unknown, 0));
+            let start = start + late;
             let (x, y) = pair(native.GetUINT64(&MF_MT_PIXEL_ASPECT_RATIO).unwrap_or(0));
             let hevc = moov.as_deref().and_then(crate::mp4::hevc_layout);
             // Avoid interpreting YUY2, AYUV or Y410 buffers as NV12.
@@ -389,7 +397,8 @@ impl Source {
                 start,
                 waits: wait > 0,
                 next: Some(0),
-                times: (moov.as_deref()).map_or(Times::Unknown, |moov| times(moov, rate, count)),
+                late,
+                times,
                 current: None,
                 ahead: None,
                 shared_picture: None,
@@ -832,15 +841,16 @@ impl Source {
 }
 
 /// How the pictures of the movie `moov` is the header of are spaced at `rate`, of which it has
-/// `count` frames: the last one can stay for longer, too.
-fn times(moov: &[u8], rate: FrameRate, count: i64) -> Times {
-    let Some(samples) = crate::mp4::video_samples(moov) else {
-        return Times::Unknown;
-    };
-    let mut frames: Vec<i64> = samples.map(|s| frame_index(s.presentation, rate)).collect();
-    frames.sort_unstable();
-    let even = frames.len() as i64 >= count && (0..).zip(&frames).all(|(n, frame)| n == *frame);
-    if even { Times::Even } else { Times::Uneven }
+/// `count` frames (the last one can stay for longer, too), and how late the first one is.
+fn times(moov: &[u8], rate: FrameRate, count: i64) -> Option<(Times, i64)> {
+    let mut times: Vec<i64> = crate::mp4::video_samples(moov)?
+        .map(|s| s.presentation)
+        .collect();
+    times.sort_unstable();
+    let late = (*times.first()?).max(0);
+    let frames = times.iter().map(|time| frame_index(time - late, rate));
+    let even = times.len() as i64 >= count && (0..).zip(frames).all(|(n, frame)| n == frame);
+    Some((if even { Times::Even } else { Times::Uneven }, late))
 }
 
 /// The layout and packed 4:2:2 flag of the reader's current video output type.
@@ -999,7 +1009,7 @@ impl MediaSource for Source {
         let moov = crate::mp4::read_moov(&self.info.path)?;
         let mut sync: Vec<i64> = crate::mp4::video_samples(&moov)?
             .filter(|s| s.sync)
-            .map(|s| frame_index(s.presentation, self.rate))
+            .map(|s| frame_index(s.presentation - self.late, self.rate))
             .filter(|index| (0..count).contains(index))
             .collect();
         sync.sort_unstable();
