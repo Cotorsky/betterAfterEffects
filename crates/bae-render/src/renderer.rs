@@ -491,6 +491,11 @@ fn working_budget() -> u64 {
     UNKNOWN
 }
 
+/// [`RenderError::NoMemory`], and who has it.
+pub(crate) fn no_memory() -> RenderError {
+    RenderError::NoMemory(who_has_it())
+}
+
 /// Which other programs have the card's memory, for an error; empty if none stands out.
 fn who_has_it() -> String {
     #[cfg(feature = "media")]
@@ -1283,6 +1288,7 @@ impl Renderer {
         for squeezed in 1..=TRIES {
             self.hold_back()?;
             let failed = bae_gpu::out_of_memory_errors();
+            let faults = bae_gpu::Faults::begin();
             let look = output
                 .as_ref()
                 .map(|o| (o.grid, o.format, o.uniform.clone(), o.color.clone()));
@@ -1296,7 +1302,7 @@ impl Renderer {
                 };
                 self.render_until_done(comp, request, again, output.take(), shown)
             };
-            if bae_gpu::out_of_memory_errors() == failed {
+            if bae_gpu::out_of_memory_errors() == failed && !faults.any() {
                 if squeezed > 1 {
                     crate::exec::squeeze(0);
                 }
@@ -1307,6 +1313,8 @@ impl Renderer {
                 comp.path,
                 comp.time.as_seconds()
             );
+            // (What it holds is not free, and would be drawn into again.)
+            drop(done);
             self.give_all_back();
             if crate::is_interactive_thread() {
                 return Err(RenderError::Unfinished("graphics memory".into()));
@@ -1325,7 +1333,7 @@ impl Renderer {
             });
         }
         crate::exec::squeeze(0);
-        Err(RenderError::NoMemory(who_has_it()))
+        Err(no_memory())
     }
 
     /// Before a frame is drawn: what BAE gave back of the card's memory is free only when
@@ -1358,6 +1366,14 @@ impl Renderer {
                 (self.gpu).wait_until_or_idle(|idle| idle || began.elapsed() > LONGEST)?;
             }
         }
+        Ok(())
+    }
+
+    /// [`Self::give_all_back`], once the GPU is done with it.
+    pub(crate) fn make_room(&mut self) -> Result<(), RenderError> {
+        self.gpu.wait_idle()?;
+        self.give_all_back();
+        self.gpu.wait_idle()?;
         Ok(())
     }
 
@@ -1923,8 +1939,12 @@ impl Renderer {
         alpha: OutputAlpha,
     ) -> Result<ImageData, RenderError> {
         let available = self.readback_target.take();
+        let faults = bae_gpu::Faults::begin();
         let target = self.output_texture(frame, alpha, available);
         let pixels = bae_gpu::transfer::read_texture(&self.gpu, target.view().texture());
+        if faults.any() {
+            return Err(no_memory());
+        }
         self.readback_target = Some(target);
         Ok(pixels?)
     }
@@ -2043,10 +2063,10 @@ impl Renderer {
         };
         let device = self.gpu.device();
         let (previous, uniform) = self.output_uniform.get_or_insert_with(|| {
-            use wgpu::util::DeviceExt;
+            use bae_gpu::BufferInit as _;
             (
                 params,
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                device.buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("bae-render.output"),
                     contents: &params,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
