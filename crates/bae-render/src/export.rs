@@ -500,6 +500,9 @@ impl ExportReadback {
     /// Converts `frame` to `format` with `alpha` on the GPU and starts copying
     /// it to the CPU. Returns without waiting; `frame` may be dropped (the GPU
     /// orders the copy before any later reuse of its texture).
+    ///
+    /// Where the graphics card has no memory for it, nothing is started: the buffer the
+    /// pixels go to may be that of an earlier frame, and would be written as this one.
     pub fn submit(
         &mut self,
         renderer: &mut Renderer,
@@ -507,8 +510,9 @@ impl ExportReadback {
         alpha: OutputAlpha,
         format: ReadbackFormat,
         tag: u64,
-    ) {
+    ) -> Result<(), RenderError> {
         let device = self.gpu.device();
+        let faults = bae_gpu::Faults::begin();
         let rendered = frame.image.texel_size();
         let resize = self
             .resize
@@ -622,6 +626,18 @@ impl ExportReadback {
             },
         );
         let submission = self.gpu.queue().submit([encoder.finish()]);
+        crate::testing::refuse_output_memory();
+        if faults.any() {
+            // None of what was made for it is kept.
+            self.target = None;
+            self.params = None;
+            self.resampler = None;
+            if let Some(color) = &mut self.color {
+                color.target = None;
+            }
+            self.free.clear();
+            return Err(crate::renderer::no_memory());
+        }
         let mapped: Arc<Mutex<Option<Result<(), String>>>> = Arc::default();
         let callback = mapped.clone();
         staging
@@ -640,6 +656,7 @@ impl ExportReadback {
             alpha,
             tag,
         });
+        Ok(())
     }
 
     /// The oldest frame if its copy has finished (polls the device without
@@ -2271,7 +2288,7 @@ impl FailedEffect {
 }
 
 /// An effect that drew some frames of an export with fewer pictures than its
-/// settings ask for ([`ExportReport`]).
+/// settings ask for, or without its own motion blur ([`ExportReport`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShortEffect {
     /// The effect, the fewest pictures it had in a frame and the most it
@@ -2284,8 +2301,16 @@ pub struct ShortEffect {
 impl ShortEffect {
     /// The warning that says so: `effect “Echo” used 43 of the 60
     /// pictures its settings ask for on frames 0–2: GPU memory has no room
-    /// for more`.
+    /// for more`; or that its own motion blur is missing.
     pub fn warning(&self) -> String {
+        if self.shortage.own_blur {
+            return format!(
+                "effect “{}” was drawn without the motion blur it makes itself on {}: the \
+                 plug-in stopped when it drew it",
+                self.shortage.name,
+                frames_text(&self.frames)
+            );
+        }
         format!(
             "effect “{}” used {} of the {} pictures its settings ask for on {}: GPU memory has \
              no room for more",
@@ -2486,14 +2511,27 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Starts reading `rendered` back, `pending`'s picture.
-    fn submit(&mut self, renderer: &mut Renderer, rendered: &RenderedFrame, pending: Pending) {
+    /// Starts reading `rendered` back, `pending`'s picture. Without memory for that all that
+    /// is only kept for later goes first; then the export stops.
+    fn submit(
+        &mut self,
+        renderer: &mut Renderer,
+        rendered: &RenderedFrame,
+        pending: Pending,
+    ) -> Result<(), RenderError> {
         let sink = self.sink.as_ref().expect("created with the first frame");
         let alpha = sink.alpha().output(pending.comp.background);
         let format = sink.readback_format();
-        self.readback
-            .submit(renderer, rendered, alpha, format, pending.index as u64);
+        let tag = pending.index as u64;
+        let first = (self.readback).submit(renderer, rendered, alpha, format, tag);
+        if let Err(RenderError::NoMemory(_)) = first {
+            renderer.make_room()?;
+            (self.readback).submit(renderer, rendered, alpha, format, tag)?;
+        } else {
+            first?;
+        }
         self.pending.push_back(pending);
+        Ok(())
     }
 }
 
@@ -2576,7 +2614,7 @@ fn redraw(
         let rendered = render_frame(renderer, evaluator, job, &pending.comp, pending.index, None)?;
         let number = pending.frame.unwrap_or(pending.index as i64);
         run.note_bars(&rendered, number, job.settings)?;
-        run.submit(renderer, &rendered, pending);
+        run.submit(renderer, &rendered, pending)?;
     }
     Ok(())
 }
@@ -2672,6 +2710,10 @@ impl crate::graph::CompFrames for Ahead<'_> {
 
     fn animated_controls(&self, effect: &PrimPath, ids: &[u32]) -> bool {
         self.inner.animated_controls(effect, ids)
+    }
+
+    fn moves(&self, mask: &PrimPath) -> bool {
+        self.inner.moves(mask)
     }
 
     fn parameters_at(
@@ -2822,9 +2864,12 @@ fn export_continuous(
                 stopped = true;
                 break;
             }
-            let at = |error: RenderError| match frame {
-                Some(f) => RenderError::Other(format!("frame {f}: {error}")),
-                None => error,
+            let at = |error: RenderError| match (frame, error) {
+                (&Some(frame), RenderError::NoMemory(who)) => {
+                    RenderError::NoMemoryAt { frame, who }
+                }
+                (Some(f), error) => RenderError::Other(format!("frame {f}: {error}")),
+                (None, error) => error,
             };
             let t0 = Instant::now();
             let mut early_warnings = Vec::new();
@@ -2890,7 +2935,10 @@ fn export_continuous(
             }
             let number = frame.unwrap_or(index as i64);
             for s in &rendered.effect_shortages {
-                let known = short_effects.iter_mut().find(|e| e.shortage.path == s.path);
+                let same = |e: &&mut ShortEffect| {
+                    (&e.shortage.path, e.shortage.own_blur) == (&s.path, s.own_blur)
+                };
+                let known = short_effects.iter_mut().find(same);
                 match known {
                     Some(e) => {
                         e.shortage.used = e.shortage.used.min(s.used);
@@ -2959,7 +3007,7 @@ fn export_continuous(
                 draws: rendered.stats.draws,
                 draw_calls: rendered.stats.draw_calls,
             };
-            run.submit(renderer, &rendered, pending);
+            run.submit(renderer, &rendered, pending).map_err(at)?;
             drop(rendered);
             let left = if depth == 1 { 0 } else { depth };
             collect(&mut run, renderer, evaluator, job, left)?;

@@ -40,6 +40,8 @@ pub mod dialog;
 pub mod drawn;
 mod excess;
 mod idle;
+mod moments;
+mod own_blur;
 pub mod scripts;
 
 pub use idle::idle;
@@ -118,6 +120,8 @@ pub struct Plugin {
     /// What it took too much memory for: it does not draw that again.
     excess: excess::Known,
     idles: idle::Idles,
+    /// Whether it is told of motion blur.
+    own_blur: own_blur::OwnBlur,
 }
 
 /// A runner's frame memory as a GPU buffer, and which memory it is.
@@ -234,9 +238,10 @@ struct AheadFrame {
 /// output still in the runner's frame memory until the frame is taken.
 /// The times it asked for values at, if it did not get one ([`Runner::take_asked`]).
 /// And when it was rendered.
+/// (What it asked for at other times: values, and the comp.)
 type Rendered = (
     Option<(Runner, MemoryBuffer)>,
-    Result<Vec<f64>, String>,
+    Result<[Vec<f64>; 2], String>,
     Option<Span>,
 );
 
@@ -1074,6 +1079,7 @@ impl Plugin {
             writes_input: Default::default(),
             excess: Default::default(),
             idles: Default::default(),
+            own_blur: Default::default(),
         }
     }
 
@@ -1193,6 +1199,17 @@ impl Plugin {
                 state.crashes.push(now);
                 if state.crashes.len() == 1 && make_room(self) {
                     tracing::info!("{}: {why}; the frame once more", self.name);
+                    return Err(ONCE_MORE.into());
+                }
+                let hung = RunnerError::Crashed(why.clone()).timed_out();
+                if self.own_blur.crashed(hung) {
+                    // (It is dealt with: it does not count towards switching it off.)
+                    state.crashes.pop();
+                    let how = match self.own_blur.withholds() {
+                        true => " without its motion blur",
+                        false => "",
+                    };
+                    tracing::info!("{}: {why}; once more{how}", self.name);
                     return Err(ONCE_MORE.into());
                 }
                 if state.crashes.len() >= MAX_CRASHES {
@@ -1737,6 +1754,8 @@ pub struct AexEffect {
     values_off: Mutex<HashMap<PrimPath, Vec<f64>>>,
     /// The same of a small frame before the first ([`Self::try_values`]).
     values_off_first: Mutex<Vec<f64>>,
+    /// What it asked about its comp at other times ([`Effect::scene_times`]).
+    moments: Mutex<moments::Moments>,
     /// Frames planned again for that, and how often ([`Self::again_with_values`]).
     values_again: Mutex<HashMap<(PrimPath, Time), u32>>,
     /// It read a layer at another time while it drew, without SmartFX and without having
@@ -1848,6 +1867,7 @@ impl AexEffect {
             gave_up: Default::default(),
             new_state: Default::default(),
             values_off: Mutex::default(),
+            moments: Mutex::default(),
             values_off_first: Mutex::default(),
             values_again: Mutex::default(),
             read_times: Default::default(),
@@ -2010,13 +2030,58 @@ impl AexEffect {
             same: Vec::new(),
             apart: self.own_layers(params).iter().map(|(i, _)| *i).collect(),
             kept: Self::kept(params),
-            shutter: (params.motion_blur).then_some([params.shutter_angle, params.shutter_phase]),
+            shutter: {
+                let shutter = [params.shutter_angle, params.shutter_phase];
+                self.plugin
+                    .own_blur
+                    .told(params.motion_blur.then_some(shutter))
+            },
             sounds: Vec::new(),
             ahead: false,
             place: Self::own_place(params).map(|(_, place)| place),
             beside: Self::beside(params),
             ocio: params.ocio.map(ocio_names),
+            masks_move: params.masks_move,
+            moments: params
+                .moments
+                .iter()
+                .map(|m| self.moment(params, m))
+                .collect(),
         }
+    }
+
+    /// The comp at another time, for a plug-in that asked about it.
+    fn moment(
+        &self,
+        params: &EffectParams<'_>,
+        m: &bae_render::effect::Moment,
+    ) -> bae_aex_host::ipc::Moment {
+        let mut layers = self.comp_layers(params, &m.layers, true);
+        for l in &mut layers {
+            // (They are of all times, and the frame's own has them.)
+            (l.keys, l.definitions) = (None, Vec::new());
+        }
+        bae_aex_host::ipc::Moment {
+            time: m.time.as_seconds(),
+            layers,
+            masks: (1..).zip(&m.masks).map(mask_path).collect(),
+        }
+    }
+
+    /// Whether the frame is to be planned again: its plug-in asked what the comp is at
+    /// `times`, and was told of the frame's. After some tries the frame stays, and says so.
+    fn again_with_moments(&self, params: &EffectParams<'_>, times: &[f64]) -> bool {
+        let now = params.comp_time.as_seconds();
+        let mut moments = self.moments.lock();
+        moments
+            .again(&params.effect.path, now, times)
+            .unwrap_or_else(|| {
+                let why = "it asked what the comp is at other times in every try: \
+                           some of it is as in the frame";
+                tracing::warn!("{}: {why}", self.def.name);
+                bae_render::effect::effect_failed(&self.def.name, why);
+                false
+            })
     }
 
     /// The effect's layer in its comp, and which of the layer's effects it is.
@@ -2776,6 +2841,8 @@ impl AexEffect {
             && !params.ahead.is_empty()
             && params.translated_values.is_none()
             && self.layer_inputs(params.effect).next().is_none()
+            // Nor the comp at other times.
+            && !self.moments.lock().any(&params.effect.path)
             // Nor other values of parameters with expressions.
             && (!Self::has_expression(params)
                 || self.learned_values(&params.effect.path).is_empty())
@@ -3023,7 +3090,7 @@ impl AexEffect {
                 let began = Instant::now();
                 let result = runner
                     .render_in_place(seed, at, &job_values, frame, &[], &comp, &context)
-                    .map(|()| runner.take_asked())
+                    .map(|()| [runner.take_asked(), runner.take_moments()])
                     .map_err(|e| e.to_string());
                 let span = (began, Instant::now());
                 let runner = runner.alive().then_some((runner, memory));
@@ -3085,9 +3152,17 @@ impl AexEffect {
         };
         let why = match &result {
             Err(e) => format!("the plug-in failed: {e}"),
-            Ok(asked) if !asked.is_empty() => {
+            Ok([asked, _]) if !asked.is_empty() => {
                 self.learn_values(&params.effect.path, params.time.as_seconds(), asked);
                 "it asked for parameters at other times".into()
+            }
+            Ok([_, moments]) if !moments.is_empty() => {
+                self.moments.lock().note(
+                    &params.effect.path,
+                    params.comp_time.as_seconds(),
+                    moments,
+                );
+                "it asked what the comp is at other times".into()
             }
             Ok(_) if f.values != values || f.kept != Self::kept(params).id => {
                 "its parameters changed".into()
@@ -3508,10 +3583,16 @@ impl AexEffect {
             }
             self.plugin.weigh(runner, layout.len);
             steps[2] = Instant::now();
-            Ok((frames, frame_memory, asked))
+            Ok((frames, frame_memory, (asked, runner.take_moments())))
         })?;
         self.note_own(ctx.gpu, params, (steps[1], steps[2]));
-        if self.again_with_values(params, &asked) {
+        if self.plugin.own_blur.drew() {
+            let detail = "it is not told of the composition's motion blur";
+            self.plugin.notice(NoticeKind::NoOwnBlur, detail.into());
+        }
+        let (asked, moments) = asked;
+        let again = self.again_with_values(params, &asked);
+        if self.again_with_moments(params, &moments) || again {
             return Err(MORE_VALUES.into());
         }
         let image = self.read_output(
@@ -3752,7 +3833,10 @@ fn layer_stream_of(attr: &str) -> Option<i32> {
 fn key_set(curves: &bae_render::effect::LayerCurves) -> bae_aex_host::keys::KeySet {
     use bae_aex_host::keys::{KeySet, StreamKeys};
     let make = || -> Arc<[StreamKeys]> {
-        let marker = |at: &Time| (*at, bae_model::Keyframe::linear(Value::Float(0.0)));
+        let marker = |m: &bae_render::effect::MarkerFacts| {
+            let text = serde_json::to_string(&ae_marker(m)).unwrap_or_default();
+            (m.time, bae_model::Keyframe::linear(Value::String(text)))
+        };
         let own = curves.curves.iter().filter_map(|c| {
             Some(StreamKeys {
                 which: layer_stream_of(c.attr)?,
@@ -3829,6 +3913,30 @@ fn mask_path((id, m): (u32, &bae_render::RenderMask)) -> MaskPath {
     }
 }
 
+/// A marker as AE's marker values have it.
+fn ae_marker(m: &bae_render::effect::MarkerFacts) -> bae_aex_host::ipc::Marker {
+    let named = |(name, value): &(String, String)| {
+        let name = bae_interop_ae::names::decode_segment(name)?.match_name;
+        Some((name, value.clone()))
+    };
+    let texts = [
+        &m.comment,
+        &m.chapter,
+        &m.url,
+        &m.frame_target,
+        &m.cue_point_name,
+    ];
+    bae_aex_host::ipc::Marker {
+        time: m.time,
+        duration: [m.duration.flicks(), Time::FLICKS_PER_SECOND],
+        texts: texts.map(String::clone),
+        parameters: m.parameters.iter().filter_map(named).collect(),
+        label: m.label as i32,
+        navigation: !m.event,
+        protected: m.protected,
+    }
+}
+
 /// A comp as AEGP's comp queries see it, rendered at `scale`.
 pub fn comp_info(c: &bae_render::effect::CompFacts, scale: f64) -> CompInfo {
     CompInfo {
@@ -3865,7 +3973,39 @@ pub fn comp_info(c: &bae_render::effect::CompFacts, scale: f64) -> CompInfo {
         }),
         downsample: (1.0 / scale).round().max(1.0) as u32,
         project: c.project.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        display: bae_aex_host::ipc::TimeDisplay {
+            frames: c.in_frames,
+            drop_frame: c.drop_frame,
+        },
+        markers: c.markers.iter().map(ae_marker).collect(),
+        colors: c.working_space.as_ref().and_then(working_colors),
     }
+}
+
+/// A working space as an ICC profile says it: its colours under a white of D50.
+fn working_colors(
+    (name, space): &(String, bae_color::ColorSpace),
+) -> Option<bae_aex_host::ipc::WorkingColors> {
+    use bae_aex_host::ipc::{ToneCurve, WorkingColors};
+    use bae_color::{Adaptation, TransferFunction as Curve, math, primaries::white};
+    let gamut = space.gamut()?;
+    let adapted = Adaptation::Bradford.matrix(gamut.white, white::D50);
+    let xyz = math::mul(&adapted, &gamut.rgb_to_xyz());
+    Some(WorkingColors {
+        name: name.clone(),
+        colorants: [0, 1, 2].map(|c| xyz.map(|row| row[c])),
+        curve: match space.transfer()? {
+            Curve::Linear => ToneCurve::Power(1.0),
+            Curve::Gamma(g) => ToneCurve::Power(g),
+            Curve::Srgb => ToneCurve::Srgb,
+            curve => ToneCurve::Points(
+                (0..256)
+                    .map(|i| curve.decode(f64::from(i) / 255.0).clamp(0.0, 1.0) * 65535.0)
+                    .map(|v| v.round() as u16)
+                    .collect(),
+            ),
+        },
+    })
 }
 
 /// AE's units of time in a comp at `rate`: how many are a second, and how many
@@ -4006,6 +4146,10 @@ fn layer_facts(
             has_audio: s.has_audio,
             label: s.label as i32,
             comment: s.comment.clone(),
+        }),
+        light: f.light.as_ref().map(|(kind, source)| {
+            let source = source.as_ref().map(|path| ae_layer_id(layers, path));
+            (kind.clone(), source)
         }),
     }
 }
@@ -4339,6 +4483,12 @@ impl Effect for AexEffect {
         times
     }
 
+    fn scene_times(&self, params: &EffectParams<'_>) -> Vec<Time> {
+        let moments = self.moments.lock();
+        let times = moments.of(&params.effect.path, params.comp_time.as_seconds());
+        times.into_iter().map(Time::from_seconds).collect()
+    }
+
     /// What of its input a SmartFX plug-in checks out for `output`
     /// (SMART_PRE_RENDER): only that is rendered for it. Others get their
     /// whole input, as in AE.
@@ -4384,7 +4534,12 @@ impl Effect for AexEffect {
         match excess.keep_from(params, input.rect, || {
             self.render_cpu(ctx, params, input, output_roi)
         }) {
-            Ok(image) => Ok(image),
+            Ok(image) => {
+                if params.motion_blur && self.plugin.own_blur.withholds() {
+                    bae_render::effect::effect_without_own_blur(params, &self.def.name);
+                }
+                Ok(image)
+            }
             // From now on frames come with what it asked for: this one again,
             // too, not without the effect.
             Err(e) if asked_more(&e, params.comp_layers) => {
@@ -4865,7 +5020,7 @@ mod tests {
             );
             ahead.runners = 3;
             let job = std::thread::spawn(|| -> Rendered {
-                (Some((stand_in(), None)), Ok(Vec::new()), None)
+                (Some((stand_in(), None)), Ok(Default::default()), None)
             });
             while !job.is_finished() {
                 std::thread::sleep(Duration::from_millis(5));
@@ -5569,6 +5724,7 @@ mod tests {
                     input: None,
                     renders: Vec::new(),
                     values_at: Vec::new(),
+                    moments_at: Vec::new(),
                     varies,
                     mixed,
                     whole: false,

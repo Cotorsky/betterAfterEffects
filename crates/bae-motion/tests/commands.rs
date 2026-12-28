@@ -2482,10 +2482,14 @@ fn in_and_out_points_stop_at_the_source() {
     };
     set(&mut fx, &layer, "stretch", Value::Float(200.0));
     assert_eq!(trim(&mut fx, &layer, None, Some(99)), (1, 21));
-    // What an older project has past it stays, until that end is set.
+    // What an older project has past it stays in the layer, until that end is
+    // set, though the layer ends with its source.
+    let kept = |fx: &Fx| query::stored_timing(&fx.stage, &layer).out_point.0 / SEC;
     set(&mut fx, &layer, "out_point", Value::Time(Time(40 * SEC)));
-    assert_eq!(trim(&mut fx, &layer, Some(3), None), (3, 40));
+    assert_eq!(trim(&mut fx, &layer, Some(3), None), (3, 21));
+    assert_eq!(kept(&fx), 40);
     assert_eq!(trim(&mut fx, &layer, None, Some(35)), (3, 21));
+    assert_eq!(kept(&fx), 21);
     fx.run(
         "layer.time_remap",
         json!({"layers": [layer], "enabled": true}),
@@ -3052,6 +3056,29 @@ fn remove_unused_consolidate_and_reduce_project() {
     assert_eq!(out["removed"], 2);
     assert!(fx.stage.has_prim(&side) && !fx.stage.has_prim(&main) && !fx.stage.has_prim(&a));
     assert!(fx.try_run("item.reduce", json!({"items": []})).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Two layers of one Photoshop or Illustrator file are not the same footage; the same layer
+/// twice is.
+#[test]
+fn consolidating_keeps_the_layers_of_a_file_apart() {
+    let dir = std::env::temp_dir().join(format!("bae-consolidate-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, key) in [("art.psd", "psd:layer"), ("art.ai", "ai:layer")] {
+        let file = dir.join(name);
+        std::fs::write(&file, b"art").unwrap();
+        let mut fx = Fx::new();
+        let mut import = |layer: i64| {
+            let attrs = json!({ key: Value::Int(layer) });
+            let files = json!({"files": [{"path": file, "attrs": attrs}]});
+            p(fx.run("item.import", files)["items"][0].as_str().unwrap())
+        };
+        let (first, second, again) = (import(1), import(2), import(1));
+        assert_eq!(fx.run("item.consolidate", json!({}))["removed"], 1);
+        let left = [&first, &second, &again].map(|item| fx.stage.has_prim(item));
+        assert_eq!(left, [true, true, false], "{name}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
