@@ -1106,7 +1106,8 @@ impl AnimEvaluator {
         else {
             return;
         };
-        if asset.value("has_audio").and_then(Value::as_bool) != Some(true) {
+        let comp = asset.prim_type() == Some(&bae_model::PrimType::COMP);
+        if !comp && asset.value("has_audio").and_then(Value::as_bool) != Some(true) {
             return;
         }
         let comp_duration = stage
@@ -1115,6 +1116,12 @@ impl AnimEvaluator {
             .and_then(Value::as_time)
             .unwrap_or(Time::MAX);
         let timing = bae_anim::layer_timing(&view, comp_duration);
+        if timing.stretch_percent() < 0.0 {
+            // No sound at all, not even a line for silence.
+            let none = Value::FloatList(Vec::new());
+            fx.params.push((crate::effect::AUDIO_VISUAL_VALUES, none));
+            return;
+        }
         let sound = bae_media::ItemSound::of(&asset);
         // AE's waveform reads the whole samples within the duration.
         let count = if spectrum {
@@ -1123,7 +1130,23 @@ impl AnimEvaluator {
             (duration * f64::from(RATE)).floor()
         }
         .max(1.0) as usize;
-        let samples = if let Some(preview) = &mut self.preview_audio {
+        let samples = if comp {
+            // Mixed as it is heard: its layers' own places, levels and switches count.
+            let layer = layer.clone();
+            let frames = crate::eval::EvaluatorFrames {
+                stage,
+                evaluator: self,
+            };
+            let Some(sound) = crate::graph::comp_sound(&frames, &layer) else {
+                return;
+            };
+            let rate = f64::from(RATE);
+            let place = (timing, start, count, channel);
+            visual_audio::window(rate, 2, place, |first, count, hear| {
+                hear(&sound.read(first as f64 / rate, count as usize, RATE)?);
+                Ok(())
+            })
+        } else if let Some(preview) = &mut self.preview_audio {
             let at = bae_model::asset::sound_time(&asset, timing.layer_time(ec.time));
             match preview.source(&asset, at, &mut self.spectrum_plans) {
                 Ok(Some(source)) => visual_audio::AudioWindows::read_source(
