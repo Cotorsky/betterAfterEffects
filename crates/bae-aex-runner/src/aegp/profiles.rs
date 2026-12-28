@@ -60,9 +60,11 @@ fn of<'a>(profile: ae::AEGP_ConstColorProfileP) -> Option<&'a Profile> {
     known.then(|| unsafe { &*profile.cast::<Profile>() })
 }
 
-/// The gamma AE says a curve has about.
+/// The gamma AE says a curve has about. Of 2.4 it is this number and no other: Deep Glow 2
+/// draws with it.
 fn gamma(curve: &ToneCurve) -> f32 {
     match curve {
+        ToneCurve::Power(g) if (g - 2.4).abs() < 1e-4 => 2.399_993_7,
         ToneCurve::Power(g) => *g as f32,
         ToneCurve::Srgb => 2.2,
         ToneCurve::Points(points) => {
@@ -457,6 +459,8 @@ mod tests {
             assert_eq!((back.name.as_str(), back.rgb), ("Rec.709 Gamma 2.4", true));
             assert!((back.gamma - want).abs() < 0.02, "{} {want}", back.gamma);
         }
+        // To the last bit: a plug-in's picture goes by it.
+        assert_eq!(gamma(&rec709().curve), 2.399_993_7);
         assert!(read(&[0; 128]).is_none());
         assert!(read(b"acsp").is_none());
     }

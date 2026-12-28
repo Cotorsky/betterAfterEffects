@@ -40,6 +40,7 @@ impl FrameCall {
             whole: None,
             others: Vec::new(),
             layer_ids: Vec::new(),
+            apart: Vec::new(),
             input_asked: None,
             asks_whole: false,
             wanted: Vec::new(),
