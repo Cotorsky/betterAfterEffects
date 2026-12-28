@@ -198,6 +198,29 @@ trees.layers.addLight("a light", [W / 2, H / 2]).property("ADBE Light Options Gr
 CHANGE(fx, 23);
 CHANGE(fx, 24);
 CHANGE(fx, 25);
+// Every kind of shape and of text selector there is, as it is made.
+var every = comp("all kinds", 25, 4);
+var made = every.layers.addShape();
+made.name = "shapes";
+var items = ["Group", "Shape - Rect", "Shape - Ellipse", "Shape - Star", "Shape - Group", "Graphic - Fill", "Graphic - Stroke",
+    "Graphic - G-Fill", "Graphic - G-Stroke", "Filter - Merge", "Filter - Offset", "Filter - PB", "Filter - Repeater", "Filter - RC",
+    "Filter - Trim", "Filter - Twist", "Filter - Roughen", "Filter - Wiggler", "Filter - Zigzag"];
+function MAKE(item) {
+    TRY(item, function () { made.property("ADBE Root Vectors Group").addProperty("ADBE Vector " + item); });
+}
+for (var i = 0; i < items.length; i += 1) MAKE(items[i]);
+var spoken = every.layers.addText("Abc");
+spoken.name = "words";
+var selectors = ["Selector", "Wiggly Selector", "Expressible Selector"];
+function SELECT(selector) {
+    TRY(selector, function () {
+        var animators = spoken.property("ADBE Text Properties").property("ADBE Text Animators");
+        var animator = animators.numProperties ? animators.property(1) : animators.addProperty("ADBE Text Animator");
+        animator.property("ADBE Text Selectors").addProperty("ADBE Text " + selector);
+    });
+}
+for (var j = 0; j < selectors.length; j += 1) SELECT(selectors[j]);
+CHANGE(fx, 26);
 drop.dropFrame = true;
 DRAW("first", first, [0, 1]);
 DRAW("moving", moving, [1]);

@@ -150,7 +150,10 @@ fn ask(a: &Ask) {
     // SAFETY: the host's structs and suites, as their bindings say.
     unsafe {
         // (By then all the others were asked often enough.)
-        if a.is("USER_CHANGED_PARAM 23") || a.is("USER_CHANGED_PARAM 24") {
+        if ["23", "24", "26"]
+            .iter()
+            .any(|n| a.is(&format!("USER_CHANGED_PARAM {n}")))
+        {
             trees::ask(a);
             return log::at("done");
         }
