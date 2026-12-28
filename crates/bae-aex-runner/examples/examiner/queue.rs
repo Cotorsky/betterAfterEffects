@@ -91,7 +91,7 @@ pub unsafe fn ask(a: &Ask) {
         let mut n = -7;
         let e = call!(s.item, AEGP_GetNumOutputModulesForRQItem(first, &mut n));
         a.note(I, "how many output modules", e, n);
-        let mut module = std::ptr::null_mut();
+        let mut module: ae::AEGP_OutputModuleRefH = std::ptr::null_mut();
         for place in [0, 1, 4] {
             let mut one = std::ptr::null_mut();
             let e = call!(
