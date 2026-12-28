@@ -81,7 +81,16 @@ impl bae_gpu::WarmUp for Thumbnails {
     }
 }
 
+/// Whether `path` is in the cloud only: nobody asked for all of it to be fetched, a picture as
+/// small as this is not worth it.
+fn is_away(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| bae_platform::disk::is_away(&meta))
+}
+
 fn thumbnail(path: &Path) -> Option<ColorImage> {
+    if is_away(path) {
+        return None;
+    }
     let mut source = crate::import::formats()
         .open(path, &bae_media::OpenOptions::default())
         .ok()?;
@@ -124,6 +133,20 @@ fn thumbnail(path: &Path) -> Option<ColorImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (`attrib +O` marks a file as OneDrive marks those that are not here.)
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_the_cloud_only_is_not_fetched_for_its_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("still.png");
+        std::fs::write(&path, crate::tests::PNG_1X1).unwrap();
+        for (mark, there) in [("+O", false), ("-O", true)] {
+            let mut attrib = std::process::Command::new("attrib");
+            assert!(attrib.arg(mark).arg(&path).status().unwrap().success());
+            assert_eq!(thumbnail(&path).is_some(), there, "{mark}");
+        }
+    }
 
     #[test]
     fn browser_and_import_read_the_same_media_and_its_sidecar() {
