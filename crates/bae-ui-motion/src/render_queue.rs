@@ -1973,6 +1973,9 @@ pub(crate) fn failure_message(error: &RenderError, tr: fn(&'static str) -> &'sta
             .replace("{file}", file)
             .replace("{reason}", message),
         RenderError::Gpu(bae_gpu::GpuError::Stopped) => tr(GPU_STOPPED).to_owned(),
+        RenderError::NoMemoryAt { frame, .. } => {
+            tr(NO_MEMORY).replace("{frame}", &frame.to_string())
+        }
         error => error.to_string(),
     }
 }
@@ -2375,6 +2378,7 @@ fn gpu_stopped() -> RenderError {
 
 const UNREADABLE: &str = "The render stopped at frame {frame}: the footage “{file}” could not be read ({reason}). Check the file, or import it again, then render again.";
 
+const NO_MEMORY: &str = "There is not enough graphics memory for frame {frame}, so the render stopped there. Close other programs that use the graphics card, render at a lower resolution, or turn off Enable Multi-Frame Rendering in Preferences > Memory & CPU, then render again.";
 const GPU_STOPPED: &str = "The GPU stopped drawing, so the frames would come out black. Save the project and restart BAE, then render again.";
 
 /// The output file to write (AE rules):
@@ -4351,6 +4355,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "帧范围超出了合成（0–{last}）。",
     ),
     ("The composition no longer exists.", "合成已不存在。"),
+    (
+        "There is not enough graphics memory for frame {frame}, so the render stopped there. Close other programs that use the graphics card, render at a lower resolution, or turn off Enable Multi-Frame Rendering in Preferences > Memory & CPU, then render again.",
+        "第 {frame} 帧显存不够，渲染停在了那里。关掉其他占用显卡的程序，或者降低渲染的分辨率，或者在“首选项 > 内存和 CPU”里关掉“启用多帧渲染”，再渲染一次。",
+    ),
     (
         "The GPU stopped drawing, so the frames would come out black. Save the project and restart BAE, then render again.",
         "GPU 已停止绘制，渲染出来的帧会是全黑的。请保存项目、重新启动 BAE 后再渲染。",
