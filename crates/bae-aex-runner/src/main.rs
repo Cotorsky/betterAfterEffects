@@ -644,7 +644,6 @@ fn one_layer(
         keys: None,
     };
     let comp = CompInfo {
-        project: None,
         id: 3,
         name: "comp".into(),
         width,
@@ -667,7 +666,7 @@ fn one_layer(
         downsample: 1,
         label: 15,
         comment: String::new(),
-        default_camera: None,
+        ..CompInfo::default()
     };
     let context = FrameContext {
         comp: Some(comp),
@@ -1209,7 +1208,10 @@ fn serve() -> u8 {
             Request::Idle { active_comp, stamp } => {
                 let mut script = |source: &str| run_in_bae(&mut output, &mut input, source);
                 bae_aex_runner::idle(active_comp, stamp, &mut script);
-                Reply::Done
+                match bae_aex_runner::wants_idle_time() {
+                    true => Reply::IdleAgain,
+                    false => Reply::Done,
+                }
             }
             request => state.handle(request),
         };
