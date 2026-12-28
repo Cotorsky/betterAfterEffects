@@ -5,7 +5,7 @@
 pub const REPOSITORY: &str = "https://github.com/FELIXDAD/betterAfterEffects";
 /// Whether rimlight.studio has the downloads. With `false` nothing in BAE names it as a place
 /// to get BAE from, and nobody asks it for new versions: this is all there is to change.
-const SITE_HAS_DOWNLOADS: bool = true;
+const SITE_HAS_DOWNLOADS: bool = false;
 /// The downloads at the maker's own site, where it has them.
 pub const DOWNLOADS: Option<&str> = match SITE_HAS_DOWNLOADS {
     true => Some("https://rimlight.studio/docs/bae/#download"),
