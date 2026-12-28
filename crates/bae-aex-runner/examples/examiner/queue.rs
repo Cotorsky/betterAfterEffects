@@ -67,7 +67,10 @@ pub unsafe fn ask(a: &Ask) {
         if first.is_null() {
             return;
         }
-        // (After Effects 26.2.1 ends at AEGP_GetCompFromRQItem without a window.)
+        // (After Effects 26.2.1 without a window ends at the first question to the item.)
+        if !crate::log::is_bae() {
+            return;
+        }
         about(a, &s, first, "at first");
         let text = "a note 备注";
         let wide: Vec<_> = text.encode_utf16().chain([0]).map(|u| u as _).collect();
