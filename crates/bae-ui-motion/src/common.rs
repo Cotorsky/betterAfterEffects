@@ -1782,7 +1782,12 @@ pub(crate) fn popup_menu(resp: &egui::Response, add: &mut dyn FnMut(&mut Ui)) {
 
 /// `widgets::menu_button(ui, title, add)` (a submenu inside a menu).
 pub(crate) fn submenu(ui: &mut Ui, title: &str, add: &mut dyn FnMut(&mut Ui)) {
-    widgets::menu_button(ui, title, |ui| add(ui));
+    // The lines begin as those of the menu it opens from, which can have room for marks.
+    let room = ui.spacing().button_padding.x;
+    widgets::menu_button(ui, title, |ui| {
+        ui.spacing_mut().button_padding.x = room;
+        add(ui);
+    });
 }
 
 /// [`submenu`] for a list that may be longer than the window: it scrolls then.
