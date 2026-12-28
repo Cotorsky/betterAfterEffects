@@ -51,6 +51,8 @@ macro_rules! missing {
 #[rustfmt::skip]
 mod ae_suites;
 mod aegp;
+#[cfg(target_os = "macos")]
+mod bundle;
 mod color;
 mod crash;
 mod drawbot;
@@ -77,7 +79,8 @@ mod trace;
 pub mod using;
 
 pub use aegp::{
-    Script, discover, discovered, has_idle_hooks, idle, over, script, set_idle_stamp, with_scripts,
+    Script, discover, discovered, has_idle_hooks, idle, over, script, set_idle_stamp,
+    wants_idle_time, with_scripts,
 };
 pub use crash::{ending, report_crashes};
 pub use trace::timing_on;
