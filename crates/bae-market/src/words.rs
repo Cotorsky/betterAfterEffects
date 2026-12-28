@@ -172,6 +172,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "它来自 GitHub 上的 {repository}，没有经过我们检查。",
     ),
     (
+        crate::github::MAY_HANG,
+        "没检查过的效果，第一次画的时候有可能把显卡卡死，先把工程存好。",
+    ),
+    (
         "Put both files into the release: people install from the repository by the small one.",
         "两个文件一起放进 Release：别人从你的仓库安装，靠的是小的那个。",
     ),

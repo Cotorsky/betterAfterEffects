@@ -361,7 +361,11 @@ fn install(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
 fn unchecked(staged: &Staged) -> Option<String> {
     let from = staged.repository()?.to_string();
     let text = tr("It is {repository}'s, from GitHub. Nobody at BAE has looked at it.");
-    Some(text.replace("{repository}", &from))
+    let mut text = text.replace("{repository}", &from);
+    if !staged.manifest().effects.is_empty() {
+        text += &format!("\n{}", tr(crate::github::MAY_HANG));
+    }
+    Some(text)
 }
 
 enum Put {

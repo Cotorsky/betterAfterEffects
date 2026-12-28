@@ -19,6 +19,9 @@ use crate::catalog::{Catalog, Release, Words};
 use crate::market::UpdateFrom;
 use crate::{Installed, Market, Origin, Problem, Staged, Update, files};
 
+/// What whoever has an effect out of a repository should know before it is drawn.
+pub const MAY_HANG: &str = "An effect nobody has checked could hang the graphics card when it is \
+                            drawn for the first time. Save your project before.";
 /// What `bae plugin pack` writes beside a package. It has the same name in every release.
 pub const NOTE: &str = "bae-plugin.json";
 const LARGEST_NOTE: u64 = 64 << 10;

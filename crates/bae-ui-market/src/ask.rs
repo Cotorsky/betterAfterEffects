@@ -14,7 +14,7 @@ const WIDTH: f32 = 440.0;
 const WARNING: Color32 = Color32::from_rgb(0xf2, 0x8c, 0x1a);
 
 pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
-    let (name, id, version, grants, whose) = {
+    let (name, id, version, grants, whose, draws) = {
         let state = service.state();
         let Some(asked) = state.asked.front() else {
             return;
@@ -29,6 +29,7 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
             plugin.version.to_string(),
             asked.ask.grants.clone(),
             asked.staged.repository().map(ToString::to_string),
+            !asked.staged.manifest().effects.is_empty(),
         )
     };
     let window = egui::Id::new("market ask");
@@ -58,6 +59,9 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
         if let Some(whose) = &whose {
             let text = tr("It is {repository}'s, from GitHub. Nobody at BAE has looked at it.");
             line(ui, true, &text.replace("{repository}", whose));
+            if draws {
+                line(ui, true, tr(bae_market::github::MAY_HANG));
+            }
         }
         ui.add_space(2.0);
         let hint = tr("BAE lets it do nothing else. Another version that wants more asks again.");
