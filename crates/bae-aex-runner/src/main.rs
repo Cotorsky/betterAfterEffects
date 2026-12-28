@@ -757,7 +757,7 @@ struct State {
     kept: AllKept,
     shm: Option<Mapping>,
     /// Those of the comp the request is about.
-    layers: Option<std::sync::Arc<Vec<CompLayer>>>,
+    layers: Option<std::sync::Arc<[CompLayer]>>,
 }
 
 /// What the plug-in keeps of each instance, which BAE sends once.
