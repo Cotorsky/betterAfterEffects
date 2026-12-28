@@ -19,6 +19,7 @@ use after_effects_sys as ae;
 use bae_aex_host::ipc::{CompInfo, LayerDetail};
 
 use super::collections::{layer_item, layers, new_collection};
+use super::footage;
 use super::idle::{self, give, quoted};
 use super::script::{idle_comp, item_handle, item_id};
 use super::{STUB_SLOTS, Stub, bad, by_name, draws, frame_now, fresh, locked, ok};
@@ -811,7 +812,7 @@ unsafe extern "C" fn create_vector(comp: ae::AEGP_CompH, out: *mut ae::AEGP_Laye
     unsafe { create(comp, "c.layers.addShape()", out) }
 }
 
-/// AEGP_CreateComp: in the project's root (BAE gives no folder handles).
+/// AEGP_CreateComp: in the project's own folder without another.
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn create_comp<const WIDE: bool>(
     folder: ae::AEGP_ItemH,
@@ -834,19 +835,25 @@ unsafe extern "C" fn create_comp<const WIDE: bool>(
                 .map(|r| f64::from(r.num) / f64::from(r.den))
         };
         let args = (
-            folder.is_null(),
+            footage::folder(folder),
             idle::name(name, WIDE),
             ratio(aspect),
             length.as_ref().and_then(seconds),
             ratio(rate),
         );
-        let (true, Some(name), Some(aspect), Some(length), Some(fps)) = args else {
+        let (Some(into), Some(name), Some(aspect), Some(length), Some(fps)) = args else {
             return bad();
         };
-        let source = format!(
-            "app.project.items.addComp({}, {width}, {height}, {aspect}, {length}, {fps}).id",
+        let made = format!(
+            "app.project.items.addComp({}, {width}, {height}, {aspect}, {length}, {fps})",
             quoted(&name)
         );
+        let source = match folder.is_null() {
+            true => format!("{made}.id"),
+            false => {
+                format!("(function (c) {{ c.parentFolder = {into}; return c.id; }})({made})")
+            }
+        };
         let made = idle::comp_handle(idle::run(&source)).map(|i| i.cast());
         give(made, out)
     }

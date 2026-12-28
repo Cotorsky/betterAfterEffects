@@ -446,6 +446,11 @@
   - 撤销组：`AEGP_StartUndoGroup` 到 `EndUndoGroup` 之间的脚本带同一个 `UndoGroup`，用户撤销一次就都没了。
   - 测试插件 `examples/stays.rs` 做的事和 FX Console 一样（自己看键盘、开窗口、按名字加效果）。`tests/stays.rs`：叫不叫、脚本、崩溃、结束；Windows 上另有真窗口真按键的一条。
   - 还没做：菜单命令、面板、写关键帧、渲染一帧（FX Console 的截图）、`AEGP_CauseIdleRoutinesToBeCalled`。
+- [x] 读写整个工程（2026-12-28，接口总表的第 ④ 批）：
+  - 量法：考官插件 `examples/examiner/{changes,trees,queue,library}.rs`（用户改参数时问的第 20–25 部分）在 AE 26.2.1 里建合成、改图层、走属性树、动渲染队列，每个回答记下来（`tests/examiner/ae-26.2.1.tsv`），再问 BAE。
+  - 结构见 `docs/spec/aex-compat.md` 3.14 的“读写工程”。
+  - AE 里量到的几条：渲染队列的项从 1 数；`AEGP_SetLayerParent` 不挪图层的值，图层会跳；设“朝向摄像机”会把图层变成三维；复制出来的图层在原来的下面；没改过名的图层名字是空的。
+  - AE 会崩、所以没法量的：问摄像机、灯光的蒙版范围；同一层的另一张蒙版删掉以后，再用先前拿到的蒙版流。
 - [ ] 之后：自定义界面（PF_Cmd_EVENT）；.aep 导入时还原为插件效果；按 5090 统计的用量逐个测真实插件（Mocha、BSKLQRLHT、Deep Glow、Unmult、rg shadow）。
 
 ## 请求（其他工作流在这里留言）
