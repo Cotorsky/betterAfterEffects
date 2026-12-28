@@ -3,7 +3,7 @@
 //!
 //! * macOS: `.plugin` and `.bundle` bundles; Windows: `.aex` files.
 //! * macOS: aliases to one of these or to a folder are followed. (Windows' shortcuts
-//!   are not: After Effects passes over them.)
+//!   are not: After Effects passes over them, as its guide for plug-ins says; not tried.)
 //! * Folders whose name is in parentheses or begins with `~` are skipped (AE's
 //!   convention for switching plug-ins off; [`switched_off`]).
 //! * The same match name twice: the higher effect version wins, of the same
