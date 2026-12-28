@@ -448,5 +448,6 @@ jobs:
           path: |
             out/**/*.png
             out/**/*.txt
+            out/**/*.ffx
           if-no-files-found: warn
           retention-days: 14
