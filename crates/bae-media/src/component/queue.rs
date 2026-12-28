@@ -109,8 +109,11 @@ impl Decoder {
                 break;
             }
             decoded = true;
-            let seconds = self.reader.seconds();
-            let frame = seconds.map_or(index, |at| (at / frame_seconds).round() as i64);
+            let frame = match self.reader.seconds() {
+                Some(at) => (at / frame_seconds).round() as i64,
+                // (A stream without times: one after the other.)
+                None => self.last.as_ref().map_or(index, |(before, _)| before + 1),
+            };
             let image = self.reader.take_image()?;
             if frame > index {
                 // (A movie whose header does not tell.)
@@ -126,18 +129,20 @@ impl Decoder {
             None => Err(MediaError::decode(&self.reader.path, "end of video")),
         }
     }
+    /// Frame `index` by a new reader that does without the graphics card.
+    fn in_software(&mut self, index: i64) -> Result<Image, MediaError> {
+        let path = &self.reader.path;
+        let reader = Reader::open(path, 0, false, self.reader.cancel.clone())?;
+        *self = Self::new(reader, self.rate);
+        self.advance(index).map(|(image, _)| image)
+    }
     fn read(&mut self, index: i64) -> Result<Image, MediaError> {
         let _timer = crate::timing::Timed::new(crate::timing::Stage::Decode);
         let sequential = self.next == Some(index) && index > 0;
         let start = std::time::Instant::now();
         match self.advance(index) {
             Err(MediaError::Canceled) => Err(MediaError::Canceled),
-            Err(_) if self.reader.hardware => {
-                let path = &self.reader.path;
-                let reader = Reader::open(path, 0, false, self.reader.cancel.clone())?;
-                *self = Self::new(reader, self.rate);
-                self.advance(index).map(|(image, _)| image)
-            }
+            Err(_) if self.reader.hardware => self.in_software(index),
             Ok((image, decoded)) => {
                 if sequential && decoded {
                     super::admission::observe(
@@ -299,5 +304,45 @@ mod tests {
         assert!(!state.continues(13, true));
         assert!(!state.continues(9, false));
         assert!(!state.continues(19, false));
+    }
+
+    fn opened(name: &str) -> Decoder {
+        assert!(super::super::installed());
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let reader = Reader::open(&path.join(name), 0, false, cancel).unwrap();
+        let rate = reader.stream().rate;
+        Decoder::new(reader, FrameRate::new(rate.num as u32, rate.den as u32))
+    }
+
+    /// Pictures that come without a time are a frame each: looking for a second one of a frame
+    /// ends with the next picture, not with the movie.
+    #[test]
+    #[ignore = "needs the decoder component in a BAE_HOME of its own"]
+    fn pictures_without_times_follow_one_another() {
+        for uneven in [false, true] {
+            let mut decoder = opened("uneven/no-times.h264");
+            decoder.uneven = uneven;
+            for index in 0..39 {
+                decoder.advance(index).unwrap();
+                assert_eq!(decoder.reader.seconds(), None);
+                assert_eq!(decoder.last.as_ref().unwrap().0, index, "uneven: {uneven}");
+                assert!(!decoder.ended, "uneven: {uneven}, {index}");
+            }
+        }
+    }
+
+    /// Without the graphics card it goes on where it was, not at the start.
+    #[test]
+    #[ignore = "needs the decoder component in a BAE_HOME of its own"]
+    fn software_goes_on_at_the_frame_that_failed() {
+        let mut decoder = opened("h264-192x128.mp4");
+        for index in 0..30 {
+            decoder.advance(index).unwrap();
+        }
+        decoder.in_software(30).unwrap();
+        assert_eq!(decoder.last.as_ref().unwrap().0, 30);
+        decoder.advance(31).unwrap();
+        assert_eq!(decoder.last.as_ref().unwrap().0, 31);
     }
 }

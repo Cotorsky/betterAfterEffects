@@ -52,6 +52,8 @@ MOVIES = {
     "plain": (even(40, 3000), None, ["-bf", "2", "-g", "20", "-use_editlist", "0"]),
     "rest": (even(100, 3000), 60 * 3000, ["-bf", "2", "-g", "50"]),
     "shaky": (shaky(), 3003, ["-bf", "2", "-g", "30"]),
+    # A film with pulldown: two and three fields by turns, so its header has twice and a half the rate.
+    "pulldown": ([round(i * 5 // 2 * 1501.5) for i in range(48)], 4505, ["-bf", "2", "-g", "24"]),
     "phone": (phone(120), 3000, ["-bf", "2", "-g", "30"]),
     "screen": (screen(), 9000, ["-bf", "3", "-g", "250"]),
 }
@@ -139,6 +141,10 @@ def main():
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-itsoffset", "0.5", "-i", str(OUT / "gap-b.mp4"), "-f", "lavfi", "-t", "2.8", "-i", "anullsrc=r=48000:cl=mono",
                     "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "16k", "-video_track_timescale", str(SECOND), "-fflags", "+bitexact", str(late)], check=True)
     lines.append(told(late))
+    # Pictures without any times, one after the other, for the decoder component.
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{WIDTH}x{HEIGHT}", "-r", "25", "-i", "-", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-crf", "14", "-bf", "2", "-g", "12", "-threads", "1", "-flags:v", "+bitexact", "-f", "h264", str(OUT / "no-times.h264")],
+                   input=b"".join(picture(k) for k in range(40)), check=True)
     (OUT / "times.txt").write_text("\n".join(lines) + "\n")
 
 
