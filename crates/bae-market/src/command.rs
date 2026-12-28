@@ -684,10 +684,13 @@ fn grants(ask: &Ask) -> Value {
     ask.grants.iter().map(one).collect()
 }
 
+/// What was done with one plug-in, for people and for programs.
+type Line = (String, Fields);
+
 /// Does `what` with every id. The first problem is the answer; what was done before stays so.
 fn each(
     matches: &ArgMatches,
-    what: &dyn Fn(&str) -> Result<(String, Fields), Problem>,
+    what: &dyn Fn(&str) -> Result<Line, Problem>,
 ) -> Result<Answer, Problem> {
     let ids = matches.get_many::<String>("id").into_iter().flatten();
     let (mut text, mut json) = (Vec::new(), Vec::<Value>::new());
@@ -700,7 +703,7 @@ fn each(
     Ok(Answer::new(text.join("\n"), json))
 }
 
-fn remove(store: &Store, id: &str) -> Result<(String, Fields), Problem> {
+fn remove(store: &Store, id: &str) -> Result<Line, Problem> {
     let gone = store.remove(id)?;
     let text = "{name} is removed. Projects that use it keep what they have of it.";
     let name = name(&gone.manifest, &gone.locale);
@@ -708,7 +711,7 @@ fn remove(store: &Store, id: &str) -> Result<(String, Fields), Problem> {
     Ok((said(text, &[("{name}", &name)]), json))
 }
 
-fn rollback(store: &Store, id: &str) -> Result<(String, Fields), Problem> {
+fn rollback(store: &Store, id: &str) -> Result<Line, Problem> {
     let there = store.go_back(id)?;
     let (now, before) = (&there.record.version, there.record.before.as_ref());
     let now = now.to_string();
@@ -727,7 +730,7 @@ fn rollback(store: &Store, id: &str) -> Result<(String, Fields), Problem> {
     Ok((said(text, &with), json.with("before", before.as_str())))
 }
 
-fn enable(store: &Store, dirs: &AppDirs, id: &str, on: bool) -> Result<(String, Fields), Problem> {
+fn enable(store: &Store, dirs: &AppDirs, id: &str, on: bool) -> Result<Line, Problem> {
     let there = bae_plugin::PluginHost::scan(&bae_plugin::plugin_dirs(dirs)).candidates;
     if !there.iter().any(|c| c.manifest.plugin.id == id) {
         return Err(Problem::NotInstalled(id.to_owned()));
