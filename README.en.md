@@ -12,6 +12,53 @@
 
 <p align="center"><sub><a href="README.md">中文</a> · English</sub></p>
 
+## Choose a version
+
+| [Cotorsky edition · `cotorsky`](https://github.com/Cotorsky/betterAfterEffects/tree/cotorsky) | [Upstream BAE · `main`](https://github.com/Cotorsky/betterAfterEffects/tree/main) |
+| --- | --- |
+| Windows rendering changes and CUDA plug-in adapters based on BAE 0.2.6. Build from source. | This branch tracks [FELIXDAD’s original project](https://github.com/FELIXDAD/betterAfterEffects). Prebuilt packages are available for Windows and macOS. |
+| [What Cotorsky added](#what-cotorsky-added) · [Windows setup](local/windows/README.md) | [Original BAE overview](#original-bae-overview) · [Download upstream builds](https://github.com/FELIXDAD/betterAfterEffects/releases) |
+
+## What Cotorsky added
+
+This fork lets BAE reuse layer effects across frames and adds GPU acceleration for nine AE effects. With matching adapters installed, existing projects keep their effect names, parameters and keyframes.
+
+### Rendering in BAE
+
+- **Layer caching.** A camera move can change the framing of a background without changing its blur. When inputs, controls and dependencies match, BAE can reuse the blur and apply the new transform. Eligible Bokeh and Glitch layers use this [cache logic](crates/bae-aex/src/effect.rs).
+- **Parallel rendering and nested compositions.** BAE can process two independent Bokeh layers in parallel when the plug-in supports threaded rendering and enough GPU memory is available. During export, BAE matches adjacent frames using the nested composition’s own time. [Layer scheduling](crates/bae-aex/src/effect/parallel.rs) · [Nested timing](crates/bae-render/src/export/nested.rs)
+- **GPU buffers and on-device effects.** The launcher template sets `BAE_AEX_STAGED=1` to transfer plug-in frames through GPU buffers. BAE can generate supported YY_Ramp+ gradients directly in GPU memory, reducing transfers between the CPU and GPU. [Buffer setup](local/windows/gpu/README.md) · [Gradient shader](crates/bae-aex/src/effect/ramp.wgsl)
+
+### Nine effect adapters for AE 2027 and BAE
+
+| Effect | Examples of accelerated operations |
+| --- | --- |
+| Crossphere Bokeh | Polygonal aperture blur and highlight weighting |
+| YY_Ramp+ | Linear, radial and reflected gradients |
+| Glitch 7in1 | RGB channel offsets and reuse of distortion maps with fixed controls |
+| OLM DirectionalBlur | One-way and two-way directional blur |
+| OLM KiraKira | Horizontal and vertical star streaks |
+| PSOFT P_Deband | Edge-preserving smoothing to reduce color banding |
+| PSOFT P_BlurRGB | Per-channel box and Gaussian blur |
+| EFX Chromatic Aberration | Per-channel scaling for color separation |
+| AE Pixel Sorter 2 | Sorting pixel segments within rows in 90° mode |
+
+**Requirements.** The current adapters target Windows x64, CUDA 13.0 and NVIDIA GPUs with compute capability 12.0. Install licensed, matching versions of the original plug-ins separately. This repository excludes vendor binaries. Upstream BAE packages do not include these custom features.
+
+**Image quality and compatibility.** The adapters accelerate selected 8-bit and 16-bit inputs. The original plug-ins handle 32-bit float and unsupported settings. Some kernels approximate the original effect. Check highlights, transparent edges and gradients before delivery. Verify plug-in paths and file hashes and back up the originals before building.
+
+[Build BAE](docs/BUILDING.md) · [Build and restore Bokeh](local/windows/plugins/bokeh/README.md) · [Coverage and switches for the other eight effects](local/windows/plugins/fourfx/README.md)
+
+### Windows workspace
+
+The fork includes [workspace import scripts](local/windows/workspace/import/), [script and CEP panel support](local/windows/panels/) and [launcher and MCP settings](local/windows/launch/) to carry existing AE layouts and tools into BAE.
+
+---
+
+## Original BAE overview
+
+The overview, download links and benchmarks below come from [FELIXDAD’s upstream project](https://github.com/FELIXDAD/betterAfterEffects).
+
 <h2 align="center">A free, open-source After Effects alternative.</h2>
 
 <p align="center">

@@ -13,6 +13,53 @@
 
 <p align="center"><sub>中文 · <a href="README.en.md">English</a></sub></p>
 
+## 选择版本
+
+| [Cotorsky 定制版 · `cotorsky`](https://github.com/Cotorsky/betterAfterEffects/tree/cotorsky) | [BAE 原版 · `main`](https://github.com/Cotorsky/betterAfterEffects/tree/main) |
+| --- | --- |
+| 基于 BAE 0.2.6，面向 Windows 的渲染优化和 CUDA 插件适配。提供源码与构建脚本。 | 保留 [FELIXDAD 的上游代码](https://github.com/FELIXDAD/betterAfterEffects)。适合直接安装使用，支持 Windows 和 macOS。 |
+| [查看定制内容](#cotorsky-的开发内容) · [构建与部署说明](local/windows/README.md) | [查看原版介绍](#bae-原版介绍) · [下载原版安装包](https://github.com/FELIXDAD/betterAfterEffects/releases) |
+
+## Cotorsky 的开发内容
+
+这个分支让 BAE 复用跨帧不变的图层效果，并为旧工程中的 9 款 AE 效果增加 GPU 加速。安装匹配的适配器后，旧工程可以沿用原来的效果名称、参数和关键帧。
+
+### BAE 渲染优化
+
+- **静态图层缓存**　例如，镜头在移动，背景图上的散景却没有变化。只要输入、参数和依赖仍然匹配，BAE 就能复用上一帧的散景结果，再计算这一帧的图层变换。支持符合条件的 Bokeh 和 Glitch 图层。[缓存判断](crates/bae-aex/src/effect.rs)
+- **并行渲染与嵌套合成**　当两层 Bokeh 互不依赖、插件支持多线程且显存充足时，BAE 可以并行处理两层。导出嵌套合成时，BAE 根据子合成的实际时间匹配相邻帧，避免直接套用父合成时间。[双层调度](crates/bae-aex/src/effect/parallel.rs) · [嵌套合成](crates/bae-render/src/export/nested.rs)
+- **GPU 缓冲与显存内计算**　启动模板通过 `BAE_AEX_STAGED=1` 启用 GPU 缓冲传输。符合条件的 YY_Ramp+ 渐变可直接在显存中生成，减少图像在 CPU 和 GPU 之间的往返。[GPU 缓冲](local/windows/gpu/README.md) · [渐变着色器](crates/bae-aex/src/effect/ramp.wgsl)
+
+### AE 2027 与 BAE 共用的 9 款效果适配器
+
+| 效果 | 可加速的操作举例 |
+| --- | --- |
+| Crossphere Bokeh | 多边形光圈散景、高光加权 |
+| YY_Ramp+ | 线性、径向和反射渐变 |
+| Glitch 7in1 | RGB 通道位移、固定参数下的扭曲映射复用 |
+| OLM DirectionalBlur | 单向和双向模糊 |
+| OLM KiraKira | 水平和垂直星芒 |
+| PSOFT P_Deband | 保留边缘的色带平滑 |
+| PSOFT P_BlurRGB | 分通道方框模糊和高斯模糊 |
+| EFX Chromatic Aberration | 分通道缩放产生的色差 |
+| AE Pixel Sorter 2 | 90° 模式下的行内分段像素排序 |
+
+**使用条件**　当前适配器面向 Windows x64、CUDA 13.0 和计算能力 12.0 的 NVIDIA 显卡。请自行安装有使用许可且版本匹配的原厂插件。仓库不附带原厂插件，原版 BAE 安装包也不包含这些定制功能。
+
+**画面与兼容性**　适配器仅加速部分 8 位和 16 位输入。32 位浮点、不支持的参数组合等交给原厂处理。部分算法采用近似计算，交付前请检查高光、透明边缘和渐变纹理。构建前请核对插件路径和文件指纹，备份原件。
+
+[BAE 编译指南](docs/BUILDING.md) · [Bokeh 构建与恢复](local/windows/plugins/bokeh/README.md) · [其余 8 款效果的支持范围与开关](local/windows/plugins/fourfx/README.md)
+
+### Windows 工作环境
+
+提供[工作区导入脚本](local/windows/workspace/import/)、[脚本与 CEP 面板适配](local/windows/panels/)以及[启动器与 MCP 连接配置](local/windows/launch/)，方便在 BAE 中沿用既有的 AE 工作布局和工具。
+
+---
+
+## BAE 原版介绍
+
+以下为 [FELIXDAD 的 BAE 项目](https://github.com/FELIXDAD/betterAfterEffects) 原版说明。下载链接和性能数据均来自上游项目。
+
 <h2 align="center">开源、免费的 AE 替代品。</h2>
 
 <p align="center">
