@@ -567,10 +567,11 @@ fn heard_at(file: &str, source: &mut FileAudio, tone: f64, near: f64) {
     let heard = heard.unwrap_or_else(|| panic!("{file} is silent")) / channels;
     let heard = heard as f64 / f64::from(RATE);
     assert!((heard - tone).abs() < near, "{file}: heard at {heard} s");
+    // (Windows' reader leaves out the last group of packets of a transport stream, here 0.32 s.)
     let length = whole.len() / channels;
-    assert!(length > RATE as usize * 3 / 2, "{file}: {length} samples");
+    assert!(length > 60_000, "{file}: {length} samples");
     // In the silence, across the beginning, after a jump back.
-    for start in [60_000, 100, 22_000, 47_000, 0, 30_000] {
+    for start in [56_000, 100, 22_000, 47_000, 0, 30_000] {
         let part = source.read(start, 4000).unwrap().samples;
         let same = &whole[start as usize * channels..(start as usize + 4000) * channels];
         let apart = |(a, b): (&f32, &f32)| (a - b).abs() > 2e-3;
