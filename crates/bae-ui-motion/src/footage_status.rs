@@ -8,8 +8,9 @@ use bae_app::Resources;
 use bae_model::ColdSort as _;
 use bae_model::asset::FolderLook;
 use bae_model::{AssetFile, PrimPath, PrimType, Stage};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -65,6 +66,8 @@ pub(crate) struct Snapshot {
     pub stamps: HashMap<PathBuf, Stamp>,
     pub generation: u64,
     items: Items,
+    /// The files of which only the name is here ([`bae_platform::disk::is_away`]).
+    away: HashSet<PathBuf>,
 }
 
 impl Snapshot {
@@ -111,26 +114,42 @@ impl Snapshot {
         files
     }
 
-    /// Opens the movies that nobody `tried` as they are now, also those of comps nobody
-    /// looked at yet: the user hears that a decoder is missing before an export does.
-    /// Whether one needs the decoder component.
+    /// Opens the movies that nobody `tried` as they are now, one after the other, also those of
+    /// comps nobody looked at yet: the user hears that a decoder is missing before an export
+    /// does. Whether one needs the decoder component. `turn` waits until the next one may be
+    /// opened, or says that nobody asks any more.
     fn try_movies(
         &self,
         library: &bae_media::MediaLibrary,
-        tried: &Mutex<HashMap<PathBuf, Stamp>>,
+        tried: &Tried,
+        turn: &dyn Fn() -> bool,
     ) -> bool {
-        if bae_media::component::installed() {
+        if bae_media::component::installed() || tried.now.swap(true, Ordering::Acquire) {
             return false;
         }
-        let mut needed = false;
+        let started = Instant::now();
+        let (mut count, mut needed) = (0, false);
         for path in self.files.values() {
-            let Some(&stamp) = self.stamps.get(path) else {
+            // (What is in the cloud only would be fetched, as a whole: once somebody shows it.)
+            let Some(&stamp) = self.stamps.get(path).filter(|_| !self.away.contains(path)) else {
                 continue;
             };
-            let before = tried.lock().unwrap().insert(path.clone(), stamp);
-            if before != Some(stamp) {
-                needed |= library.needs_component(path);
+            if tried.files.lock().unwrap().get(path) == Some(&stamp) {
+                continue;
             }
+            if !turn() {
+                break;
+            }
+            tried.files.lock().unwrap().insert(path.clone(), stamp);
+            needed |= library.needs_component(path);
+            count += 1;
+        }
+        tried.now.store(false, Ordering::Release);
+        if count > 0 {
+            let took = started.elapsed();
+            tracing::info!(
+                "looked at {count} files for whether a decoder is missing in {took:.1?}"
+            );
         }
         needed
     }
@@ -163,6 +182,15 @@ struct Inputs {
     layers: HashMap<PrimPath, bae_model::psd::LayerKey>,
 }
 
+/// The movies that were tried for whether they need the decoder component.
+#[derive(Default)]
+struct Tried {
+    /// As they were then.
+    files: Mutex<HashMap<PathBuf, Stamp>>,
+    /// Somebody is at it: the next scan has what is not among theirs.
+    now: AtomicBool,
+}
+
 #[derive(Default)]
 struct State {
     revision: Option<u64>,
@@ -175,9 +203,8 @@ struct State {
     /// What the folder of the project has of the footage that is not where
     /// the project says. The worker's.
     look: Arc<Mutex<FolderLook>>,
-    /// The movies that were tried for whether they need the decoder component, as they
-    /// were then. The worker's.
-    tried: Arc<Mutex<HashMap<PathBuf, Stamp>>>,
+    /// The worker's.
+    tried: Arc<Tried>,
     /// What cannot be read is to be tried again ([`FootageStatus::try_again`]).
     again: bool,
     /// A movie turned out to need the component: the next scan is not to wait.
@@ -213,7 +240,7 @@ impl FootageStatus {
     pub fn try_again(&self) {
         let mut state = self.state.lock().unwrap();
         state.again = true;
-        state.tried.lock().unwrap().clear();
+        state.tried.files.lock().unwrap().clear();
     }
 
     /// A new set of references needs its first scan before the viewer can
@@ -278,6 +305,7 @@ impl FootageStatus {
             let look = state.look.clone();
             let shared = self.state.clone();
             let repaint = ctx.clone();
+            let queue = (resources.get::<crate::render_queue::SharedRenderQueue>()).cloned();
             let spawned = std::thread::Builder::new()
                 .name("bae-footage-status".into())
                 .spawn(move || {
@@ -309,11 +337,19 @@ impl FootageStatus {
                         repaint.request_repaint();
                     }
                     repaint.request_repaint_after(RECHECK);
-                    // (Not in the scan: the viewer waits for that.)
-                    if !stale
-                        && let Some(library) = &library
-                        && next.try_movies(library, &tried)
-                    {
+                    // (Not in the scan: the viewer waits for that. Nobody waits for this.)
+                    let Some(library) = library.filter(|_| !stale) else {
+                        return;
+                    };
+                    bae_gpu::warm_up::lower_priority();
+                    let rendering = || queue.as_ref().is_some_and(|q| q.lock().is_running());
+                    let turn = || {
+                        while bae_gpu::warm_up::user_is_busy() || rendering() {
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        Arc::ptr_eq(&inputs, &shared.lock().unwrap().inputs)
+                    };
+                    if next.try_movies(&library, &tried, &turn) {
                         shared.lock().unwrap().soon = true;
                         repaint.request_repaint();
                     }
@@ -420,6 +456,9 @@ fn check(
         }
         let stamp = (info.len(), info.modified().ok());
         scan.stamps.insert(path.clone(), stamp);
+        if bae_platform::disk::is_away(&info) {
+            scan.away.insert(path.clone());
+        }
         scan.files.insert(item.clone(), path);
     };
     let scan = || {
@@ -463,6 +502,7 @@ fn check(
             all.files.extend(other.files);
             all.items.extend(other.items);
             all.stamps.extend(other.stamps);
+            all.away.extend(other.away);
         }
         all
     });
@@ -485,6 +525,7 @@ fn check(
         files: Arc::new(all.files),
         items: Arc::new(all.items),
         stamps: all.stamps,
+        away: all.away,
         generation: 0,
     }
 }
@@ -495,6 +536,7 @@ struct Scan {
     files: HashMap<PrimPath, PathBuf>,
     items: HashMap<PrimPath, Unavailable>,
     stamps: HashMap<PathBuf, Stamp>,
+    away: HashSet<PathBuf>,
 }
 
 /// Only members of this sequence affect its preview. On Windows the
@@ -826,6 +868,55 @@ mod tests {
         assert_eq!(library.generation(), before + 2);
         assert_eq!(library.open_error(&broken, None), None);
         assert_eq!(named(again.needing_decoder()), ["clip.mkv"]);
+    }
+
+    /// The files are opened one at a time, each when it is its turn, and what is only in the
+    /// cloud is left alone: opened, all of it would be fetched. What a pass did not come to,
+    /// the next one has.
+    #[test]
+    fn files_are_tried_in_their_turn_and_not_fetched_for_it() {
+        if bae_media::component::installed() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut found = Snapshot::default();
+        let mut files = HashMap::new();
+        for i in 0..4 {
+            let path = dir.path().join(format!("{i}.mkv"));
+            std::fs::write(&path, b"\x1a\x45\xdf\xa3 a movie of another kind").unwrap();
+            let item = PrimPath::new(&format!("/m{i}")).unwrap();
+            files.insert(item, path.clone());
+            found.stamps.insert(path, (1, None));
+        }
+        found.files = Arc::new(files);
+        let away = dir.path().join("3.mkv");
+        found.away.insert(away.clone());
+        let library = bae_media::MediaLibrary::new(
+            bae_media::MediaFormats::builtin(),
+            Arc::new(bae_media::FrameCache::new(1 << 20)),
+        );
+        let opened = || {
+            let known = |path: &&PathBuf| library.open_error(path, None).is_some();
+            found.stamps.keys().filter(known).count()
+        };
+        let tried = Tried::default();
+        // The project is closed after two.
+        let left = std::cell::Cell::new(2);
+        let twice = || left.replace(left.get() - 1) > 0;
+        assert!(found.try_movies(&library, &tried, &twice));
+        assert_eq!(opened(), 2);
+        // Not two at once.
+        tried.now.store(true, Ordering::Relaxed);
+        assert!(!found.try_movies(&library, &tried, &|| true));
+        tried.now.store(false, Ordering::Relaxed);
+        assert!(found.try_movies(&library, &tried, &|| true));
+        assert_eq!(opened(), 3);
+        assert_eq!(library.open_error(&away, None), None);
+        // Once each, and the last one as soon as it is here.
+        assert!(!found.try_movies(&library, &tried, &|| panic!("all were tried")));
+        found.away.clear();
+        assert!(found.try_movies(&library, &tried, &|| true));
+        assert!(library.open_error(&away, None).is_some());
     }
 
     /// Footage a package names only is found beside it, in one look for all of

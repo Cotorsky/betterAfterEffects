@@ -1309,7 +1309,8 @@ impl MediaLibrary {
             self.failed(path, &whole, &MediaError::DecoderComponentRequired);
             return true;
         }
-        match self.formats.open(path, &whole) {
+        // (As far as the library opens it: no decoder is made for what the headers tell.)
+        match self.formats.open_for_library(path, &whole) {
             Ok(_) => false,
             Err(error) => {
                 self.failed(path, &whole, &error);
