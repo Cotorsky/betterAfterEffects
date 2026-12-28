@@ -72,14 +72,13 @@ command	PF_Cmd_AUDIO_SETDOWN	none	不发：声音效果没有声音，画面照�
 command	PF_Cmd_GET_EXTERNAL_DEPENDENCIES	none	不问：收集文件、打包时不知道插件用了哪些外部文件
 command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	nothing	手册写明停用
 command	PF_Cmd_ARBITRARY_CALLBACK	part	六样里会问：释放、压平、还原、插值；不问：新建、复制、比较、转文字、读文字（BAE 直接复制字节）
-command	PF_Cmd_EVENT	part	画、点、拖、悬停、开关上下文有；按键、空闲、激活、离开没有
+command	PF_Cmd_EVENT	part	画、点、拖、悬停、离开、开关上下文有；按键、空闲、激活没有
 command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能互相叫；别的图层、常驻插件不行
 command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA 有；DirectX 12、OpenCL 没有，那样的插件走处理器
 event	PF_Event_KEYDOWN	none	不发：自绘控件里按键没反应
 event	PF_Event_IDLE	none	不发
 event	PF_Event_ACTIVATE	none	不发
 event	PF_Event_DEACTIVATE	none	不发
-event	PF_Event_MOUSE_EXITED	none	不发
 event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
 event out_flags	PF_EO_HANDLED_EVENT	none	不看
 event out_flags	PF_EO_ALWAYS_UPDATE	none	不看
