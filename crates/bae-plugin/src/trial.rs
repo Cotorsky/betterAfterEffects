@@ -13,14 +13,12 @@ use std::io;
 use std::sync::Mutex;
 
 use bae_platform::settings::SettingsFile;
-use serde::{Deserialize, Serialize};
 
 use crate::native::{Notice, NoticeKind, Notices};
 use crate::settings::PluginSettings;
 
 /// What came of it.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Outcome {
     /// It began and never ended: BAE did, or the graphics driver.
     Trying,
@@ -33,6 +31,33 @@ pub enum Outcome {
         /// With every slider at its end.
         most: f64,
     },
+}
+
+impl Outcome {
+    /// As it is written down: `trying`, `too slow`, or the two times. (One line of text is what
+    /// the settings are read and written with already.)
+    pub(crate) fn text(self) -> String {
+        match self {
+            Self::Trying => "trying".into(),
+            Self::TooSlow => "too slow".into(),
+            Self::Takes { usual, most } => format!("{usual} {most}"),
+        }
+    }
+
+    /// `None`: a later BAE wrote something this one does not know.
+    pub(crate) fn of(text: &str) -> Option<Self> {
+        match text {
+            "trying" => Some(Self::Trying),
+            "too slow" => Some(Self::TooSlow),
+            text => {
+                let (usual, most) = text.split_once(' ')?;
+                Some(Self::Takes {
+                    usual: usual.parse().ok()?,
+                    most: most.parse().ok()?,
+                })
+            }
+        }
+    }
 }
 
 /// How long is too long, in nanoseconds.
@@ -78,14 +103,14 @@ impl Trials {
 
     pub(crate) fn outcome(&self, key: &Key) -> Option<Outcome> {
         let tried = self.settings.load().value.tried;
-        tried.get(&key.text()).copied()
+        Outcome::of(tried.get(&key.text())?)
     }
 
     pub(crate) fn write(&self, key: &Key, outcome: Outcome) {
         self.change(|settings| {
             // (Of what it was before nobody wants to know.)
             settings.tried.retain(|text, _| !key.replaces(text));
-            settings.tried.insert(key.text(), outcome);
+            settings.tried.insert(key.text(), outcome.text());
         });
     }
 
@@ -146,12 +171,12 @@ pub(crate) fn change(
 }
 
 /// Forgets that effects of `plugin` were too slow: the user wants it, so they are tried again.
-pub(crate) fn forget(tried: &mut BTreeMap<String, Outcome>, plugin: &str) {
+pub(crate) fn forget(tried: &mut BTreeMap<String, String>, plugin: &str) {
     tried.retain(|text, outcome| {
         let of_it = text
             .strip_prefix(plugin)
             .is_some_and(|rest| rest.starts_with('/'));
-        !of_it || matches!(outcome, Outcome::Takes { .. })
+        !of_it || matches!(Outcome::of(outcome), Some(Outcome::Takes { .. }))
     });
 }
 

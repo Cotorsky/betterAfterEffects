@@ -76,7 +76,8 @@ impl New {
     }
 
     fn tried(&self) -> Vec<Outcome> {
-        self.settings.load().value.tried.into_values().collect()
+        let tried = self.settings.load().value.tried;
+        tried.values().filter_map(|t| Outcome::of(t)).collect()
     }
 }
 

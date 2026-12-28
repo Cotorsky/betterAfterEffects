@@ -6,16 +6,14 @@ use std::path::Path;
 use bae_platform::settings::{SettingsFile, VersionedSettings};
 use serde::{Deserialize, Serialize};
 
-use crate::trial::Outcome;
-
 /// `plugins.json` beside the preferences.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PluginSettings {
     /// Plug-ins that are there and are not loaded, by id (whatever the version).
     pub disabled: BTreeSet<String>,
-    /// How long their effects take ([`crate::trial`]).
-    pub tried: BTreeMap<String, Outcome>,
+    /// How long their effects take ([`crate::trial::Outcome`]).
+    pub tried: BTreeMap<String, String>,
 }
 
 impl VersionedSettings for PluginSettings {

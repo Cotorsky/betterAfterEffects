@@ -1229,17 +1229,23 @@ impl Timed {
     }
 
     /// Submits it and waits. Nanoseconds a pixel of the slowest pass, `pixels` being theirs.
-    fn finish(mut self, gpu: &GpuContext, pixels: &[f64]) -> Option<f64> {
-        if let Some(timer) = &self.timer {
-            timer.resolve(&mut self.encoder);
-        }
+    fn finish(self, gpu: &GpuContext, pixels: &[f64]) -> Option<f64> {
         gpu.flush_writes();
         let began = std::time::Instant::now();
         let submission = gpu.queue().submit([self.encoder.finish()]);
         gpu.wait_for(submission, || true).ok()?;
         let took = began.elapsed();
-        let samples = self.timer.and_then(|t| t.read(gpu).ok());
-        let samples = samples.filter(|s| s.len() == pixels.len());
+        let samples = self.timer.and_then(|timer| {
+            // (Asked for in the same submission, Metal has not written them yet.)
+            let mut encoder = gpu.device().create_command_encoder(&Default::default());
+            timer.resolve(&mut encoder);
+            gpu.queue().submit([encoder.finish()]);
+            timer.read(gpu).ok()
+        });
+        // What took no time at all was not measured.
+        let samples = samples.filter(|s| {
+            s.len() == pixels.len() && s.iter().all(|sample| !sample.duration.is_zero())
+        });
         match samples {
             Some(samples) => {
                 let each = samples.iter().zip(pixels);

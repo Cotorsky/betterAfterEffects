@@ -15,6 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use bae_model::ColdSort as _;
 use naga::valid::{FunctionInfo, ModuleInfo};
 use naga::{
     BinaryOperator as Op, Block, Expression, Function, Handle, Literal, MathFunction, Module,
@@ -64,8 +65,8 @@ pub fn check(
             look.reach(place);
         }
     }
-    let mut places: Vec<Place> = look.reached.iter().copied().collect();
-    places.sort_by_key(|p| match p {
+    let mut places: Vec<Place> = look.reached.clone();
+    places.cold_sort_by_key(|p| match p {
         Place::Entry(_) => (0, 0),
         Place::Function(h) => (1, usize::MAX - h.index()),
     });
@@ -75,9 +76,9 @@ pub fn check(
     // And what is called comes before whoever calls it: then it is known how long that takes.
     for place in places.iter().rev() {
         let all = look.rounds(&look.function(*place).body, &rounds);
-        rounds.insert(*place, all);
+        rounds.insert(place.number(), all);
     }
-    let all = rounds.get(&start).copied().unwrap_or(0.0);
+    let all = rounds.get(&start.number()).copied().unwrap_or(0.0);
     if let (true, true, Some((_, span))) = (look.faults.is_empty(), all > MOST_ROUNDS, look.most) {
         look.faults.push((span, Fault::TooMany(all)));
     }
@@ -88,10 +89,28 @@ pub fn check(
 }
 
 /// A function of the module.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
     Entry(usize),
     Function(Handle<Function>),
+}
+
+/// An expression or a variable of a function: [`Place::number`] and which it is there. (Maps by
+/// numbers are the same ones, whatever the numbers are of.)
+type Key = (usize, usize);
+
+impl Place {
+    /// (Of the entries only one is looked at.)
+    fn number(self) -> usize {
+        match self {
+            Self::Entry(_) => 0,
+            Self::Function(h) => 1 + h.index(),
+        }
+    }
+
+    fn key<T>(self, h: Handle<T>) -> Key {
+        (self.number(), h.index())
+    }
 }
 
 /// Where a value is, ends included. Of a vector: where all of its components are.
@@ -200,10 +219,10 @@ struct Steps {
 }
 
 /// A statement is known by where it is: two of them can have the same text.
-type At = *const Statement;
+type At = usize;
 
 fn at(statement: &Statement) -> At {
-    std::ptr::from_ref(statement)
+    std::ptr::from_ref(statement).addr()
 }
 
 /// What the rounds of one loop come by.
@@ -213,23 +232,23 @@ struct Round<'a> {
     inside: HashSet<At>,
     direct: HashSet<At>,
     /// What is worked out anew in every round.
-    fresh: HashSet<Handle<Expression>>,
+    fresh: HashSet<usize>,
 }
 
 struct Look<'a> {
     module: &'a Module,
     info: &'a ModuleInfo,
     parameter: &'a dyn Fn(&str) -> Option<[f64; 2]>,
-    reached: HashSet<Place>,
+    reached: Vec<Place>,
     /// With what a function is called, and from where.
-    calls: HashMap<Handle<Function>, Vec<Call>>,
+    calls: Vec<Vec<Call>>,
     /// Where the variables are that loops count with.
-    counters: HashMap<(Place, Handle<naga::LocalVariable>), Range>,
+    counters: HashMap<Key, Range>,
     limits: HashMap<At, f64>,
     /// The loop that takes the most rounds.
     most: Option<(f64, Span)>,
-    ranges: HashMap<(Place, Handle<Expression>), Range>,
-    asking: HashSet<(Place, Handle<naga::LocalVariable>)>,
+    ranges: HashMap<Key, Range>,
+    asking: Vec<Key>,
     faults: Vec<(Span, Fault)>,
 }
 
@@ -243,13 +262,13 @@ impl<'a> Look<'a> {
             module,
             info,
             parameter,
-            reached: HashSet::new(),
-            calls: HashMap::new(),
+            reached: Vec::new(),
+            calls: vec![Vec::new(); module.functions.len()],
             counters: HashMap::new(),
             limits: HashMap::new(),
             most: None,
             ranges: HashMap::new(),
-            asking: HashSet::new(),
+            asking: Vec::new(),
             faults: Vec::new(),
         }
     }
@@ -270,7 +289,7 @@ impl<'a> Look<'a> {
 
     /// Notes what `place` calls.
     fn reach(&mut self, place: Place) {
-        self.reached.insert(place);
+        self.reaches(place);
         let mut calls = Vec::new();
         each(&self.function(place).body, &mut |s, _| {
             if let Statement::Call {
@@ -283,9 +302,14 @@ impl<'a> Look<'a> {
             }
         });
         for (function, arguments) in calls {
-            self.reached.insert(Place::Function(function));
-            let from = self.calls.entry(function).or_default();
-            from.push((place, arguments));
+            self.reaches(Place::Function(function));
+            self.calls[function.index()].push((place, arguments));
+        }
+    }
+
+    fn reaches(&mut self, place: Place) {
+        if !self.reached.contains(&place) {
+            self.reached.push(place);
         }
     }
 
@@ -309,7 +333,7 @@ impl<'a> Look<'a> {
     }
 
     fn range(&mut self, place: Place, e: Handle<Expression>) -> Range {
-        if let Some(range) = self.ranges.get(&(place, e)) {
+        if let Some(range) = self.ranges.get(&place.key(e)) {
             return *range;
         }
         let scalar = self.scalar(place, e);
@@ -317,7 +341,7 @@ impl<'a> Look<'a> {
         let range = range.map_or_else(|| all_of(scalar), |r| within(r, scalar));
         // (While a variable is being asked about, what depends on it is not the last word.)
         if self.asking.is_empty() {
-            self.ranges.insert((place, e), range);
+            self.ranges.insert(place.key(e), range);
         }
         range
     }
@@ -407,7 +431,7 @@ impl<'a> Look<'a> {
                     return None;
                 };
                 let mut all: Option<Range> = None;
-                for (from, arguments) in self.calls.get(&h).cloned().unwrap_or_default() {
+                for (from, arguments) in self.calls[h.index()].clone() {
                     let one = self.range(from, *arguments.get(i as usize)?);
                     all = Some(all.map_or(one, |all| all.with(one)));
                 }
@@ -490,16 +514,18 @@ impl<'a> Look<'a> {
 
     /// Everything a variable of a function ever is.
     fn variable(&mut self, place: Place, v: Handle<naga::LocalVariable>) -> Range {
-        if let Some(range) = self.counters.get(&(place, v)) {
+        if let Some(range) = self.counters.get(&place.key(v)) {
             return *range;
         }
         let function = self.function(place);
         let scalar = self.scalar_of(&self.module.types[function.local_variables[v].ty].inner);
-        if scalar.is_none() || !self.asking.insert((place, v)) {
+        let key = place.key(v);
+        if scalar.is_none() || self.asking.contains(&key) {
             return all_of(scalar);
         }
+        self.asking.push(key);
         let range = self.stored(place, v, false, &|_| true);
-        self.asking.remove(&(place, v));
+        self.asking.pop();
         range.unwrap_or_else(|| all_of(scalar))
     }
 
@@ -586,13 +612,13 @@ impl<'a> Look<'a> {
             each(block, &mut |s, _| {
                 round.inside.insert(at(s));
                 if let Statement::Emit(range) = s {
-                    round.fresh.extend(range.clone());
+                    round.fresh.extend(range.clone().map(|e| e.index()));
                 }
             });
             direct(block, &mut round.direct);
         }
         let mut stays = Vec::new();
-        self.guards(place, body, &round, &mut HashSet::new(), &mut stays);
+        self.guards(place, body, &round, &mut Vec::new(), &mut stays);
         if let Some(condition) = break_if {
             // (That is after everything else in the round.)
             let known = stays.len();
@@ -609,16 +635,16 @@ impl<'a> Look<'a> {
             let Some(steps) = self.steps(place, v, &round) else {
                 continue;
             };
-            self.asking.insert((place, v));
+            self.asking.push(place.key(v));
             let outside = |at: At| !round.inside.contains(&at);
             let start = self.stored(place, v, stored.contains(&v), &outside);
-            self.asking.remove(&(place, v));
+            self.asking.pop();
             let ty = self.scalar_of(&self.module.types[function.local_variables[v].ty].inner);
             let Some((rounds, reaches)) = start.and_then(|s| count(s, &steps, &stay, ty)) else {
                 continue;
             };
             // From here on it is known where that variable is, for the loops inside.
-            self.counters.insert((place, v), reaches);
+            self.counters.insert(place.key(v), reaches);
             self.ranges.clear();
             least = Some(least.map_or(rounds, |l| l.min(rounds)));
         }
@@ -632,7 +658,7 @@ impl<'a> Look<'a> {
         place: Place,
         body: &'a Block,
         round: &Round<'_>,
-        changed: &mut HashSet<Handle<naga::LocalVariable>>,
+        changed: &mut Vec<Handle<naga::LocalVariable>>,
         out: &mut Vec<Stays>,
     ) -> bool {
         for statement in body {
@@ -705,7 +731,7 @@ impl<'a> Look<'a> {
                     let Expression::LocalVariable(variable) = function.expressions[pointer] else {
                         continue;
                     };
-                    if let Some(op) = op.filter(|_| round.fresh.contains(&v)) {
+                    if let Some(op) = op.filter(|_| round.fresh.contains(&v.index())) {
                         let limit = self.range(place, limit);
                         out.push(Stays {
                             variable,
@@ -745,7 +771,7 @@ impl<'a> Look<'a> {
         let is_v = |e: Handle<Expression>| match function.expressions[e] {
             Expression::Load { pointer } => {
                 let same = function.expressions[pointer] == Expression::LocalVariable(v);
-                same && round.fresh.contains(&e)
+                same && round.fresh.contains(&e.index())
             }
             _ => false,
         };
@@ -768,9 +794,9 @@ impl<'a> Look<'a> {
                 (false, true) if matches!(op, Op::Add | Op::Multiply) => left,
                 _ => return None,
             };
-            self.asking.insert((place, v));
+            self.asking.push(place.key(v));
             let by = self.range(place, other);
-            self.asking.remove(&(place, v));
+            self.asking.pop();
             let exact = (by.lo == by.hi && !by.nan).then_some(by.lo);
             let step = match op {
                 Op::Add => Step::Add(by),
@@ -791,7 +817,7 @@ impl<'a> Look<'a> {
     }
 
     /// The rounds of all loops in `block`, those of what it calls included.
-    fn rounds(&mut self, block: &Block, known: &HashMap<Place, f64>) -> f64 {
+    fn rounds(&mut self, block: &Block, known: &HashMap<usize, f64>) -> f64 {
         let mut all = 0.0;
         for (statement, span) in block.span_iter() {
             let inner: Vec<f64> = parts(statement)
@@ -813,7 +839,7 @@ impl<'a> Look<'a> {
                 }
                 Statement::If { .. } => inner.iter().copied().fold(0.0, f64::max),
                 Statement::Call { function, .. } => known
-                    .get(&Place::Function(*function))
+                    .get(&Place::Function(*function).number())
                     .copied()
                     .unwrap_or(0.0),
                 _ => inner.iter().sum(),
