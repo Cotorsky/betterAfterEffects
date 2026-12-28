@@ -190,6 +190,24 @@ jobs:
           version="$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "bae").version')"
           test "$GITHUB_REF_NAME" = "v$version"
 
+      # `cargo xtask sign` and `verify`, for the Mac that publishes: it has the private key and
+      # need not compile anything then. (The step below compiles xtask anyway.) The key never
+      # comes here.
+      - name: The tool that signs the packages
+        if: (env.PACKAGES_ONLY == 'true' && runner.os == 'macOS')
+        run: |
+          cargo build --locked -p xtask
+          mkdir -p target/tool && cp target/debug/xtask target/tool/
+
+      - name: Upload the tool that signs the packages
+        if: (env.PACKAGES_ONLY == 'true' && runner.os == 'macOS')
+        uses: actions/upload-artifact@v4
+        with:
+          name: xtask-${{ matrix.target }}
+          path: target/tool/xtask
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Release size budget
         # Release build of bae + check against tools/size-budget/budget.toml; fails when over.
         run: cargo xtask size --json size-report.json
@@ -403,7 +421,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [paste_keys, press_keys, use_mouse, presets, quiet_scripts, change_scale, own_folders, auto_save, panel_checks, covered_panel, reveal_keys, fill_expressions, found_not_used]
+        test: [paste_keys, press_keys, use_mouse, presets, quiet_scripts, change_scale, own_folders, auto_save, panel_checks, covered_panel, reveal_keys, fill_expressions, found_not_used, solid_color, behind_others, h265]
     steps:
       - uses: actions/checkout@v4
 
@@ -430,5 +448,6 @@ jobs:
           path: |
             out/**/*.png
             out/**/*.txt
+            out/**/*.ffx
           if-no-files-found: warn
           retention-days: 14
