@@ -91,7 +91,7 @@ pub struct Plugin {
     calls_effects: std::sync::atomic::AtomicBool,
     match_name: String,
     learned: Arc<crate::learned::Learned>,
-    local_build: std::sync::OnceLock<bool>,
+    local_build: std::sync::OnceLock<Option<BokehBuild>>,
     /// Its runner waits in [`WARM_UP_QUEUE`] or warms up ([`Plugin::prepare`]).
     queued: std::sync::atomic::AtomicBool,
     /// The most memory its own runner held, and what it held after the last call.
@@ -3983,19 +3983,65 @@ fn space_rect(out: IRect, s: f64) -> IRect {
     )
 }
 
-// Narrow opt-in: a different plug-in binary must be validated independently.
-// This build of Bokeh 1.4.0 can take a depth map and a custom iris. Both
-// inputs must be unbound before unrelated scene motion can be ignored.
-fn local_bokeh_build(path: &std::path::Path) -> bool {
-    const VERIFIED: &str = "fc975b0462db15729e04f2769a0f13743d695487ff23ddac8a4e3c435b94c688";
-    if std::env::var_os("BAE_DISABLE_LOCAL_FX_CACHE").is_some() {
-        return false;
+// Only these two audited implementations are local to the layer. Keep
+// the original ABI and the adapter's SmartFX dependency contract separate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BokehBuild {
+    Native,
+    Cotorsky,
+}
+
+fn local_bokeh_build(path: &std::path::Path) -> Option<BokehBuild> {
+    const NATIVE: &str = "fc975b0462db15729e04f2769a0f13743d695487ff23ddac8a4e3c435b94c688";
+    const ADAPTER: &str = "99821895a0f87bcae2757243094a68638fd2b5a0d1ae4606ecb48b4f92575360";
+    fn fingerprint(file: &std::path::Path) -> Option<blake3::Hash> {
+        let mut h = blake3::Hasher::new();
+        h.update_reader(std::fs::File::open(file).ok()?).ok()?;
+        Some(h.finalize())
     }
-    let Ok(file) = std::fs::File::open(path) else {
-        return false;
-    };
-    let mut digest = blake3::Hasher::new();
-    digest.update_reader(file).is_ok() && digest.finalize().to_hex().as_str() == VERIFIED
+    if std::env::var_os("BAE_DISABLE_LOCAL_FX_CACHE").is_some() {
+        return None;
+    }
+    match fingerprint(path)?.to_hex().as_str() {
+        NATIVE => Some(BokehBuild::Native),
+        ADAPTER if path.file_name()? == "CotorskyBokeh.aex" => {
+            let companion = path
+                .ancestors()
+                .nth(3)?
+                .join("CotorskyBokehStore/Bokeh.native");
+            (fingerprint(&companion)?.to_hex().as_str() == NATIVE).then_some(BokehBuild::Cotorsky)
+        }
+        _ => None,
+    }
+}
+
+impl AexEffect {
+    fn static_bokeh(&self, params: &EffectParams<'_>) -> bool {
+        let build = *self
+            .plugin
+            .local_build
+            .get_or_init(|| local_bokeh_build(&self.plugin.path));
+        match (build, self.caps.mix_guid_dependencies) {
+            (Some(BokehBuild::Native), false) => local_caps(self.caps),
+            (Some(BokehBuild::Cotorsky), true) => {
+                // kept_by already includes this exact pre-render's mode key
+                // in the graph hash. Never predict it from a prior frame.
+                let caps = EffectCaps {
+                    mix_guid_dependencies: false,
+                    ..self.caps
+                };
+                if !local_caps(caps) || self.moves(params) {
+                    return false;
+                }
+                let of = Said::of(params);
+                self.said
+                    .lock()
+                    .iter()
+                    .any(|s| s.of == of && !s.varies && s.mixed.is_some())
+            }
+            _ => false,
+        }
+    }
 }
 
 fn local_caps(c: EffectCaps) -> bool {
@@ -4207,7 +4253,6 @@ impl Effect for AexEffect {
     fn cache_own_layer(&self, params: &EffectParams<'_>) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
         self.plugin.match_name == "CROSSPHERE_Bokeh"
-            && local_caps(self.caps)
             && self.layer_detail() == bae_render::effect::LayerDetail::Placement
             && !self.read_times.load(Relaxed)
             && !self.listens()
@@ -4218,10 +4263,7 @@ impl Effect for AexEffect {
                 .iter()
                 .filter(|p| matches!(p.kind, ParamKind::Layer { .. }))
                 .all(|p| params.value(p.disk_id.0).is_none())
-            && *self
-                .plugin
-                .local_build
-                .get_or_init(|| local_bokeh_build(&self.plugin.path))
+            && self.static_bokeh(params)
     }
 
     fn layer_detail(&self) -> bae_render::effect::LayerDetail {
@@ -4707,6 +4749,120 @@ mod tests {
     }
 
     #[test]
+    fn local_cache_adapter_requires_exact_frame_and_mode() {
+        use bae_aex_host::params::{DiskId, ParamName};
+        let name = "CROSSPHERE_Bokeh";
+        let mut plugin = unstartable("Cache");
+        Arc::get_mut(&mut plugin).unwrap().match_name = name.into();
+        plugin.local_build.set(Some(BokehBuild::Cotorsky)).unwrap();
+        let def = EffectDef {
+            match_name: name.into(),
+            name: "Bokeh".into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: false,
+        };
+        let layer = ParamDescriptor {
+            index: 13,
+            disk_id: DiskId(14),
+            former_id: None,
+            name: ParamName::new("Layer".to_owned()).unwrap(),
+            kind: ParamKind::Layer {
+                default_self: false,
+            },
+            flags: Default::default(),
+            ui: Default::default(),
+            custom_ui_size: None,
+        };
+        let caps = EffectCaps {
+            smart_render: true,
+            mix_guid_dependencies: true,
+            ..Default::default()
+        };
+        let mut fx = AexEffect::new(def, plugin, vec![layer], caps);
+        let instance = bae_render::RenderEffect {
+            path: PrimPath::new("/comp/layers/still/effects/bokeh").unwrap(),
+            effect: name.into(),
+            enabled: true,
+            params: vec![],
+        };
+        let at = || EffectParams::new(&instance);
+        let mut pre = PreRendered {
+            bounds: Rect::default(),
+            times: vec![],
+            input: None,
+            renders: vec![],
+            values_at: vec![],
+            varies: Some(false),
+            mixed: None,
+            whole: false,
+        };
+        assert!(!fx.cache_own_layer(&at()));
+        fx.hear(&at(), &pre);
+        assert!(!fx.cache_own_layer(&at()));
+        for mode in [7, 8] {
+            pre.mixed = Some(mode);
+            fx.hear(&at(), &pre);
+            assert!(fx.cache_own_layer(&at()));
+            assert_eq!(fx.kept_by(&at()), (false, mode));
+        }
+        let keys = [bae_render::effect::ParameterKeys {
+            id: 1,
+            keys: vec![],
+            spatial: false,
+            expression: Some("time".into()),
+        }];
+        let linked = bae_render::RenderEffect {
+            params: vec![(14, Value::Int(2))],
+            ..instance.clone()
+        };
+        for changed in [
+            EffectParams {
+                comp_time: Time::from_seconds(1.),
+                ..at()
+            },
+            EffectParams {
+                scale: 0.25,
+                ..at()
+            },
+            EffectParams {
+                document: at().document + 1,
+                ..at()
+            },
+            EffectParams {
+                layer_adjustment: true,
+                ..at()
+            },
+            EffectParams {
+                parameter_keys: &keys,
+                ..at()
+            },
+            EffectParams::new(&linked),
+        ] {
+            assert!(!fx.cache_own_layer(&changed));
+        }
+        pre.varies = Some(true);
+        fx.hear(&at(), &pre);
+        assert!(!fx.cache_own_layer(&at()));
+        pre.varies = Some(false);
+        fx.hear(&at(), &pre);
+        fx.caps.uses_3d_camera = true;
+        assert!(!fx.cache_own_layer(&at()));
+        fx.caps = caps;
+        fx.caps.mix_guid_dependencies = false;
+        assert!(!fx.cache_own_layer(&at()));
+        fx.caps = caps;
+        Arc::get_mut(&mut fx.plugin).unwrap().local_build = Some(BokehBuild::Native).into();
+        assert!(!fx.cache_own_layer(&at()));
+        fx.caps.mix_guid_dependencies = false;
+        assert!(fx.cache_own_layer(&at()));
+        Arc::get_mut(&mut fx.plugin).unwrap().local_build = None.into();
+        assert!(!fx.cache_own_layer(&at()));
+    }
+
+    #[test]
     fn local_cache_rejects_dynamic_caps() {
         let base = EffectCaps {
             smart_render: true,
@@ -4741,7 +4897,7 @@ mod tests {
         ] {
             assert!(!local_caps(caps));
         }
-        assert!(!local_bokeh_build(std::path::Path::new("")));
+        assert_eq!(local_bokeh_build(std::path::Path::new("")), None);
     }
 
     /// One start at a time, whichever plug-in's, and a pause after it.

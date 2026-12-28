@@ -5,3 +5,4 @@
 - 启动和面板适配见 launch、panels 和 workspace。启动器为当前进程树设置 BAE_AEX_STAGED=1。
 - 渲染调度和缓存逻辑见 crates/bae-render，效果处理见 crates/bae-aex 和 crates/bae-aex-runner。
 - GPU 缓冲与内置 CUDA Bokeh 见 gpu。仅在输入和参数受支持时走加速路径，其他情况由原厂处理。
+- 缓存复用还需匹配已识别的 Bokeh 适配器及其模式标识。
