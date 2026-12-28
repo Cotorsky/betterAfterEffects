@@ -1,32 +1,50 @@
+//! Small pictures, made by one thread with a low priority: of the files the Media Browser lists,
+//! and of the item selected in the Project panel ([`Pictures`]).
+
 use egui::{ColorImage, Context};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 
-pub(super) type ResultImage = (PathBuf, Option<ColorImage>);
+mod items;
+pub(crate) use items::{Facts, Pictures, Shown};
 
-struct Request {
-    path: PathBuf,
-    reply: mpsc::Sender<ResultImage>,
-    ctx: Context,
+pub(crate) type ResultImage = (PathBuf, Option<ColorImage>);
+
+enum Request {
+    File {
+        path: PathBuf,
+        reply: mpsc::Sender<ResultImage>,
+        ctx: Context,
+    },
+    /// Something is in [`Thumbnails::item`].
+    Item,
 }
 
 #[derive(Default)]
-pub(super) struct Thumbnails(OnceLock<Option<mpsc::SyncSender<Request>>>);
+pub(crate) struct Thumbnails {
+    worker: OnceLock<Option<mpsc::SyncSender<Request>>>,
+    item: Arc<items::Wanted>,
+}
 
 impl Thumbnails {
     fn worker(&self) -> Option<&mpsc::SyncSender<Request>> {
-        self.0
+        self.worker
             .get_or_init(|| {
                 let (tx, rx) = mpsc::sync_channel::<Request>(2);
+                let item = self.item.clone();
                 std::thread::Builder::new()
                     .name("bae-media-thumbnails".into())
                     .spawn(move || {
                         bae_gpu::warm_up::lower_priority();
                         let _ = crate::import::formats();
                         for job in rx {
-                            let image = thumbnail(&job.path);
-                            let _ = job.reply.send((job.path, image));
-                            job.ctx.request_repaint();
+                            // (Also when there was no room to say so.)
+                            item.work(items::make);
+                            if let Request::File { path, reply, ctx } = job {
+                                let image = thumbnail(&path);
+                                let _ = reply.send((path, image));
+                                ctx.request_repaint();
+                            }
                         }
                     })
                     .ok()?;
@@ -35,14 +53,14 @@ impl Thumbnails {
             .as_ref()
     }
 
-    pub(super) fn request(
+    pub(crate) fn request(
         &self,
         path: &Path,
         reply: &mpsc::Sender<ResultImage>,
         ctx: &Context,
     ) -> bool {
         self.worker().is_some_and(|tx| {
-            tx.try_send(Request {
+            tx.try_send(Request::File {
                 path: path.to_owned(),
                 reply: reply.clone(),
                 ctx: ctx.clone(),
@@ -63,7 +81,16 @@ impl bae_gpu::WarmUp for Thumbnails {
     }
 }
 
+/// Whether `path` is in the cloud only: nobody asked for all of it to be fetched, a picture as
+/// small as this is not worth it.
+fn is_away(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| bae_platform::disk::is_away(&meta))
+}
+
 fn thumbnail(path: &Path) -> Option<ColorImage> {
+    if is_away(path) {
+        return None;
+    }
     let mut source = crate::import::formats()
         .open(path, &bae_media::OpenOptions::default())
         .ok()?;
@@ -106,6 +133,20 @@ fn thumbnail(path: &Path) -> Option<ColorImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (`attrib +O` marks a file as OneDrive marks those that are not here.)
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_the_cloud_only_is_not_fetched_for_its_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("still.png");
+        std::fs::write(&path, crate::tests::PNG_1X1).unwrap();
+        for (mark, there) in [("+O", false), ("-O", true)] {
+            let mut attrib = std::process::Command::new("attrib");
+            assert!(attrib.arg(mark).arg(&path).status().unwrap().success());
+            assert_eq!(thumbnail(&path).is_some(), there, "{mark}");
+        }
+    }
 
     #[test]
     fn browser_and_import_read_the_same_media_and_its_sidecar() {
