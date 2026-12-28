@@ -610,11 +610,6 @@ unsafe extern "C" fn set_label(layer: ae::AEGP_LayerH, label: ae::AEGP_LabelID) 
     change(layer, &format!("l.label = {label};"))
 }
 
-/// The comp an idle comp handle is (an item handle).
-fn comp_id(comp: ae::AEGP_CompH) -> Option<u32> {
-    item_id(comp.cast())
-}
-
 /// The ExtendScript `uses(x, target)`: whether item `x` is `target` or
 /// holds it, nested at any depth.
 const USES: &str = "function uses(x, target) { if (x.id === target.id) return true; \
@@ -629,9 +624,9 @@ unsafe extern "C" fn can_add(
     valid: *mut ae::A_Boolean,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
-    let (Some(item), Some(comp), Some(out)) =
-        (item_id(item), comp_id(comp), unsafe { fresh(valid) })
-    else {
+    let (Some(item), Some(comp), Some(out)) = (item_id(item), super::comp::id_of(comp), unsafe {
+        fresh(valid)
+    }) else {
         return bad();
     };
     let source = format!(
@@ -659,7 +654,7 @@ unsafe extern "C" fn add_layer(
     if draws() {
         return locked();
     }
-    let (Some(item), Some(comp)) = (item_id(item), comp_id(comp)) else {
+    let (Some(item), Some(comp)) = (item_id(item), super::comp::id_of(comp)) else {
         return bad();
     };
     let made = layer_handle(
