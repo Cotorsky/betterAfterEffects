@@ -360,6 +360,9 @@ pub struct RenderLayer {
     pub time_scale: f64,
     /// What the layer draws.
     pub content: LayerContent,
+    /// What an effect that is set to the layer gets of one that draws nothing: a null's
+    /// solid (AE 26.2.1).
+    pub read_as: Option<Box<LayerContent>>,
     /// Layer space → comp space (pixels). Combines anchor point, position, scale,
     /// rotation and the parent chain: `T(position) · R · S · T(-anchor)`.
     pub transform: DAffine2,
@@ -593,6 +596,7 @@ impl RenderLayer {
             in_point: Time::ZERO,
             out_point: Time::MAX,
             content,
+            read_as: None,
             transform: DAffine2::IDENTITY,
             opacity: 1.0,
             blend_mode: BlendMode::Normal,
@@ -879,6 +883,8 @@ pub struct VectorFootageRef {
     pub asset: PrimPath,
     /// The resolved file (`None` when missing; draws nothing).
     pub file: Option<PathBuf>,
+    /// The one of its layers that it is.
+    pub layer: Option<bae_model::art_layer::ArtLayer>,
     /// How its colors enter the buffers.
     pub color: Arc<FootageColor>,
 }
