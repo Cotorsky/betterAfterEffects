@@ -1,0 +1,11 @@
+@echo off
+setlocal DisableDelayedExpansion
+set "BAE_AEX_STAGED=1"
+set "LAUNCHER=%LOCALAPPDATA%\Programs\BAE\BAE-Panels.exe"
+if not exist "%LAUNCHER%" exit /b 2
+if "%~1"=="--version" (
+    "%LAUNCHER%" --version
+    exit /b
+)
+"%LAUNCHER%"
+exit /b %ERRORLEVEL%

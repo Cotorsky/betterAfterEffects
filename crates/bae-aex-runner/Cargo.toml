@@ -13,7 +13,11 @@ publish.workspace = true
 # (no SDK download; docs/spec/aex-compat.md §7.11). BAE itself never links
 # this crate: it starts the runner executable.
 
+[features]
+cuda-bokeh = ["dep:blake3"]
+
 [dependencies]
+blake3 = { workspace = true, optional = true }
 after-effects-sys.workspace = true
 bae-aex-host.workspace = true
 bae-anim.workspace = true

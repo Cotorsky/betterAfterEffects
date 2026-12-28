@@ -34,7 +34,7 @@ use std::sync::{Arc, Weak};
 
 use bae_gpu::GpuContext;
 use parking_lot::Mutex;
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use crate::GpuImage;
 use crate::graph::{MixCoverage, NodeKind, RenderGraph};
@@ -336,11 +336,25 @@ impl LayerCache {
     /// Drops the least recently used until `bytes` more fit: a frame's new
     /// images wait for its submission, and the cache with them stays within
     /// its share.
-    pub(crate) fn make_room(&self, bytes: u64) {
+    pub(crate) fn make_room(&self, bytes: u64, preferred: &FxHashSet<u64>) {
         let mut inner = self.0.lock();
         let capacity = inner.own.unwrap_or_else(capacity);
-        while inner.stats.bytes + bytes > capacity && inner.evict_one() {}
+        while inner.stats.bytes + bytes > capacity && inner.evict_except(preferred) {}
         inner.stats.entries = inner.entries.len();
+    }
+
+    /// Reserve only current graph hits, never pin entries across frames.
+    pub(crate) fn pending_capacity(&self, preferred: &FxHashSet<u64>) -> u64 {
+        if preferred.is_empty() {
+            return self.capacity();
+        }
+        let inner = self.0.lock();
+        let held = preferred
+            .iter()
+            .filter_map(|key| inner.entries.get(key))
+            .map(|e| e.bytes)
+            .sum::<u64>();
+        inner.own.unwrap_or_else(capacity).saturating_sub(held)
     }
 
     /// Drops the least recently used down to the current budget (after GPU
@@ -383,7 +397,15 @@ pub(crate) fn capacity() -> u64 {
 impl Inner {
     /// Drops the least recently used image; `false` when empty.
     fn evict_one(&mut self) -> bool {
-        let Some((&key, _)) = self.entries.iter().min_by_key(|(_, e)| e.last_used) else {
+        self.evict_except(&FxHashSet::default())
+    }
+
+    fn evict_except(&mut self, preferred: &FxHashSet<u64>) -> bool {
+        let Some((&key, _)) = self
+            .entries
+            .iter()
+            .min_by_key(|(k, e)| (!preferred.is_empty() && preferred.contains(*k), e.last_used))
+        else {
             return false;
         };
         let entry = self.entries.remove(&key).expect("found");
@@ -446,6 +468,20 @@ pub(crate) struct LayerLookup<'a> {
 }
 
 impl LayerLookup<'_> {
+    /// Give expensive, layer-local effects a chance to hit on frame two,
+    /// without increasing the cache budget or bypassing invalidation.
+    pub(crate) fn preferred(&self, graph: &RenderGraph) -> FxHashSet<u64> {
+        graph
+            .nodes
+            .iter()
+            .zip(self.keys)
+            .filter_map(|(node, key)| match &node.kind {
+                NodeKind::Effect(e) if e.prefer_cache => *key,
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Whether the frame's image under `key` goes into the cache.
     pub(crate) fn keeps(&self, key: u64) -> bool {
         self.only.is_none_or(|only| only.contains(&key))

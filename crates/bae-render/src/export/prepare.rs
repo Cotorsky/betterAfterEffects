@@ -67,11 +67,24 @@ impl Frames {
         self.lanes.is_empty()
     }
 
+    /// Borrow the next lane's result without stalling this submission.
+    /// The caller retains it for consumption in the normal frame order.
+    pub(super) fn try_next(&self, index: usize) -> Option<Result<Prepared, RenderError>> {
+        self.lanes
+            .get(index % self.lanes.len().max(1))?
+            .try_recv()
+            .ok()
+    }
+
     /// Frame `index`, which comes after the one asked for before; `None` when its lane
     /// has ended.
-    pub(super) fn frame(&self, index: usize) -> Option<Result<Prepared, RenderError>> {
+    pub(super) fn frame(
+        &self,
+        index: usize,
+        prefetched: Option<Result<Prepared, RenderError>>,
+    ) -> Option<Result<Prepared, RenderError>> {
         self.progress.set(index);
-        self.lanes[index % self.lanes.len()].recv().ok()
+        prefetched.or_else(|| self.lanes[index % self.lanes.len()].recv().ok())
     }
 }
 

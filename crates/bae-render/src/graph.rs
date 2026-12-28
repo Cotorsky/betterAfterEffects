@@ -699,6 +699,8 @@ pub struct EffectNode {
     /// Hash of all that shapes its pixels but the images it reads and which part of its
     /// picture they are.
     pub(crate) settings: u64,
+    /// Costly, layer-local result eligible for first-use admission.
+    pub(crate) prefer_cache: bool,
     /// Composition scene when requested.
     pub scene: Option<Box<crate::effect::EffectScene>>,
     /// The comp's layers when requested ([`Effect::uses_comp_layers`]).
@@ -740,6 +742,7 @@ pub(crate) struct EffectSamples {
     pub history: Vec<(Time, RenderEffect)>,
     pub history_at: Vec<crate::effect::AtTime>,
     pub ahead: Vec<Time>,
+    pub nested_ahead: bool,
     /// How many of the node's layers, the last ones, it only starts coming
     /// frames with ([`Effect::starts_ahead`]).
     pub starts: usize,
@@ -1064,6 +1067,20 @@ pub(crate) fn project_masks<'a>(map: &Homography, masks: impl Iterator<Item = &'
             }
         }
     }
+}
+
+fn hash_local_scene(
+    layers: &[crate::effect::SceneLayer],
+    path: &PrimPath,
+    h: &mut FxHasher,
+) -> bool {
+    let Some((index, own)) = layers.iter().enumerate().find(|(_, l)| &l.path == path) else {
+        return false;
+    };
+    "layer-local-v1".hash(h);
+    (layers.len(), index).hash(h);
+    hash_scene_layers(std::slice::from_ref(own), h);
+    true
 }
 
 fn hash_scene_layers(layers: &[crate::effect::SceneLayer], h: &mut FxHasher) {
@@ -1406,6 +1423,16 @@ pub trait CompFrames {
     ) -> Result<Option<RenderComp>, RenderError> {
         let _ = layer;
         self.comp_at(comp, time)
+    }
+
+    /// Only an evaluated future occurrence can supply a nested time.
+    fn next_nested(
+        &self,
+        _comp: &RenderComp,
+        _layer: &RenderLayer,
+        _fx: &RenderEffect,
+    ) -> Option<Time> {
+        None
     }
 
     /// Times of the rendered comp that come next, in order (export, RAM
@@ -5900,6 +5927,7 @@ impl Builder<'_, '_> {
             kind: NodeKind::Effect(Box::new(EffectNode {
                 settings,
                 aligned_layer_roi: false,
+                prefer_cache: false,
                 layer: layer.path.clone(),
                 effect: put_back,
                 instance,
@@ -5967,10 +5995,27 @@ impl Builder<'_, '_> {
         {
             asked.hash(&mut h);
         }
-        // Only the rendered comp's own effects at its time see the times
-        // that come next (not those of other times or nested comps).
+        // Only paired, evaluated child frames can opt in. Never infer a child
+        // time by adding the root frame duration (remap, stretch, holds).
+        let mut nested_ahead = false;
         let ahead = match &self.ahead {
             Some((path, time, next)) if *path == comp.path && *time == comp.time => next.clone(),
+            Some((path, _, _))
+                if *path != comp.path
+                    && self.until.is_none()
+                    && effect.allow_nested_ahead(&EffectParams {
+                        parameter_keys: &parameter_keys,
+                        document,
+                        ..frame.params(&instance)
+                    }) =>
+            {
+                let t = self
+                    .frames
+                    .as_ref()
+                    .and_then(|f| f.next_nested(comp, layer, &instance));
+                nested_ahead = t.is_some();
+                t.into_iter().collect()
+            }
             _ => Vec::new(),
         };
         for keys in parameter_keys.iter() {
@@ -5978,6 +6023,7 @@ impl Builder<'_, '_> {
         }
         let params = EffectParams {
             ahead: &ahead,
+            nested_ahead,
             parameter_keys: &parameter_keys,
             document,
             ..frame.params(&instance)
@@ -5986,8 +6032,14 @@ impl Builder<'_, '_> {
         let comp_layers = effect
             .uses_comp_layers()
             .then(|| self.scene_for(comp, effect.as_ref()));
+        let mut prefer_cache = false;
         if let Some(table) = &comp_layers {
-            hash_scene_layers(table, &mut h);
+            prefer_cache = !varies
+                && effect.cache_own_layer(&params)
+                && hash_local_scene(table, &layer.path, &mut h);
+            if !prefer_cache {
+                hash_scene_layers(table, &mut h);
+            }
         }
         let comp_facts = self.comp_facts(&*effect, &comp.path);
         if let Some(facts) = &comp_facts {
@@ -6011,7 +6063,12 @@ impl Builder<'_, '_> {
                 let color = light.color.map(|v| v * light.intensity * 0.01);
                 (local, color)
             });
-            projection.to_cols_array().map(f64::to_bits).hash(&mut h);
+            // Local kernels run before camera projection. Keep their own
+            // transform, crop, masks and all pixel inputs in the key. Still
+            // pass the unmodified projection and camera to the effect.
+            if !prefer_cache {
+                projection.to_cols_array().map(f64::to_bits).hash(&mut h);
+            }
             if let Some((position, color)) = light {
                 position.map(f64::to_bits).hash(&mut h);
                 color.map(f32::to_bits).hash(&mut h);
@@ -6038,7 +6095,9 @@ impl Builder<'_, '_> {
             for v in layer.transform.to_cols_array() {
                 v.to_bits().hash(&mut h);
             }
-            crate::input::hash_camera(&comp.camera, &mut h);
+            if !prefer_cache {
+                crate::input::hash_camera(&comp.camera, &mut h);
+            }
             if let Some(light) = &layer_light {
                 crate::input::hash_light(light, &mut h);
             }
@@ -6125,6 +6184,7 @@ impl Builder<'_, '_> {
                     kind: NodeKind::Effect(Box::new(EffectNode {
                         settings,
                         scene: None,
+                        prefer_cache: false,
                         comp_layers: None,
                         comp_facts: None,
                         layer: layer.path.clone(),
@@ -6278,6 +6338,7 @@ impl Builder<'_, '_> {
                     document,
                     tracks,
                     ahead,
+                    nested_ahead,
                     starts: layers.len() - read,
                 })
             });
@@ -6304,6 +6365,7 @@ impl Builder<'_, '_> {
             kind: NodeKind::Effect(Box::new(EffectNode {
                 settings,
                 scene,
+                prefer_cache,
                 comp_layers,
                 comp_facts,
                 layer: layer.path.clone(),
@@ -7596,6 +7658,31 @@ mod tests {
 
     fn build_default(comp: &RenderComp, request: &RenderRequest) -> RenderGraph {
         build(comp, request, &mut NoSources, &EffectLibrary::new()).unwrap()
+    }
+
+    #[test]
+    fn local_cache_scopes_scene_motion() {
+        let mut comp = RenderComp::new(p("/comps/main"), 100, 100);
+        comp.layers
+            .push(solid("photo", 20, 20, [1.0; 4], (0.0, 0.0)));
+        comp.layers
+            .push(solid("other", 20, 20, [1.0; 4], (0.0, 0.0)));
+        let keys = |comp: &RenderComp| {
+            let table = scene_layers(comp, None, LayerDetail::Placement);
+            let mut local = FxHasher::default();
+            let mut all = FxHasher::default();
+            assert!(!hash_local_scene(&table, &p("/missing"), &mut local));
+            assert!(hash_local_scene(&table, &comp.layers[0].path, &mut local));
+            hash_scene_layers(&table, &mut all);
+            (local.finish(), all.finish())
+        };
+        let first = keys(&comp);
+        comp.layers[1].transform.translation.x += 1.0;
+        let second = keys(&comp);
+        assert_eq!(first.0, second.0);
+        assert_ne!(first.1, second.1);
+        comp.layers[0].transform.translation.x += 1.0;
+        assert_ne!(second.0, keys(&comp).0);
     }
 
     #[test]

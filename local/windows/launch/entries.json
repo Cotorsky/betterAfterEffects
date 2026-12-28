@@ -1,0 +1,18 @@
+{
+  "profile": "%LOCALAPPDATA%/BAE",
+  "junctions": {
+    "config": "%APPDATA%\\BAE",
+    "plugins": "%LOCALAPPDATA%\\BAE\\Plug-ins",
+    "data/Scripts": "%LOCALAPPDATA%\\BAE\\Scripts"
+  },
+  "shortcut": "BAE.lnk",
+  "entry": "%LOCALAPPDATA%/BAE-dev/026/BAE-Parallel/启动 BAE GPU 缓冲模式.cmd",
+  "launchers": {
+    "BAE-Panels.exe": "c8fa2b5e1bb54b5a688f38301178bd82fc229a318858c699924a8084645c7d33",
+    "OpenWith/bae.exe": "0b48f7a33d40c3de1f36263ebe2d011c7f16a56d645c914219af3bec71922765",
+    "entry": "c88461243b42ad8c58497f7af2d3e200078c77f29c3058e7b95d241975f4e955"
+  },
+  "default_environment": {
+    "BAE_AEX_STAGED": "1"
+  }
+}

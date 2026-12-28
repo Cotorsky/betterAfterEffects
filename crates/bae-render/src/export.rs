@@ -41,6 +41,7 @@ use crate::source::GpuImage;
 
 #[cfg(feature = "media")]
 mod audio_blocks;
+mod nested;
 mod prepare;
 mod replaced;
 #[cfg(feature = "media")]
@@ -2449,9 +2450,11 @@ fn render_frame(
     job: &ExportJob<'_>,
     comp: &RenderComp,
     index: usize,
+    upcoming: Option<&RenderComp>,
     cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<RenderedFrame, RenderError> {
     let mut frames = Ahead {
+        children: nested::Next::between(comp, upcoming),
         inner: crate::eval::EvaluatorFrames {
             stage: job.stage,
             evaluator,
@@ -2517,7 +2520,15 @@ fn redraw(
     run.stopped = false;
     for mut pending in std::mem::take(&mut run.pending) {
         pending.stopped = bae_gpu::stopped_submissions();
-        let rendered = render_frame(renderer, evaluator, job, &pending.comp, pending.index, None)?;
+        let rendered = render_frame(
+            renderer,
+            evaluator,
+            job,
+            &pending.comp,
+            pending.index,
+            None,
+            None,
+        )?;
         let number = pending.frame.unwrap_or(pending.index as i64);
         run.note_bars(&rendered, number, job.settings)?;
         run.submit(renderer, &rendered, pending);
@@ -2565,6 +2576,7 @@ const MAX_AHEAD: usize = 8;
 /// The export's other frames: the evaluator's, and the times it renders
 /// next ([`crate::graph::CompFrames::next_times`]).
 struct Ahead<'a> {
+    children: nested::Next,
     inner: crate::eval::EvaluatorFrames<'a>,
     next: Vec<Time>,
 }
@@ -2652,6 +2664,15 @@ impl crate::graph::CompFrames for Ahead<'_> {
         layer: &PrimPath,
     ) -> Result<Option<crate::RenderComp>, RenderError> {
         self.inner.comp_beyond(comp, time, layer)
+    }
+
+    fn next_nested(
+        &self,
+        comp: &RenderComp,
+        layer: &crate::RenderLayer,
+        fx: &crate::RenderEffect,
+    ) -> Option<Time> {
+        self.children.next(comp, layer, fx)
     }
 
     fn next_times(&self) -> &[Time] {
@@ -2760,6 +2781,8 @@ fn export_continuous(
         let prepared = prepare::workers(scope, evaluator, job, depth, coming)?;
         let mut preview_target = None;
         let mut previewed: Option<Instant> = None;
+        let mut lookahead = None;
+        let nested_enabled = depth > 1 && std::env::var_os("BAE_DISABLE_NESTED_MFR").is_none();
         for (index, (frame, time)) in job.times.iter().enumerate() {
             if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
                 stopped = true;
@@ -2774,7 +2797,8 @@ fn export_continuous(
             let mut rc = if prepared.is_empty() {
                 evaluator.evaluate(job.stage, job.comp, *time).map_err(at)?
             } else {
-                let next = (prepared.frame(index))
+                let next = prepared
+                    .frame(index, lookahead.take())
                     .ok_or_else(|| at(RenderError::Other("frame worker stopped".into())))?
                     .map_err(at)?;
                 samples = next.samples;
@@ -2818,13 +2842,21 @@ fn export_continuous(
             collect(&mut run, renderer, evaluator, job, left_under_way(depth))?;
             let t1 = Instant::now();
             let submissions = bae_gpu::stopped_submissions();
-            let rendered = match render_frame(renderer, evaluator, job, &rc, index, cancel) {
-                Err(RenderError::Canceled) => {
-                    stopped = true;
-                    break;
-                }
-                frame => frame.map_err(at)?,
-            };
+            if nested_enabled && index + 1 < job.times.len() {
+                lookahead = prepared.try_next(index + 1);
+            }
+            let upcoming = lookahead
+                .as_ref()
+                .and_then(|next| next.as_ref().ok())
+                .map(|p| &p.comp);
+            let rendered =
+                match render_frame(renderer, evaluator, job, &rc, index, upcoming, cancel) {
+                    Err(RenderError::Canceled) => {
+                        stopped = true;
+                        break;
+                    }
+                    frame => frame.map_err(at)?,
+                };
             for f in &rendered.effect_failures {
                 failures
                     .entry(f.clone())
@@ -3000,6 +3032,7 @@ mod ahead_tests {
         let mut evaluator = crate::AnimEvaluator::new(None);
         let rc = evaluator.evaluate(&stage, &comp, Time::ZERO).unwrap();
         let frames = Ahead {
+            children: Default::default(),
             inner: crate::eval::EvaluatorFrames {
                 stage: &stage,
                 evaluator: &mut evaluator,

@@ -1,0 +1,7 @@
+# Cotorsky 的 Windows 定制版
+
+基于 BAE 0.2.6。本分支提供源代码及适配脚本，未附带原厂插件、工程素材或本机测试报告。使用第三方效果需自行安装相应版本并取得使用许可。部署脚本依赖本机目录布局及文件指纹，请先核对路径并备份。
+
+- 启动和面板适配见 launch、panels 和 workspace。启动器为当前进程树设置 BAE_AEX_STAGED=1。
+- 渲染调度和缓存逻辑见 crates/bae-render，效果处理见 crates/bae-aex 和 crates/bae-aex-runner。
+- GPU 缓冲与内置 CUDA Bokeh 见 gpu。仅在输入和参数受支持时走加速路径，其他情况由原厂处理。

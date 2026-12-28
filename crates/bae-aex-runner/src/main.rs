@@ -6,6 +6,9 @@
 //! (development builds) uses plug-ins as a person does (`bae_aex_runner::using`); `bae-aex-runner
 //! scan`, the effects BAE finds in AE's plug-in folders.
 
+#[cfg(all(windows, feature = "cuda-bokeh"))]
+mod bokeh;
+
 use std::collections::HashMap;
 #[cfg(unix)]
 use std::fs::File;
@@ -746,6 +749,8 @@ fn scan_cli() -> u8 {
 /// The loaded effect, its instances and the frame memory.
 #[derive(Default)]
 struct State {
+    #[cfg(all(windows, feature = "cuda-bokeh"))]
+    cuda_bokeh: bool,
     module: Option<Module>,
     instances: HashMap<u64, Instance>,
     kept: AllKept,
@@ -801,6 +806,10 @@ impl State {
             },
             Request::Load { plugin, effect } => match Module::load(&plugin, effect as usize) {
                 Ok(m) => {
+                    #[cfg(all(windows, feature = "cuda-bokeh"))]
+                    {
+                        self.cuda_bokeh = bokeh::eligible(&plugin, &m);
+                    }
                     let reply = Reply::Loaded(info(&m));
                     self.module = Some(m);
                     reply
@@ -885,10 +894,25 @@ impl State {
                     let began = bae_aex_runner::timing_on().then(std::time::Instant::now);
                     let size = [frame.width as i32, frame.height as i32];
                     let kept = std::mem::take(&mut context.kept);
+                    #[cfg(all(windows, feature = "cuda-bokeh"))]
+                    let use_cuda = self.cuda_bokeh;
                     let rendered = match self
                         .instance(instance, &when, size, kept)
                         .map_err(bae_aex_runner::host::Error::Load)
                         .and_then(|(module, instance)| {
+                            #[cfg(all(windows, feature = "cuda-bokeh"))]
+                            if use_cuda
+                                && bokeh::render(
+                                    &when,
+                                    &values,
+                                    &input,
+                                    &mut output,
+                                    &context,
+                                    !others.is_empty(),
+                                )
+                            {
+                                return Ok((Vec::new(), Vec::new()));
+                            }
                             module.render(
                                 instance,
                                 &when,

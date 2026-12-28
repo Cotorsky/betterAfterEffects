@@ -448,7 +448,13 @@ pub(crate) fn execute(
     // submitted (at most what the cache can hold).
     let mut fresh: std::collections::VecDeque<(u64, GpuImage)> = Default::default();
     let mut fresh_bytes = 0;
-    let fresh_capacity = layers.as_ref().map_or(0, |l| l.cache.capacity());
+    let preferred = layers
+        .as_ref()
+        .map(|l| l.preferred(graph))
+        .unwrap_or_default();
+    let fresh_capacity = layers
+        .as_ref()
+        .map_or(0, |l| l.cache.pending_capacity(&preferred));
     // Footage of several layers decodes in parallel while the first is drawn.
     for (node, _) in graph.nodes.iter().zip(&needed).filter(|(_, n)| **n) {
         if let NodeKind::Source(src) = &node.kind {
@@ -580,6 +586,9 @@ pub(crate) fn execute(
     let effect_parts = effect_part_readers(graph);
     let readers = readers(graph, &parts, &effect_parts);
     let (mut recorded, mut in_parts) = (0, false);
+    // Only one additional native worker per graph. The normal submission
+    // order, image ownership and cache admission remain unchanged.
+    let mut sibling: Option<(usize, crate::effect::PendingEffect)> = None;
     for (position, step) in steps.iter().enumerate() {
         let index = step.node;
         let node = &graph.nodes[index];
@@ -873,7 +882,72 @@ pub(crate) fn execute(
                     late: late[index],
                     reader: crate::source::Reader::Any,
                 };
-                let mut image = match fx.effect.render(&mut ectx, &params, &input, node.rect) {
+                let parallel = if sibling.as_ref().is_some_and(|(id, _)| *id == index) {
+                    let (_, finish) = sibling.take().expect("matched the node");
+                    finish(&mut ectx)
+                } else {
+                    None
+                };
+                if parallel.is_none()
+                    && sibling.is_none()
+                    && fx.prefer_cache
+                    && !plan.parts
+                    && !late[index]
+                    && !earlier
+                    && !incomplete
+                    && !ctx.incomplete
+                    && params.purpose == crate::request::RenderPurpose::Final
+                    && !params.aside
+                    && params.part.is_none()
+                {
+                    // A previously computed input proves independence. Do
+                    // not move graph steps, split layers or shared writes.
+                    for other in steps[position + 1..].iter().take(24) {
+                        let id = other.node;
+                        let next = &graph.nodes[id];
+                        let NodeKind::Effect(peer) = &next.kind else {
+                            continue;
+                        };
+                        if !drawn[id]
+                            || !peer.prefer_cache
+                            || peer.part.is_some()
+                            || peer.layer == fx.layer
+                            || peer.frame.comp_time != fx.frame.comp_time
+                            || peer.instance.effect != fx.instance.effect
+                            || !peer.layers.is_empty()
+                            || !peer.masks.is_empty()
+                            || late[peer.input.index()]
+                            || late[id]
+                        {
+                            continue;
+                        }
+                        let Some(source) = outputs[peer.input.index()].as_ref() else {
+                            continue;
+                        };
+                        if source.is_part() {
+                            continue;
+                        }
+                        #[cfg(feature = "media")]
+                        if source.kept.is_some() {
+                            continue;
+                        }
+                        let peer_params = effect_params(peer, graph);
+                        if let Some(task) = Arc::clone(&peer.effect).start_sibling(
+                            &mut ectx,
+                            &peer_params,
+                            source,
+                            next.rect,
+                        ) {
+                            sibling = Some((id, task));
+                        }
+                        break;
+                    }
+                }
+                let result = match parallel {
+                    Some(image) => Ok(image),
+                    None => fx.effect.render(&mut ectx, &params, &input, node.rect),
+                };
+                let mut image = match result {
                     Ok(image) => {
                         crate::effect::drew(&params.effect.path);
                         image
@@ -1257,24 +1331,34 @@ pub(crate) fn execute(
             && let Some(key) = l.keys[index]
             && crate::layer_cache::keeps(&node.kind)
             && (l.keep_output || index != graph.output.index())
-            && l.keeps(key)
+            && (l.keeps(key) || preferred.contains(&key))
             // What the effect reading it may overwrite is not kept unless the
             // frame before drew the same (an edit above it, not playback):
             // then it is kept and the effect copies it.
-            && !(candidate && !l.overwritten_before.contains(&key) && {
+            && !(candidate && !preferred.contains(&key) && !l.overwritten_before.contains(&key) && {
                 overwritable.push(key);
                 true
             }) {
                 kept = true;
                 fresh_bytes += image.byte_size();
                 fresh.push_back((key, image.clone()));
-                // The cache would drop the oldest first anyway.
-                while fresh_bytes > fresh_capacity
-                    && let Some((_, old)) = fresh.pop_front()
-                {
+                // Drop cheap pending images before costly ones, oldest first
+                // within each class. A budget reduction still wins.
+                while fresh_bytes > fresh_capacity {
+                    let at = if preferred.is_empty() {
+                        0
+                    } else {
+                        fresh
+                            .iter()
+                            .position(|(k, _)| !preferred.contains(k))
+                            .unwrap_or(0)
+                    };
+                    let Some((_, old)) = fresh.remove(at) else {
+                        break;
+                    };
                     fresh_bytes -= old.byte_size();
                 }
-                l.cache.make_room(fresh_bytes);
+                l.cache.make_room(fresh_bytes, &preferred);
             }
             late[index] |= incomplete | ctx.incomplete;
             incomplete |= earlier;
@@ -1559,6 +1643,10 @@ fn effect_params<'a>(
         params.history = &samples.history;
         params.history_at = &samples.history_at;
         params.ahead = &samples.ahead;
+        params.nested_ahead = samples.nested_ahead;
+        if samples.nested_ahead {
+            params.aside = false;
+        }
         params.parameter_keys = &samples.parameter_keys;
         params.document = samples.document;
     }

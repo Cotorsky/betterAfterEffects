@@ -196,6 +196,7 @@ impl Builder<'_, '_> {
             kind: NodeKind::Effect(Box::new(EffectNode {
                 settings,
                 aligned_layer_roi: false,
+                prefer_cache: false,
                 layer: layer.path.clone(),
                 effect,
                 instance,

@@ -753,6 +753,8 @@ pub struct EffectParams<'a> {
     /// effect is in the rendered comp at its time: an effect may start on
     /// them now ([`crate::graph::CompFrames::next_times`]).
     pub ahead: &'a [Time],
+    /// The next time comes from a matched child in the next evaluated frame.
+    pub nested_ahead: bool,
     /// Comp-time seconds per layer-time second (AE time stretch).
     pub layer_time_scale: f64,
     /// Resolution scale (0.5 at half resolution): pixel-sized parameters such as a
@@ -878,6 +880,7 @@ impl<'a> EffectParams<'a> {
             history_at: &[],
             aside: false,
             ahead: &[],
+            nested_ahead: false,
             layer_time_scale: 1.0,
             scale: 1.0,
             layer_bounds: IRect::EMPTY,
@@ -1147,6 +1150,10 @@ pub enum MaskSelect {
     All,
 }
 
+/// One independent CPU render. Its result belongs to exactly one graph
+/// node. Returning None asks the executor to run that node normally.
+pub type PendingEffect = Box<dyn FnOnce(&mut EncodeContext<'_>) -> Option<GpuImage>>;
+
 /// GPU implementation of an effect.
 pub trait Effect: Send + Sync {
     /// The parameter definition (same object as in `bae_model::EffectRegistry`).
@@ -1221,6 +1228,31 @@ pub trait Effect: Send + Sync {
     /// Reads the comp's layer list ([`EffectParams::comp_layers`]): AE
     /// plug-ins that look other layers up through AEGP.
     fn uses_comp_layers(&self) -> bool {
+        false
+    }
+
+    /// Permit speculative work for an animated effect in a precomposition.
+    fn allow_nested_ahead(&self, _params: &EffectParams<'_>) -> bool {
+        false
+    }
+
+    /// Start work for a sibling whose input is already complete. Nothing
+    /// may be published before the executor reaches that sibling.
+    fn start_sibling(
+        self: Arc<Self>,
+        _ctx: &mut EncodeContext<'_>,
+        _params: &EffectParams<'_>,
+        _input: &GpuImage,
+        _roi: IRect,
+    ) -> Option<PendingEffect> {
+        None
+    }
+
+    /// An expensive effect known to read only its own entry of the scene table.
+    /// and independent of camera and projection. This affects only cache
+    /// identity and admission. The effect still receives
+    /// the entire scene. Unknown effects always depend on every layer.
+    fn cache_own_layer(&self, _params: &EffectParams<'_>) -> bool {
         false
     }
 

@@ -38,6 +38,7 @@ use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
 pub mod dialog;
 pub mod drawn;
 mod excess;
+mod parallel;
 pub mod scripts;
 
 /// How much memory the plug-in took that a failed effect's `message` says was stopped for
@@ -90,6 +91,7 @@ pub struct Plugin {
     calls_effects: std::sync::atomic::AtomicBool,
     match_name: String,
     learned: Arc<crate::learned::Learned>,
+    local_build: std::sync::OnceLock<bool>,
     /// Its runner waits in [`WARM_UP_QUEUE`] or warms up ([`Plugin::prepare`]).
     queued: std::sync::atomic::AtomicBool,
     /// The most memory its own runner held, and what it held after the last call.
@@ -255,6 +257,8 @@ struct Ahead {
 
 /// A frame rendered ahead: which, how, and its rendering.
 struct AheadFrame {
+    /// The exact graph input required to use a speculative nested frame.
+    nested_input: Option<u64>,
     effect: PrimPath,
     /// Comp time.
     time: Time,
@@ -1089,6 +1093,7 @@ impl Plugin {
     ) -> Self {
         Plugin {
             path,
+            local_build: Default::default(),
             effect,
             name,
             runner_exe,
@@ -2648,7 +2653,11 @@ impl AexEffect {
         if std::env::var_os(RUNNERS_ENV).is_some() {
             return Some(AtOnce::Many);
         }
-        self.found(params).map(|found| found.at_once)
+        // The verified CPU kernel benefits from a second worker. Keep the
+        // measured policy (including a negative result) for other builds.
+        self.found(params).map(|found| found.at_once).or_else(|| {
+            (params.nested_ahead && self.cache_own_layer(params)).then_some(AtOnce::Many)
+        })
     }
 
     /// Its own runner rendered this frame at `span`: how long frames take is what
@@ -2796,7 +2805,7 @@ impl AexEffect {
         if slow && self.renders_ahead(params) {
             let pool = pool_size(self.frame_bytes(params)) - 1;
             let pool = match at_once {
-                Some(AtOnce::Many) => pool,
+                Some(AtOnce::Many) if !params.nested_ahead => pool,
                 _ => pool.min(1),
             };
             self.plugin
@@ -2811,6 +2820,14 @@ impl AexEffect {
         let mut started = Vec::new();
         for t in times {
             let image = Self::before_at(params, t).and_then(|d| ctx.effect_layer(&d).cloned());
+            let nested_input = if params.nested_ahead {
+                let Some(key) = image.as_ref().and_then(GpuImage::content_key) else {
+                    continue;
+                };
+                Some(key)
+            } else {
+                None
+            };
             let Some(i) = params.history.iter().position(|(h, _)| *h == t) else {
                 continue;
             };
@@ -2926,6 +2943,7 @@ impl AexEffect {
             frames.record_written(ctx.encoder(), 0..layout.output.start);
             started.push((
                 t,
+                nested_input,
                 values,
                 frame,
                 out,
@@ -2950,6 +2968,7 @@ impl AexEffect {
         flush(ctx)?;
         for (
             t,
+            nested_input,
             values,
             frame,
             out,
@@ -2963,6 +2982,14 @@ impl AexEffect {
         ) in started
         {
             frames.deliver(ctx.gpu, frame_memory, 0..layout.output.start)?;
+            if nested_input.is_some() {
+                timing!(
+                    "{}: nested MFR {} -> {} s",
+                    self.def.name,
+                    params.comp_time.as_seconds(),
+                    t.as_seconds()
+                );
+            }
             let job_values = values.clone();
             let (kept, masks) = (context.kept.id, context.masks.clone());
             let document = (!context.ahead).then_some(params.document);
@@ -2977,6 +3004,7 @@ impl AexEffect {
                 (runner, result, Some(span))
             });
             self.plugin.ahead.lock().frames.push(AheadFrame {
+                nested_input,
                 effect: params.effect.path.clone(),
                 time: t,
                 values,
@@ -3003,6 +3031,7 @@ impl AexEffect {
         values: &[ParamValue],
         frame: &Frame,
         out: IRect,
+        input_key: Option<u64>,
     ) -> Result<Option<GpuImage>, String> {
         let mut ahead = self.plugin.ahead.lock();
         let Some(i) = ahead
@@ -3038,6 +3067,9 @@ impl AexEffect {
             }
             Ok(_) if f.values != values || f.kept != Self::kept(params).id => {
                 "its parameters changed".into()
+            }
+            Ok(_) if f.nested_input.is_some() && f.nested_input != input_key => {
+                "the nested pixels changed".into()
             }
             Ok(_) if f.frame != expected => "its input or layer changed".into(),
             Ok(_) if !(1..).zip(params.mask_paths).map(mask_path).eq(f.masks) => {
@@ -3231,7 +3263,9 @@ impl AexEffect {
             asked: Self::asked(params, s),
         };
         let values = self.values(params, s);
-        if let Some(image) = self.take_ahead(ctx, params, &values, &frame, out)? {
+        if let Some(image) =
+            self.take_ahead(ctx, params, &values, &frame, out, input.content_key())?
+        {
             timing!(
                 "{}: frame at {} s rendered ahead: starting frames ahead {}, waiting for it {}",
                 self.def.name,
@@ -3949,6 +3983,40 @@ fn space_rect(out: IRect, s: f64) -> IRect {
     )
 }
 
+// Narrow opt-in: a different plug-in binary must be validated independently.
+// This build of Bokeh 1.4.0 can take a depth map and a custom iris. Both
+// inputs must be unbound before unrelated scene motion can be ignored.
+fn local_bokeh_build(path: &std::path::Path) -> bool {
+    const VERIFIED: &str = "fc975b0462db15729e04f2769a0f13743d695487ff23ddac8a4e3c435b94c688";
+    if std::env::var_os("BAE_DISABLE_LOCAL_FX_CACHE").is_some() {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut digest = blake3::Hasher::new();
+    digest.update_reader(file).is_ok() && digest.finalize().to_hex().as_str() == VERIFIED
+}
+
+fn local_caps(c: EffectCaps) -> bool {
+    c.smart_render
+        && !c.non_param_vary
+        && !c.wide_time_input
+        && !c.automatic_wide_time_input
+        && !c.query_dynamic_flags
+        && !c.mix_guid_dependencies
+        && !c.uses_3d_camera
+        && !c.uses_3d_lights
+        && !c.uses_shutter_angle
+        && !c.uses_comp_timecode
+        && !c.depends_on_unreferenced_masks
+        && !c.has_external_dependencies
+        && !c.mutable_render_sequence_data
+        && !c.writes_input_buffer
+        && !c.audio.uses_audio
+        && !c.output_is_watermarked
+}
+
 impl Effect for AexEffect {
     fn def(&self) -> &EffectDef {
         &self.def
@@ -4105,6 +4173,55 @@ impl Effect for AexEffect {
     /// Plug-ins may look other layers up and render them through AEGP.
     fn uses_comp_layers(&self) -> bool {
         true
+    }
+
+    fn allow_nested_ahead(&self, params: &EffectParams<'_>) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.caps.threaded_rendering
+            && local_caps(self.caps)
+            && !self.read_times.load(Relaxed)
+            && !self.listens()
+            && !params.layer_adjustment
+            && !Self::has_expression(params)
+            && self.layer_detail() == bae_render::effect::LayerDetail::Placement
+            && !self.moves(params)
+            && self.layer_inputs(params.effect).next().is_none()
+    }
+
+    fn start_sibling(
+        self: Arc<Self>,
+        ctx: &mut EncodeContext<'_>,
+        params: &EffectParams<'_>,
+        input: &GpuImage,
+        roi: IRect,
+    ) -> Option<bae_render::effect::PendingEffect> {
+        match self.launch_pair(ctx, params, input, roi) {
+            Ok(result) => result,
+            Err(why) => {
+                tracing::debug!("Bokeh: sibling declined: {why}");
+                None
+            }
+        }
+    }
+
+    fn cache_own_layer(&self, params: &EffectParams<'_>) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.plugin.match_name == "CROSSPHERE_Bokeh"
+            && local_caps(self.caps)
+            && self.layer_detail() == bae_render::effect::LayerDetail::Placement
+            && !self.read_times.load(Relaxed)
+            && !self.listens()
+            && !Self::has_expression(params)
+            && !params.layer_adjustment
+            && self
+                .params
+                .iter()
+                .filter(|p| matches!(p.kind, ParamKind::Layer { .. }))
+                .all(|p| params.value(p.disk_id.0).is_none())
+            && *self
+                .plugin
+                .local_build
+                .get_or_init(|| local_bokeh_build(&self.plugin.path))
     }
 
     fn layer_detail(&self) -> bae_render::effect::LayerDetail {
@@ -4589,6 +4706,44 @@ mod tests {
         assert!(room_on_card(128 << 20, Some(100 << 20)) && room_on_card(128 << 20, None));
     }
 
+    #[test]
+    fn local_cache_rejects_dynamic_caps() {
+        let base = EffectCaps {
+            smart_render: true,
+            ..Default::default()
+        };
+        assert!(local_caps(base));
+        for caps in [
+            EffectCaps {
+                uses_3d_camera: true,
+                ..base
+            },
+            EffectCaps {
+                non_param_vary: true,
+                ..base
+            },
+            EffectCaps {
+                wide_time_input: true,
+                ..base
+            },
+            EffectCaps {
+                query_dynamic_flags: true,
+                ..base
+            },
+            EffectCaps {
+                mix_guid_dependencies: true,
+                ..base
+            },
+            EffectCaps {
+                has_external_dependencies: true,
+                ..base
+            },
+        ] {
+            assert!(!local_caps(caps));
+        }
+        assert!(!local_bokeh_build(std::path::Path::new("")));
+    }
+
     /// One start at a time, whichever plug-in's, and a pause after it.
     #[test]
     fn runners_start_one_after_another() {
@@ -4737,6 +4892,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
             ahead.frames.push(AheadFrame {
+                nested_input: None,
                 effect: PrimPath::new("/comp/layers/solid/effects/fx").unwrap(),
                 time: Time::ZERO,
                 values: Vec::new(),
