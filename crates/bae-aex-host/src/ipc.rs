@@ -371,6 +371,11 @@ pub struct FrameContext {
     /// counting layer renders, then as [`OtherFrame::param`] and `at`.
     #[serde(default)]
     pub same: Vec<(u32, u32, LayerTime)>,
+    /// The layer parameters on the effect's own layer whose picture is not its input: the
+    /// layer without its masks or the effects before this one. The plug-in that asks for
+    /// one gets it as another layer's.
+    #[serde(default)]
+    pub apart: Vec<u32>,
     /// What the plug-in keeps of the effect besides its parameters.
     #[serde(default)]
     pub kept: Kept,
@@ -432,6 +437,7 @@ impl FrameContext {
             comp: self.comp.clone(),
             masks: self.masks.clone(),
             same: self.same.clone(),
+            apart: self.apart.clone(),
             kept: self.kept.clone(),
             shutter: self.shutter,
             sounds: Vec::new(),
@@ -564,6 +570,27 @@ pub struct MaskPath {
     pub feathers: Vec<[f64; 7]>,
 }
 
+/// The default camera a comp keeps, when it is not AE's own for the comp's size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DefaultCamera {
+    /// Where it is, as a layer's ([`LayerInfo::to_world`]).
+    pub to_world: [[f64; 4]; 4],
+    /// Pixels.
+    pub zoom: f64,
+    /// What it looks at.
+    pub point_of_interest: [f64; 3],
+    /// It turns towards that.
+    pub two_node: bool,
+    /// Depth of Field is on.
+    pub depth_of_field: bool,
+    /// Pixels.
+    pub focus_distance: f64,
+    /// Pixels.
+    pub aperture: f64,
+    /// Percent.
+    pub blur_level: f64,
+}
+
 /// A comp as AEGP's comp queries see it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CompInfo {
@@ -613,6 +640,9 @@ pub struct CompInfo {
     /// Its comment in the Project panel.
     #[serde(default)]
     pub comment: String,
+    /// Its default camera; none: AE's own for its size.
+    #[serde(default)]
+    pub default_camera: Option<DefaultCamera>,
     /// The file the project is in; none before it is saved.
     #[serde(default)]
     pub project: Option<String>,
