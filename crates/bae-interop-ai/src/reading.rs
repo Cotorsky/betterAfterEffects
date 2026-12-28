@@ -155,11 +155,12 @@ mod tests {
         open.set_modified(time).unwrap();
     }
 
-    fn read(file: &Path) -> Result<Arc<Vec<u8>>, String> {
+    /// The first byte, if it is a digit's.
+    fn read(file: &Path) -> Result<Arc<u8>, String> {
         let text = std::fs::read(file).map_err(|e| e.to_string())?;
-        match text.starts_with(b"0") {
-            true => Ok(Arc::new(text)),
-            false => Err("half".into()),
+        match text.first() {
+            Some(b'0') => Ok(Arc::new(b'0')),
+            _ => Err("half".into()),
         }
     }
 
@@ -186,7 +187,7 @@ mod tests {
         // Half again: it stays as it was.
         std::fs::write(&file, [0; 20]).unwrap();
         let half = known.get(&file, || read(&file));
-        assert_eq!(half.content.unwrap()[0], b'0');
+        assert_eq!(half.content.as_deref(), Some(&b'0'));
         assert!(half.unfinished);
         std::fs::remove_dir_all(&dir).unwrap();
     }
