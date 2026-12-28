@@ -161,6 +161,11 @@ impl Service {
     }
 
     fn thread(self: &Arc<Self>, name: &str, work: impl FnOnce(&Arc<Self>) + Send + 'static) {
+        self.begin_thread(name, Box::new(work));
+    }
+
+    /// (A thread begins the same for all of them: once in the program.)
+    fn begin_thread(self: &Arc<Self>, name: &str, work: Box<dyn FnOnce(&Arc<Self>) + Send>) {
         let me = self.clone();
         let thread = std::thread::Builder::new().name(name.into());
         if let Err(error) = thread.spawn(move || work(&me)) {

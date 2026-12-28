@@ -14,6 +14,7 @@ use std::sync::atomic::AtomicBool;
 use bae_i18n::tr;
 use bae_update::{Problem as Fetching, fetch};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::catalog::{Catalog, Release, Words};
 use crate::market::UpdateFrom;
@@ -219,7 +220,7 @@ fn version_of(tag: &str) -> Option<semver::Version> {
 
 /// What [`NOTE`] says: what the package beside it is. Nobody signs it; it is as good as the
 /// repository it is in.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Note {
     pub format: u32,
     pub id: String,
@@ -242,16 +243,27 @@ impl Note {
 
     fn read(text: &str) -> Result<Self, Problem> {
         let wrong = |why: &dyn fmt::Display| Problem::Unreadable(format!("{NOTE}: {why}"));
-        let value: serde_json::Value = serde_json::from_str(text).map_err(|e| wrong(&e))?;
+        let value: Value = bae_model::read_json(text.as_bytes()).map_err(|e| wrong(&e))?;
         if value["format"].as_u64() != Some(FORMAT.into()) {
             return Err(Problem::NewerPackage);
         }
-        let note: Self = serde_json::from_value(value).map_err(|e| wrong(&e))?;
+        let (id, name) = (
+            value["id"].as_str().map(str::to_owned),
+            value["name"].clone(),
+        );
+        let id = id.ok_or_else(|| wrong(&"no id"))?;
+        let name = serde_json::from_value(name).map_err(|e| wrong(&e))?;
+        let release: Release = serde_json::from_value(value).map_err(|e| wrong(&e))?;
         // (GitHub gives a file with other letters in it another name.)
-        let file = &note.release.package.url;
+        let file = &release.package.url;
         let good = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
         match file.chars().all(good) && file.starts_with(|c: char| c.is_ascii_alphanumeric()) {
-            true => Ok(note),
+            true => Ok(Self {
+                format: FORMAT,
+                id,
+                name,
+                release,
+            }),
             false => Err(wrong(&format!("“{file}” is not a file of the release"))),
         }
     }

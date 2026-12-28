@@ -147,13 +147,27 @@ pub fn first<T>(
     places: &[String],
     mut ask: impl FnMut(&str) -> Result<T, Problem>,
 ) -> Result<T, Problem> {
+    let mut there = None;
+    first_with(places, &mut |place| {
+        there = Some(ask(place)?);
+        Ok(())
+    })?;
+    there.ok_or(Problem::NoRelease)
+}
+
+/// The same, once for whatever is asked for.
+fn first_with(
+    places: &[String],
+    ask: &mut dyn FnMut(&str) -> Result<(), Problem>,
+) -> Result<(), Problem> {
     let silent = |place: &String| {
         let mut silent = SILENT.lock().unwrap();
         silent.retain(|(_, since)| since.elapsed() < SILENT_FOR);
         silent.iter().any(|(other, _)| other == place)
     };
-    let mut turns: Vec<&String> = places.iter().collect();
-    turns.sort_by_key(|place| silent(place));
+    let (later, mut turns): (Vec<&String>, Vec<&String>) =
+        places.iter().partition(|place| silent(place));
+    turns.extend(later);
     let mut why = None;
     let mut answered = false;
     for patient in [false, true] {
@@ -168,7 +182,7 @@ pub fn first<T>(
             let done = ask(place);
             ANOTHER.set(false);
             match done {
-                Ok(there) => return Ok(there),
+                Ok(()) => return Ok(()),
                 // (Those are the same whoever is asked.)
                 Err(problem @ (Problem::Stopped | Problem::NoSpace | Problem::NoPermission(_))) => {
                     return Err(problem);

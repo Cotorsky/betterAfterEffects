@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use bae_model::ColdSort as _;
 use bae_plugin::PluginManifest;
 use bae_update::signature::measure;
 
@@ -97,7 +98,7 @@ pub fn enter(
     let file = market.join("entries").join(format!("{id}.json"));
     let before = match fs::read(&file) {
         Ok(text) => {
-            let read = serde_json::from_slice::<Listing>(&text);
+            let read = crate::from_json::<Listing>(&text);
             read.map_err(|e| Problem::Catalog(format!("{}: {e}", file.display())))?
                 .versions
         }
@@ -105,7 +106,7 @@ pub fn enter(
     };
     let mut versions = vec![release];
     versions.extend(before.into_iter().filter(|r| r.version != plugin.version));
-    versions.sort_by(|a, b| b.version.cmp(&a.version));
+    versions.cold_sort_by(|a, b| b.version.cmp(&a.version));
     let listing = Listing {
         id: id.to_owned(),
         kind: kind(manifest),

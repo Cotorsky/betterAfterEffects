@@ -13,8 +13,9 @@ use bae_platform::AppDirs;
 use bae_platform::cli::{CliSubcommand, SubcommandContext};
 use bae_plugin::PluginManifest;
 use bae_plugin::locale::Locale;
+use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
-use serde_json::{Value, json};
+use serde_json::{Map, Value};
 
 use crate::catalog::{Catalog, Listing};
 use crate::github::Address;
@@ -48,153 +49,209 @@ impl AppModule for MarketModule {
     }
 }
 
-fn arguments(cmd: Command) -> Command {
-    let json = || {
-        Arg::new("json")
-            .long("json")
-            .action(ArgAction::SetTrue)
-            .help("Print machine-readable JSON")
-    };
-    let package = |help: &'static str| {
-        Arg::new("package")
-            .value_name("PACKAGE")
-            .required(true)
-            .value_parser(value_parser!(PathBuf))
-            .help(help)
-    };
-    let id = || {
-        Arg::new("id")
-            .value_name("ID")
-            .required(true)
-            .num_args(1..)
-            .help("Plugin ids, as `bae plugin list` has them")
-    };
-    cmd.subcommand(
-        Command::new("install")
-            .about("Install a plugin from the market, a file, a folder or a repository on GitHub")
-            .arg(package(
+/// What an argument of a command is.
+enum Takes {
+    /// The package.
+    Package,
+    /// One plug-in or more, by their ids.
+    Ids,
+    /// Words of this kind, or none.
+    Any(&'static str),
+    /// `--name`.
+    Flag,
+    /// `--name VALUE`.
+    Text(&'static str),
+    /// The same with a file or a folder.
+    Path(&'static str),
+}
+
+type Argument = (&'static str, Takes, &'static str);
+
+const IDS: Argument = (
+    "id",
+    Takes::Ids,
+    "Plugin ids, as `bae plugin list` has them",
+);
+
+/// The commands: what each is for, and its arguments. (`--json` they all have.)
+const COMMANDS: &[(&str, &str, &[Argument])] = &[
+    (
+        "install",
+        "Install a plugin from the market, a file, a folder or a repository on GitHub",
+        &[
+            (
+                "package",
+                Takes::Package,
                 "An id in the market, a .baeplugin file, a folder with bae-plugin.toml, or \
                  owner/repository[@version] on GitHub (the address of its page, too)",
-            ))
-            .arg(
-                Arg::new("approve")
-                    .long("approve")
-                    .value_name("APPROVAL")
-                    .help("Approve what the plugin asks for: the code the first try printed"),
-            )
-            .arg(json()),
-    )
-    .subcommand(
-        Command::new("search")
-            .about("Find plugins in the market")
-            .arg(
-                Arg::new("words")
-                    .value_name("WORDS")
-                    .num_args(0..)
-                    .help("What it is about; everything there is without any"),
-            )
-            .arg(
-                Arg::new("category")
-                    .long("category")
-                    .value_name("CATEGORY")
-                    .value_parser(clap::builder::PossibleValuesParser::new(
-                        bae_plugin::manifest::MARKET_CATEGORIES,
-                    )),
-            )
-            .arg(json()),
-    )
-    .subcommand(
-        Command::new("update")
-            .about("Update plugins, each from where it was installed from")
-            .arg(
-                Arg::new("id")
-                    .value_name("ID")
-                    .num_args(0..)
-                    .help("Only these; all of them without any"),
-            )
-            .arg(
-                Arg::new("check")
-                    .long("check")
-                    .action(ArgAction::SetTrue)
-                    .help("Only say what there is"),
-            )
-            .arg(json()),
-    )
-    .subcommand(
-        Command::new("remove")
-            .visible_alias("uninstall")
-            .about("Remove installed plugins (projects keep what they have of them)")
-            .arg(id())
-            .arg(json()),
-    )
-    .subcommand(
-        Command::new("rollback")
-            .about("Go back to the version an update took the place of")
-            .arg(id())
-            .arg(json()),
-    )
-    .subcommand(
-        Command::new("enable")
-            .about("Load plugins again that were disabled")
-            .arg(id())
-            .arg(json()),
-    )
-    .subcommand(
-        Command::new("disable")
-            .about("Keep plugins installed without loading them")
-            .arg(id())
-            .arg(json()),
-    )
-    .subcommand(
-        Command::new("info")
-            .about("Show what a package contains and what it asks for")
-            .arg(package(
-                "As for `install`, or the id of an installed plugin",
-            ))
-            .arg(json()),
-    )
-    .subcommand(
-        Command::new("release-entry")
-            .about("List a .baeplugin file in the folder of the plugin market")
-            .arg(package("The .baeplugin file, as it can be downloaded"))
-            .arg(
-                Arg::new("market")
-                    .long("market")
-                    .value_name("DIR")
-                    .default_value("market")
-                    .value_parser(value_parser!(PathBuf))
-                    .help("The folder `market` of BAE's repository"),
-            )
-            .arg(
-                Arg::new("url")
-                    .long("url")
-                    .value_name("URL")
-                    .help("Where it can be downloaded; without it, it is copied into the folder"),
-            )
-            .arg(
-                Arg::new("no-follow")
-                    .long("no-follow")
-                    .action(ArgAction::SetTrue)
-                    .help(
-                        "Do not have the market take later releases of that repository by itself",
-                    ),
-            )
-            .arg(json()),
-    )
-    .subcommand(
-        Command::new("pack")
-            .about("Check a plugin folder and write it as one .baeplugin file")
-            .arg(package("The folder with bae-plugin.toml"))
-            .arg(
-                Arg::new("out")
-                    .long("out")
-                    .short('o')
-                    .value_name("PATH")
-                    .value_parser(value_parser!(PathBuf))
-                    .help("The file, or the folder it goes into (default: this one)"),
-            )
-            .arg(json()),
-    )
+            ),
+            (
+                "approve",
+                Takes::Text("APPROVAL"),
+                "Approve what the plugin asks for: the code the first try printed",
+            ),
+        ],
+    ),
+    (
+        "search",
+        "Find plugins in the market",
+        &[
+            (
+                "words",
+                Takes::Any("WORDS"),
+                "What it is about; everything there is without any",
+            ),
+            ("category", Takes::Text("CATEGORY"), ""),
+        ],
+    ),
+    (
+        "update",
+        "Update plugins, each from where it was installed from",
+        &[
+            (
+                "id",
+                Takes::Any("ID"),
+                "Only these; all of them without any",
+            ),
+            ("check", Takes::Flag, "Only say what there is"),
+        ],
+    ),
+    (
+        "remove",
+        "Remove installed plugins (projects keep what they have of them)",
+        &[IDS],
+    ),
+    (
+        "rollback",
+        "Go back to the version an update took the place of",
+        &[IDS],
+    ),
+    ("enable", "Load plugins again that were disabled", &[IDS]),
+    (
+        "disable",
+        "Keep plugins installed without loading them",
+        &[IDS],
+    ),
+    (
+        "info",
+        "Show what a package contains and what it asks for",
+        &[(
+            "package",
+            Takes::Package,
+            "As for `install`, or the id of an installed plugin",
+        )],
+    ),
+    (
+        "release-entry",
+        "List a .baeplugin file in the folder of the plugin market",
+        &[
+            (
+                "package",
+                Takes::Package,
+                "The .baeplugin file, as it can be downloaded",
+            ),
+            (
+                "market",
+                Takes::Path("DIR"),
+                "The folder `market` of BAE's repository",
+            ),
+            (
+                "url",
+                Takes::Text("URL"),
+                "Where it can be downloaded; without it, it is copied into the folder",
+            ),
+            (
+                "no-follow",
+                Takes::Flag,
+                "Do not have the market take later releases of that repository by itself",
+            ),
+        ],
+    ),
+    (
+        "pack",
+        "Check a plugin folder and write it as one .baeplugin file",
+        &[
+            ("package", Takes::Package, "The folder with bae-plugin.toml"),
+            (
+                "out",
+                Takes::Path("PATH"),
+                "The file, or the folder it goes into (default: this one)",
+            ),
+        ],
+    ),
+];
+
+fn arguments(mut cmd: Command) -> Command {
+    for (name, about, arguments) in COMMANDS {
+        let mut one = Command::new(*name).about(*about);
+        if *name == "remove" {
+            one = one.visible_alias("uninstall");
+        }
+        let json = ("json", Takes::Flag, "Print machine-readable JSON");
+        for (id, takes, help) in arguments.iter().chain([&json]) {
+            let arg = Arg::new(*id).help(*help);
+            one = one.arg(match takes {
+                Takes::Package => {
+                    (arg.value_name("PACKAGE").required(true)).value_parser(value_parser!(PathBuf))
+                }
+                Takes::Ids => arg.value_name("ID").required(true).num_args(1..),
+                Takes::Any(what) => arg.value_name(*what).num_args(0..),
+                Takes::Flag => arg.long(*id).action(ArgAction::SetTrue),
+                Takes::Text(what) => arg.long(*id).value_name(*what),
+                Takes::Path(what) => {
+                    (arg.long(*id).value_name(*what)).value_parser(value_parser!(PathBuf))
+                }
+            });
+        }
+        cmd = cmd.subcommand(match *name {
+            "search" => one.mut_arg("category", |arg| {
+                arg.value_parser(PossibleValuesParser::new(
+                    bae_plugin::manifest::MARKET_CATEGORIES,
+                ))
+            }),
+            "release-entry" => one.mut_arg("market", |arg| arg.default_value("market")),
+            "pack" => one.mut_arg("out", |arg| arg.short('o')),
+            _ => one,
+        });
+    }
+    cmd
+}
+
+/// An object for programs, field by field. (`json!` makes a good deal more of each.)
+struct Fields(Map<String, Value>);
+
+impl Fields {
+    fn new(status: &str) -> Self {
+        Self(Map::new()).with("status", status)
+    }
+
+    fn with(mut self, name: &str, value: impl Into<Value>) -> Self {
+        self.set(name, value.into());
+        self
+    }
+
+    fn set(&mut self, name: &str, value: Value) {
+        self.0.insert(name.to_owned(), value);
+    }
+}
+
+impl From<Fields> for Value {
+    fn from(fields: Fields) -> Self {
+        Self::Object(fields.0)
+    }
+}
+
+fn as_json(what: &impl serde::Serialize) -> Value {
+    serde_json::to_value(what).unwrap_or_default()
+}
+
+/// `text` in the user's language, with what belongs into its braces.
+fn said(text: &'static str, with: &[(&str, &str)]) -> String {
+    let mut said = tr(text).to_owned();
+    for (name, value) in with {
+        said = said.replace(name, value);
+    }
+    said
 }
 
 /// What a command has to say: to people, and to programs.
@@ -205,10 +262,10 @@ struct Answer {
 }
 
 impl Answer {
-    fn new(text: impl Into<String>, json: Value) -> Self {
+    fn new(text: String, json: impl Into<Value>) -> Self {
         Self {
-            text: text.into(),
-            json,
+            text,
+            json: json.into(),
             code: ExitCode::SUCCESS,
         }
     }
@@ -229,10 +286,10 @@ fn run(ctx: &mut SubcommandContext<'_>) -> anyhow::Result<ExitCode> {
         "install" => install(&market, matches),
         "search" => search(&market, matches),
         "update" => update(&market, matches),
-        "remove" => each(matches, |id| remove(store, id)),
-        "rollback" => each(matches, |id| rollback(store, id)),
-        "enable" => each(matches, |id| enable(store, dirs, id, true)),
-        "disable" => each(matches, |id| enable(store, dirs, id, false)),
+        "remove" => each(matches, &|id| remove(store, id)),
+        "rollback" => each(matches, &|id| rollback(store, id)),
+        "enable" => each(matches, &|id| enable(store, dirs, id, true)),
+        "disable" => each(matches, &|id| enable(store, dirs, id, false)),
         "info" => info(&market, matches),
         "pack" => pack(store, matches),
         "release-entry" => release_entry(store, matches),
@@ -249,23 +306,23 @@ fn run(ctx: &mut SubcommandContext<'_>) -> anyhow::Result<ExitCode> {
     Ok(answer.code)
 }
 
+fn error(problem: &Problem) -> Fields {
+    (Fields::new("error").with("code", problem.code())).with("message", problem.sentence())
+}
+
 fn failed(problem: &Problem) -> Answer {
-    let mut json = json!({
-        "status": "error",
-        "code": problem.code(),
-        "message": problem.sentence(),
-    });
+    let mut json = error(problem);
     let mut text = problem.sentence();
     if let Problem::Invalid(all) = problem {
         let all: Vec<String> = all.iter().map(ToString::to_string).collect();
         for more in &all[1.min(all.len())..] {
             text += &format!("\n  {more}");
         }
-        json["problems"] = json!(all);
+        json.set("problems", all.into());
     }
     Answer {
         text,
-        json,
+        json: json.into(),
         code: ExitCode::from(if problem.of_the_package() { PACKAGE } else { 1 }),
     }
 }
@@ -293,15 +350,19 @@ fn catalog(market: &Market) -> Result<Catalog, Problem> {
         done => done?,
     };
     for (stopped, why) in market.withdraw(&catalog)? {
-        let text = tr("{name} was withdrawn and is not loaded any more: {why}");
-        let text = text.replace("{name}", &name(&stopped.manifest, &stopped.locale));
-        eprintln!("{}", text.replace("{why}", why.why.get()));
+        let name = name(&stopped.manifest, &stopped.locale);
+        let with = [("{name}", name.as_str()), ("{why}", why.why.get())];
+        let text = "{name} was withdrawn and is not loaded any more: {why}";
+        eprintln!("{}", said(text, &with));
     }
     Ok(catalog)
 }
 
 fn old(catalog: &Catalog) -> String {
-    tr("This is the list of {date}.").replace("{date}", &catalog.published)
+    said(
+        "This is the list of {date}.",
+        &[("{date}", &catalog.published)],
+    )
 }
 
 /// The catalog, if there is one: a repository can be installed from without it.
@@ -360,8 +421,8 @@ fn install(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
 /// Whose it is, when nobody looked at it: `From owner/name on GitHub. We did not check it.`
 fn unchecked(staged: &Staged) -> Option<String> {
     let from = staged.repository()?.to_string();
-    let text = tr("It is {repository}'s, from GitHub. Nobody at BAE has looked at it.");
-    let mut text = text.replace("{repository}", &from);
+    let text = "It is {repository}'s, from GitHub. Nobody at BAE has looked at it.";
+    let mut text = said(text, &[("{repository}", &from)]);
     if !staged.manifest().effects.is_empty() {
         text += &format!("\n{}", tr(crate::github::MAY_HANG));
     }
@@ -386,34 +447,36 @@ fn put(
     if let Some(whose) = &unchecked {
         about += &format!("\n{whose}");
     }
-    let from = origin.clone();
+    let from = as_json(&origin);
     let done = match market.store.install(staged, origin, approval) {
         Err(Problem::Approval(ask)) => return Ok(Put::Ask { about, ask }),
         done => done?,
     };
-    let say = |text: &str| {
-        tr(text)
-            .replace("{name}", &name)
-            .replace("{version}", &version)
+    let before = match &done {
+        Done::Instead(before) => Some(before.to_string()),
+        Done::Installed | Done::AlreadyThere => None,
     };
-    let (status, text, before) = match &done {
-        Done::Installed => ("installed", say("{name} {version} is installed."), None),
-        Done::AlreadyThere => (
-            "unchanged",
-            say("{name} {version} was installed already."),
-            None,
-        ),
-        Done::Instead(before) => (
-            "updated",
-            say("{name} is {version} now, it was {before}.")
-                .replace("{before}", &before.to_string()),
-            Some(before.to_string()),
-        ),
+    let (status, text) = match done {
+        Done::Installed => ("installed", "{name} {version} is installed."),
+        Done::AlreadyThere => ("unchanged", "{name} {version} was installed already."),
+        Done::Instead(_) => ("updated", "{name} is {version} now, it was {before}."),
     };
-    let text = [Some(text), unchecked].into_iter().flatten();
+    let mut text = said(
+        text,
+        &[
+            ("{name}", &name),
+            ("{version}", &version),
+            ("{before}", before.as_deref().unwrap_or_default()),
+        ],
+    );
+    if let Some(whose) = unchecked {
+        text += &format!("\n{whose}");
+    }
+    let json = Fields::new(status).with("id", id).with("version", version);
+    let json = json.with("before", before).with("origin", from);
     Ok(Put::Done {
-        text: text.collect::<Vec<_>>().join("\n"),
-        json: json!({"status": status, "id": id, "version": version, "before": before, "origin": from}),
+        text,
+        json: json.into(),
     })
 }
 
@@ -424,43 +487,39 @@ fn search(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
         .collect();
     let category = matches.get_one::<String>("category").map(String::as_str);
     let found = catalog.search(&words.join(" "), category);
-    let (mut text, mut json) = (Vec::new(), Vec::new());
+    let (mut text, mut json) = (Vec::new(), Vec::<Value>::new());
     for listing in &found {
         let newest = listing.newest().expect("only those are found");
         let installed = market.store.get(&listing.id).ok();
         let here = installed.as_ref().map(|i| i.record.version.to_string());
-        text.push(format!(
-            "{}  {} {}{}\n    {}",
-            listing.id,
-            listing.name.get(),
-            newest.version,
-            match &here {
-                Some(here) => tr(" (installed: {version})").replace("{version}", here),
-                None => String::new(),
-            },
-            listing.summary.get(),
-        ));
-        json.push(json!({
-            "id": listing.id,
-            "kind": listing.kind,
-            "name": listing.name,
-            "summary": listing.summary,
-            "author": listing.author.name,
-            "license": listing.license,
-            "category": listing.category,
-            "version": newest.version.to_string(),
-            "level": newest.level,
-            "permissions": newest.permissions,
-            "size": newest.package.size,
-            "installed": here,
-        }));
+        let version = newest.version.to_string();
+        let have = match &here {
+            Some(here) => said(" (installed: {version})", &[("{version}", here)]),
+            None => String::new(),
+        };
+        let (id, name, summary) = (&listing.id, listing.name.get(), listing.summary.get());
+        text.push(format!("{id}  {name} {version}{have}\n    {summary}"));
+        let one = Fields(Map::new())
+            .with("id", id.as_str())
+            .with("kind", as_json(&listing.kind))
+            .with("name", as_json(&listing.name))
+            .with("summary", as_json(&listing.summary))
+            .with("author", listing.author.name.as_str())
+            .with("license", listing.license.as_str())
+            .with("category", listing.category.as_str())
+            .with("version", version)
+            .with("level", as_json(&newest.level))
+            .with("permissions", newest.permissions.clone())
+            .with("size", newest.package.size)
+            .with("installed", here);
+        json.push(one.into());
     }
     if text.is_empty() {
         text.push(tr("Nothing was found.").to_owned());
     }
     Ok(Answer::new(
         text.join("\n"),
-        json!({"status": "found", "catalog": catalog.published, "plugins": json}),
+        (Fields::new("found").with("catalog", catalog.published.as_str())).with("plugins", json),
     ))
 }
 
@@ -487,9 +546,7 @@ fn update(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
     let mut code = ExitCode::SUCCESS;
     let failed = |text: &mut Vec<String>, json: &mut Vec<Value>, id: &str, problem: &Problem| {
         text.push(format!("{id}: {}", problem.sentence()));
-        json.push(json!({
-            "status": "error", "id": id, "code": problem.code(), "message": problem.sentence(),
-        }));
+        json.push(error(problem).with("id", id).into());
         ExitCode::from(1)
     };
     let mut updates = catalog
@@ -514,23 +571,25 @@ fn update(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
         let waits = update.is_major() && ids.is_empty();
         if matches.get_flag("check") || waits {
             let name = name(&update.installed.manifest, &update.installed.locale);
-            let line = tr(match update.is_major() {
+            let version = update.version.to_string();
+            let before = update.installed.record.version.to_string();
+            let line = match update.is_major() {
                 true => {
                     "{name}: {version} is there, installed is {before}. Pictures may look different with it. To have it: bae plugin update {id}"
                 }
                 false => "{name}: {version} is there, installed is {before}.",
-            });
-            let line = line.replace("{name}", &name).replace("{id}", id);
-            let line = line.replace("{version}", &update.version.to_string());
-            text.push(line.replace("{before}", &update.installed.record.version.to_string()));
-            json.push(json!({
-                "status": "available",
-                "major": update.is_major(),
-                "id": id,
-                "version": update.version.to_string(),
-                "before": update.installed.record.version.to_string(),
-                "changes": update.changes,
-            }));
+            };
+            let with = [
+                ("{name}", name.as_str()),
+                ("{id}", id),
+                ("{version}", &version),
+                ("{before}", &before),
+            ];
+            text.push(said(line, &with));
+            let one = Fields::new("available").with("major", update.is_major());
+            let one = one.with("id", id).with("version", version);
+            let one = one.with("before", before);
+            json.push(one.with("changes", as_json(&update.changes)).into());
             continue;
         }
         let approval = update.installed.record.approval.as_deref();
@@ -561,7 +620,7 @@ fn update(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
                 let asked = approve(&about, &ask, &again);
                 text.push(asked.text);
                 let mut one = asked.json;
-                one["id"] = json!(id);
+                one["id"] = id.into();
                 json.push(one);
                 code = asked.code;
             }
@@ -572,7 +631,7 @@ fn update(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
     }
     Ok(Answer {
         text: text.join("\n"),
-        json: json!({"status": "done", "plugins": json}),
+        json: Fields::new("done").with("plugins", json).into(),
         code,
     })
 }
@@ -580,7 +639,7 @@ fn update(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
 const LATER: &str = "BAE loads it when it starts. One that is open finds it with Preferences > Plug-in & Script Folders > Search Again.";
 
 fn quoted(path: &Path) -> String {
-    let path = path.display().to_string();
+    let path = shown(path);
     match path.contains(' ') {
         true => format!("\"{path}\""),
         false => path,
@@ -597,12 +656,11 @@ fn approve(about: &str, ask: &Ask, again: &str) -> Answer {
     text += &format!("{}\n  {again}", tr("To install it, approve that:"));
     Answer {
         text,
-        json: json!({
-            "status": "approval_required",
-            "level": ask.level,
-            "asks": grants(ask),
-            "approval": ask.approval,
-        }),
+        json: Fields::new("approval_required")
+            .with("level", as_json(&ask.level))
+            .with("asks", grants(ask))
+            .with("approval", ask.approval.as_str())
+            .into(),
         code: ExitCode::from(APPROVE),
     }
 }
@@ -618,53 +676,58 @@ fn asks(level: Level) -> &'static str {
 }
 
 fn grants(ask: &Ask) -> Value {
-    let one = |g: &crate::Grant| json!({"key": g.key, "text": g.sentence(), "serious": g.serious});
+    let one = |grant: &crate::Grant| {
+        let one = Fields(Map::new()).with("key", grant.key.as_str());
+        let one = one.with("text", grant.sentence());
+        Value::from(one.with("serious", grant.serious))
+    };
     ask.grants.iter().map(one).collect()
 }
 
 /// Does `what` with every id. The first problem is the answer; what was done before stays so.
 fn each(
     matches: &ArgMatches,
-    what: impl Fn(&str) -> Result<(String, Value), Problem>,
+    what: &dyn Fn(&str) -> Result<(String, Fields), Problem>,
 ) -> Result<Answer, Problem> {
     let ids = matches.get_many::<String>("id").into_iter().flatten();
-    let (mut text, mut json) = (Vec::new(), Vec::new());
+    let (mut text, mut json) = (Vec::new(), Vec::<Value>::new());
     for id in ids {
-        let (line, value) = what(id)?;
+        let (line, fields) = what(id)?;
         text.push(line);
-        json.push(value);
+        json.push(fields.with("id", id.as_str()).into());
     }
-    Ok(Answer::new(
-        text.join("\n"),
-        json!({"status": "done", "plugins": json}),
-    ))
+    let json = Fields::new("done").with("plugins", json);
+    Ok(Answer::new(text.join("\n"), json))
 }
 
-fn remove(store: &Store, id: &str) -> Result<(String, Value), Problem> {
+fn remove(store: &Store, id: &str) -> Result<(String, Fields), Problem> {
     let gone = store.remove(id)?;
-    let text = tr("{name} is removed. Projects that use it keep what they have of it.");
-    Ok((
-        text.replace("{name}", &name(&gone.manifest, &gone.locale)),
-        json!({"id": id, "version": gone.record.version.to_string()}),
-    ))
+    let text = "{name} is removed. Projects that use it keep what they have of it.";
+    let name = name(&gone.manifest, &gone.locale);
+    let json = Fields(Map::new()).with("version", gone.record.version.to_string());
+    Ok((said(text, &[("{name}", &name)]), json))
 }
 
-fn rollback(store: &Store, id: &str) -> Result<(String, Value), Problem> {
+fn rollback(store: &Store, id: &str) -> Result<(String, Fields), Problem> {
     let there = store.go_back(id)?;
     let (now, before) = (&there.record.version, there.record.before.as_ref());
+    let now = now.to_string();
     let before = before.map(|b| b.version.to_string()).unwrap_or_default();
-    let text = tr(match &there.record.unwanted {
+    let text = match &there.record.unwanted {
         Some(_) => "{name} is {version} again. {before} does not come by itself any more.",
         None => "{name} is {version} again.",
-    });
-    let text = text.replace("{name}", &name(&there.manifest, &there.locale));
-    Ok((
-        (text.replace("{version}", &now.to_string())).replace("{before}", &before),
-        json!({"id": id, "version": now.to_string(), "before": before}),
-    ))
+    };
+    let name = name(&there.manifest, &there.locale);
+    let with = [
+        ("{name}", name.as_str()),
+        ("{version}", &now),
+        ("{before}", &before),
+    ];
+    let json = Fields(Map::new()).with("version", now.as_str());
+    Ok((said(text, &with), json.with("before", before.as_str())))
 }
 
-fn enable(store: &Store, dirs: &AppDirs, id: &str, on: bool) -> Result<(String, Value), Problem> {
+fn enable(store: &Store, dirs: &AppDirs, id: &str, on: bool) -> Result<(String, Fields), Problem> {
     let there = bae_plugin::PluginHost::scan(&bae_plugin::plugin_dirs(dirs)).candidates;
     if !there.iter().any(|c| c.manifest.plugin.id == id) {
         return Err(Problem::NotInstalled(id.to_owned()));
@@ -674,37 +737,30 @@ fn enable(store: &Store, dirs: &AppDirs, id: &str, on: bool) -> Result<(String, 
         true => "{id} is loaded again from the next start on.",
         false => "{id} stays installed and is not loaded from the next start on.",
     };
-    Ok((
-        tr(text).replace("{id}", id),
-        json!({"id": id, "enabled": on, "changed": changed}),
-    ))
+    let json = Fields(Map::new()).with("enabled", on);
+    Ok((said(text, &[("{id}", id)]), json.with("changed", changed)))
 }
 
 fn pack(store: &Store, matches: &ArgMatches) -> Result<Answer, Problem> {
     let staged = store.stage(path(matches))?;
     let out = matches.get_one::<PathBuf>("out").cloned();
     let packed = crate::pack(&staged, &out.unwrap_or_else(|| PathBuf::from(".")))?;
+    let (file, note) = (shown(&packed.file), shown(&packed.note));
+    let (size, sha256) = (packed.size, packed.sha256);
+    let hint =
+        tr("Put both files into the release: people install from the repository by the small one.");
+    let text = format!("{file}\n  size   {size}\n  sha256 {sha256}\n{note}\n{hint}");
+    let json = Fields::new("packed").with("id", staged.id());
+    let json = json.with("version", staged.package.version().to_string());
+    let json = json.with("file", file).with("note", note);
     Ok(Answer::new(
-        format!(
-            "{}\n  size   {}\n  sha256 {}\n{}\n{}",
-            packed.file.display(),
-            packed.size,
-            packed.sha256,
-            packed.note.display(),
-            tr(
-                "Put both files into the release: people install from the repository by the small one."
-            )
-        ),
-        json!({
-            "status": "packed",
-            "id": staged.id(),
-            "version": staged.package.version().to_string(),
-            "file": packed.file,
-            "note": packed.note,
-            "size": packed.size,
-            "sha256": packed.sha256,
-        }),
+        text,
+        json.with("size", size).with("sha256", sha256),
     ))
+}
+
+fn shown(path: &Path) -> String {
+    path.display().to_string()
 }
 
 fn release_entry(store: &Store, matches: &ArgMatches) -> Result<Answer, Problem> {
@@ -721,13 +777,20 @@ fn release_entry(store: &Store, matches: &ArgMatches) -> Result<Answer, Problem>
         market,
         &bae_platform::today(),
     )?;
-    let text = tr("{name} {version} is listed in {file}")
-        .replace("{name}", entry.listing.name.get())
-        .replace("{version}", &staged.package.version().to_string())
-        .replace("{file}", &entry.file.display().to_string());
+    let (version, file) = (staged.package.version().to_string(), shown(&entry.file));
+    let with = [
+        ("{name}", entry.listing.name.get()),
+        ("{version}", &version),
+        ("{file}", &file),
+    ];
+    let text = said("{name} {version} is listed in {file}", &with);
+    // (As it was written.)
+    let listing: Value = bae_model::read_json(&std::fs::read(&entry.file)?).unwrap_or_default();
     Ok(Answer::new(
         text,
-        json!({"status": "listed", "file": entry.file, "entry": entry.listing}),
+        Fields::new("listed")
+            .with("file", file)
+            .with("entry", listing),
     ))
 }
 
@@ -753,17 +816,20 @@ fn summary(manifest: &PluginManifest, locale: &Locale) -> String {
     text
 }
 
-fn contents(manifest: &PluginManifest) -> Value {
-    let files = |list: &[bae_plugin::manifest::FileDecl]| -> Value {
-        list.iter().map(|f| f.name.as_str()).collect()
-    };
-    json!({
-        "effects": manifest.effects.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
-        "presets": files(&manifest.presets),
-        "templates": files(&manifest.templates),
-        "commands": manifest.commands.iter().map(|c| c.name.as_str())
-            .chain(manifest.automations.iter().map(|a| a.name.as_str())).collect::<Vec<_>>(),
-    })
+/// `of` each of `all`.
+fn names<T>(all: &[T], of: fn(&T) -> &String) -> Vec<Value> {
+    all.iter()
+        .map(|one| Value::from(of(one).as_str()))
+        .collect()
+}
+
+fn contents(manifest: &PluginManifest) -> Map<String, Value> {
+    let mut commands = names(&manifest.commands, |c| &c.name);
+    commands.extend(names(&manifest.automations, |a| &a.name));
+    let inside = Fields(Map::new()).with("effects", names(&manifest.effects, |e| &e.name));
+    let inside = inside.with("presets", names(&manifest.presets, |f| &f.name));
+    let inside = inside.with("templates", names(&manifest.templates, |f| &f.name));
+    inside.with("commands", commands).0
 }
 
 fn info(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
@@ -775,11 +841,11 @@ fn info(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
     }
 }
 
-fn describe(manifest: &PluginManifest, locale: &Locale) -> (String, Value) {
+fn describe(manifest: &PluginManifest, locale: &Locale) -> (String, Fields) {
     let p = &manifest.plugin;
     let mut text = summary(manifest, locale);
     let inside = contents(manifest);
-    for (what, names) in inside.as_object().into_iter().flatten() {
+    for (what, names) in &inside {
         let names: Vec<&str> = (names.as_array().into_iter().flatten())
             .filter_map(Value::as_str)
             .collect();
@@ -787,22 +853,23 @@ fn describe(manifest: &PluginManifest, locale: &Locale) -> (String, Value) {
             text += &format!("\n  {what}: {}", names.join(", "));
         }
     }
-    let json = json!({
-        "id": p.id,
-        "version": p.version.to_string(),
-        "name": p.name,
-        "name_zh": locale.get(&["plugin", "name"]),
-        "description": p.description,
-        "description_zh": locale.get(&["plugin", "description"]),
-        "authors": p.authors,
-        "license": p.license,
-        "homepage": p.homepage,
-        "level": Level::of(manifest),
-        "contents": inside,
-        "effect_ids": (manifest.effects.iter()).map(|e| manifest.effect_full_id(e)).collect::<Vec<_>>(),
-        "template_files": manifest.templates.iter().map(|t| t.file.as_str()).collect::<Vec<_>>(),
-        "preset_files": manifest.presets.iter().map(|p| p.file.as_str()).collect::<Vec<_>>(),
-    });
+    let ids = manifest.effects.iter().map(|e| manifest.effect_full_id(e));
+    let ids: Vec<Value> = ids.map(Value::from).collect();
+    let json = Fields(Map::new())
+        .with("id", p.id.as_str())
+        .with("version", p.version.to_string())
+        .with("name", p.name.as_str())
+        .with("name_zh", locale.get(&["plugin", "name"]))
+        .with("description", p.description.as_str())
+        .with("description_zh", locale.get(&["plugin", "description"]))
+        .with("authors", p.authors.clone())
+        .with("license", p.license.clone())
+        .with("homepage", p.homepage.clone())
+        .with("level", as_json(&Level::of(manifest)))
+        .with("contents", inside)
+        .with("effect_ids", ids)
+        .with("template_files", names(&manifest.templates, |t| &t.file))
+        .with("preset_files", names(&manifest.presets, |p| &p.file));
     (text, json)
 }
 
@@ -815,22 +882,21 @@ fn info_installed(installed: &Installed) -> Answer {
     if changed {
         text += &format!("\n{}", tr("Its files were changed after it was installed."));
     }
-    json["installed"] = json!({
-        "path": installed.path,
-        "enabled": installed.enabled,
-        "changed": changed,
-        "fingerprint": installed.record.fingerprint,
-        "origin": installed.record.origin,
-    });
-    json["status"] = json!("installed");
-    Answer::new(text, json)
+    let here = Fields(Map::new())
+        .with("path", shown(&installed.path))
+        .with("enabled", installed.enabled)
+        .with("changed", changed)
+        .with("fingerprint", installed.record.fingerprint.as_str())
+        .with("origin", as_json(&installed.record.origin));
+    json.set("installed", here.into());
+    Answer::new(text, json.with("status", "installed"))
 }
 
 fn info_package(staged: &Staged) -> Answer {
     let (mut text, mut json) = describe(staged.manifest(), &staged.package.locale);
     if let Some(whose) = unchecked(staged) {
         text += &format!("\n{whose}");
-        json["repository"] = json!(staged.repository());
+        json.set("repository", as_json(&staged.repository()));
     }
     match staged.ask() {
         Some(ask) => {
@@ -838,17 +904,19 @@ fn info_package(staged: &Staged) -> Answer {
             for grant in &ask.grants {
                 text += &format!("\n  - {}", grant.sentence());
             }
-            json["asks"] = grants(&ask);
-            json["approval"] = json!(ask.approval);
+            json.set("asks", grants(&ask));
+            json.set("approval", ask.approval.into());
         }
         None => text += &format!("\n{}", tr("It carries no code.")),
     }
     if let Err(problem) = staged.fits() {
         text += &format!("\n{}", problem.sentence());
-        json["not_here"] = json!({"code": problem.code(), "message": problem.sentence()});
+        let why = Fields(Map::new()).with("code", problem.code());
+        json.set("not_here", why.with("message", problem.sentence()).into());
     }
-    json["fingerprint"] = json!(staged.fingerprint);
-    json["size"] = json!(staged.size);
-    json["status"] = json!("package");
-    Answer::new(text, json)
+    let json = json.with("fingerprint", staged.fingerprint.as_str());
+    Answer::new(
+        text,
+        json.with("size", staged.size).with("status", "package"),
+    )
 }
