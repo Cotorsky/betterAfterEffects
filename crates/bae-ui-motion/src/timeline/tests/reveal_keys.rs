@@ -645,6 +645,118 @@ fn an_effect_e_lists_opens_with_its_arrow() {
     assert_eq!(listed(&h, &mut tl, &layer), E);
 }
 
+/// Animation ▸ Add Expression (Alt+Shift+=, Alt+click on a stopwatch): AE opens
+/// the layer down to the one property; where a key's list is open the property
+/// joins it; several properties open nothing, and taking it away closes nothing.
+#[test]
+fn an_expression_that_is_added_opens_the_way_to_it() {
+    let (mut h, layer) = solid();
+    let blur = bae_motion::effect::effects_of(&h.stage, &layer).remove(0);
+    let mask = crate::masks::masks_of(&h.stage, &layer).remove(0);
+    let opacity = (layer.clone(), "transform:opacity".to_owned());
+    let position = (layer.clone(), POS.to_owned());
+    let open = "Masks>|Effects>|Transform/|Anchor Point|Position|Scale|Rotation|Opacity|=";
+    let grouped = format!("{UU}|Opacity|=");
+    let feather = (mask, "feather".to_owned());
+    let blurriness = (blur, "param:0001".to_owned());
+    let cases = [
+        ("", vec![&opacity], open),
+        ("P", vec![&opacity], "Position|Opacity|="),
+        ("P", vec![&position], "Position|="),
+        (
+            "U",
+            vec![&opacity],
+            "Gaussian Blur/|Blurriness|Position|Opacity|=",
+        ),
+        ("UU", vec![&opacity], &grouped[..]),
+        (
+            "",
+            vec![&feather],
+            "Masks/|Mask 1/|Mask Path|Mask Feather|=|Mask Opacity|Mask Expansion|Mask 2>|Effects>|Transform>",
+        ),
+        (
+            "",
+            vec![&blurriness],
+            "Masks>|Effects/|Gaussian Blur/|Blurriness|=|*|Fill>|Transform>",
+        ),
+        ("", vec![&position, &opacity], ""),
+        ("P", vec![&position, &opacity], "Position"),
+    ];
+    for (keys, chosen, want) in cases {
+        let session = h.session();
+        {
+            let mut s = session.lock();
+            s.selected_layers = vec![layer.clone()];
+            s.reveal.clear();
+            s.open_expressions.clear();
+        }
+        let mut tl = TimelinePanel::default();
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        if !keys.is_empty() {
+            press_keys(&mut h, &mut tl, &[], keys);
+        }
+        session.lock().selected_props = chosen.iter().map(|p| (*p).clone()).collect();
+        let mut add = |h: &mut H| {
+            let r = h.action(&mut tl, Invocation::new(ids::ADD_EXPRESSION));
+            assert_eq!(r.invocations.len(), 1);
+            h.apply(&r);
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+            listed(h, &mut tl, &layer)
+        };
+        let got = add(&mut h);
+        let same = match want.split_once('*') {
+            Some((first, last)) => got.starts_with(first) && got.ends_with(last),
+            None => got == want,
+        };
+        assert!(same, "{keys} {chosen:?}\n  AE:  {want}\n  BAE: {got}");
+        // The same command again: only its text goes, the last one that is open.
+        let (rest, after) = got.rsplit_once("|=").unwrap_or((&got, ""));
+        assert_eq!(
+            add(&mut h),
+            format!("{rest}{after}"),
+            "taken away: {keys} {chosen:?}"
+        );
+    }
+}
+
+/// A script that sets an expression changes nothing in the Timeline (AE).
+#[test]
+fn an_expression_from_a_script_opens_nothing() {
+    let (mut h, layer) = solid();
+    let mut tl = TimelinePanel::default();
+    h.session().lock().selected_layers = vec![layer.clone()];
+    h.express(&layer, "transform:opacity");
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert_eq!(listed(&h, &mut tl, &layer), "");
+    press_keys(&mut h, &mut tl, &[], "P");
+    h.express(&layer, "transform:scale");
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert_eq!(listed(&h, &mut tl, &layer), "Position");
+}
+
+/// The text of the new expression is in view, whatever the rows were scrolled to.
+#[test]
+fn a_new_expression_is_scrolled_to() {
+    let mut h = H::new();
+    let last = h.layer.clone();
+    for _ in 0..60 {
+        h.layer("solid");
+    }
+    let first = query::comp_layers(&h.stage, &h.comp).remove(0);
+    let mut tl = TimelinePanel::default();
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    for layer in [&last, &first] {
+        h.session().lock().selected_props = vec![(layer.clone(), "transform:opacity".into())];
+        let r = h.action(&mut tl, Invocation::new(ids::ADD_EXPRESSION));
+        h.apply(&r);
+        for _ in 0..2 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        assert!(tl.last_expr.iter().any(|e| e.0 == *layer), "{layer}");
+        assert!(h.session().lock().focus_expression.is_none(), "{layer}");
+    }
+}
+
 /// 1000 layers with a keyframe and an effect, none selected: how long a key takes
 /// until the rows are there, and a frame of playback with them. Run with
 /// `cargo test --release -p bae-ui-motion reveal_keys_cost -- --ignored --nocapture`.

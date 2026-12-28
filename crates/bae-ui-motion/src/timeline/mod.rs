@@ -1243,6 +1243,27 @@ impl TimelinePanel {
         (out, about)
     }
 
+    /// Where the rows are to be scrolled for the expression that is about to be
+    /// written, if it is out of view: the property with its text.
+    fn to_new_expression(&self, rows: &[Row], s: &Session, height: f32) -> Option<f32> {
+        let (path, attr, _) = s.focus_expression.as_ref()?;
+        let is_text = |row: &Row| match &row.kind {
+            RowKind::Expression {
+                path: p, attr: a, ..
+            } => p == path && a == attr,
+            _ => false,
+        };
+        let first = rows.iter().position(is_text)?;
+        let lines = rows[first..].iter().take_while(|r| is_text(r)).count();
+        let top = first.saturating_sub(1) as f32 * ROW_H;
+        let bottom = (first + lines) as f32 * ROW_H;
+        if top < self.rows_offset {
+            Some(top)
+        } else {
+            (bottom > self.rows_offset + height).then(|| (bottom - height).min(top))
+        }
+    }
+
     /// Multi-line expressions take one row per line (the text being edited, else
     /// the expression; at most [`MAX_EXPR_LINES`]).
     fn expression_lines(
@@ -1930,6 +1951,9 @@ impl TimelinePanel {
             }) {
                 area = area.vertical_scroll_offset(i as f32 * ROW_H);
             }
+        }
+        if let Some(y) = self.to_new_expression(&rows, &session.lock(), body.height()) {
+            area = area.vertical_scroll_offset(y);
         }
         let mut hovered_layer = None;
         let unavailable = crate::footage_status::FootageStatus::shared(ui.ctx()).items(

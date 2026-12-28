@@ -3706,8 +3706,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 })
                 .collect();
             if !items.is_empty() {
-                if !remove && let Some((p, a)) = props.iter().find(|(p, a)| !has(p, a)) {
-                    session.lock().edit_expression(p, a);
+                // (Several at once: AE opens none of them.)
+                if let [(p, a)] = &props[..]
+                    && !remove
+                {
+                    crate::reveal::edit_expression(stage, &mut session.lock(), p, a);
                 }
                 cx.invoke_with("attr.set_expressions", json!({"items": items}));
             } else {

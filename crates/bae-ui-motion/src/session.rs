@@ -1343,7 +1343,8 @@ impl Session {
             || !self.expression_clipboard.is_empty()
     }
 
-    /// Starts writing an expression: the Timeline shows its text and focuses it.
+    /// Its text is shown and focused; [`crate::reveal::edit_expression`] opens
+    /// the Timeline down to it as well.
     pub(crate) fn edit_expression(&mut self, path: &PrimPath, attr: &str) {
         let property = (path.clone(), attr.to_owned());
         self.open_expressions.insert(property.clone());
