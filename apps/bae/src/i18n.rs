@@ -382,13 +382,60 @@ const ZH: &[(&str, &str)] = &[
     ),
     (
         crate::plugin_failures::GAVE_UP,
-        "BAE 每次读取它的效果时它都崩溃，所以不再载入。更新这个插件或更新 BAE 后会再试。",
+        "BAE 每次读取它的效果时它都崩溃，所以不再载入。更新这个插件或更新 BAE 后会再试；也可以到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
     ),
     (
         crate::plugin_failures::LACKS,
         "它没能启动。它要用 After Effects 的这些接口，BAE 还没有：{suites}。更新这个插件或更新 BAE 后会再试。",
     ),
-    (crate::plugin_failures::MORE, "另外还有 {n} 个。"),
+    (
+        crate::plugin_failures::RUNNER,
+        "BAE 自己用来运行插件的程序（bae-aex-runner）没能启动，可能被杀毒软件删掉或拦住了。请在杀毒软件里允许它，重新解压一次 BAE，再打开。",
+    ),
+    (
+        crate::plugin_failures::RUNTIME,
+        "这台电脑上没有它要用的微软运行库：{files}。请到微软网站下载安装“Microsoft Visual C++ Redistributable”（x64），然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::FILES,
+        "它要用的这些文件不在：{files}。如果插件是拷过来的，把原来和它放在一起的文件也拷过来，或者用它的安装程序装。然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::OUTDATED,
+        "它要用的一个运行库太旧。请安装最新的“Microsoft Visual C++ Redistributable”（x64），并更新 Windows，然后重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::OTHER_COMPUTER,
+        "它是给别的电脑用的：32 位系统，或者另一种处理器。请安装适合这台电脑的版本。",
+    ),
+    (
+        crate::plugin_failures::FORBIDDEN,
+        "Windows 或杀毒软件不让它运行。请在那里允许它（Windows 11 还要看“智能应用控制”），然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::NO_ACCESS,
+        "BAE 没有权限读取它。请给你的账户读取这个文件或文件夹的权限，然后到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
+    ),
+    (
+        crate::plugin_failures::CLOSED,
+        "它自己的窗口（例如登录、授权）还没完成就关掉了。想让它再问一次，到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
+    ),
+    (
+        crate::plugin_failures::REFUSED,
+        "它没能启动，说的是：{says}。请看它在 After Effects 里能不能用、有没有激活，或者用它的安装程序重新装一次。然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::REFUSED_WITH,
+        "它没能启动，也没说原因（错误 {says}）。请看它在 After Effects 里能不能用、有没有激活，或者用它的安装程序重新装一次。然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::NO_EFFECT,
+        "里面没有 BAE 能用的效果：可能是作别的用途的，或者文件坏了。",
+    ),
+    (
+        crate::plugin_failures::MORE,
+        "另外还有 {n} 个，全部列在“首选项 > 插件和脚本文件夹”里。",
+    ),
     (
         crate::plugin_waits::ASKS,
         "插件 {plugin} 在等你回答：{says}",
@@ -515,6 +562,10 @@ const ZH: &[(&str, &str)] = &[
         "插件 {plugin} 多次出错，本次运行中已停用：{detail}",
     ),
     ("{plugin} says: {detail}", "{plugin} 说：{detail}"),
+    (
+        "{plugin} stopped while it drew the motion blur it makes itself. It is drawn without that blur until BAE is started again; how the layer moves is blurred as before.",
+        "{plugin} 画自己的运动模糊时出错停了。这次运行里不画这层模糊，图层移动的模糊照旧。",
+    ),
     (
         "{plugin} took {detail} of memory and was stopped before the computer ran out: try smaller settings.",
         "{plugin} 占了 {detail} 内存，为了不拖垮电脑已被结束。请把参数改小再试。",
@@ -676,6 +727,7 @@ mod tests {
                 bae_plugin::NoticeKind::Disabled,
                 bae_plugin::NoticeKind::TooMuchMemory,
                 bae_plugin::NoticeKind::Says,
+                bae_plugin::NoticeKind::NoOwnBlur,
             ]
             .map(|kind| crate::ui::plugin_notice_template(kind).to_owned()),
         );
@@ -690,6 +742,17 @@ mod tests {
                 p::CRASHED,
                 p::GAVE_UP,
                 p::LACKS,
+                p::RUNNER,
+                p::RUNTIME,
+                p::FILES,
+                p::OUTDATED,
+                p::OTHER_COMPUTER,
+                p::FORBIDDEN,
+                p::NO_ACCESS,
+                p::CLOSED,
+                p::REFUSED,
+                p::REFUSED_WITH,
+                p::NO_EFFECT,
                 p::MORE,
             ];
             strings.extend(texts.map(String::from));

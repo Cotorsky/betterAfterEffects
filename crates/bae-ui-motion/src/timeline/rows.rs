@@ -196,10 +196,10 @@ impl TimelinePanel {
                         color::TEXT,
                     );
                 }
-                // AE: a click on the swatch opens Edit ▸ Label (Select Label
-                // Group, the colors) for the layer.
+                // AE: a click on the swatch, with either button, opens Edit ▸
+                // Label (Select Label Group, the colors) for the layer.
                 if cols.visible(Column::Label) {
-                    let swatch = ui
+                    let mut swatch = ui
                         .interact(
                             // (All of its column: beside it is an empty place.)
                             cols.cell(Column::Label, rect),
@@ -210,6 +210,9 @@ impl TimelinePanel {
                             egui::WidgetType::Button,
                             &bae_ui::a11y::context(&[&layer_ctx, tr("Label")]),
                         );
+                    if swatch.secondary_clicked() {
+                        swatch.flags |= egui::response::Flags::FAKE_PRIMARY_CLICKED;
+                    }
                     if swatch.clicked() && !session.lock().selected_layers.contains(layer) {
                         select_layer(session, stage, layer, egui::Modifiers::NONE);
                     }
@@ -2265,8 +2268,8 @@ fn paint_guide_mark(painter: &egui::Painter, c: egui::Pos2) {
 
 /// The layer's type as AE 26 shows it before the name: T for text, a star for
 /// shapes, the color of a solid (a white one for adjustment layers), a hollow
-/// square for nulls, the comp or footage icon (colour bars for footage whose
-/// file is `missing` or cannot be read).
+/// square for nulls, the comp icon or that of what the footage is (colour bars for footage
+/// whose file is `missing` or cannot be read).
 fn paint_layer_type(
     painter: &egui::Painter,
     stage: &bae_model::Stage,
@@ -2314,7 +2317,11 @@ fn paint_layer_type(
         "pre_comp" => icons::paint(painter, square.expand(2.0), Icon::Composition, color::ICON),
         "footage" if missing => crate::footage_status::paint_icon(painter, square.expand(1.0)),
         "footage" | "audio" => {
-            icons::paint(painter, square.expand(2.0), Icon::Footage, color::ICON)
+            let source = stage.prim(layer);
+            let source = source.and_then(|l| l.value("source")?.as_prim_ref().cloned());
+            if let Some(item) = source.and_then(|s| stage.prim(&s)) {
+                crate::item_icon::Media::of(&item).paint(painter, square.expand(2.0));
+            }
         }
         _ => {}
     }
