@@ -23,7 +23,7 @@ mod tests;
 mod trim;
 
 pub use encode::{MfWriterFormat, cached_encoder_availability, encoder_available};
-use platform::{Platform, frame_index, timestamp};
+use platform::{Platform, first_frame, frame_index, timestamp};
 pub(crate) use platform::{free_on_the_card, largest_card, on_the_card, use_adapter, video_memory};
 pub use trim::MfTrimmer;
 
@@ -118,10 +118,15 @@ struct Source {
     start: i64,
     /// The first picture is shown from before `start` on ([`crate::mp4::Fragments`]).
     waits: bool,
+    /// The frame the reader's next sample is due at, at the earliest.
     next: Option<i64>,
+    times: Times,
     /// Only the current decoder output. Released before asking for another
-    /// sample; half/full requests for this index share the native pixels.
-    current: Option<(i64, IMFSample)>,
+    /// sample of evenly spaced ones; half/full requests for its frames share
+    /// the native pixels.
+    current: Option<Picture>,
+    /// Read already, and not due yet at the frame that was asked for.
+    ahead: Option<(i64, IMFSample)>,
     shared_picture: Option<share::SharedFrame>,
     preroll: Option<preroll::Pictures>,
     /// The decoder's output frames (NV12 / P010 / Y210, coded size); follows the
@@ -140,6 +145,30 @@ struct Source {
     /// [`Self::keyframes`], once read.
     keyframes: Option<Vec<i64>>,
     platform: Platform,
+}
+
+/// How the pictures of a movie are spaced. The one to show at a time is the last one that is
+/// not later, whichever way the reader got there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Times {
+    /// One for each frame, as the sample table says: each sample is a frame of its own.
+    Even,
+    /// Some frames have none (nothing changed on a recorded screen: the last one stays), others
+    /// have several.
+    Uneven,
+    /// There is no table to tell (a movie in fragments, edits).
+    Unknown,
+}
+
+/// How much later than its frame a picture may be and still be on time: movies that count
+/// milliseconds round to them. In 100 ns.
+const ON_TIME: i64 = 10_000;
+
+/// A sample and the frames it is on the screen at, as far as that is known.
+struct Picture {
+    from: i64,
+    until: i64,
+    sample: IMFSample,
 }
 
 /// Frames a seek costs beyond decoding from the keyframe (flushing and
@@ -362,7 +391,9 @@ impl Source {
                 start,
                 waits: wait > 0,
                 next: Some(0),
+                times: (moov.as_deref()).map_or(Times::Unknown, |moov| times(moov, rate)),
                 current: None,
+                ahead: None,
                 shared_picture: None,
                 preroll: Some(preroll::Pictures::default()),
                 layout: YuvLayout {
@@ -603,6 +634,14 @@ impl Source {
         self.keyframes.as_deref().unwrap_or_default()
     }
 
+    /// The frame a sample at `time` (from the start) is due at.
+    fn due(&self, time: i64) -> i64 {
+        match self.times {
+            Times::Uneven => first_frame(time, self.rate),
+            Times::Even | Times::Unknown => frame_index(time, self.rate),
+        }
+    }
+
     /// Read on for short forward steps. When seeking, start at the preceding
     /// sync sample in presentation order: MF can otherwise land on the next
     /// HEVC random access point and discard the pictures displayed before it.
@@ -640,7 +679,9 @@ impl Source {
     }
 
     fn can_retain_preroll(&self, gpu: &MediaGpu) -> bool {
+        // (The frames of an uneven movie are not told by the picture they are of.)
         !self.packed_422
+            && self.times != Times::Uneven
             && self.preroll.is_some()
             && !self.share_failed
             && self.hardware
@@ -651,29 +692,76 @@ impl Source {
         self.read_picture(index, false)
     }
 
+    /// Frame `index` shows `last`, or `ahead` where no picture comes before that: the sample
+    /// read last, which is due later. (`None`: that is `last`, due at `index`.)
+    fn shows(
+        &mut self,
+        last: Option<(i64, IMFSample)>,
+        ahead: Option<(i64, IMFSample)>,
+        index: i64,
+    ) -> IMFSample {
+        let read = ahead.as_ref().map_or(index, |(due, _)| *due);
+        let (from, sample) =
+            (last.or_else(|| Some((index, ahead.as_ref()?.1.clone())))).expect("one was read");
+        self.next = Some(read + 1);
+        let until = if self.times == Times::Even {
+            read
+        } else {
+            (read - 1).max(from)
+        };
+        self.ahead = ahead.filter(|_| self.times != Times::Even);
+        self.current = Some(Picture {
+            from,
+            until,
+            sample: sample.clone(),
+        });
+        sample
+    }
+
+    /// The picture at frame `index`: the last one that is not later.
     fn read_picture(&mut self, index: i64, retain_preroll: bool) -> Result<IMFSample, MediaError> {
         check_index(&self.info, index)?;
-        if let Some((frame, sample)) = &self.current
-            && *frame == index
+        if let Some(picture) = &self.current
+            && (picture.from..=picture.until).contains(&index)
         {
-            return Ok(sample.clone());
+            return Ok(picture.sample.clone());
         }
-        self.current = None;
-        self.shared_picture = None;
         let _timed = timing::Timed::new(Stage::Decode);
         let first_to_keep = (index - PREROLL_FRAMES).max(0);
         let mut saving = None;
         self.configure()?;
-        let next = self.next.take();
+        // The last one that is not later so far. An even movie has another for each frame: its
+        // decoder gets the one before back first.
+        let mut last = self
+            .current
+            .take()
+            .map(|picture| (picture.from, picture.sample));
+        last = last.filter(|(from, _)| self.times != Times::Even && *from <= index);
+        self.shared_picture = None;
+        let mut next = self.next.take();
+        if let Some((from, sample)) = self.ahead.take_if(|(from, _)| *from <= index) {
+            last = Some((from, sample));
+            next = next.map(|next| next.min(index));
+            if from == index && self.times != Times::Uneven {
+                return Ok(self.shows(last, None, index));
+            }
+        }
         let seek = self.seek_target(next, index);
         // SAFETY: synchronous reads; MF seeks to the preceding keyframe. Discard
         // or retain earlier samples by presentation time, keeping this reader for the next call.
         unsafe {
             if let Some(target) = seek {
                 timing::note(timing::Event::Seek);
+                (last, self.ahead) = (None, None);
+                // (The keyframe may be so much later than its frame.)
+                let late = if self.times == Times::Uneven {
+                    ON_TIME + 1
+                } else {
+                    0
+                };
                 self.reader.SetCurrentPosition(
                     &GUID::zeroed(),
-                    &(self.start + timestamp(target, self.rate)).into(),
+                    &(self.start + timestamp(target, self.rate) + late).into(),
                 )?;
             }
             loop {
@@ -697,11 +785,15 @@ impl Source {
                 }
                 if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
                     // The decoder found the stream's real coded size.
+                    let before = self.layout;
                     (self.layout, self.packed_422) = output_layout(&self.reader)?;
                     saving = None;
+                    if self.layout != before {
+                        last = None;
+                    }
                 }
                 if let Some(sample) = sample {
-                    let mut n = frame_index(pts - self.start, self.rate);
+                    let mut n = self.due(pts - self.start);
                     if self.waits {
                         n = n.max(0);
                     }
@@ -722,25 +814,50 @@ impl Source {
                             self.disable_preroll(error);
                         }
                     }
-                    if n >= index {
-                        self.next = Some(index + 1);
-                        self.current = Some((index, sample.clone()));
-                        return Ok(sample);
+                    if n > index {
+                        return Ok(self.shows(last, Some((n, sample)), index));
+                    }
+                    let found = n == index && self.times != Times::Uneven;
+                    if found || self.times != Times::Even {
+                        last = Some((n, sample));
+                    }
+                    if found {
+                        return Ok(self.shows(last, None, index));
                     }
                     timing::note(timing::Event::Passed);
                 }
                 if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
-                    return Err(MediaError::decode(
-                        &self.info.path,
-                        format!("end of video before frame {index}"),
-                    ));
+                    let Some((from, sample)) = last else {
+                        return Err(MediaError::decode(
+                            &self.info.path,
+                            format!("end of video before frame {index}"),
+                        ));
+                    };
+                    // The last one stays to the end.
+                    let until = i64::MAX;
+                    self.current = Some(Picture {
+                        from,
+                        until,
+                        sample: sample.clone(),
+                    });
+                    return Ok(sample);
                 }
             }
         }
     }
 }
 
-/// The layout and packed 4:2:2 flag of the reader's current video output type.
+/// How the pictures of the movie `moov` is the header of are spaced at `rate`.
+fn times(moov: &[u8], rate: FrameRate) -> Times {
+    let Some(samples) = crate::mp4::video_samples(moov) else {
+        return Times::Unknown;
+    };
+    let mut frames: Vec<i64> = samples.map(|s| frame_index(s.presentation, rate)).collect();
+    frames.sort_unstable();
+    let even = (0..).zip(&frames).all(|(n, frame)| n == *frame);
+    if even { Times::Even } else { Times::Uneven }
+}
+
 fn output_layout(reader: &IMFSourceReader) -> windows::core::Result<(YuvLayout, bool)> {
     // SAFETY: the video stream has a current type after SetCurrentMediaType.
     unsafe {
@@ -896,7 +1013,7 @@ impl MediaSource for Source {
         let moov = crate::mp4::read_moov(&self.info.path)?;
         let mut sync: Vec<i64> = crate::mp4::video_samples(&moov)?
             .filter(|s| s.sync)
-            .map(|s| frame_index(s.presentation, self.rate))
+            .map(|s| self.due(s.presentation))
             .filter(|index| (0..count).contains(index))
             .collect();
         sync.sort_unstable();
