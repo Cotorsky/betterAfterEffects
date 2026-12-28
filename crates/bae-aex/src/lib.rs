@@ -259,6 +259,16 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
         notices.post(no_runner().notice());
         return;
     };
+    bae_aex_host::ipc::keep_preferences_in(&dirs.data.join("AE plug-ins/preferences.json"));
+    let to = notices.clone();
+    bae_aex_host::ipc::on_message(move |plugin, message| {
+        let name = plugin.file_stem().unwrap_or_default().to_string_lossy();
+        to.post(bae_plugin::Notice {
+            kind: bae_plugin::NoticeKind::Says,
+            plugin: name.into_owned(),
+            detail: message.to_owned(),
+        });
+    });
     let cache = Arc::new(catalog::CacheFile::new(dirs.cache.join("aex-plugins.json")));
     let dirs = dirs.clone();
     let again = Again {
