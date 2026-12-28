@@ -93,6 +93,20 @@ function box(x) {
 mask.setValueAtTime(0, box(10));
 mask.setValueAtTime(2, box(110));
 
+// Motion blur, of a layer that has it and of one that has not.
+var blurred = comp("blurred", 25, 4);
+blurred.motionBlur = true;
+blurred.shutterAngle = 90;
+blurred.shutterPhase = -30;
+blurred.motionBlurSamplesPerFrame = 5;
+blurred.motionBlurAdaptiveSampleLimit = 40;
+for (var b = 0; b < 2; b += 1) {
+    var swift = examined(blurred, 4 + b).propertyGroup(2);
+    swift.motionBlur = b === 0;
+    swift.position.setValueAtTime(0, [40, 90]);
+    swift.position.setValueAtTime(2, [280, 90]);
+}
+
 DRAW("drop", drop, [0.5]);
 first.openInViewer();
 CHANGE(fx, 1);
@@ -187,3 +201,4 @@ CHANGE(fx, 25);
 drop.dropFrame = true;
 DRAW("first", first, [0, 1]);
 DRAW("moving", moving, [1]);
+DRAW("blurred", blurred, [1]);

@@ -29,3 +29,5 @@ AEGP Register Suite version 	a table of its own
 DRAWBOT Surface Suite version 2	two functions of it do the same
 in_data->utils get_platform_data 6 	only on a Mac
 AEGP Item Suite (after: )?item \d+ "(solids|tone.wav|changed layer)"	the folder of solids has another name in AE's language, and its place in the order goes by that
+AEGP Layer Suite AEGP_SetLayerFlag 0x(10000|100000) 	BAE makes no null of a layer that is there, and has no such switch for sublayers
+AEGP Layer Mask Suite the mask at first 	the next colour of a cycle, which each program has its own of
