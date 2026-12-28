@@ -50,9 +50,24 @@
 
 [BAE 编译指南](docs/BUILDING.md) · [Bokeh 构建与恢复](local/windows/plugins/bokeh/README.md) · [其余 8 款效果的支持范围与开关](local/windows/plugins/fourfx/README.md)
 
+### Script Panel 修复与 CEP 扩展兼容
+
+在 BAE 中打开 AE 脚本面板时，可能遇到按钮不显示、脚本初始化失败或长文本超出窗口等问题。这个分支为 4 个 ScriptUI 面板提供了[兼容加载脚本](local/windows/panels/loaders/)，由加载脚本补齐缺失的接口，再调用用户本机保留的原始 `.jsxbin` 文件。
+
+| ScriptUI 面板 | 修复内容 |
+| --- | --- |
+| Explode Shape Layers | 补齐 JSON 和窗口尺寸接口，处理带引号的命令调用。将 7 个自绘按钮映射为 BAE 原生图标按钮，保留悬停图标和点击操作。 |
+| TextExploder | 补齐 JSON 解析与序列化，修正带引号的外部命令参数，让字符拆分控件正常显示。 |
+| textevo2 | 为缺少 `windowBounds` 的控件补充边界信息，让面板能计算布局并显示图标。 |
+| iExpressions 3 | 将许可页的长文本分页，保留原有勾选与确认操作。面板需手动打开，修复范围仅限许可页显示。 |
+
+**CEP 扩展面板**　为 Flow、MatteTool、Motion 4、Crazy Shapes 和 Colorista V 等扩展补充进程调用、主机名读取和网络请求超时接口。[兼容脚本](local/windows/panels/BAE-compat.js)作用于 BAE 使用的扩展副本，保留 Adobe 安装目录中的原件。
+
+**使用范围**　这些修复针对面板加载和控件显示，未逐项验证所有编辑功能。第三方脚本、扩展及授权需自行准备。早期适配时，AutoSway、FX Console 和 Universe Dashboard 存在兼容性问题，尚未确认这些问题已解决。
+
 ### Windows 工作环境
 
-提供[工作区导入脚本](local/windows/workspace/import/)、[脚本与 CEP 面板适配](local/windows/panels/)以及[启动器与 MCP 连接配置](local/windows/launch/)，方便在 BAE 中沿用既有的 AE 工作布局和工具。
+[工作区导入脚本](local/windows/workspace/import/)将 AE 面板分组和停靠位置映射到 BAE。[布局修复脚本](local/windows/panels/apply_once.py)会跳过用户已调整的布局，并在写入前备份工作区。另见[启动器与 MCP 连接配置](local/windows/launch/)。
 
 ---
 

@@ -49,9 +49,24 @@ This fork lets BAE reuse layer effects across frames and adds GPU acceleration f
 
 [Build BAE](docs/BUILDING.md) · [Build and restore Bokeh](local/windows/plugins/bokeh/README.md) · [Coverage and switches for the other eight effects](local/windows/plugins/fourfx/README.md)
 
+### Script Panel fixes and CEP compatibility
+
+When BAE opens an AE script panel, missing APIs can leave buttons invisible, interrupt initialization or clip long text. The fork provides [compatibility loaders](local/windows/panels/loaders/) for four ScriptUI panels. Each loader supplies the missing behavior before running the original `.jsxbin` file from a local copy.
+
+| ScriptUI panel | What changed |
+| --- | --- |
+| Explode Shape Layers | Supplies JSON and window bounds, handles quoted commands and maps seven custom-drawn buttons to native BAE icon buttons while retaining hover images and click handlers. |
+| TextExploder | Adds JSON parsing and serialization and handles quoted arguments for external commands so the character-splitting controls can appear. |
+| textevo2 | Supplies missing `windowBounds` values so the panel can lay out its controls and display icons. |
+| iExpressions 3 | Paginates the license text while retaining the original checkbox and confirmation controls. Open the panel manually. This fix covers only the license screen. |
+
+**CEP extension panels.** The [compatibility script](local/windows/panels/BAE-compat.js) adds process execution, hostname lookup and network request timeouts for panels including Flow, MatteTool, Motion 4, Crazy Shapes and Colorista V. It runs on BAE’s local copies and leaves the original Adobe extension directories intact.
+
+**Scope.** These changes address panel startup and control display. Individual editing operations have not all been verified. Supply your own scripts, extensions and licenses. Earlier builds had compatibility issues with AutoSway, FX Console and Universe Dashboard. Their current status is unconfirmed.
+
 ### Windows workspace
 
-The fork includes [workspace import scripts](local/windows/workspace/import/), [script and CEP panel support](local/windows/panels/) and [launcher and MCP settings](local/windows/launch/) to carry existing AE layouts and tools into BAE.
+[Workspace import scripts](local/windows/workspace/import/) map AE panel groups and docking positions to BAE. The [layout repair script](local/windows/panels/apply_once.py) skips layouts you have rearranged and backs up the workspace before writing changes. See also the [launcher and MCP settings](local/windows/launch/).
 
 ---
 
