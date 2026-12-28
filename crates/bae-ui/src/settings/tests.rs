@@ -152,7 +152,7 @@ fn previous_next_wrap_and_page_list() {
     assert!(!h.get_by_label("Previous").accesskit_node().is_disabled());
     h.get_by_label("Previous").click();
     h.run();
-    assert_eq!(h.state().dialog.page(), "updates");
+    assert_eq!(h.state().dialog.page(), PAGES[PAGES.len() - 1].id);
     h.get_by_label("Next").click();
     h.run();
     assert_eq!(h.state().dialog.page(), "startup_repair");
