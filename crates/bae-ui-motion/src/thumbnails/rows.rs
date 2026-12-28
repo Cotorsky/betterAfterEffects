@@ -27,6 +27,8 @@ const PAGES: usize = 4;
 const OF_PAGE: usize = PAGE[0] * PAGE[1];
 /// How long the list stands still before any is made.
 const STILL: Duration = Duration::from_millis(100);
+/// When what did not come is asked for again.
+const AGAIN: Duration = Duration::from_secs(4);
 /// Pictures that go to the graphics card in one frame of the panel.
 const AT_ONCE: usize = 8;
 
@@ -52,6 +54,10 @@ impl Rows {
         let Some(job) = self.wanted.lock().unwrap().pop() else {
             return false;
         };
+        if super::is_away(&job.file) {
+            // (It is not fetched for this. [`RowPictures::end`] asks again.)
+            return true;
+        }
         let small = make(&job);
         self.made.lock().unwrap().push((job.item, job.key, small));
         job.ctx.request_repaint();
@@ -94,7 +100,8 @@ pub(crate) struct RowPictures {
     frame: u64,
     /// [`crate::session::Session::project`]
     project: u64,
-    /// The rows of this frame without a picture, and since when these are the ones.
+    /// The rows of this frame without a picture, and since when these are the ones, or since
+    /// when they are asked for.
     missing: Vec<(PrimPath, u64)>,
     before: Vec<(PrimPath, u64)>,
     since: Option<Instant>,
@@ -207,10 +214,12 @@ impl RowPictures {
             }
             return;
         }
-        if self.asked {
+        let since = *self.since.get_or_insert_with(Instant::now);
+        // (A file that is in the cloud only may be here some day.)
+        let nothing = || thumbnails.rows.wanted.lock().unwrap().is_empty();
+        if self.asked && (since.elapsed() < AGAIN || !nothing()) {
             return;
         }
-        let since = *self.since.get_or_insert_with(Instant::now);
         if let Some(left) = STILL.checked_sub(since.elapsed()).filter(|d| !d.is_zero()) {
             return ctx.request_repaint_after(left);
         }
@@ -231,6 +240,7 @@ impl RowPictures {
         });
         *thumbnails.rows.wanted.lock().unwrap() = jobs.collect();
         (self.asked, self.asked_in) = (true, files.generation);
+        self.since = Some(Instant::now());
         if let Some(worker) = thumbnails.worker() {
             // (No room: it looks for them after what it is at.)
             let _ = worker.try_send(super::Request::Wanted);

@@ -104,6 +104,35 @@ fn files_that_change_meanwhile_have_their_pictures() {
     assert_eq!(panel.row_pictures.count(), 5);
 }
 
+/// A row whose file is in the cloud only keeps its icon, and the file is not fetched; it has a
+/// picture some time after the file is here. (`attrib +O` marks it as OneDrive does.)
+#[cfg(windows)]
+#[test]
+fn a_file_in_the_cloud_only_keeps_its_icon() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = pictures(dir.path(), 5, [320, 180]);
+    let mark = |mark: &str| {
+        let mut attrib = std::process::Command::new("attrib");
+        let file = dir.path().join("picture 3 of them.png");
+        assert!(attrib.arg(mark).arg(file).status().unwrap().success());
+    };
+    let mut panel = ProjectPanel::default();
+    for (away, count) in [("+O", 4), ("-O", 5)] {
+        mark(away);
+        let mut patience = Patience::new(0);
+        while panel.row_pictures.count() < count {
+            h.frame("project", &mut panel, Vec::new());
+            patience.check(panel.row_pictures.count(), "the pictures of the rows");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..60 {
+            h.frame("project", &mut panel, Vec::new());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(panel.row_pictures.count(), count, "{away}");
+    }
+}
+
 fn scroll(h: &Harness, panel: &mut ProjectPanel, by: f32) {
     let wheel = Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,

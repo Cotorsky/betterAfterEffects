@@ -344,13 +344,15 @@ fn make_it(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
         ..Facts::default()
     };
     let of = shown_in(&stage, &job.item);
+    // (Then it has only its icon, and what the project says of it.)
+    let away = (of.iter().filter_map(|item| job.files.get(item))).any(|file| super::is_away(file));
     let media = match crate::project::item_kind(&stage, &job.item)? {
         crate::project::ItemKind::Comp => None,
         // (It has nothing to show, but it is found without asking again.)
         crate::project::ItemKind::Folder => Some(Media::Data),
         _ => Some(Media::of(&stage.prim(&job.item)?)),
     };
-    let file = job.files.get(&job.item);
+    let file = job.files.get(&job.item).filter(|_| !away);
     let info = file.and_then(|file| match media {
         // (The library reads pictures: it would take any other file for a broken one, and the
         // panels say so.)
@@ -366,7 +368,7 @@ fn make_it(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
     if let Some(info) = &info {
         facts.read(info);
     }
-    let picture = match (media, job.renderer) {
+    let picture = match (media, job.renderer.filter(|_| !away)) {
         (_, None) => None,
         (Some(Media::Sound), _) => {
             let peaks = file.and_then(|file| sound(file, job.size[0], wanted));
