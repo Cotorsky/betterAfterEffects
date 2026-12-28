@@ -1,0 +1,50 @@
+{
+  "yy": {
+    "entry": "EntryPointFunc",
+    "blake3": "75758d618ec8eec6818e9c8fad39f180cbae2a8a43b33a5d0ce9e10d53af3a77",
+    "match": "YY_Ramp+/2/AndrewYY's _3ECF151",
+    "filename": "YY_Ramp+.aex"
+  },
+  "g": {
+    "entry": "EntryPointFunc",
+    "blake3": "58632ec25ecf12dae9cd642e0f7ffdb08834c82dcdb81c2bcfd329c919439541",
+    "match": "AESweetsGlitch7in1",
+    "filename": "Glitch7in1.aex"
+  },
+  "dir": {
+    "entry": "entryPointFunc",
+    "blake3": "e694274e5bd1dcacd7edbac9379a39e2e9239c76b9ab64c01414373aa51257d1",
+    "match": "OLM Directional Blur",
+    "filename": "OLMDirectionalBlur.aex"
+  },
+  "kira": {
+    "entry": "entryPointFunc",
+    "blake3": "274a89ce298b693a28532ddc1687a752e6bd460c8756050304a5c96989e7e229",
+    "match": "OLM OLM Kira Kira",
+    "filename": "OLMKiraKira.aex"
+  },
+  "db": {
+    "entry": "EntryPointFunc",
+    "blake3": "ebee6186c5ac5d6286a647a707f115a4972450c7335d0277c734e01b31fc9aa7",
+    "match": "PSOFT DEBAND",
+    "filename": "P_Deband.aex"
+  },
+  "rgb": {
+    "entry": "EntryPointFunc",
+    "blake3": "f797ffa37667ee28e908ff6273600d6c5a2d8eb66dd64ae2e98ef32f4825be91",
+    "match": "PSOFT BLURRGB",
+    "filename": "P_BlurRGB.aex"
+  },
+  "efx": {
+    "entry": "EffectMain",
+    "blake3": "db82ce7cfd9e8dd2610935873553e5c571c426ad21cf4606bf671578585a9725",
+    "match": "efx_chromaber",
+    "filename": "EFXChromaticAberration64.aex"
+  },
+  "sort": {
+    "entry": "EffectMain",
+    "blake3": "87f9933bd9488737e19ed0eec0a9669979434942b152b1ab112cf467e3cd8d44",
+    "match": "GG AEPixelSorter2",
+    "filename": "AEPixelSorter2.aex"
+  }
+}

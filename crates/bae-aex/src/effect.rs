@@ -38,6 +38,7 @@ use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
 pub mod dialog;
 pub mod drawn;
 mod excess;
+mod fourfx;
 mod parallel;
 pub mod scripts;
 
@@ -92,6 +93,7 @@ pub struct Plugin {
     match_name: String,
     learned: Arc<crate::learned::Learned>,
     local_build: std::sync::OnceLock<Option<BokehBuild>>,
+    fourfx_build: std::sync::OnceLock<bool>,
     /// Its runner waits in [`WARM_UP_QUEUE`] or warms up ([`Plugin::prepare`]).
     queued: std::sync::atomic::AtomicBool,
     /// The most memory its own runner held, and what it held after the last call.
@@ -1094,6 +1096,7 @@ impl Plugin {
         Plugin {
             path,
             local_build: Default::default(),
+            fourfx_build: Default::default(),
             effect,
             name,
             runner_exe,
@@ -4103,6 +4106,8 @@ impl Effect for AexEffect {
     /// The frames BAE draws are other ones.
     fn variant(&self) -> u64 {
         u64::from(self.ours.is_some())
+            | (u64::from(self.ramp_build()) << 8)
+            | (u64::from(self.glitch_build()) << 9)
     }
 
     /// Starts and warms up the plug-in's own runner in the background.
@@ -4252,7 +4257,7 @@ impl Effect for AexEffect {
 
     fn cache_own_layer(&self, params: &EffectParams<'_>) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
-        self.plugin.match_name == "CROSSPHERE_Bokeh"
+        (self.plugin.match_name == "CROSSPHERE_Bokeh" || self.glitch_build())
             && self.layer_detail() == bae_render::effect::LayerDetail::Placement
             && !self.read_times.load(Relaxed)
             && !self.listens()
@@ -4263,7 +4268,19 @@ impl Effect for AexEffect {
                 .iter()
                 .filter(|p| matches!(p.kind, ParamKind::Layer { .. }))
                 .all(|p| params.value(p.disk_id.0).is_none())
-            && self.static_bokeh(params)
+            && if self.glitch_build() {
+                // As for Bokeh, the current pre-render must have supplied a
+                // non-varying dependency key and all controls must be static.
+                std::env::var_os("BAE_DISABLE_LOCAL_FX_CACHE").is_none()
+                    && !self.moves(params)
+                    && self
+                        .said
+                        .lock()
+                        .iter()
+                        .any(|s| s.of == Said::of(params) && s.mixed.is_some() && !s.varies)
+            } else {
+                self.static_bokeh(params)
+            }
     }
 
     fn layer_detail(&self) -> bae_render::effect::LayerDetail {
@@ -4374,6 +4391,11 @@ impl Effect for AexEffect {
     /// (SMART_PRE_RENDER): only that is rendered for it. Others get their
     /// whole input, as in AE.
     fn required_input(&self, params: &EffectParams<'_>, output: IRect, available: IRect) -> IRect {
+        // A moving camera can crop a static aperture at a different
+        // position each frame. Keep the upstream render reusable.
+        if self.ramp_build() {
+            return available;
+        }
         // An output over all the input needs all of it: no need to ask.
         if !self.caps.smart_render || output.is_empty() || output.contains(&available) {
             return available;
@@ -4409,6 +4431,9 @@ impl Effect for AexEffect {
             bae_gpu::warm_up::request_redraw();
             let why = format!("{}: it draws elsewhere than planned", self.def.name);
             return Err(RenderError::Unfinished(why));
+        }
+        if let Some(output) = self.resident(ctx, params, input, output_roi) {
+            return output;
         }
         let excess = &self.plugin.excess;
         match excess.keep_from(params, input.rect, || {

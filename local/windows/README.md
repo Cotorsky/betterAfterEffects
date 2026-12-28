@@ -6,3 +6,4 @@
 - 渲染调度和缓存逻辑见 crates/bae-render，效果处理见 crates/bae-aex 和 crates/bae-aex-runner。
 - GPU 缓冲与内置 CUDA Bokeh 见 gpu。仅在输入和参数受支持时走加速路径，其他情况由原厂处理。
 - 缓存复用还需匹配已识别的 Bokeh 适配器及其模式标识。
+- [Bokeh 适配器](plugins/bokeh/README.md)与[八款效果适配器](plugins/fourfx/README.md)分别提供构建和恢复说明。运行 Bokeh 测试脚本时可通过 BAE_TEST_COMP 指定合成名，默认为 Main。

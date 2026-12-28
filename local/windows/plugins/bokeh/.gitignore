@@ -1,0 +1,10 @@
+/target/
+*.aex
+*.exe
+*.dll
+*.cubin
+*.aep
+*.bae
+*.pdb
+*.log
+__pycache__/

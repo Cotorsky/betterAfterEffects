@@ -1,0 +1,12 @@
+/target/
+/build/
+*.aex
+*.cubin
+*.exe
+*.dll
+*.vendor
+*.raw
+*.aep
+*.bae
+*.bak
+__pycache__/

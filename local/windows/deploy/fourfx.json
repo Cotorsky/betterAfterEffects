@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "files": {
+    "yy": {
+      "file": "YY_Ramp/YY_Ramp+.aex",
+      "original": "34833d197a9494ef3975793447291229f9803c54d573cd96a1bf1619f5f2b687",
+      "accelerated": "38d46b69caeb18a39e98ca3cd516b31700237924464e1d84cc791ed73a82934b"
+    },
+    "g": {
+      "file": "Glitch 7in1 v1.2.1/Glitch7in1.aex",
+      "original": "9b955341520c08a8a773f40a677d7b2bf262917c9e48e4113e4bd1fd682ba3d0",
+      "accelerated": "a6ce5f018099006f28b05de04a77b5233f4ace2cf48ea3f16f2625dcd01e6675"
+    },
+    "dir": {
+      "file": "OLM/OLMDirectionalBlur.aex",
+      "original": "4cfaa30a20a930f94fc2d2a4189ba7b41d00c4c8a318c385394642e3eadc5070",
+      "accelerated": "12b247342a64979bebe86dc4efe1d40aabefa076c13dec126b3853441529ce8a"
+    },
+    "kira": {
+      "file": "OLM/OLMKiraKira.aex",
+      "original": "9124f9b9e7c91da6b4e2db76a5f49830a513da866c2ecd490805b27e813663ca",
+      "accelerated": "f59917fd6f7dd54cf789a2c22b5d9f606a584ff66cb944a32b5980d021963778"
+    },
+    "db": {
+      "file": "PSOFT/CelFX/P_Deband.aex",
+      "original": "cc77de0109302a3c70a96f25dcbaaa20bd7e51dee1a301d2813248a0b524f4c2",
+      "accelerated": "d71aa02b3a0dc55fb104167ef701983518d3cb13c3eacc1cc5d624b7723e7d77"
+    },
+    "rgb": {
+      "file": "PSOFT/CelFX/P_BlurRGB.aex",
+      "original": "f94096711d3dfb5e38b38e1e77a5aa2923272cb7bb81c8967996a538330f48f6",
+      "accelerated": "a2157c7709c81972200b8448cf13ec5eb436d3220246ac1fd1e02a4ae2b2cdb7"
+    },
+    "efx": {
+      "file": "EFX Chromatic Aberration v2.0.0/EFXChromaticAberration64.aex",
+      "original": "6b1acc0fdf04cf8c9700edbf4142b7d4fa7264597b61219a345cd763a68272f0",
+      "accelerated": "784869bb87cd59a24bc0db2403a52bcad4c387dc844a562916b91a60425932e2"
+    },
+    "sort": {
+      "file": "Ae Pixel Sorter v2.2.1/AEPixelSorter2.aex",
+      "original": "e1105df823aeeda54f0ed8cae9b6bc9ebc2e7b2f4d93a41cd14058612773b294",
+      "accelerated": "03909f6ca5052173e4e13386cffb145fc4c9086833110c15818f709c7261ae2d"
+    },
+    "host": {
+      "file": "bae.exe",
+      "original": "572d3fbbfa572802f3a8dc8de898037e85910f540039a5998629ff65245cc4cb",
+      "accelerated": "5d04b6735301a67b553f0c365ee926715538283be3b5f6988d9752a4a27f346f"
+    }
+  },
+  "bokeh": {
+    "Plug-ins/Crossphere Bokeh v1.4.0/CotorskyBokeh.aex": "39ba4b54b5a9af5314af9c22f8cdc3ed3209901e7767c211d9acfc7b111b46a3",
+    "CotorskyBokehStore/Bokeh.native": "f07b52f025c9500a1ea37b7d8568a9cae567b31bfa68a68e84475d1a062150b1"
+  },
+  "arch": "sm_120",
+  "bpc": [
+    8,
+    16
+  ]
+}

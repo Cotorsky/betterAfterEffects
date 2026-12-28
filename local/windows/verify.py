@@ -51,3 +51,25 @@ data=read(root/"deploy/cuda.json")
 for name,sha in data["installed"].items():check(app/name,sha)
 for path in root.rglob("*.py"):ast.parse(path.read_text(encoding="utf8"))
 print("CUDA Bokeh runner and parallel host confirmed")
+
+# AE and BAE share the same physical plug-in tree. The original companion
+# has a non-scanned suffix, so old projects resolve to the single adapter.
+batch=read(root/"deploy/fourfx.json")
+ae=Path(os.environ["ProgramFiles"])/"Adobe/Adobe After Effects 2027/Support Files"
+plugins=ae/"Plug-ins"
+builds=read(root/"plugins/fourfx/builds.json")
+expect(set(batch["files"])==set(builds)|{"host"},"incomplete batch")
+for tag,record in batch["files"].items():
+    if tag=="host":
+        expect(record["accelerated"]==data["installed"]["bae.exe"],"host hash")
+        continue
+    active=plugins/record["file"]
+    original=active.with_name(active.name+".vendor")
+    expect(active.name==builds[tag]["filename"] and active.resolve().is_relative_to(plugins.resolve()),tag)
+    expect(not active.is_symlink() and not original.is_symlink(),tag+" link")
+    check(active,record["accelerated"])
+    check(original,record["original"])
+for rel,sha in batch["bokeh"].items():check(ae/rel,sha)
+expect(not (plugins/"Crossphere Bokeh v1.4.0/Bokeh.aex").exists(),"duplicate Bokeh")
+expect(not (plugins/"Cotorsky-FourFX-Validation-20261228").exists(),"temporary aliases")
+print("Verified",len(builds),"adapters and companions plus Bokeh")

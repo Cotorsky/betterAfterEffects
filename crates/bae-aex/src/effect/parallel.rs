@@ -31,7 +31,8 @@ impl AexEffect {
     ) -> Result<Option<PendingEffect>, String> {
         use std::sync::atomic::Ordering::Relaxed;
         let [w, h] = input.texel_size();
-        if std::env::var_os("BAE_DISABLE_BOKEH_PAIR").is_some()
+        if self.plugin.match_name != "CROSSPHERE_Bokeh"
+            || std::env::var_os("BAE_DISABLE_BOKEH_PAIR").is_some()
             || !self.cache_own_layer(params)
             || !self.caps.threaded_rendering
             || self.gave_up.load(Relaxed)
