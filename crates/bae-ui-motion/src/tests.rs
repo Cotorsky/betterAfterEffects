@@ -687,7 +687,9 @@ fn shortcuts_turn_selection_into_commands() {
         "attr.set_animated",
         json!({"path": shape, "attr": "transform:scale", "animated": true, "time": 0}),
     );
+    // (Long after the key before; twice at once is another command.)
     let reveal = |h: &mut Harness, tl: &mut TimelinePanel, what: &str, add: bool| {
+        h.session().lock().last_reveal = None;
         h.action(
             tl,
             Invocation::with_params(
@@ -698,7 +700,7 @@ fn shortcuts_turn_selection_into_commands() {
     };
     let shown = |session: &SharedSession| -> Vec<String> {
         match session.lock().reveal.get(&shape) {
-            Some(crate::session::Reveal::Props(list)) => {
+            Some(crate::session::Reveal::Props(list) | crate::session::Reveal::Grouped(list)) => {
                 list.iter().map(|(_, a)| a.clone()).collect()
             }
             other => panic!("{other:?}"),
@@ -721,8 +723,11 @@ fn shortcuts_turn_selection_into_commands() {
     assert_eq!(shown(&session), animated);
     // SS: only the selected properties.
     session.lock().selected_props = vec![(shape.clone(), "transform:rotation".to_owned())];
-    reveal(&mut h, &mut tl, "transform:scale", false);
-    reveal(&mut h, &mut tl, "transform:scale", false);
+    for _ in 0..2 {
+        let scale = json!({"what": "transform:scale", "add": false});
+        let inv = Invocation::with_params(crate::actions::ids::REVEAL, scale);
+        h.action(&mut tl, inv);
+    }
     assert_eq!(shown(&session), ["transform:rotation"]);
 }
 
@@ -7861,12 +7866,9 @@ fn r_reveals_every_rotation_of_3d_layers_and_cameras() {
     )
     .unwrap();
     let shown = |h: &Harness, layer: &PrimPath, attr: &str| -> Vec<String> {
-        crate::props::revealed(&h.stage, layer, &Reveal::Attrs(vec![attr.into()]))
+        crate::reveal::items(&h.stage, layer, &Reveal::Attrs(vec![attr.into()]))
             .into_iter()
-            .filter_map(|n| match n {
-                crate::props::Node::Prop { attr, .. } => Some(attr),
-                _ => None,
-            })
+            .map(|(_, attr)| attr)
             .collect()
     };
     let all = [

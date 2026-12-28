@@ -488,6 +488,7 @@ mod numbers;
 mod outline;
 mod preview;
 mod reveal;
+mod reveal_keys;
 mod search;
 mod sound;
 mod switches;

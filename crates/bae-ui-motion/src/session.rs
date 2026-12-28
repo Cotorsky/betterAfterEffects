@@ -27,10 +27,21 @@ pub enum Reveal {
     /// UU: properties with keyframes, an expression or another value than a
     /// new layer, mask or effect has.
     Modified,
-    /// P, S, R, T, A (Shift adds): exactly these layer attributes.
+    /// P, S, R, T, A, E, M, L … (Shift adds): what these keys ask for.
     Attrs(Vec<String>),
-    /// Exactly these properties (Reveal Expression Errors).
+    /// Exactly these properties; without an attribute, an effect as a whole.
     Props(Vec<(PrimPath, String)>),
+    /// The same, below every group they are in (SS).
+    Grouped(Vec<(PrimPath, String)>),
+}
+
+/// The last reveal key: pressed again at once it asks for something else (UU).
+#[derive(Clone, Debug)]
+pub(crate) struct Pressed {
+    pub at: Instant,
+    pub what: String,
+    /// With Shift.
+    pub add: bool,
 }
 
 /// Digits typed on the numeric keypad in quick succession pick layer 1–999
@@ -617,8 +628,8 @@ pub struct Session {
     /// Properties selected in the timeline outline (`path`, `attr`).
     pub selected_props: Vec<(PrimPath, String)>,
     /// Per layer: outline rows hidden with Alt/Opt+Shift-click (group ids,
-    /// [`hidden_prop_key`] for properties) until the layer is twirled or a
-    /// reveal key is pressed.
+    /// [`hidden_prop_key`] for properties) or, in a layer twirled open, with
+    /// Shift+P …, until the layer is twirled or a reveal key is pressed.
     pub(crate) hidden_rows: HashMap<PrimPath, HashSet<String>>,
     /// The Essential Graphics panel's primary comp (none chosen: the active
     /// comp).
@@ -762,10 +773,15 @@ pub struct Session {
     /// The project revision and selection sizes [`Session::sync`] last
     /// checked the selections against (each panel syncs every frame).
     validated: Option<(u64, [usize; 7])>,
-    pub(crate) reveal_style_groups: Vec<String>,
-    /// Layers a key has closed (U, P … a second time): the Timeline twirls them
-    /// closed next frame, also those that were open before it (AE).
-    pub(crate) close_layers: Vec<PrimPath>,
+    /// Layers and groups in them the Timeline twirls open next frame.
+    pub(crate) open_groups: Vec<String>,
+    /// Layers a key has closed (U, P … a second time), and groups it lists closed
+    /// (E's effects): the Timeline twirls them closed next frame, also those that
+    /// were open before it (AE).
+    pub(crate) close_groups: Vec<String>,
+    /// The layers twirled open in the Timeline that show all they have, not what
+    /// a key asked for (told by the panel).
+    pub(crate) twirled: Arc<HashSet<PrimPath>>,
     pub scrub: Option<Scrub>,
     /// The layers being dragged in a viewer, by the viewers drawn in this UI
     /// pass ([`Session::animate_peers`] empties it before).
@@ -806,17 +822,7 @@ pub struct Session {
     /// Names of items commands are about to create (path, name), so default
     /// names given in the same frame stay unique.
     reserved: Vec<(PrimPath, String)>,
-    /// When U was last pressed (UU detection).
-    pub(crate) last_u: Option<Instant>,
-    /// When L was last pressed to reveal the audio waveform on a second press.
-    pub(crate) last_l: Option<Instant>,
-    /// When M was last pressed (MM: every mask property).
-    pub(crate) last_m: Option<Instant>,
-    /// When E was last pressed (EE: the expressions).
-    pub(crate) last_e: Option<Instant>,
-    pub(crate) last_f: Option<Instant>,
-    /// When S was last pressed (SS: only the selected properties).
-    pub(crate) last_s: Option<Instant>,
+    pub(crate) last_reveal: Option<Pressed>,
     /// A layer number being typed on the numeric keypad.
     pub(crate) layer_number: Option<LayerNumber>,
     /// Motion Sketch armed (Start Capture): the next drag in the Composition
@@ -991,8 +997,9 @@ impl Session {
             reveal: _,
             open_expressions: _,
             validated: _,
-            reveal_style_groups: _,
-            close_layers: _,
+            open_groups: _,
+            close_groups: _,
+            twirled: _,
             scrub: _,
             moving_layers: _,
             remote_drags: _,
@@ -1005,12 +1012,7 @@ impl Session {
             pending: _,
             queue_comps: _,
             reserved: _,
-            last_u: _,
-            last_l: _,
-            last_m: _,
-            last_e: _,
-            last_f: _,
-            last_s: _,
+            last_reveal: _,
             layer_number: _,
             motion_sketch: _,
             info: _,
