@@ -2019,7 +2019,7 @@ fn presets_of_plug_ins_are_listed_in_a_folder_with_their_name() {
         named.collect()
     };
     let top = (String::new(), "Top".to_owned());
-    assert_eq!(listed(), [top.clone()]);
+    assert_eq!(listed(), std::slice::from_ref(&top));
     let moves = ("Moves".to_owned(), "Slide In".to_owned());
     *loaded.lock().unwrap() = vec![(moves.0.clone(), moves.1.clone(), plug_in)];
     assert_eq!(listed(), [top.clone(), moves]);
