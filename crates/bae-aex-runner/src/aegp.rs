@@ -2107,6 +2107,54 @@ fn effect_suite(version: i32) -> Option<*const c_void> {
             ("AEGP_GetEffectMatchName", slot!(installed_name::<0>, Name)),
             ("AEGP_GetEffectName", slot!(installed_name::<1>, Name)),
             ("AEGP_GetEffectCategory", slot!(installed_name::<2>, Name)),
+            (
+                "AEGP_NumEffectMask",
+                slot!(
+                    idle_effects::num_masks,
+                    unsafe extern "C" fn(ae::AEGP_EffectRefH, *mut ae::A_u_long) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_GetEffectMaskID",
+                slot!(
+                    idle_effects::mask_id,
+                    unsafe extern "C" fn(
+                        ae::AEGP_EffectRefH,
+                        ae::A_u_long,
+                        *mut ae::AEGP_MaskIDVal,
+                    ) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_AddEffectMask",
+                slot!(
+                    idle_effects::add_mask,
+                    unsafe extern "C" fn(
+                        ae::AEGP_EffectRefH,
+                        ae::AEGP_MaskIDVal,
+                        *mut ae::AEGP_StreamRefH,
+                    ) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_RemoveEffectMask",
+                slot!(
+                    idle_effects::remove_mask,
+                    unsafe extern "C" fn(ae::AEGP_EffectRefH, ae::AEGP_MaskIDVal) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_SetEffectMask",
+                slot!(
+                    idle_effects::set_mask,
+                    unsafe extern "C" fn(
+                        ae::AEGP_EffectRefH,
+                        ae::A_u_long,
+                        ae::AEGP_MaskIDVal,
+                        *mut ae::AEGP_StreamRefH,
+                    ) -> ae::A_Err
+                ),
+            ),
         ],
         &EFFECT_TABLES,
     )

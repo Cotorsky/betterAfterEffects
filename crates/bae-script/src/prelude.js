@@ -1801,6 +1801,14 @@
       moveTo: mover("effect.reorder", "effects", e.path),
     });
     hide(eg, "_path", e.path);
+    // The mask the effect is limited to (Compositing Options), by its place on the layer, 0
+    // for none; with `place` another. AE's plug-ins have words for it, scripts have none.
+    hide(eg, "__mask", function (place) {
+      var masks = [], all = layer.property("ADBE Mask Parade"), i;
+      for (i = 1; all && i <= all.numProperties; i++) masks.push(all.property(i)._path);
+      if (place !== undefined) H("set", { path: e.path, attr: "compositing:mask", value: place ? masks[place - 1] : null });
+      return masks.indexOf(H("sample", { path: e.path, attr: "compositing:mask" })) + 1;
+    });
     if (puppet) __lib.puppetGroup(e.path, eg);
     return eg;
   };
