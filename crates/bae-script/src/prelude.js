@@ -1806,8 +1806,11 @@
     hide(eg, "__mask", function (place) {
       var masks = [], all = layer.property("ADBE Mask Parade"), i;
       for (i = 1; all && i <= all.numProperties; i++) masks.push(all.property(i)._path);
-      if (place !== undefined) H("set", { path: e.path, attr: "compositing:mask", value: place ? masks[place - 1] : null });
-      return masks.indexOf(H("sample", { path: e.path, attr: "compositing:mask" })) + 1;
+      if (place) {
+        if (!masks[place - 1]) throw new RangeError("invalid mask index");
+        H("invoke", { id: "attr.set", params: { path: e.path, attr: "compositing:mask", value: { type: "prim_ref", value: masks[place - 1] } } });
+      } else if (place === 0) H("invoke", { id: "attr.clear", params: { path: e.path, attr: "compositing:mask" } });
+      return H("sample", { path: e.path, attr: "compositing:mask" }) || 0;
     });
     if (puppet) __lib.puppetGroup(e.path, eg);
     return eg;

@@ -813,7 +813,7 @@ static PF_INTERFACE_SUITE: std::sync::LazyLock<ae::AEGP_PFInterfaceSuite1> =
 /// without one); in idle time, the comp's.
 unsafe extern "C" fn comp_num_layers(comp: ae::AEGP_CompH, count: *mut ae::A_long) -> ae::A_Err {
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    let frame = unsafe { frame_now() };
+    let frame = unsafe { frame_with(comp) };
     // SAFETY: the plug-in's out value.
     let out = unsafe { count.as_mut() };
     match (frame, out, comp::id_of(comp)) {
@@ -846,7 +846,7 @@ unsafe extern "C" fn comp_layer_by_index(
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(layer) };
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    let frame = unsafe { frame_now() };
+    let frame = unsafe { frame_with(comp) };
     if let (None, Some(id)) = (&frame, comp::id_of(comp)) {
         let found = idle::layer_handle(Some(id), &format!("c.layer({})", i64::from(index) + 1));
         return match found {
@@ -928,7 +928,7 @@ unsafe extern "C" fn layer_from_id(
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(layer) };
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    let frame = unsafe { frame_now() };
+    let frame = unsafe { frame_with(comp) };
     if let (None, Some(comp)) = (&frame, comp::id_of(comp)) {
         let of = format!(
             "(function (l) {{ return l && l.containingComp.id === c.id ? l : null; }})\
@@ -1196,6 +1196,18 @@ pub(crate) fn bad() -> ae::A_Err {
 fn draws() -> bool {
     // SAFETY: called while the plug-in runs a command or an idle hook.
     unsafe { running() }.is_some_and(|c| c.dialog.is_none())
+}
+
+/// [`frame_now`], if `comp` is its comp or one that shows in it: while the user works with the
+/// plug-in any other of the project's is asked for as in idle time.
+///
+/// # Safety
+/// As [`frame_now`].
+unsafe fn frame_with<'a>(comp: ae::AEGP_CompH) -> Option<&'a mut crate::host::FrameCall> {
+    // SAFETY: as the caller accepts.
+    let frame = unsafe { frame_now() }?;
+    let own = std::ptr::eq(comp.cast::<When>(), &raw const frame.when);
+    (draws() || own || frame.nested(comp).is_some()).then_some(frame)
 }
 
 /// The frame that is open, as long as the project is as it was then ([`script::moved_on`]).

@@ -67,9 +67,7 @@ pub unsafe fn ask(a: &Ask) {
         if first.is_null() {
             return;
         }
-        let mut of = std::ptr::null_mut();
-        let e = call!(s.item, AEGP_GetCompFromRQItem(first, &mut of));
-        a.note(I, "AEGP_GetCompFromRQItem", e, of == comp);
+        // (After Effects 26.2.1 ends at AEGP_GetCompFromRQItem without a window.)
         about(a, &s, first, "at first");
         let text = "a note 备注";
         let wide: Vec<_> = text.encode_utf16().chain([0]).map(|u| u as _).collect();

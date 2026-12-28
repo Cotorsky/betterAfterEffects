@@ -175,13 +175,18 @@ unsafe extern "C" fn by_index(place: ae::A_long, out: *mut Item) -> E {
 
 /// AEGP_GetNextRQItem: the first after none; none after the last.
 unsafe extern "C" fn next(item: Item, out: *mut Item) -> E {
-    let found = match item.is_null() {
+    let found: Result<Option<i64>, E> = match item.is_null() {
         true => at(0),
         false => on(
             item,
             "var next = null; for (i = 1; i < all.numItems; i++) if (all.item(i)._id === q._id) \
              next = all.item(i + 1)._id; return String(next);",
         ),
+    };
+    // (After the last one an error: AE 26.2.1.)
+    let found = match found {
+        Ok(None) if !item.is_null() => Err(bad()),
+        found => found,
     };
     // SAFETY: the plug-in's out value.
     unsafe {
@@ -267,6 +272,10 @@ unsafe extern "C" fn remove_module(item: Item, module: Module) -> E {
 
 /// AEGP_GetComment: a handle to UTF-16 (`WIDE`), or into the plug-in's buffer.
 unsafe extern "C" fn comment<const WIDE: bool>(item: Item, out: *mut c_void) -> E {
+    if WIDE {
+        // SAFETY: room for a handle, or null.
+        let _ = unsafe { fresh(out.cast::<ae::AEGP_MemHandle>()) };
+    }
     let text: String = match on(item, "return j(String(q.comment));") {
         Ok(text) => text,
         Err(e) => return e,
@@ -536,6 +545,8 @@ unsafe extern "C" fn extra(
     sequence: *mut ae::A_Boolean,
     several: *mut ae::A_Boolean,
 ) -> E {
+    // SAFETY: the plug-in's out values, or null.
+    let _ = unsafe { (fresh(format), fresh(info)) };
     let body = "return j(String(m.getSettings(GetSettingsFormat.STRING).Format));";
     let name: String = match of(item, module, body) {
         Ok(name) => name,

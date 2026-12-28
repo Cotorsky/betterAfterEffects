@@ -22,7 +22,7 @@ use super::collections::{layer_item, layers, new_collection};
 use super::footage;
 use super::idle::{self, give, quoted};
 use super::script::{idle_comp, item_handle, item_id};
-use super::{STUB_SLOTS, Stub, bad, by_name, draws, frame_now, fresh, locked, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, draws, frame_now, frame_with, fresh, locked, ok};
 use crate::host::{When, running, unsupported};
 
 /// What `comp` is, or `None` for no comp handle this call knows.
@@ -34,7 +34,7 @@ pub(super) unsafe fn info(comp: ae::AEGP_CompH) -> Option<CompInfo> {
         return None;
     }
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    match unsafe { frame_now() } {
+    match unsafe { frame_with(comp) } {
         Some(frame) => Some(match frame.nested(comp) {
             Some(nested) => nested.info.clone(),
             None => (frame.comp_info.clone()).unwrap_or_else(|| alone(&frame.when)),

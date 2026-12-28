@@ -8,6 +8,7 @@
 #![allow(clippy::unnecessary_cast)]
 
 mod changes;
+mod frames;
 mod library;
 mod log;
 mod markers;
@@ -31,6 +32,8 @@ static BASIC: AtomicPtr<ae::SPBasicSuite> = AtomicPtr::new(std::ptr::null_mut())
 
 const CASE: usize = 1;
 const DO: usize = 2;
+/// A layer nobody chooses.
+const LAYER: usize = 3;
 
 /// One call of the host's.
 pub struct Ask {
@@ -155,6 +158,7 @@ fn ask(a: &Ask) {
             queue::ask(a);
             return log::at("done");
         }
+        frames::ask(a);
         small::ask(a);
         markers::ask(a);
         pixels::ask(a);
@@ -291,7 +295,18 @@ unsafe fn command(
             c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
                 slider(i, CASE, c"Case", 0);
                 slider(i, DO, c"Do", ae::PF_ParamFlag_SUPERVISE as i32);
-                o.num_params = 3;
+                let mut def: ae::PF_ParamDef = std::mem::zeroed();
+                def.uu.id = LAYER as _;
+                def.param_type = ae::PF_Param_LAYER as _;
+                for (to, from) in def
+                    .name_do_not_use_directly
+                    .iter_mut()
+                    .zip(c"Layer".to_bytes())
+                {
+                    *to = *from as _;
+                }
+                i.inter.add_param.expect("a host has it")(i.effect_ref, -1, &mut def);
+                o.num_params = 4;
                 return 0;
             }
             c if c == ae::PF_Cmd_SEQUENCE_SETUP as u32 => "SEQUENCE_SETUP".to_owned(),
@@ -347,6 +362,12 @@ unsafe fn command(
         };
         if cmd == ae::PF_Cmd_GLOBAL_SETUP as u32 {
             register(&a);
+        }
+        if cmd == ae::PF_Cmd_SMART_PRE_RENDER as u32 {
+            frames::asked(&a, &*extra.cast(), LAYER);
+        }
+        if cmd == ae::PF_Cmd_SMART_RENDER as u32 {
+            frames::drawn(&a, &*extra.cast(), LAYER);
         }
         // (BAE draws a frame again with what was asked for: the last answers count.)
         if log::first(&a.when) || log::is_bae() {
