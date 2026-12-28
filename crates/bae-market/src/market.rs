@@ -85,7 +85,7 @@ pub struct Update {
 /// Whether new versions out of repositories, which nobody at BAE has looked at, are installed
 /// without a question, too. Only once an effect is tried small before it is drawn: its first
 /// drawing could hang the graphics card.
-const REPOSITORIES_BY_THEMSELVES: bool = false;
+const REPOSITORIES_BY_THEMSELVES: bool = true;
 
 impl Update {
     /// Whether it may look otherwise than the installed one: its author says so with another
