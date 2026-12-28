@@ -90,7 +90,11 @@ fn files_that_change_meanwhile_have_their_pictures() {
         let file = dir.path().join(format!("picture {i} of them.png"));
         let mut bytes = std::fs::read(&file).unwrap();
         bytes.push(0);
-        std::fs::write(&file, bytes).unwrap();
+        // (Windows lets nobody write it as long as the worker reads it.)
+        while std::fs::write(&file, &bytes).is_err() {
+            patience.check(0, "the file");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
     let status = crate::footage_status::FootageStatus::shared(&h.ctx);
     let before = status.latest().generation;
