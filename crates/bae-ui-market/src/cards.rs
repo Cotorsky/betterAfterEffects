@@ -359,6 +359,7 @@ fn address_ui(ui: &mut Ui, service: &Arc<Service>, address: &Address) {
         None => {
             let text = tr("Published by {owner}. Nobody at BAE has looked at it.");
             let text = text.replace("{owner}", address.repository.owner());
+            let text = format!("{text} {}", tr(bae_market::github::MAY_HANG));
             (text, color::TEXT_DIM)
         }
     };

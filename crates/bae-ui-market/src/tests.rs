@@ -248,7 +248,11 @@ fn a_repository_that_is_not_in_the_market_is_installed_from() {
     h.step();
     assert!(h.query_by_label("Halftone").is_none());
     let whose = "Published by someone. Nobody at BAE has looked at it.";
-    assert!(h.query_by_label(whose).is_some());
+    assert!(h.query_by_label_contains(whose).is_some());
+    assert!(
+        h.query_by_label_contains("hang the graphics card")
+            .is_some()
+    );
     click(&mut h, "Install someone/tidy");
     until(&mut h, "the question", |h| {
         h.query_by_label("Allow and Install").is_some()
