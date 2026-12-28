@@ -37,7 +37,7 @@ struct Suites {
     comp: &'static ae::AEGP_CompSuite12,
     mask: &'static ae::AEGP_MaskSuite6,
     stream: &'static ae::AEGP_StreamSuite6,
-    effect: &'static ae::AEGP_EffectSuite4,
+    effect: &'static ae::AEGP_EffectSuite5,
     tree: &'static ae::AEGP_DynamicStreamSuite4,
 }
 
@@ -54,7 +54,7 @@ pub unsafe fn ask(a: &Ask) {
             a.suite(ae::kAEGPCompSuite, ae::kAEGPCompSuiteVersion12 as u32),
             a.suite(ae::kAEGPMaskSuite, ae::kAEGPMaskSuiteVersion6 as u32),
             a.suite(ae::kAEGPStreamSuite, ae::kAEGPStreamSuiteVersion6 as u32),
-            a.suite(ae::kAEGPEffectSuite, ae::kAEGPEffectSuiteVersion4 as u32),
+            a.suite(ae::kAEGPEffectSuite, ae::kAEGPEffectSuiteVersion5 as u32),
             a.suite(
                 ae::kAEGPDynamicStreamSuite,
                 ae::kAEGPDynamicStreamSuiteVersion4 as u32,
@@ -81,6 +81,7 @@ pub unsafe fn ask(a: &Ask) {
             streams(a, &s, kept);
             masks(a, &s, kept);
             effects(a, &s, kept);
+            limits(a, &s, kept);
             tree_of(a, &s, kept);
         }
         list(a, &s, made, "at last");
@@ -702,6 +703,88 @@ unsafe fn effects(a: &Ask, s: &Suites, layer: ae::AEGP_LayerH) {
             count("without it");
         }
         call!(s.effect, AEGP_DisposeEffect(one));
+    }
+}
+
+/// The masks an effect is limited to (Compositing Options), and whose effects are the host's.
+unsafe fn limits(a: &Ask, s: &Suites, layer: ae::AEGP_LayerH) {
+    // SAFETY: as in `about`.
+    unsafe {
+        let known = [c"ADBE Fill", c"CC Toner", c"Keylight 906", c"BAE Examiner"];
+        for name in known {
+            let (mut key, mut own) = (0, 9);
+            loop {
+                let e = call!(s.effect, AEGP_GetNextInstalledEffect(key, &mut key));
+                let mut is = [0 as std::ffi::c_char; 64];
+                call!(s.effect, AEGP_GetEffectMatchName(key, is.as_mut_ptr()));
+                if e != 0 || key == 0 || std::ffi::CStr::from_ptr(is.as_ptr()) == name {
+                    break;
+                }
+            }
+            let e = call!(s.effect, AEGP_GetIsInternalEffect(key, &mut own));
+            let about = format!("AEGP_GetIsInternalEffect {}", name.to_string_lossy());
+            a.note(F, &about, e, own);
+        }
+        let (mut effect, mut ids) = (std::ptr::null_mut(), Vec::new());
+        call!(
+            s.effect,
+            AEGP_GetLayerEffectByIndex(a.id(), layer, 0, &mut effect)
+        );
+        for i in 0..2 {
+            let (mut mask, mut id, mut at) = (std::ptr::null_mut(), -7, -7);
+            if i == 0 {
+                call!(s.mask, AEGP_GetLayerMaskByIndex(layer, 0, &mut mask));
+            } else {
+                call!(s.mask, AEGP_CreateNewMask(layer, &mut mask, &mut at));
+            }
+            if mask.is_null() {
+                return;
+            }
+            call!(s.mask, AEGP_GetMaskID(mask, &mut id));
+            call!(s.mask, AEGP_DisposeMask(mask));
+            ids.push(id);
+        }
+        if effect.is_null() {
+            return;
+        }
+        let about = |when: &str| {
+            let mut n = 77;
+            let e = call!(s.effect, AEGP_NumEffectMask(effect, &mut n));
+            a.note(F, &format!("AEGP_NumEffectMask {when}"), e, n);
+            for i in 0..=n.min(3) {
+                let mut id = -7;
+                let e = call!(s.effect, AEGP_GetEffectMaskID(effect, i, &mut id));
+                let which = ids.iter().position(|known| *known == id);
+                let about = format!("AEGP_GetEffectMaskID {i} {when}");
+                a.note(F, &about, e, format!("{which:?}"));
+            }
+        };
+        about("at first");
+        let mut stream = std::ptr::null_mut();
+        let e = call!(s.effect, AEGP_AddEffectMask(effect, ids[0], &mut stream));
+        a.note(F, "AEGP_AddEffectMask", e, !stream.is_null());
+        if !stream.is_null() {
+            let mut kind = -7;
+            call!(s.stream, AEGP_GetStreamType(stream, &mut kind));
+            a.note(F, "the stream of an effect's mask", 0, kind);
+            call!(s.stream, AEGP_DisposeStream(stream));
+        }
+        about("with one");
+        let none = std::ptr::null_mut();
+        let e = call!(s.effect, AEGP_SetEffectMask(effect, 0, ids[1], none));
+        a.note(F, "AEGP_SetEffectMask", e, "");
+        about("with another");
+        let e = call!(s.effect, AEGP_AddEffectMask(effect, ids[0], none));
+        a.note(F, "AEGP_AddEffectMask again", e, "");
+        about("with two");
+        for id in &ids {
+            let e = call!(s.effect, AEGP_RemoveEffectMask(effect, *id));
+            a.note(F, "AEGP_RemoveEffectMask", e, "");
+            about("with one less");
+        }
+        let e = call!(s.effect, AEGP_RemoveEffectMask(effect, ids[0]));
+        a.note(F, "AEGP_RemoveEffectMask that is not there", e, "");
+        call!(s.effect, AEGP_DisposeEffect(effect));
     }
 }
 

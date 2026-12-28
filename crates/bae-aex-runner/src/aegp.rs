@@ -1766,6 +1766,24 @@ fn every_installed() -> std::sync::MutexGuard<'static, Vec<[String; 3]>> {
     INSTALLED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// AEGP_GetIsInternalEffect: whether it comes with After Effects.
+unsafe extern "C" fn is_internal(
+    key: ae::AEGP_InstalledEffectKey,
+    out: *mut ae::A_Boolean,
+) -> ae::A_Err {
+    let at = usize::try_from(key).ok().and_then(|k| k.checked_sub(1));
+    let all = every_installed();
+    // SAFETY: the plug-in's out value.
+    match (at.and_then(|i| all.get(i)), unsafe { fresh(out) }) {
+        (Some([name, ..]), Some(out)) => {
+            let own = ["ADBE ", "CC ", "CS "];
+            *out = own.iter().any(|p| name.starts_with(p)).into();
+            ok()
+        }
+        _ => crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err),
+    }
+}
+
 /// AEGP_ApplyEffect: in idle time; AE refuses changes while it renders.
 unsafe extern "C" fn apply_effect(
     _: ae::AEGP_PluginID,
@@ -2111,6 +2129,64 @@ fn effect_suite(version: i32) -> Option<*const c_void> {
             ("AEGP_GetEffectMatchName", slot!(installed_name::<0>, Name)),
             ("AEGP_GetEffectName", slot!(installed_name::<1>, Name)),
             ("AEGP_GetEffectCategory", slot!(installed_name::<2>, Name)),
+            (
+                "AEGP_GetIsInternalEffect",
+                slot!(
+                    is_internal,
+                    unsafe extern "C" fn(
+                        ae::AEGP_InstalledEffectKey,
+                        *mut ae::A_Boolean,
+                    ) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_NumEffectMask",
+                slot!(
+                    idle_effects::num_masks,
+                    unsafe extern "C" fn(ae::AEGP_EffectRefH, *mut ae::A_u_long) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_GetEffectMaskID",
+                slot!(
+                    idle_effects::mask_id,
+                    unsafe extern "C" fn(
+                        ae::AEGP_EffectRefH,
+                        ae::A_u_long,
+                        *mut ae::AEGP_MaskIDVal,
+                    ) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_AddEffectMask",
+                slot!(
+                    idle_effects::add_mask,
+                    unsafe extern "C" fn(
+                        ae::AEGP_EffectRefH,
+                        ae::AEGP_MaskIDVal,
+                        *mut ae::AEGP_StreamRefH,
+                    ) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_RemoveEffectMask",
+                slot!(
+                    idle_effects::remove_mask,
+                    unsafe extern "C" fn(ae::AEGP_EffectRefH, ae::AEGP_MaskIDVal) -> ae::A_Err
+                ),
+            ),
+            (
+                "AEGP_SetEffectMask",
+                slot!(
+                    idle_effects::set_mask,
+                    unsafe extern "C" fn(
+                        ae::AEGP_EffectRefH,
+                        ae::A_u_long,
+                        ae::AEGP_MaskIDVal,
+                        *mut ae::AEGP_StreamRefH,
+                    ) -> ae::A_Err
+                ),
+            ),
         ],
         &EFFECT_TABLES,
     )
