@@ -251,6 +251,12 @@ impl FootageStatus {
             .map_or_else(Items::default, |s| s.items.clone())
     }
 
+    /// The next to ask finds the files looked at too long ago.
+    #[cfg(test)]
+    pub fn look_again(&self) {
+        self.state.lock().unwrap().checked = Some(Instant::now() - RECHECK);
+    }
+
     /// What was found last.
     pub fn latest(&self) -> Arc<Snapshot> {
         self.state.lock().unwrap().snapshot.clone()
@@ -695,7 +701,7 @@ mod tests {
             }
         };
         let refresh = || {
-            status.state.lock().unwrap().checked = Some(Instant::now() - RECHECK);
+            status.look_again();
             let during = get().expect("previous snapshot remains available");
             (during, wait())
         };
