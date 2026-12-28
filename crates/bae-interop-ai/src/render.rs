@@ -20,13 +20,15 @@ use rustc_hash::FxHashMap;
 use crate::Layers;
 use crate::reading::{Found, Reading};
 
+type PagesRead = FxHashMap<(PathBuf, u32), Arc<Reading<Layers>>>;
+
 /// Draws vector footage items (`kind` `vector`).
 #[derive(Default)]
 pub struct VectorFootageProvider {
     /// Files, by path. Each is read once, however many show it.
     scenes: Mutex<FxHashMap<PathBuf, Arc<Reading<VectorScene>>>>,
     /// The layers of files, by path and page.
-    layers: Mutex<FxHashMap<(PathBuf, u32), Arc<Reading<Layers>>>>,
+    layers: Mutex<PagesRead>,
     cache: Mutex<SourceCache<ArtboardSource>>,
 }
 
