@@ -351,7 +351,6 @@ impl TimelinePanel {
                 layer,
                 ui.input(|i| i.modifiers.alt),
                 crate::tools::shared(cx.resources).current(),
-                &mut self.eval,
             );
         }
         // Right-click: the layer context menu (as on the layer name).

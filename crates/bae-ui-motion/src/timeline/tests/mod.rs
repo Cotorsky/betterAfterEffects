@@ -488,6 +488,7 @@ mod markers;
 mod marquee;
 mod mask_row;
 mod multi_edit;
+mod nested_times;
 mod outline;
 mod preview;
 mod reveal;

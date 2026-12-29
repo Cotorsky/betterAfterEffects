@@ -1290,7 +1290,7 @@ impl Panel for CompositionViewer {
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
-        session.lock().sync(cx.stage);
+        common::sync_session(cx, &session);
         if let Some((safe, grid)) = self.restore.take() {
             let mut s = session.lock();
             s.view_options.safe = safe;
@@ -2683,7 +2683,6 @@ impl Panel for CompositionViewer {
                 &layer,
                 ui.input(|i| i.modifiers.alt),
                 effective,
-                &mut self.eval,
             );
         }
         if hand && resp.drag_started_by(egui::PointerButton::Primary) {
@@ -2914,7 +2913,6 @@ impl Panel for CompositionViewer {
                 &view,
                 effective,
                 &painter,
-                &mut self.eval,
             ))
         };
         // `BAE_LOG=bae::viewer::input=debug`: what a press or release in the
