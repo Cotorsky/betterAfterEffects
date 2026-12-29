@@ -252,6 +252,50 @@ fn a_script_draws_its_controls() {
     assert_eq!(desk.control("button")["draw"].as_array().unwrap().len(), 3);
 }
 
+/// The keys, the focus, lists with columns, and `onClose`, which can keep the window.
+#[test]
+fn a_window_hears_keys_and_is_asked_before_it_closes() {
+    let source = r#"var w = new Window("palette", "T"), e = w.add("edittext", undefined, "5"), said = [], asked = 0;
+        var list = w.add("listbox", undefined, undefined, {numberOfColumns: 2, showHeaders: true, columnTitles: ["Name", "Size"], columnWidths: [60, 40]});
+        var item = list.add("item", "one"); item.subItems[0].text = "12"; list.add("item", "two");
+        e.addEventListener("keydown", function (k) { if (k.keyName === "Up") this.text = String(Number(this.text) + (k.shiftKey ? 10 : 1)); });
+        e.onEnterKey = function () { said.push("enter " + this.text); };
+        e.onActivate = function () { said.push("active " + this.active); };
+        list.onDoubleClick = function () { said.push("double " + this.selection); };
+        w.onClose = function () { alert(said.join()); return ++asked > 1; };
+        e.active = true;
+        w.show();"#;
+    let mut desk = Desk::new(false);
+    let opened = desk.run(json!({"source": source, "interactive": true}));
+    assert_eq!(opened.error, None);
+    let (edit, list) = (desk.control("edittext"), desk.control("listbox"));
+    assert_eq!((&edit["focus"], &edit["keys"]), (&json!(1), &json!(true)));
+    assert_eq!(list["items"], json!([["one", "12"], ["two", ""]]));
+    assert_eq!(
+        list["columns"],
+        json!({"widths": [60, 40], "titles": ["Name", "Size"]})
+    );
+    let window = desk.windows.windows().remove(0).id;
+    let mut tell = |id: &Json, kind: &str, value: Json, shift: bool| {
+        let event = json!({"id": id, "kind": kind, "value": value, "modifiers": {"shift": shift}});
+        let report = desk.run(json!({"window": window, "event": event}));
+        assert_eq!(report.error, None, "{kind}");
+    };
+    tell(&edit["id"], "onActivate", Json::Null, false);
+    tell(&edit["id"], "keydown", json!("Up"), false);
+    tell(&edit["id"], "keydown", json!("Up"), true);
+    tell(&edit["id"], "keydown", json!("Down"), false);
+    tell(&edit["id"], "onEnterKey", json!("16"), false);
+    tell(&list["id"], "onChange", json!(1), false);
+    tell(&list["id"], "onDoubleClick", json!(1), false);
+    assert_eq!(desk.control("edittext")["text"], "16");
+    let close = |desk: &mut Desk| desk.run(json!({"window": window, "event": {"close": true}}));
+    assert_eq!(close(&mut desk).alerts, ["active true,enter 16,double two"]);
+    assert_eq!(desk.windows.windows().len(), 1);
+    close(&mut desk);
+    assert!(desk.windows.windows().is_empty());
+}
+
 /// A task calls the functions of the script that scheduled it, as in AE, where
 /// all of them are in one engine: with a window or a panel, after it was
 /// closed, and without one.

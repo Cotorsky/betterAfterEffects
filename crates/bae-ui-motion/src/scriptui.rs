@@ -658,6 +658,89 @@ fn inside(
     }
 }
 
+/// A key as ScriptUI names it.
+fn key_name(key: egui::Key) -> String {
+    use egui::Key as K;
+    match key {
+        K::ArrowUp => "Up".into(),
+        K::ArrowDown => "Down".into(),
+        K::ArrowLeft => "Left".into(),
+        K::ArrowRight => "Right".into(),
+        key => key.name().to_owned(),
+    }
+}
+
+/// `tell`s the script's listeners which keys go down and up, when what listens `has` them.
+fn tell_keys(ui: &egui::Ui, has: bool, mut tell: impl FnMut(&str, Value)) {
+    if !has {
+        return;
+    }
+    let told = ui.input(|i| {
+        let keys = i.events.iter().filter_map(|e| match e {
+            egui::Event::Key { key, pressed, .. } => Some((*key, *pressed)),
+            _ => None,
+        });
+        keys.collect::<Vec<_>>()
+    });
+    for (key, pressed) in told {
+        let kind = if pressed { "keydown" } else { "keyup" };
+        tell(kind, json!(key_name(key)));
+    }
+}
+
+/// Whether a control in `rect` has the keyboard.
+fn focus_inside(ui: &egui::Ui, rect: egui::Rect) -> bool {
+    let focused = ui.memory(|m| m.focused());
+    let at = focused.and_then(|id| ui.ctx().read_response(id));
+    at.is_some_and(|r| rect.contains(r.rect.center()))
+}
+
+/// The columns of a list, `widths` of them given by the script, else alike.
+fn column_widths(node: &Value, count: usize, room: f32) -> Vec<f32> {
+    let widths = &node["columns"]["widths"];
+    let alike = (room / count.max(1) as f32).max(20.);
+    let width = |i: usize| widths[i].as_f64().map_or(alike, |w| w as f32);
+    (0..count).map(width).collect()
+}
+
+/// A row of a list with columns, or its titles; each text stays in its column.
+fn row(
+    ui: &mut egui::Ui,
+    cells: &[Value],
+    widths: &[f32],
+    active: bool,
+    title: bool,
+) -> egui::Response {
+    let size = egui::vec2(widths.iter().sum::<f32>().max(ui.available_width()), 20.);
+    let sense = if title {
+        egui::Sense::hover()
+    } else {
+        egui::Sense::click()
+    };
+    let (rect, r) = ui.allocate_exact_size(size, sense);
+    let look = ui.style().interact_selectable(&r, active);
+    if !title && (active || r.hovered()) {
+        ui.painter()
+            .rect_filled(rect, look.corner_radius, look.weak_bg_fill);
+    }
+    let ink = if title {
+        ui.visuals().weak_text_color()
+    } else {
+        look.text_color()
+    };
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut x = rect.left();
+    for (cell, width) in cells.iter().zip(widths) {
+        let place = egui::Rect::from_x_y_ranges(x..=x + width, rect.y_range());
+        let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(place));
+        let at = place.left_center() + egui::vec2(4., 0.);
+        let text = cell.as_str().unwrap_or_default();
+        painter.text(at, egui::Align2::LEFT_CENTER, text, font.clone(), ink);
+        x += width;
+    }
+    r
+}
+
 /// `tell`s the script's listeners when the pointer comes over `rect` and goes, and with `presses`
 /// when its button goes down there and up again, with the place in the control.
 fn follow(
@@ -914,6 +997,10 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     }
                     paint(ui, window, rect, own.map_or(&[][..], Vec::as_slice));
                     inside(ui, cx, window, node, rect, from);
+                    if node["keys"] == true {
+                        let has = node["type"] == "dialog" || focus_inside(ui, rect);
+                        tell_keys(ui, has, |kind, key| event(cx, kind, key));
+                    }
                     if node["hover"] == true || node["presses"] == true {
                         follow(ui, rect, node["presses"] == true, false, |kind, at| {
                             event(cx, kind, at)
@@ -1058,8 +1145,15 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     if r.changed() {
                         event(cx, "onChanging", json!(value));
                     }
+                    if node["keys"] == true {
+                        let has = r.has_focus() || r.lost_focus();
+                        tell_keys(ui, has, |kind, key| event(cx, kind, key));
+                    }
                     if r.lost_focus() {
                         event(cx, "onChange", json!(value));
+                        if node["enters"] == true && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            event(cx, "onEnterKey", json!(value));
+                        }
                     }
                     response = Some(r);
                 }
@@ -1079,7 +1173,15 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         return;
                     };
                     let selected = node["selection"].as_u64().map(|i| i as usize);
+                    let count = (items.iter().filter_map(Value::as_array))
+                        .chain(node["columns"]["titles"].as_array())
+                        .map(Vec::len)
+                        .max();
                     let choices = |ui: &mut egui::Ui| {
+                        let widths = column_widths(node, count.unwrap_or(1), ui.available_width());
+                        if let Some(titles) = node["columns"]["titles"].as_array() {
+                            row(ui, titles, &widths, false, true);
+                        }
                         for (i, item) in items.iter().enumerate() {
                             if item.is_null() {
                                 ui.separator();
@@ -1091,6 +1193,8 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                                     .is_some_and(|rows| rows.iter().any(|row| row == i));
                             let response = if let Some(text) = item.as_str() {
                                 ui.selectable_label(active, text)
+                            } else if let Some(cells) = item.as_array() {
+                                row(ui, cells, &widths, active, false)
                             } else {
                                 ui.horizontal(|ui| {
                                     ui.add_space(14. * item["depth"].as_u64().unwrap_or(0) as f32);
@@ -1115,6 +1219,9 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                             };
                             if response.clicked() {
                                 event(cx, "onChange", json!(i));
+                            }
+                            if node["doubles"] == true && response.double_clicked() {
+                                event(cx, "onDoubleClick", json!(i));
                             }
                         }
                     };
@@ -1170,6 +1277,21 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
             let Some(r) = response else {
                 return;
             };
+            // `control.active = true`, once each time the script says so.
+            if let Some(n) = node["focus"].as_u64() {
+                let key = egui::Id::new(("scriptui focus", window.id));
+                if ui.ctx().data(|d| d.get_temp::<u64>(key)) != Some(n) {
+                    ui.ctx().data_mut(|d| d.insert_temp(key, n));
+                    r.request_focus();
+                }
+            }
+            if node["activates"] == true {
+                if r.gained_focus() {
+                    event(cx, "onActivate", Value::Null);
+                } else if r.lost_focus() {
+                    event(cx, "onDeactivate", Value::Null);
+                }
+            }
             if let Some(tip) = node["tip"].as_str().filter(|t| !t.is_empty()) {
                 r.on_hover_text(tip);
             }

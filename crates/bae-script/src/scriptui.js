@@ -699,10 +699,26 @@
     __lib.named(Class.prototype, name);
   }
   Window.prototype.center = function () {};
+  // `onClose` is asked first, whoever closes it: false keeps the window (AE).
   Window.prototype.close = Panel.prototype.close = function (result) {
+    if (this.visible && !this._closing && typeof this.onClose === "function") {
+      this._closing = true;
+      try { if (this.onClose() === false) return; }
+      catch (e) { __lib.host("log", { text: "onClose: " + describe(e) }); }
+      finally { this._closing = false; }
+    }
     this._result = result === undefined ? 0 : Number(result);
     this.visible = false;
   };
+  // The control that has the keys. `_focus` counts how often a script gave them to one.
+  Object.defineProperty(Control.prototype, "active", {
+    get: function () { return this.window._active === this; },
+    set: function (value) {
+      var w = this.window;
+      if (value) { w._active = this; w._focus = (w._focus || 0) + 1; }
+      else if (w._active === this) w._active = null;
+    }
+  });
   // [left, top, width, height] of bounds: [l, t, r, b], {x, y, width, height}
   // or {left, top, right, bottom}.
   function rect(b) {
@@ -729,6 +745,10 @@
     var items = tabs ? node.children : tree ? rows(node, true) : node.items;
     var selection = node.selection;
     var draw = drawn(node, box);
+    // A list with more than one column: how wide they are, and their titles where they show.
+    var columns = !tree && props.numberOfColumns > 1 ? { widths: node.columnWidths || props.columnWidths || null,
+      titles: props.showHeaders ? [].concat(props.columnTitles || []).map(String) : null } : null;
+    function asks(name) { return typeof node[name] === "function"; }
     function heard(type) { return !!(listeners[type] && listeners[type].length); }
     return {id: node.id, type: node.type, text: String(node.text), enabled: !!node.enabled, draw: draw,
       value: node.value, min: node.minvalue, max: node.maxvalue,
@@ -739,8 +759,8 @@
           for (var p = i.parent; p !== node; p = p.parent) depth++;
           return {text: i.text, depth: depth, expanded: i.expanded};
         }
-        return i.subItems ? [i.text].concat(i.subItems.map(function (cell) { return cell.text; })).join("  ") : i.text;
-      }),
+        return columns ? [i.text].concat(i.subItems.map(function (cell) { return String(cell.text); })) : i.text;
+      }), columns: columns,
       selection: Array.isArray(selection) ? selection.map(function (i) { return items.indexOf(i); })
         : selection && items.indexOf(selection),
       multiline: !!props.multiline, readonly: !!props.readonly, password: !!props.noecho,
@@ -754,6 +774,8 @@
       background: gr ? solid(gr.backgroundColor) : null, foreground: gr ? solid(gr.foregroundColor) : null,
       hover: !!draw || heard("mouseover") || heard("mouseout"),
       presses: !!draw || heard("mousedown") || heard("mouseup"),
+      keys: heard("keydown") || heard("keyup"), focus: node.active && node.window._focus || null,
+      activates: asks("onActivate") || asks("onDeactivate"), enters: asks("onEnterKey"), doubles: asks("onDoubleClick"),
       children: node.children.filter(function (c) { return c.visible && (tabs ? c === node.selection : c._box || c._bounds); })
         .map(function (c) { return snapshot(c, nodes); })
     };
@@ -770,6 +792,8 @@
     var e = { type: type, target: c, currentTarget: c, shiftKey: event.shiftKey, altKey: event.altKey,
       ctrlKey: event.ctrlKey, metaKey: event.metaKey, button: 0, detail: 1, eventPhase: 2 };
     if (at) { e.clientX = at[0]; e.clientY = at[1]; }
+    if (event.keyName) e.keyName = e.keyIdentifier = event.keyName;
+    e.preventDefault = e.stopPropagation = function () {};
     list.slice().forEach(function (h) { h.call(c, e); });
   }
   function describe(e) {
@@ -808,9 +832,18 @@
       }
       var keys = event.modifiers || {};
       g.ScriptUI.environment.keyboardState = { shiftKey: !!keys.shift, altKey: !!keys.alt,
-        ctrlKey: !!keys.ctrl, metaKey: !!keys.meta, keyName: null };
+        ctrlKey: !!keys.ctrl, metaKey: !!keys.meta, keyName: /^key/.test(event.kind) ? String(event.value) : null };
       var c = nodes[event.id];
       if (!c || !c.enabled) continue;
+      if (event.kind === "onActivate") c.window._active = c;
+      else if (event.kind === "onDeactivate" && c.active) c.window._active = null;
+      if (/^key/.test(event.kind)) {
+        try { listen(c, event.kind, g.ScriptUI.environment.keyboardState); } catch (e) {
+          if (!open()) throw e;
+          error = describe(e);
+        }
+        continue;
+      }
       if (/^mouse/.test(event.kind)) {
         if (event.kind === "mouseover" || event.kind === "mouseout") c._over = event.kind === "mouseover";
         else c._pressed = event.kind === "mousedown";
@@ -825,7 +858,7 @@
         try { listen(c, "mouseup", g.ScriptUI.environment.keyboardState); } catch (e) { error = describe(e); }
       }
       if (c.type === "iconbutton" && c.properties && c.properties.toggle) c.value = !c.value;
-      if (c.type === "edittext") {
+      if (c.type === "edittext" && typeof event.value === "string") {
         // Typing is onChanging; onChange comes on Enter or focus loss after an edit.
         c.text = event.value;
         if (event.kind === "onChanging") c._edited = true;
