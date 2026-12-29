@@ -959,6 +959,10 @@ fn the_right_click_menu_of_a_layer_marks_the_switches_that_are_on() {
             let line = all.last().unwrap_or_else(|| panic!("no {title}"));
             let state = line.accesskit_node().toggled();
             let on = state == Some(egui::accesskit::Toggled::True);
+            // The mark is before the text, not over it.
+            let text = find_texts(h, |t| t == title);
+            let room = text.last().unwrap().left() - line.rect().left();
+            assert!(room > 14.0, "{title}: {room}");
             (on, line.rect().center())
         };
         // The line is chosen: the switch is the other way from now on.
