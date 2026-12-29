@@ -3342,6 +3342,14 @@ impl Shell {
             &pages,
             &wake,
         );
+        #[cfg(windows)]
+        {
+            let ended = self.cep.take_ended();
+            if !ended.is_empty() {
+                view.window.request_redraw();
+            }
+            frame.set_ended(ended, &open);
+        }
         self.cep.flyouts(drawn.menus, drawn.chosen);
         if self.cep.waiting() {
             view.egui_ctx
