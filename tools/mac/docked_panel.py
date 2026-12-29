@@ -18,11 +18,11 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "windows"))
-from extension_pages import FIELD, changed, make, reaches_past, where  # noqa: E402
+from extension_pages import FIELD, changed, make, reaches_past  # noqa: E402
 
 SIDE = 260
 COLORS = {"green": (0, 255, 0), "blue": (0, 0, 255), "red": (255, 0, 0)}
-KEYS = {"a": 0, "q": 12, "v": 9, "n": 45, "o": 31, ",": 43, "esc": 53}
+KEYS = {"a": 0, "q": 12, "v": 9, "w": 13, "n": 45, "o": 31, ",": 43, "esc": 53}
 EVENTS = """
 ObjC.import("CoreGraphics");
 function mouse(kind, x, y, button) { $.CGEventPost(0, $.CGEventCreateMouseEvent(null, kind, {x: x, y: y}, button || 0)); delay(0.05); }
@@ -112,10 +112,25 @@ class Test:
         self.grab().save(os.path.join(self.out, f"{self.shots:02}_{name}.png"))
 
     def page(self, name):
-        """(The system changes colours for the display: what is near counts.)"""
+        """Where the page is, and how many pixels are near its colour (the system changes colours for the display).
+        A button of the window or an icon in the Dock can be as green: only what is as long as the page counts."""
+        from PIL import ImageChops
+
         picture = self.grab()
         r, g, b = [c.point(lambda v, w=w: 255 if abs(v - w) < 90 else 0) for c, w in zip(picture.split(), COLORS[name])]
-        return where(self.image.merge("RGB", (r, g, b)), (255, 255, 255))
+        both = ImageChops.multiply(ImageChops.multiply(r, g), b)
+
+        def ends(line):
+            line = list(line.getdata())
+            there = [i for i, v in enumerate(line) if v > max(line) * 0.3]
+            return there[0], there[-1] + 1
+
+        count = both.histogram()[255]
+        if not count:
+            return None, 0
+        left, right = ends(both.resize((both.width, 1), self.image.BOX))
+        top, bottom = ends(both.crop((left, 0, right, both.height)).resize((1, both.height), self.image.BOX))
+        return (left, top, right, bottom), count
 
     def said(self, name):
         with open(os.path.join(self.folder, name + ".txt"), encoding="utf-8") as file:
@@ -189,7 +204,9 @@ class Test:
         for page, box in at.items():
             hole, count, whole = changed(before, now, box)
             of = (hole[2] - hole[0]) * (hole[3] - hole[1]) if hole else 0
-            fine = count == 0 or count >= of * 0.85 and (count < whole * 0.98 or reaches_past(before, now, box))
+            fine = count == 0 or count >= of * 0.85 and (
+                # (The system's window darkens all of BAE's.)
+                count < whole * 0.98 or "system" in name or reaches_past(before, now, box, (0, 30, *self.size[:1], 30 + self.size[1])))
             row[page] = "untouched" if not count else f"{100 * count / whole:.0f} % covered" + ("" if fine else ", MORE than what is over it")
             good &= fine
         closes()
@@ -233,13 +250,15 @@ def main():
             print(side, at, flush=True)
             test.shot(side)
             green = at["green"]
+            # Its tab: in the middle another one is before it.
+            tab = 40 if side == "at the side" else 210
             for name, opens, closes in (
-                ("Preferences", lambda: key(",", True), esc),
+                ("Preferences", lambda: menu("BAE", "Settings", "Startup & Repair..."), esc),
                 ("About", lambda: menu("BAE", "About BAE..."), esc),
                 ("Composition Settings", lambda: key("n", True), esc),
-                ("Plug-in Market", lambda: menu("Window", "Plug-in Market"), lambda: key("esc")),
-                ("Panel menu", lambda: click(green[0] + 110, green[1] - 14), esc),
-                ("Context menu", lambda: click(green[0] + 40, green[1] - 14, True), esc),
+                ("Plug-in Market", lambda: menu("Window", "Plug-in Market..."), lambda: key("w", True)),
+                ("Panel menu", lambda: click(green[0] + tab + 46, green[1] - 14), esc),
+                ("Context menu", lambda: click(green[0] + tab, green[1] - 14, True), esc),
                 ("Open file (system)", lambda: key("o", True), esc),
             ):
                 test.one(side, name, opens, closes, at)
