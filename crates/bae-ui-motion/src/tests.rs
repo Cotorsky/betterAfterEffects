@@ -5406,7 +5406,10 @@ fn brush_drag_in_the_layer_panel_paints_one_stroke() {
         panic!("{rows:?}")
     };
     let (compositing, options) = label(compositing);
-    assert_eq!(compositing, "Compositing Options", "every effect has them last");
+    assert_eq!(
+        compositing, "Compositing Options",
+        "every effect has them last"
+    );
     let options: Vec<String> = options.iter().map(|n| label(n).0).collect();
     assert_eq!(options, ["Effect Opacity"]);
     let (brush, parts) = label(brush);
