@@ -42,8 +42,8 @@ pub(crate) const MODEL_ANIMATION: &str = "ae:modelAnimation";
 
 pub(crate) use write::is_model;
 pub use write::{
-    EffectDefs, NotWritable, Unwritable, encode, encode_edits, missing_ae_params, unread,
-    unwritable, unwritable_as_before, with_ids, without_unwritable,
+    EffectDefs, Fitted, NotWritable, Unwritable, encode, encode_edits, fitted, missing_ae_params,
+    unread, unwritable, with_ids, without_unwritable,
 };
 pub(crate) mod arbitrary_map;
 mod color;
@@ -3587,19 +3587,26 @@ impl Effects<'_> {
     fn read(&self, parade: &Chunk<'_>, report: &mut Vec<ReportItem>) -> Vec<PrimTree> {
         let mut out: Vec<PrimTree> = Vec::new();
         let mut current: Option<String> = None;
+        let mut said: Option<String> = None;
         let mut engine = 0;
         for c in &parade.children {
             if c.is(b"tdmn") {
                 let mn = Fields(c.data).cstr(0, c.data.len());
                 current = (mn != "ADBE Group End").then_some(mn);
-                engine = 0;
+                (engine, said) = (0, None);
             } else if c.is(b"engv") {
                 engine = Fields(c.data).u32(0).unwrap_or(0);
+            } else if c.is(b"Utf8") {
+                said = Some(String::from_utf8_lossy(c.data).into_owned());
             } else if c.is_list(b"sspc")
                 && let Some(mn) = current.take()
             {
                 let taken: Vec<String> = out.iter().map(|t| t.name.clone()).collect();
-                out.push(self.effect(&mn, c, engine, &taken, report));
+                let mut effect = self.effect(&mn, c, engine, &taken, report);
+                if let Some(text) = said.take().filter(|_| mn == roto::EFFECT) {
+                    set(&mut effect.spec, roto::TEXT, Value::String(text));
+                }
+                out.push(effect);
             }
         }
         out
@@ -3739,8 +3746,9 @@ impl Effects<'_> {
             } else if mn == puppet::GROUP || mn == paint::GROUP {
                 // `puppet::read`, `paint::read` have it.
             } else if mn == roto::STROKES {
+                set(spec, roto::KEPT, Value::Bytes(c.data.to_vec().into()));
                 if items(c).iter().any(|(_, k)| k.is_list(b"tdgp")) {
-                    unsupported(report, path, Some(&mn), NOT_READ_YET);
+                    unsupported(report, path, None, roto::NOT_USED);
                 }
             } else if c.is_list(b"tdgp") {
                 self.params(c, spec, path, written, report);
@@ -4218,7 +4226,8 @@ fn keep_unread(comps: &mut [PrimTree], report: &[ReportItem]) {
     // (Of these nothing is lost.)
     let lost = |i: &&ReportItem| {
         let said = i.message.as_deref();
-        said != Some(LETTERS_KEPT) && said != Some(puppet::ON_NO_MESH)
+        let kept = [LETTERS_KEPT, puppet::ON_NO_MESH, roto::NOT_USED];
+        !said.is_some_and(|said| kept.contains(&said))
     };
     for item in report.iter().filter(lost) {
         let Some(path) = item.path.as_deref().and_then(|p| p.strip_prefix("/comps/")) else {

@@ -486,27 +486,32 @@ fn made(
                     .inspect_err(|e| tracing::warn!("not put into the AE file: {e}"))
                     .ok()
             };
-            // Before all is written anew for an effect BAE cannot write as it is now, the
-            // effect stays what it is in the file.
+            // Before all is written anew for an effect BAE cannot write as it is now, all else
+            // is put in: a changed one stays what it is in the file, a new one is left out.
+            let mut left_out = false;
             let edited = source.and_then(|prev| {
                 put_in(prev, &model).or_else(|| {
-                    let as_before = aep::unwritable_as_before(&prev.model, &model, effects);
-                    let (kept, stayed) = as_before?;
-                    let done = put_in(prev, &kept)?;
-                    let effects = grouped_lines(stayed, REFUSED_LINES, REFUSED_PLACES);
-                    notes.push(
-                        tr("Saved. What was changed in the settings of these effects is not in the AE file; they are in it as they were: {effects}")
-                            .replace("{effects}", &effects.join("; ")),
-                    );
-                    written = Some(kept);
+                    let fitted = aep::fitted(&prev.model, &model, effects)?;
+                    let done = put_in(prev, &fitted.project)?;
+                    if !fitted.stayed.is_empty() {
+                        let effects = grouped_lines(fitted.stayed, REFUSED_LINES, REFUSED_PLACES);
+                        notes.push(
+                            tr("Saved. What was changed in the settings of these effects is not in the AE file; they are in it as they were: {effects}")
+                                .replace("{effects}", &effects.join("; ")),
+                        );
+                    }
+                    left_out = !fitted.left_out.is_empty();
+                    written = Some(fitted.project);
                     Some(done)
                 })
             });
             // What no AE file can have; a new file more than a changed one.
             if !without {
                 let mut lines = not_exported(&model);
-                if edited.is_none() {
+                if edited.is_none() || left_out {
                     lines.extend(not_writable(&aep::unwritable(&model, effects)));
+                }
+                if edited.is_none() {
                     lines.extend(not_writable(&aep::unread(&model)));
                 }
                 if !lines.is_empty() {
