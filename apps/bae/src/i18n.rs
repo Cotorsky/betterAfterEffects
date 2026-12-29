@@ -233,6 +233,10 @@ const ZH: &[(&str, &str)] = &[
         "“{parameter}”同时被别人改过，已用插件窗口里的值。",
     ),
     (
+        crate::mcp_cli::NOT_LESS,
+        "连到打开着的窗口的 AI 和你一样直接改工程，不能限制成只提方案或只读。要限制，就不开窗口，用 bae mcp 工程文件；要连窗口，就去掉 --permission。",
+    ),
+    (
         crate::mcp_cli::LOST,
         "工程里还有没存的改动，随这次运行一起丢掉了。脚本可以存盘：app.project.save(new File(路径))。",
     ),
