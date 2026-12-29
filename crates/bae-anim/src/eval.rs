@@ -688,6 +688,8 @@ pub(crate) struct CompiledEffect {
     pub(crate) names: crate::expr::ParamNames,
     /// Its sliders of percentages, by `param:<id>`.
     pub(crate) shares: Vec<(String, Share)>,
+    /// Its parameters that are a layer, by id ([`crate::EffectParams::layers`]).
+    pub(crate) layers: Vec<(String, bool)>,
     /// The evaluated parameters when none animates: every frame shares them
     /// (1000 layers' effects used to rebuild every parameter map each frame).
     pub(crate) fixed_params: Option<Arc<BTreeMap<String, Value>>>,
@@ -1667,6 +1669,14 @@ fn compile_layer(
             .into_iter()
             .map(|(id, range)| (bae_model::effect::param_attr(id), Share::new(range)))
             .collect();
+        let mut layers: Vec<(String, bool)> = crate::effect_params::effect_params()
+            .map_or_else(Vec::new, |defs| defs.layers(&match_name))
+            .into_iter()
+            .map(|(id, own)| (format!("{id:04}"), own))
+            .collect();
+        if layers.is_empty() && match_name == "ADBE Layer Control" {
+            layers.push(("0001".to_owned(), true));
+        }
         let share = |name: &str| Some(shares.iter().find(|(attr, _)| attr == name)?.1);
         let mut params: Vec<(String, Prop)> = names
             .iter()
@@ -1716,6 +1726,7 @@ fn compile_layer(
             fixed_params,
             names: Default::default(),
             shares,
+            layers,
             name: ev
                 .value(fx::NAME)
                 .and_then(Value::as_str)
