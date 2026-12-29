@@ -1404,7 +1404,7 @@ PF Color Settings Suite	AEGP_GetNewColorProfileDescription of that ICC profile	U
 PF Color Settings Suite	AEGP_GetColorProfileApproximateGamma of that ICC profile	USER_CHANGED_PARAM 9, USER_CHANGED_PARAM 10	0	1.0000
 PF Color Settings Suite	AEGP_SetWorkingColorSpace	USER_CHANGED_PARAM 9	0	
 AEGP Proj Suite	AEGP_GetProjectBitDepth 	USER_CHANGED_PARAM 9, USER_CHANGED_PARAM 10	0	2
-PF Color Settings Suite	AEGPD_GetWorkingColorSpaceId	USER_CHANGED_PARAM 10	0	[a1, 90, a4, 49, 0c, c2, 00, 04, 8c, 3a, 67, fd, b9, 2c, 92, 03, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5]
+PF Color Settings Suite	AEGPD_GetWorkingColorSpaceId	USER_CHANGED_PARAM 10	0	[98, de, 85, a3, 4f, ab, b9, 72, 2e, 5e, bd, fd, be, 68, 14, 30, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5, a5]
 AEGP Proj Suite	AEGP_SetProjectTimeDisplay frames	USER_CHANGED_PARAM 10	0	
 AEGP Proj Suite	AEGP_GetProjectTimeDisplay set to frames	USER_CHANGED_PARAM 10	0	[1, 1, 0, 0, 30, 40, 0]
 AEGP Proj Suite	AEGP_GetProjectBitDepth set to frames	USER_CHANGED_PARAM 10	0	2
@@ -1689,6 +1689,24 @@ extra	checkout_layer_pixels of the input	SMART_RENDER 1 1.000	0	320 180 data tru
 extra	checkout_output	SMART_RENDER 1 1.000	0	320 180 data true flags 0x1000001 origin 0 0 extent 0 0 320 180 par 1/1
 extra	checkout_param of the input	SMART_RENDER 1 1.000	0	320 180 data true flags 0x1000001 origin 0 0 extent 0 0 320 180 par 1/1
 AEGP Render Suite	AEGP_RenderAndCheckoutFrame 25/25 1/1 type 2	USER_CHANGED_PARAM 21	0	320x180 region 0 0 320 180 (0,0) [32768, 6554, 13107, 19661] (160,90) [32768, 6554, 13107, 19661] (80,60) [32768, 6554, 13107, 19661]
+AEGP Render Suite	AEGP_RenderAndCheckoutFrame of 41 20 200 121 1/1	USER_CHANGED_PARAM 21	0	set 0 159x102 region 41 20 200 122 (0,0) [255, 51, 102, 153] (79,51) [255, 51, 102, 153] (39,34) [255, 51, 102, 153]
+AEGP Render Suite	AEGP_RenderAndCheckoutFrame of 41 20 200 121 1/2	USER_CHANGED_PARAM 21	0	set 0 80x51 region 20 10 100 61 (0,0) [255, 51, 102, 153] (40,25) [255, 51, 102, 153] (20,17) [255, 51, 102, 153]
+AEGP Render Options Suite	AEGP_NewFromItem of footage	USER_CHANGED_PARAM 21	0	true
+AEGP Render Options Suite	footage's step at first	USER_CHANGED_PARAM 21	0	0/1
+AEGP Render Suite	AEGP_RenderAndCheckoutFrame of footage 1/1	USER_CHANGED_PARAM 21	0	320x180 region 0 0 320 180 (0,0) [255, 51, 102, 153] (160,90) [255, 51, 102, 153] (80,60) [255, 51, 102, 153]
+AEGP Render Suite	AEGP_RenderAndCheckoutFrame of footage 1/2	USER_CHANGED_PARAM 21	0	160x90 region 0 0 160 90 (0,0) [255, 51, 102, 153] (80,45) [255, 51, 102, 153] (40,30) [255, 51, 102, 153]
+AEGP Layer Render Options Suite	options of the layer	USER_CHANGED_PARAM 21	0	true
+AEGP Layer Render Options Suite	the layer at first	USER_CHANGED_PARAM 21	0	time 30720/25600 step 1024/25600 world 1 downsample 1 1 matte 0
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame of the layer 1/1	USER_CHANGED_PARAM 21	0	320x180 region 0 0 320 180 (0,0) [255, 51, 102, 153] (160,90) [255, 51, 102, 153] (80,60) [255, 51, 102, 153]
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame of the layer 1/2	USER_CHANGED_PARAM 21	0	160x90 region 0 0 160 90 (0,0) [255, 51, 102, 153] (80,45) [255, 51, 102, 153] (40,30) [255, 51, 102, 153]
+AEGP Layer Render Options Suite	options of upstream	USER_CHANGED_PARAM 21	0	true
+AEGP Layer Render Options Suite	upstream at first	USER_CHANGED_PARAM 21	0	time 30720/25600 step 1024/25600 world 1 downsample 1 1 matte 0
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame of upstream 1/1	USER_CHANGED_PARAM 21	0	320x180 region 0 0 320 180 (0,0) [255, 51, 102, 153] (160,90) [255, 51, 102, 153] (80,60) [255, 51, 102, 153]
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame of upstream 1/2	USER_CHANGED_PARAM 21	0	160x90 region 0 0 160 90 (0,0) [255, 51, 102, 153] (80,45) [255, 51, 102, 153] (40,30) [255, 51, 102, 153]
+AEGP Layer Render Options Suite	options of downstream	USER_CHANGED_PARAM 21	0	true
+AEGP Layer Render Options Suite	downstream at first	USER_CHANGED_PARAM 21	0	time 30720/25600 step 1024/25600 world 1 downsample 1 1 matte 0
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame of downstream 1/1	USER_CHANGED_PARAM 21	0	320x180 region 0 0 320 180 (0,0) [255, 51, 102, 153] (160,90) [255, 51, 102, 153] (80,60) [255, 51, 102, 153]
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame of downstream 1/2	USER_CHANGED_PARAM 21	0	160x90 region 0 0 160 90 (0,0) [255, 51, 102, 153] (80,45) [255, 51, 102, 153] (40,30) [255, 51, 102, 153]
 AEGP Comp Suite	AEGP_CreateComp	USER_CHANGED_PARAM 22	0	true
 AEGP Comp Suite	the comp made	USER_CHANGED_PARAM 22	0	200x100 aspect 1/1 lasts 4.0000 at 25.0000 work 0.0000 4.0000 shown from 0.0000 background 0.000 0.000 0.000 samples 16 128 flags 0x0 down 1 1
 AEGP Comp Suite	AEGP_SetCompBGColor	USER_CHANGED_PARAM 22	0	
@@ -4446,6 +4464,14 @@ AEGP Render Suite	AEGP_HasItemChangedSinceTimestamp the background changed	USER_
 AEGP Render Suite	AEGP_IsItemWorthwhileToRender the background changed	USER_CHANGED_PARAM 27	1	9
 AEGP Render Suite	AEGP_HasItemChangedSinceTimestamp a layer went	USER_CHANGED_PARAM 27	0	1
 AEGP Render Suite	AEGP_IsItemWorthwhileToRender a layer went	USER_CHANGED_PARAM 27	1	9
+AEGP Item Suite	5 AEGP_GetItemSolidColor at first	USER_CHANGED_PARAM 27	0	1.000 1.000 0.000 0.000 of 64x32
+AEGP Item Suite	5 AEGP_SetSolidColor	USER_CHANGED_PARAM 27	0	
+AEGP Item Suite	5 AEGP_SetSolidDimensions	USER_CHANGED_PARAM 27	0	
+AEGP Item Suite	5 AEGP_GetItemSolidColor changed	USER_CHANGED_PARAM 27	0	1.000 0.250 0.500 0.750 of 80x40
+AEGP Item Suite	5 AEGP_GetNextItem	USER_CHANGED_PARAM 27	0	none
+AEGP Layer Mask Suite	5 AEGP_SetMaskName "a mask"	USER_CHANGED_PARAM 27	0	0 6 a mask
+AEGP Layer Mask Suite	5 AEGP_SetMaskName "a mask with a name of more than thirty letters"	USER_CHANGED_PARAM 27	3	0 6 a mask
+AEGP Layer Mask Suite	5 AEGP_SetMaskName ""	USER_CHANGED_PARAM 27	0	0 6 蒙版
 AEGP Keyframe Suite	5 AEGP_InsertKeyframe opacity 0	USER_CHANGED_PARAM 27	0	0
 AEGP Keyframe Suite	5 AEGP_InsertKeyframe opacity 1	USER_CHANGED_PARAM 27	0	1
 AEGP Keyframe Suite	1 AEGP_SetKeyframeValue opacity	USER_CHANGED_PARAM 27	0	
