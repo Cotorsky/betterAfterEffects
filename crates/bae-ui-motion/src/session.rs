@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+mod moments;
 mod sound;
 use sound::Sound;
 
@@ -149,6 +150,13 @@ pub struct Playback {
     /// Options of this run instead of its shortcut's (Composition ▸ Preview
     /// ▸ Audio).
     options: Option<Box<PreviewOptions>>,
+}
+
+/// How a preview plays ([`Session::run`]).
+#[derive(Clone, Debug)]
+pub(crate) struct Run {
+    shortcut: PreviewShortcut,
+    options: PreviewOptions,
 }
 
 /// Longest the clock waits for playback's first frame (a cold start).
@@ -603,6 +611,7 @@ pub struct Session {
     pub(crate) mini_flow_options: crate::timeline::navigation::FlowOptions,
     pub(crate) mini_flow: Option<crate::timeline::navigation::MiniFlow>,
     times: HashMap<PrimPath, Time>,
+    moments: moments::Moments,
     pub selected_layers: Vec<PrimPath>,
     pub selected_keys: Vec<KeyRef>,
     /// Properties selected in the timeline outline (`path`, `attr`).
@@ -933,6 +942,7 @@ impl Session {
             comp_flow: _,
             mini_flow: _,
             times: _,
+            moments: _,
             selected_layers: _,
             selected_keys: _,
             selected_props: _,
@@ -1633,7 +1643,7 @@ impl Session {
 
     fn update_time(&mut self, info: &CompInfo, t: Time) -> Time {
         let at = info.playhead_time(t);
-        self.times.insert(info.path.clone(), at);
+        self.put_time(&info.path, at);
         at
     }
 
@@ -1738,6 +1748,7 @@ impl Session {
     /// Drop references to prims that no longer exist and resolve pending items.
     /// Called once per frame by the panels (cheap).
     pub fn sync(&mut self, stage: &Stage) {
+        self.follow_moved(stage);
         if let Some((revision, at)) = self.key_preview.as_ref().and_then(|k| k.committed)
             && (stage.revision() != revision || at.elapsed() > Duration::from_millis(500))
         {
@@ -2086,6 +2097,29 @@ impl Session {
         self.playback.is_some()
     }
 
+    /// How the preview that plays does it, to go on with it later ([`Self::play_on`]).
+    pub(crate) fn run(&self) -> Option<Run> {
+        let shortcut = self.playback.as_ref()?.shortcut;
+        let options = self.preview_options().clone();
+        Some(Run { shortcut, options })
+    }
+
+    /// Plays from the current time as `run` did, unless something plays.
+    pub(crate) fn play_on(&mut self, cx: &bae_ui::PanelContext<'_>, info: &CompInfo, run: Run) {
+        if self.is_playing() {
+            return;
+        }
+        let selected = std::mem::replace(&mut self.preview.selected, run.shortcut);
+        self.next_options = Some(PreviewOptions {
+            from_current: true,
+            cache_before: false,
+            ..run.options
+        });
+        self.preview(cx, info);
+        self.next_options = None;
+        self.preview.selected = selected;
+    }
+
     /// While playing: up to which frame, counted from the first and across
     /// loops, the pictures have reached the window.
     pub fn preview_pictures(&self) -> Option<u64> {
@@ -2138,7 +2172,7 @@ impl Session {
             .max(1e-3);
         let options = self.next_options.take().map(Box::new);
         let started = Instant::now();
-        self.times.insert(info.path.clone(), from);
+        self.put_time(&info.path, from);
         let frame = info.frame_rate.time_to_frame(from);
         self.playback = Some(Playback {
             shortcut: self.preview.selected,
@@ -2472,7 +2506,7 @@ impl Session {
         let range = pb.range;
         let at = pb.rate.frame_to_time(pb.start);
         let at = if range.contains(at) { at } else { range.start };
-        self.times.insert(info.path.clone(), at);
+        self.put_time(&info.path, at);
         self.restart_clock(at);
         self.audio_clock = self.sound_clocks(info) && self.cue_sound(Duration::ZERO);
     }
@@ -2705,8 +2739,9 @@ impl Session {
         // Skip: only every (skip + 1)th frame is shown.
         let step = i64::from(skip) + 1;
         let shown = pb.frame - (pb.frame - pb.start).rem_euclid(step);
-        self.times
-            .insert(pb.comp.clone(), pb.rate.frame_to_time(shown.max(first)));
+        let at = pb.rate.frame_to_time(shown.max(first));
+        self.times.insert(pb.comp.clone(), at);
+        self.moments.moved(&pb.comp, at);
         if ended {
             stats.dropped += (previous_ordinal + until_end).saturating_sub(stats.next_source);
             self.stop();

@@ -162,8 +162,6 @@ fn tick() -> Next {
     };
     drop(quiet);
     if front {
-        #[cfg(windows)]
-        app::keys();
         aegp::hooks();
         app::hand_over();
     }

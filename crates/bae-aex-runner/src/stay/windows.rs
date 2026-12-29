@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetActiveWindow, GetAsyncKeyState, GetKeyboardState, IsWindowEnabled, SetKeyboardState,
+    GetActiveWindow, GetAsyncKeyState, GetKeyState, IsWindowEnabled,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EnumThreadWindows, GWL_EXSTYLE, GetForegroundWindow, GetMessageW,
@@ -75,28 +75,23 @@ pub(super) fn in_front() -> bool {
     !front.is_null() && is_own(front)
 }
 
-/// `GetKeyState` knows of the keys a thread's own windows are given. In AE these are all
-/// there are; here BAE's windows get them, so what is down is filled in before the plug-in
-/// looks. (Found by GrushTom, #2839: FX Console asks this function for its keys.)
-pub(super) fn keys() {
-    static FILLED: AtomicBool = AtomicBool::new(false);
-    let baes = !in_front();
-    // (Once more when the front is the plug-in's: what was let go on the way there.)
-    if !FILLED.swap(baes, Ordering::Relaxed) && !baes {
-        return;
-    }
-    let mut keys = [0; 256];
-    // SAFETY: a state for each of the 256 keys, read and written.
+/// `GetKeyState` as the plug-in has it ([`super::program`]). The system's knows of the keys a
+/// thread's own windows are given; in AE these are all there are, here BAE's windows get them:
+/// while BAE is in front it is told what is down. (Found by GrushTom, #2839: FX Console asks
+/// this function for its keys.)
+///
+/// Nothing is written to the thread's own table: once a window of the plug-in's belongs to
+/// BAE's, Windows has one table for both (tried), so BAE could lose a Ctrl it was just given.
+pub(super) unsafe extern "system" fn key_state(key: i32) -> i16 {
+    // SAFETY: asks for a key.
     unsafe {
-        if GetKeyboardState(keys.as_mut_ptr()) == 0 {
-            return;
+        let own = GetKeyState(key);
+        if !bae_in_front() || in_front() {
+            return own;
         }
-        for (key, state) in (0..).zip(&mut keys).skip(1) {
-            // (The lowest bit is whether Caps Lock and the like are on.)
-            let down = u8::from(GetAsyncKeyState(key) < 0) << 7;
-            *state = *state & 0x7f | down;
-        }
-        SetKeyboardState(keys.as_ptr());
+        // (The lowest bit: whether Caps Lock and the like are on.)
+        let down = if GetAsyncKeyState(key) < 0 { -128 } else { 0 };
+        own & 1 | down
     }
 }
 

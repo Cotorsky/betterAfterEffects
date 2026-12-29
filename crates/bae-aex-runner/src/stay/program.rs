@@ -5,6 +5,8 @@
 //! the plug-in's own pointers to the system's function lead here, and it is told AE's. Those
 //! of the runner, the system and other libraries stay: they are told what is true.
 //!
+//! On Windows the way it asks for a key is led the same way (`key_state`).
+//!
 //! (What goes wrong without this, and that these pointers can be led elsewhere, is from
 //! GrushTom's pull request #2839.)
 
@@ -21,7 +23,8 @@ struct Program {
 
 static PROGRAM: OnceLock<Program> = OnceLock::new();
 
-/// From here on the file that has the function `code` is told that this program is `is`.
+/// From here on the file that has the function `code` is told that this program is `is`, and on
+/// Windows of the keys BAE's windows get.
 ///
 /// # Safety
 /// `code` is in a library that is never unloaded, and no other thread runs code of it.
@@ -215,12 +218,13 @@ mod system {
                 return;
             }
             let pointers = table(file.cast());
-            // (Linked by either name.)
-            for library in [w!("kernel32.dll"), w!("kernelbase.dll")] {
+            // (The first two are linked by either name.)
+            for library in [w!("kernel32.dll"), w!("kernelbase.dll"), w!("user32.dll")] {
                 let library = GetModuleHandleW(library);
                 for (name, new) in [
                     (c"GetModuleFileNameW", wide as *const ()),
                     (c"GetModuleFileNameA", ansi as *const ()),
+                    (c"GetKeyState", super::super::app::key_state as *const ()),
                 ] {
                     let Some(was) = GetProcAddress(library, name.as_ptr().cast()) else {
                         continue;

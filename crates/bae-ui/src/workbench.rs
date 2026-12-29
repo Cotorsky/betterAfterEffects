@@ -1056,6 +1056,7 @@ impl Workbench {
         };
         let mut hits = Vec::new();
         let mut captured_tab = false;
+        let mut new = crate::keymap::presses(ctx);
         let held = ctx.input_mut(|input| {
             // egui-winit turns every Cmd/Ctrl+C / X / V into Copy / Cut / Paste,
             // with Shift or Alt held too (and sends no key event): those chords
@@ -1110,13 +1111,18 @@ impl Workbench {
                     {
                         return true;
                     }
-                    if *key == Key::Tab && modifiers.is_none() {
-                        captured_tab = true;
-                        if *repeat {
-                            return false;
+                    captured_tab |= *key == Key::Tab && modifiers.is_none();
+                    // Held down, a key comes again and again.
+                    let repeat = match &mut new {
+                        Some(new) => {
+                            let at = new.iter().position(|k| k == key);
+                            at.map(|at| new.swap_remove(at)).is_none()
                         }
+                        None => *repeat,
+                    };
+                    if !repeat || crate::keymap::steps(&binding.action) {
+                        hits.push(binding.invocation());
                     }
-                    hits.push(binding.invocation());
                     false
                 }
                 Event::Copy | Event::Cut if !typing && only.is_none() => {
@@ -1875,6 +1881,7 @@ mod tests {
             time,
             ..Default::default()
         };
+        crate::keymap::note_presses(ctx, &input.events);
         let mut out = Vec::new();
         let mut full = ctx.run_ui(input, |ui| out = wb.ui(ui, &cx, |_| {}));
         full.textures_delta.clear();
@@ -2098,6 +2105,7 @@ mod tests {
                         Binding::new("Space", "motion.play"),
                         Binding::new("Enter", "layer.rename"),
                         Binding::new("U", "layer.reveal_keyframes"),
+                        Binding::new("PageDown", "motion.step"),
                     ],
                 )),
             )
@@ -2111,6 +2119,25 @@ mod tests {
         assert_eq!(
             frame_in(&ctx, &mut wb, vec![key(Key::Space, none)]),
             vec![Invocation::new("motion.play")]
+        );
+
+        // Held, it comes again and again, and plays once (#2810). What goes by steps goes on.
+        let again = |key| Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: true,
+            modifiers: none,
+        };
+        let held = vec![key(Key::Space, none), again(Key::Space), again(Key::Space)];
+        assert_eq!(frame_in(&ctx, &mut wb, held).len(), 1);
+        assert!(frame_in(&ctx, &mut wb, vec![again(Key::Space)]).is_empty());
+        let held = vec![key(Key::PageDown, none), again(Key::PageDown)];
+        assert_eq!(frame_in(&ctx, &mut wb, held).len(), 2);
+        // Nobody saw it go up: the next press counts all the same.
+        assert_eq!(
+            frame_in(&ctx, &mut wb, vec![key(Key::Space, none)]).len(),
+            1
         );
 
         // A focused button: Space and Enter press it, nothing else runs.
