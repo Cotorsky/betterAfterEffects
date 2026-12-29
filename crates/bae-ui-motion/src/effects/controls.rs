@@ -818,9 +818,34 @@ fn header(
         goto(ui, left + 3.0);
         let mut open = !state.collapsed.contains(effect.as_str());
         if widgets::disclosure(ui, &mut open).clicked() {
-            match def {
-                Some(def) if recursive_click(ui) => state.twirl_all(effect, def, open),
-                _ => state.set_open(effect, open),
+            let recursive = recursive_click(ui);
+            let targets: Vec<PrimPath> = if selected {
+                let list = session.lock().selected_effects.clone();
+                if list.len() > 1 {
+                    list
+                } else {
+                    vec![effect.clone()]
+                }
+            } else {
+                vec![effect.clone()]
+            };
+            let regs = super::registries(cx.resources);
+            for target in &targets {
+                let looked_up;
+                let target_def: Option<&EffectDef> = if target == effect {
+                    def
+                } else {
+                    looked_up = stage
+                        .prim(target)
+                        .and_then(|v| query::static_value(&v, "match_name"))
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                        .and_then(|mn| regs.as_ref().and_then(|r| r.def(&mn)));
+                    looked_up.as_deref()
+                };
+                match target_def {
+                    Some(d) if recursive => state.twirl_all(target, d, open),
+                    _ => state.set_open(target, open),
+                }
             }
         }
         // The fx box is the effect's on/off switch (AE: 14 pt, one point
