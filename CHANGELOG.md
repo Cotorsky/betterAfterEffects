@@ -4,6 +4,10 @@
 
 ## [未发布]
 
+## [0.2.9] - 2026-12-29
+
+先看哪些、旧工程会怎么变，见[发布说明](docs/releases/0.2.9.md)。
+
 ### 行为变化
 
 - **文字图层上的蒙版，这几处和 AE 26.2.1 对齐了**（量到的写在 `docs/reference/ae/interaction/masks-on-text.md`）：
