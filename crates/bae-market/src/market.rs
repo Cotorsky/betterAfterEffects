@@ -3,15 +3,19 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 
 use bae_platform::AppDirs;
 use bae_platform::links::REPOSITORY;
 use bae_platform::settings::write_atomic;
+use bae_plugin::PluginManifest;
+use bae_plugin::manifest::MANIFEST_FILE;
 use bae_update::signature::{from_hex, measure};
-use bae_update::{Problem as Fetching, fetch};
+use bae_update::{Problem as Fetching, fetch, unpack};
 
 use crate::catalog::{Catalog, Listing, Release, Remote, Withdrawn, Words};
 use crate::github::Found;
+use crate::staged::{COMING, passing};
 use crate::{Done, Installed, Level, Origin, Problem, Staged, Store};
 
 /// Where the catalog is. The next one is asked only when one does not answer or does not have it;
@@ -72,7 +76,19 @@ pub struct Market {
     pub(crate) source: Source,
     /// What was fetched: the catalog, pictures, packages on their way.
     pub(crate) folder: PathBuf,
+    shipped: Option<Arc<Shipped>>,
 }
+
+/// What came with BAE, so that there is a market where nobody answers: a catalog and packages, as
+/// a server has them (`cargo xtask dist` puts them there). It is believed as little as a server.
+#[derive(Debug)]
+struct Shipped {
+    folder: PathBuf,
+    /// The pictures in the packages are where fetched ones are.
+    pictures: OnceLock<()>,
+}
+
+const CATALOG: &str = "catalog.signed";
 
 /// A newer version of something that is installed.
 #[derive(Clone, Debug)]
@@ -141,17 +157,38 @@ impl Market {
             store: Store::new(dirs),
             source,
             folder: dirs.cache.join("market"),
+            shipped: (dirs.shipped("market"))
+                .filter(|folder| folder.join(CATALOG).is_file())
+                .map(|folder| {
+                    Arc::new(Shipped {
+                        folder,
+                        pictures: OnceLock::new(),
+                    })
+                }),
         }
     }
 
     fn kept(&self) -> PathBuf {
-        self.folder.join("catalog.signed")
+        self.folder.join(CATALOG)
     }
 
-    /// The catalog as it was the last time, without asking anybody.
+    /// The catalog as it was the last time, or as it came with BAE if that is the newer one,
+    /// without asking anybody.
     pub fn known(&self) -> Option<Catalog> {
-        let text = fs::read_to_string(self.kept()).ok()?;
-        Catalog::read(&text, &self.source.keys).ok()
+        let read = |path: &Path| {
+            let text = fs::read_to_string(path).ok()?;
+            Catalog::read(&text, &self.source.keys).ok()
+        };
+        let shipped = self.shipped.as_ref();
+        let shipped = shipped.and_then(|s| read(&s.folder.join(CATALOG)));
+        let kept = read(&self.kept());
+        [kept, shipped]
+            .into_iter()
+            .flatten()
+            .reduce(|kept, shipped| match shipped.number > kept.number {
+                true => shipped,
+                false => kept,
+            })
     }
 
     /// The catalog as it is now, from the first address that has it ([`fetch::first`]: one that
@@ -173,6 +210,7 @@ impl Market {
                 old = true;
                 return Err(Fetching::NoRelease);
             }
+            tracing::info!("market: catalog {} from {folder}", catalog.number);
             Ok((catalog, text))
         });
         match (read, known) {
@@ -222,6 +260,13 @@ impl Market {
         } else {
             Some(file.url.as_str())
         };
+        // (What came with BAE needs no net. What it is, is looked at all the same.)
+        let shipped = self.shipped.as_ref().zip(name);
+        let shipped = shipped.map(|(shipped, name)| shipped.folder.join(name));
+        if let Some(here) = shipped.filter(|here| right(here)) {
+            fs::write(&part, fs::read(here)?)?;
+            return Ok(fs::rename(&part, to)?);
+        }
         let beside = name.map_or(&[][..], |_| beside).iter().cloned();
         let places: Vec<String> = own.clone().into_iter().chain(beside).collect();
         // (What the first one said is what is told: it is where the file belongs.)
@@ -232,6 +277,7 @@ impl Market {
             };
             fetch::file(&url, &part, file.size, stop, at)?;
             if right(&part) {
+                tracing::info!("market: {url}");
                 return Ok(());
             }
             // Somebody else's file: nothing of it stays.
@@ -258,8 +304,45 @@ impl Market {
             return Err(Problem::TooLarge);
         }
         let to = self.picture_path(picture);
+        if !to.is_file() {
+            self.unpack_pictures();
+        }
         self.get(picture, &self.beside(), None, &to, stop, &|_| {})?;
         Ok(to)
+    }
+
+    /// The pictures of what came with BAE are in its packages: they are put where fetched ones are,
+    /// by what is in them, all of them once.
+    fn unpack_pictures(&self) {
+        let Some(shipped) = &self.shipped else {
+            return;
+        };
+        shipped.pictures.get_or_init(|| {
+            let folder = self.folder.join("pictures");
+            let packages = fs::read_dir(shipped.folder.join("packages"));
+            for package in packages.into_iter().flatten().flatten() {
+                let coming = passing(&folder, COMING);
+                let done = fs::create_dir_all(&coming)
+                    .and_then(|()| unpack::zip(&package.path(), &coming, None, 16 << 20));
+                if let Err(error) = done {
+                    tracing::info!("{}: {error}", package.path().display());
+                }
+                let manifest = fs::read_to_string(coming.join(MANIFEST_FILE)).ok();
+                let manifest = manifest.and_then(|text| PluginManifest::parse(&text).ok());
+                let about = manifest.and_then(|manifest| manifest.market);
+                let pictures = about
+                    .iter()
+                    .flat_map(|a| a.cover.iter().chain(&a.screenshots));
+                for picture in pictures {
+                    let parts = picture.split('/');
+                    let picture = parts.fold(coming.clone(), |path, part| path.join(part));
+                    if let Ok((_, sha256)) = measure(&picture) {
+                        let _ = fs::rename(picture, folder.join(sha256));
+                    }
+                }
+                let _ = fs::remove_dir_all(&coming);
+            }
+        });
     }
 
     /// Fetches a version and unpacks it to be looked at. What is in it has to be what the

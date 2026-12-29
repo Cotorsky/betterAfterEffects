@@ -86,6 +86,11 @@ impl App {
 
 /// The market with two of our own plug-ins: one with code, one without.
 fn open(root: &Path) -> Harness<'static, App> {
+    open_with(root, false)
+}
+
+/// The same; `shipped`: it is what BAE came with, and nobody has one on the net yet.
+fn open_with(root: &Path, shipped: bool) -> Harness<'static, App> {
     let market = root.join("market");
     let author = Store::new(&AppDirs::under_root(root.join("author")));
     for name in ["halftone", "stagger"] {
@@ -97,7 +102,15 @@ fn open(root: &Path) -> Harness<'static, App> {
         enter(&staged, &packed.file, None, true, &market, "2026-12-28").unwrap();
     }
     publish(&market, 1);
-    let dirs = AppDirs::under_root(root.join("home"));
+    let mut dirs = AppDirs::under_root(root.join("home"));
+    if shipped {
+        let app = root.join("app");
+        dirs.bundled_plugins = Some(app.join("Plug-ins"));
+        fs::create_dir_all(&app).unwrap();
+        fs::rename(&market, app.join("market")).unwrap();
+        fs::remove_dir_all(app.join("market/pictures")).unwrap();
+        fs::create_dir_all(market.join("entries")).unwrap();
+    }
     let site = serve(market.clone());
     repository(&author, root, &market);
     let source = Source {
@@ -256,6 +269,56 @@ fn one_click_installs_and_what_carries_code_is_asked_about() {
     until(&mut h, "removed", |h| {
         h.state().store().get("org.bae.halftone").is_err()
     });
+}
+
+#[test]
+fn without_a_connection_there_is_what_bae_came_with() {
+    let root = tempfile::tempdir().unwrap();
+    let mut h = open_with(root.path(), true);
+    until(&mut h, "how old it is", |h| {
+        h.query_by_label_contains("This is the list of 2026-12-28.")
+            .is_some()
+    });
+    assert!(h.query_by_label("Install Halftone").is_some());
+    let cover = {
+        let state = h.state().service.state();
+        let catalog = state.catalog.clone().unwrap();
+        catalog.get("org.bae.halftone").unwrap().cover.clone()
+    };
+    let service = h.state().service.clone();
+    until(&mut h, "its picture", |_| {
+        let picture = service.picture(cover.as_ref().unwrap());
+        assert!(!matches!(picture, crate::service::Picture::Failed));
+        matches!(picture, crate::service::Picture::Ready(..))
+    });
+    click(&mut h, "Install Halftone");
+    until(&mut h, "Halftone installed", |h| {
+        h.state().store().get("org.bae.halftone").is_ok()
+            && h.state().service.state().jobs.is_empty()
+    });
+    click(&mut h, "Installed");
+    until(&mut h, "the list", |h| {
+        h.query_by_label("Enabled Halftone").is_some()
+    });
+    click(&mut h, "Enabled Halftone");
+    until(&mut h, "switched off", |h| {
+        let there = h.state().store().get("org.bae.halftone");
+        there.is_ok_and(|p| !p.enabled)
+    });
+    click(&mut h, "Remove... Halftone");
+    click(&mut h, "Remove Halftone");
+    until(&mut h, "removed", |h| {
+        h.state().store().get("org.bae.halftone").is_err()
+    });
+
+    // Somebody answers again: what they have takes its place.
+    soft(root.path(), "1.0.0", 2);
+    click(&mut h, "All Plug-ins");
+    click(&mut h, "Try Again");
+    until(&mut h, "the new one", |h| {
+        h.query_by_label("Install Soft").is_some()
+    });
+    assert!(h.query_by_label_contains("This is the list of").is_none());
 }
 
 #[test]
