@@ -117,7 +117,8 @@ def moves(exe, out, results):
         print("docked:", before, places(d), flush=True)
         for where, move in (
             ("in its own window", lambda: panel_menu(d, "Undock Panel")),
-            ("docked again", lambda: d.menu("Window", "Workspace", "Reset “Default” to Saved Layout")),
+            # (Its stack has another panel open.)
+            ("docked again", lambda: (d.menu("Window", "Workspace", "Reset “Default” to Saved Layout"), d.settle(), list_there(d))),
             ("over all others", lambda: (d.hand.go(middle(head(d))), press("`"), d.settle())),
             ("and back", lambda: (press("`"), d.settle())),
         ):
