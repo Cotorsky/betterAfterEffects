@@ -203,7 +203,21 @@ fn plugged_tools(app: &App) -> bae_ui_motion::effects::PluggedTools {
                 ),
             }
         });
-        scripts.chain(templates).collect()
+        let off = runtime.with_host(|host| host.switched_off().to_vec());
+        let off = off.into_iter().map(|effect| {
+            let zh = effect.name_zh.unwrap_or_default();
+            let chinese = bae_ui::i18n::lang() == bae_ui::i18n::Lang::Zh && !zh.is_empty();
+            let mut market = Invocation::plugin_market();
+            market.params["search"] = effect.name.as_str().into();
+            PluggedTool {
+                find: format!("{}\n{zh}", effect.name),
+                name: if chinese { zh } else { effect.name },
+                place: tr("Too slow for this graphics card, switched off").to_owned(),
+                button: tr("Plug-in Market...").to_owned(),
+                does: market,
+            }
+        });
+        scripts.chain(templates).chain(off).collect()
     };
     bae_ui_motion::effects::PluggedTools(Box::new(find))
 }

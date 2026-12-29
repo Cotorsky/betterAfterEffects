@@ -353,6 +353,7 @@ fn what_comes_with_bae_is_there_until_it_is_switched_off() {
     let app = place.app();
     let runtime = app.resource::<PluginRuntime>().unwrap();
     let dirs = plugin_dirs(&place.dirs);
+    let effect = "org.test.tint/tint";
     let version = |major, minor| semver::Version::new(major, minor, 0);
 
     assert_eq!(runtime.search_again(&dirs), (1, 0));
@@ -368,6 +369,24 @@ fn what_comes_with_bae_is_there_until_it_is_switched_off() {
     assert!(ours.is_dir() && !place.store.get(TINT).unwrap().enabled);
     place.store.enable(TINT, true).unwrap();
     assert_eq!(runtime.search_again(&dirs), (1, 0));
+
+    // Too slow for the graphics card: BAE switched it off, and says what is not there and why.
+    let settings = bae_plugin::PluginSettings::file(&place.dirs.config);
+    let mut slow = settings.load().value;
+    slow.disabled.insert(TINT.into());
+    slow.tried.insert(
+        format!("{effect}#0000000000000000@a card"),
+        "too slow".into(),
+    );
+    settings.save(&slow).unwrap();
+    assert_eq!(runtime.search_again(&dirs), (0, 1));
+    assert!(place.store.get(TINT).unwrap().too_slow);
+    let off = runtime.with_host(|host| host.switched_off().to_vec());
+    assert_eq!((off.len(), off[0].effect.as_str()), (1, effect));
+    assert_eq!(off[0].name_zh.as_deref(), Some("测试染色"));
+    place.store.enable(TINT, true).unwrap();
+    assert_eq!(runtime.search_again(&dirs), (1, 0));
+    assert!(runtime.with_host(|host| host.switched_off().is_empty()));
 
     let done = place.install(&place.tint("1.1.0"));
     assert_eq!(done, Ok(bae_market::Done::Instead(version(1, 0))));

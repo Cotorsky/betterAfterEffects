@@ -22,6 +22,25 @@ pub trait ScriptBindings: std::fmt::Debug + Send + Sync {
     /// Publish entries after a successful load, and the project templates to begin from. A reload
     /// replaces this owner's entries.
     fn update(&self, id: &str, entries: &[ScriptEntry], templates: &[TemplateEntry]);
+
+    /// All effects BAE switched off, in place of those it named before: their menu says why they
+    /// cannot be used.
+    fn switched_off(&self, effects: &[SwitchedOff]) {
+        let _ = effects;
+    }
+}
+
+/// An effect that is not loaded because it is too slow for the graphics card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwitchedOff {
+    /// Its match name.
+    pub effect: String,
+    /// English name.
+    pub name: String,
+    /// Name from the package's Simplified Chinese locale.
+    pub name_zh: Option<String>,
+    /// The category it would be in (English key).
+    pub category: String,
 }
 
 /// A project template of a plug-in, for the menu of new projects.

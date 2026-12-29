@@ -1,8 +1,8 @@
 //! Present installed script commands with the shell's existing menu and keymap registries.
 
 use bae_app::{AppBuilder, Owner, Registry};
-use bae_plugin::scripts::{ScriptBindings, ScriptEntry, TemplateEntry};
-use bae_ui::{Binding, Chord, KeymapBindings, MenuItemSpec};
+use bae_plugin::scripts::{ScriptBindings, ScriptEntry, SwitchedOff, TemplateEntry};
+use bae_ui::{Binding, Chord, Invocation, KeymapBindings, MenuItemSpec};
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -71,6 +71,31 @@ impl ScriptBindings for Bindings {
                     {
                         tracing::warn!("{error}");
                     }
+                }
+            }
+        });
+    }
+
+    /// In the menu it would be in, with why it is not: a click leads to where it can be wanted all
+    /// the same.
+    fn switched_off(&self, effects: &[SwitchedOff]) {
+        let owner = Owner::module("bae-plugin-switched-off");
+        self.menu.batch(|tx| {
+            tx.unregister_owner(&owner);
+            for effect in effects {
+                let Invocation { id, mut params } = Invocation::plugin_market();
+                params["search"] = effect.name.as_str().into();
+                let category = match effect.category.trim() {
+                    "" => "Uncategorized",
+                    category => category,
+                };
+                let title = format!("{} (too slow here, switched off)", effect.name);
+                let mut item = MenuItemSpec::new(&["Effect", category], &title, &id).params(params);
+                let zh = effect.name_zh.as_ref();
+                item.title_zh = zh.map(|zh| format!("{zh}（在这张显卡上太慢，已停用）"));
+                let key = format!("switched-off.{}", effect.effect);
+                if let Err(error) = tx.register(owner.clone(), key, item) {
+                    tracing::warn!("{error}");
                 }
             }
         });

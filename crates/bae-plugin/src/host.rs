@@ -25,9 +25,11 @@ use bae_render::{Effect, EffectLibrary};
 
 use crate::declarative::DeclarativeEffect;
 use crate::diag::Diagnostic;
+use crate::locale::Locale;
 use crate::manifest::{EffectImplementation, MANIFEST_FILE, PluginManifest};
 use crate::native::{NativeConfig, NativeEffect, NativePlugin, Notice, NoticeKind, Notices};
 use crate::package::{DirSource, Package, PackageSource};
+use crate::scripts::SwitchedOff;
 use crate::trial::Trials;
 
 /// Where a plugin was found. Ties between equal versions go to the more
@@ -247,6 +249,9 @@ pub struct PluginHost {
     notices: Notices,
     trials: Option<Arc<Trials>>,
     disabled: BTreeSet<String>,
+    /// Those of them that BAE switched off itself, and what is in them.
+    slow: BTreeSet<String>,
+    switched_off: Vec<SwitchedOff>,
 }
 
 impl PluginHost {
@@ -290,6 +295,8 @@ impl PluginHost {
             native: NativeConfig::from_env(),
             notices: Notices::default(),
             disabled: BTreeSet::new(),
+            slow: BTreeSet::new(),
+            switched_off: Vec::new(),
             trials: None,
         }
     }
@@ -303,6 +310,42 @@ impl PluginHost {
     /// The plug-ins the user does not want loaded, from the next search on.
     pub fn set_disabled(&mut self, ids: BTreeSet<String>) {
         self.disabled = ids;
+    }
+
+    /// Those of them that are too slow for the graphics card.
+    pub(crate) fn set_slow(&mut self, ids: BTreeSet<String>) {
+        self.slow = ids;
+    }
+
+    /// The effects that are not loaded because they are too slow for the graphics card, as of the
+    /// last search.
+    pub fn switched_off(&self) -> &[SwitchedOff] {
+        &self.switched_off
+    }
+
+    fn note_switched_off(&mut self, report: &ScanReport) {
+        let slow = |c: &&Candidate| self.slow.contains(&c.manifest.plugin.id);
+        let mut found = BTreeMap::new();
+        for c in report.candidates.iter().filter(slow) {
+            let locale = Locale::read(&DirSource::new(&c.path)).unwrap_or_default();
+            for effect in &c.manifest.effects {
+                let zh = locale.get(&["effect", &effect.id, "name"]);
+                let entry = SwitchedOff {
+                    effect: c.manifest.effect_full_id(effect),
+                    name: effect.name.clone(),
+                    name_zh: zh.map(str::to_owned),
+                    category: effect.category.clone(),
+                };
+                found.insert(entry.effect.clone(), entry);
+            }
+        }
+        let found: Vec<_> = found.into_values().collect();
+        if found != self.switched_off {
+            if let Some(bindings) = &self.bindings {
+                bindings.switched_off(&found);
+            }
+            self.switched_off = found;
+        }
     }
 
     /// Of `report`'s packages those to load. The ones that are not for this BAE become problems
@@ -427,6 +470,7 @@ impl PluginHost {
         target: &mut dyn EffectRegistrar,
     ) -> (Vec<String>, Vec<(PathBuf, Vec<Diagnostic>)>) {
         let mut report = Self::scan(dirs);
+        self.note_switched_off(&report);
         let chosen = self.choose(&mut report);
         let mut problems = report.failed;
         let mut loaded = Vec::new();
@@ -452,6 +496,7 @@ impl PluginHost {
         target: &mut dyn EffectRegistrar,
     ) -> (usize, usize, Vec<(PathBuf, Vec<Diagnostic>)>) {
         let mut report = Self::scan(dirs);
+        self.note_switched_off(&report);
         let chosen = self.choose(&mut report);
         let mut problems = report.failed;
         let as_before = |p: &LoadedPlugin, c: &Candidate| {

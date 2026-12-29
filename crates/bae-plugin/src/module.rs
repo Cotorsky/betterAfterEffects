@@ -101,6 +101,8 @@ impl PluginRuntime {
         let settings = self.settings.as_ref().map(|file| file.load().value);
         let mut host = self.host.lock();
         if let Some(settings) = settings {
+            let slow = settings.disabled.iter().filter(|id| settings.too_slow(id));
+            host.set_slow(slow.cloned().collect());
             host.set_disabled(settings.disabled);
         }
         host
