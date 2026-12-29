@@ -1361,7 +1361,15 @@ pub(super) fn frame(
                         },
                     },
                 );
-                state.drag = Some(drag.with_snapping(comp, &layer, anchor, options.snap_features));
+                let lines = super::guides::snap_lines(
+                    stage,
+                    info,
+                    &session.lock().view_options,
+                    &bae_ui::settings::GridGuides::current(cx.resources),
+                );
+                let reach = f64::from(transform::SNAP_DISTANCE / view.scale.max(1e-6));
+                let drag = drag.with_snapping(comp, &layer, anchor, options.snap_features);
+                state.drag = Some(drag.with_lines(lines, reach));
             }
             Press::Layer(layer) => {
                 let layers = {
