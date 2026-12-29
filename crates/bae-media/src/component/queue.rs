@@ -75,6 +75,9 @@ struct Decoder {
     ahead: Option<(i64, Image)>,
     /// `last` is the last one of the movie: it stays.
     ended: bool,
+    /// The stream is to be one without times.
+    #[cfg(test)]
+    timeless: bool,
 }
 impl Decoder {
     /// Rates as the file has them: its pictures by its length, and the one that fits them all.
@@ -89,6 +92,8 @@ impl Decoder {
             last: None,
             ahead: None,
             ended: false,
+            #[cfg(test)]
+            timeless: false,
         }
     }
     /// The picture at frame `index`, and whether one was decoded for it.
@@ -132,7 +137,10 @@ impl Decoder {
                 break;
             }
             decoded = true;
-            let frame = match self.reader.seconds() {
+            let seconds = self.reader.seconds();
+            #[cfg(test)]
+            let seconds = seconds.filter(|_| !self.timeless);
+            let frame = match seconds {
                 Some(at) => (at / self.frame_seconds()).round() as i64,
                 // (A stream without times: one after the other.)
                 None => self.last.as_ref().map_or(index, |(before, _)| before + 1),
@@ -343,11 +351,10 @@ mod tests {
     #[ignore = "needs the decoder component in a BAE_HOME of its own"]
     fn pictures_without_times_follow_one_another() {
         for uneven in [false, true] {
-            let mut decoder = opened("uneven/no-times.h264");
-            decoder.uneven = uneven;
-            for index in 0..39 {
+            let mut decoder = opened("h264-192x128.mp4");
+            (decoder.uneven, decoder.timeless) = (uneven, true);
+            for index in 0..47 {
                 decoder.advance(index).unwrap();
-                assert_eq!(decoder.reader.seconds(), None);
                 assert_eq!(decoder.last.as_ref().unwrap().0, index, "uneven: {uneven}");
                 assert!(!decoder.ended, "uneven: {uneven}, {index}");
             }

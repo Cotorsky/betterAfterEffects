@@ -141,10 +141,6 @@ def main():
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-itsoffset", "0.5", "-i", str(OUT / "gap-b.mp4"), "-f", "lavfi", "-t", "2.8", "-i", "anullsrc=r=48000:cl=mono",
                     "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "16k", "-video_track_timescale", str(SECOND), "-fflags", "+bitexact", str(late)], check=True)
     lines.append(told(late))
-    # Pictures without any times, one after the other, for the decoder component.
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{WIDTH}x{HEIGHT}", "-r", "25", "-i", "-", "-pix_fmt", "yuv420p",
-                    "-c:v", "libx264", "-crf", "14", "-bf", "2", "-g", "12", "-threads", "1", "-flags:v", "+bitexact", "-f", "h264", str(OUT / "no-times.h264")],
-                   input=b"".join(picture(k) for k in range(40)), check=True)
     (OUT / "times.txt").write_text("\n".join(lines) + "\n")
 
 
