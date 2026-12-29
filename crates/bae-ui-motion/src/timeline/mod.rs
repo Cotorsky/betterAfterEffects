@@ -177,13 +177,16 @@ enum Drag {
         origin: f32,
         layers: Vec<PrimPath>,
     },
+    /// An end of the selected layers; `layer` is the one whose end was caught.
     TrimIn {
         origin: f32,
         layer: PrimPath,
+        layers: Vec<PrimPath>,
     },
     TrimOut {
         origin: f32,
         layer: PrimPath,
+        layers: Vec<PrimPath>,
     },
     WorkArea {
         origin: f32,
@@ -227,10 +230,10 @@ enum Drag {
     },
     /// A new comp marker dragged out of the marker bin.
     MarkerFromBin,
-    /// Slip edit of a layer with a time-based source.
+    /// Slip edit of the selected layers with a time-based source.
     Slip {
         origin: f32,
-        layer: PrimPath,
+        layers: Vec<PrimPath>,
     },
 }
 
@@ -1672,6 +1675,8 @@ impl Panel for TimelinePanel {
                 self.run_queued(twirl_key(&action.params), cx.stage, &session);
                 true
             }
+            bae_ui::action::ids::CLOSE_PANEL => session.lock().close_shown_comp(false),
+            bae_ui::action::ids::CLOSE_SAME_KIND => session.lock().close_shown_comp(true),
             // Edit ▸ Find (Ctrl+F): the search field.
             "motion.file.find" => {
                 self.focus_search = true;
@@ -1747,7 +1752,10 @@ impl TimelinePanel {
         session.lock().update_preview(cx, &info);
         self.graph_mode = session.lock().graph_editor;
         let graph_left = full.left() + cols.viewport + 2.0;
-        let graph_w = (full.right() - graph_left).max(40.0);
+        // AE: the time graph ends before the comp marker bin, so that nothing of the comp's
+        // last frame is under it.
+        let graph_right = full.right() - markers::BIN_WIDTH;
+        let graph_w = (graph_right - graph_left).max(40.0);
         let mut axis = self.axis(&info, graph_left, graph_w);
         // Zoom time: Alt + mouse wheel anywhere over the timeline (AE, every
         // platform; the rows do not scroll), and on macOS a pinch or smart
@@ -1859,7 +1867,7 @@ impl TimelinePanel {
         }
         let graph_body = Rect::from_min_max(
             pos2(graph_left, body.top()),
-            pos2(full.right(), body.bottom()),
+            pos2(graph_right, body.bottom()),
         );
 
         self.follow_ruler(ui, cx, &session, &info, &axis);
@@ -1990,7 +1998,8 @@ impl TimelinePanel {
             let visible_end = range.end;
             for i in range {
                 let row = &rows[i];
-                let (rect, _) = ui.allocate_exact_size(vec2(full.width(), ROW_H), Sense::hover());
+                let width = graph_right - full.left();
+                let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
                 if outline.rect_contains_pointer(rect.with_max_x(graph_left)) {
                     hovered_layer = Some(layers.paths[row.layer_index].clone());
                 }

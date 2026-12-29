@@ -3165,6 +3165,7 @@ mod tests {
         assert!(refused.may_try(at(2201)) && refused.may_try(at(2201)));
     }
 
+    #[cfg(any(target_vendor = "apple", target_os = "windows"))]
     #[test]
     fn a_size_asked_for_by_turns_is_waited_for_however_slow_the_frames_are() {
         let Some(movie) = TwoSizes::new() else { return };

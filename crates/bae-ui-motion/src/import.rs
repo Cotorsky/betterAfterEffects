@@ -64,7 +64,7 @@ pub(crate) fn drop_presets(ui: &egui::Ui) -> bool {
 }
 
 /// Route external drops on the Composition and Timeline panels through the same
-/// import command as the Project panel, including folders and image sequences;
+/// import command as the Project panel, including folders;
 /// the files also become layers of the open comp (AE), in the same undo step.
 pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
     if drop_presets(ui) {
@@ -76,6 +76,8 @@ pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
                 .dropped_files
                 .iter()
                 .map(|f| f.path().to_owned())
+                // (Plug-ins are installed, `bae-ui-market`.)
+                .filter(|p| p.extension().is_none_or(|e| e != "baeplugin"))
                 .collect::<Vec<_>>()
         });
         if paths.is_empty() {
@@ -149,18 +151,15 @@ pub fn untaken_project_drop(ctx: &egui::Context) -> Option<PathBuf> {
     })
 }
 
+/// How files that were not chosen in the import panel are read: a picture with a number in its
+/// name (`IMG_001.jpg`) is that picture, a still, and not a film of all those it is numbered
+/// with (AE). A sequence is asked for in the panel, or comes with its folder.
+const GIVEN: SequenceMode = SequenceMode::Single;
+
 /// Import `paths` into `parent` (default the assets folder): one
 /// `item.import`; unreadable files are reported in an alert.
 pub(crate) fn import_paths(cx: &mut PanelContext<'_>, paths: &[PathBuf], parent: Option<PrimPath>) {
-    import_into(
-        cx,
-        paths,
-        parent,
-        None,
-        SequenceMode::Sequence,
-        false,
-        Default::default(),
-    );
+    import_into(cx, paths, parent, None, GIVEN, false, Default::default());
 }
 
 pub(crate) fn drop_paths(
@@ -179,7 +178,7 @@ pub(crate) fn drop_paths(
     } else {
         ImportKind::Footage
     };
-    import_into(cx, paths, parent, comp, SequenceMode::Sequence, false, kind);
+    import_into(cx, paths, parent, comp, GIVEN, false, kind);
 }
 
 fn import_into(

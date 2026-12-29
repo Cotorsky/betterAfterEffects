@@ -16,6 +16,7 @@ use bae_aex_host::model::effect_def;
 use bae_aex_host::pipl::{MatchName, PluginDescriptor};
 use bae_aex_host::scan::{Found, Installed, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan};
 use bae_app::Owner;
+use bae_model::ColdCollect;
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
 use bae_render::effect::registry_id;
 use parking_lot::{Mutex, MutexGuard};
@@ -356,6 +357,8 @@ pub struct Registered {
     /// Effects that come with AE (in its application folder) that BAE does
     /// not have, registered from the installed plug-in.
     pub from_ae: Vec<String>,
+    /// The files with general plug-ins ([`crate::stay`]).
+    pub general: Vec<PathBuf>,
 }
 
 /// The description cache for one scan. The app can save a partial scan
@@ -616,6 +619,7 @@ fn register_known(
     } = found;
     let mut done = Registered {
         problems: skipped.iter().map(ToString::to_string).collect(),
+        general: general.clone(),
         ..Registered::default()
     };
     let unused = skipped.into_iter().map(|s| Unused {
@@ -778,7 +782,7 @@ fn installed_effects(
             .iter()
             .cloned()
             .map(|e| (e.match_name.clone(), e))
-            .collect();
+            .cold_map();
         all.extend(own.map(|e| (e.match_name.clone(), e)));
         all.into_values().collect()
     })

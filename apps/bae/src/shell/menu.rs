@@ -213,6 +213,13 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
         ),
         ("shell.window.history", panel("history", "History", 1)),
         (
+            "shell.window.plugin_market",
+            MenuItemSpec::new(&["Window"], "Plug-in Market...", ids::OPEN_PANEL)
+                .params(Invocation::plugin_market().params)
+                .group(10)
+                .order(7),
+        ),
+        (
             "shell.window.version_history",
             panel("version_history", "Version History", 5),
         ),
@@ -1628,7 +1635,7 @@ mod tests {
         assert_eq!(chord("shell.file.save_as").as_deref(), Some("Cmd+Shift+S"));
         let window = titles(menu("Window"));
         assert_eq!(
-            window[window.len() - 7..],
+            window[window.len() - 8..],
             [
                 "---",
                 "History",
@@ -1636,7 +1643,8 @@ mod tests {
                 "Proposals",
                 "Collaborators",
                 "Version History",
-                "Activity Log"
+                "Activity Log",
+                "Plug-in Market..."
             ]
         );
         let Some(MenuEntry::Submenu { entries, .. }) = menu("Window").first() else {

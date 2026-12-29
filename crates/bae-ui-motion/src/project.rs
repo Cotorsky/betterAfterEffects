@@ -1446,6 +1446,8 @@ impl Panel for ProjectPanel {
                     .dropped_files
                     .iter()
                     .map(|f| f.path().to_path_buf())
+                    // (Plug-ins are installed, `bae-ui-market`.)
+                    .filter(|p| p.extension().is_none_or(|e| e != "baeplugin"))
                     .collect::<Vec<_>>(),
                 i.pointer.latest_pos(),
             )
@@ -1552,6 +1554,11 @@ impl Panel for ProjectPanel {
         // Edit ▸ Find (Ctrl+F): the search field.
         if action.id == "motion.file.find" {
             self.focus_search = true;
+            return true;
+        }
+        // File ▸ Close here is Close Project (AE), which asks first about what is not saved.
+        if action.id == bae_ui::action::ids::CLOSE_PANEL {
+            cx.invoke(bae_ui::action::ids::CLOSE_PROJECT);
             return true;
         }
         // Down / Up (with Shift, all up to there): the next / previous row; Right / Left: open
@@ -1746,20 +1753,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Hide This", "隐藏此项"),
     ("Rename This...", "重命名此项..."),
     ("Columns", "列数"),
-    ("Column Width", "列宽"),
-    // The lines beside the thumbnail (AE 26 zh_CN).
+    // The lines beside the thumbnail (AE 26 zh_CN). (The depths, "Mono" and "Stereo": `dialogs/zh.rs`.)
     (", used 1 time", "，使用了 1 次"),
     (", used @0 times", "，使用了 @0 次"),
-    ("Millions of Colors", "数百万种颜色"),
-    ("Millions of Colors+", "数百万种以上颜色"),
-    ("Trillions of Colors", "数万亿种颜色"),
-    ("Trillions of Colors+", "数万亿种以上颜色"),
-    ("Floating Point", "浮点"),
-    ("Floating Point+", "浮点+"),
     (" (Straight)", "（直线）"),
     (" (Premultiplied)", "（预乘）"),
-    ("Mono", "单声道"),
-    ("Stereo", "立体声"),
     ("@0 bit", "@0 位"),
     ("@0 channels", "@0 声道"),
 ];

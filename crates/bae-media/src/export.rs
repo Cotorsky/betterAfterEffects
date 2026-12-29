@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use bae_model::ColdSort;
 use half::f16;
 use serde::{Deserialize, Serialize};
 
@@ -429,11 +430,12 @@ impl EncodeSettings {
                 AAC_SAMPLE_RATES.contains(&audio.sample_rate)
             } else {
                 crate::pcm::Pcm::from_codec(&audio.codec).is_some()
-                    && (cfg!(target_os = "macos")
-                        || matches!(self.codec, VideoCodec::H264 | VideoCodec::Hevc))
                     && mov
                     && PCM_SAMPLE_RATES.contains(&audio.sample_rate)
-            }) || !(1..=2).contains(&audio.channels)
+            }) || (audio.codec == "aac"
+                && matches!(self.codec, VideoCodec::ProRes(_))
+                && cfg!(not(target_vendor = "apple")))
+                || !(1..=2).contains(&audio.channels)
                 || !matches!(
                     self.codec,
                     VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::ProRes(_)
@@ -611,7 +613,7 @@ impl MediaEncoders {
     /// A set from explicit formats.
     pub fn from_formats(formats: impl IntoIterator<Item = Arc<dyn EncoderFormat>>) -> Self {
         let mut formats: Vec<_> = formats.into_iter().collect();
-        formats.sort_by_key(|format| std::cmp::Reverse(format.priority()));
+        formats.cold_sort_by_key(|format| std::cmp::Reverse(format.priority()));
         MediaEncoders { formats }
     }
 
