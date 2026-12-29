@@ -1188,6 +1188,15 @@ unsafe fn name_of(h: ae::AEGP_StreamRefH, _: ae::A_Boolean) -> Result<String, ae
                 None => return Err(bad()),
             }
         }
+        // (Turning in the plane has no axis to name but in a 3D layer.)
+        StreamRef::Layer { layer, which: 3 } => {
+            let slot = frame.and_then(|f| f.slot(layer)).map(|s| s.when);
+            let when = slot.or_else(|| super::idle::when_of(layer));
+            let deep = when.is_some_and(|w| {
+                w.layer.three_d && !matches!(w.layer.kind, LayerKind::Camera | LayerKind::Light)
+            });
+            (if deep { "Z Rotation" } else { "Rotation" }).to_owned()
+        }
         StreamRef::Layer { which, .. } => layer_stream_name(which).to_owned(),
         StreamRef::Mask { which, .. } => match which {
             OUTLINE => "Mask Path",

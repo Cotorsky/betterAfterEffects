@@ -900,9 +900,11 @@ unsafe extern "C" fn set_selection(
             _ => return bad(),
         }
     }
+    // (In their order: it is the selection's.)
     let body = format!(
-        "var ids = {ids:?}; for (var i = 1; i <= c.numLayers; i++) {{ var l = c.layer(i), on = false; \
-         for (var k = 0; k < ids.length; k++) if (ids[k] === l.id) on = true; l.selected = on; }}"
+        "var ids = {ids:?}, all = {{}}, i; for (i = 1; i <= c.numLayers; i++) {{ var l = c.layer(i); \
+         if (l.selected) l.selected = false; all[l.id] = l; }} \
+         for (i = 0; i < ids.length; i++) if (all[ids[i]]) all[ids[i]].selected = true;"
     );
     match idle::on_comp(id, &body) {
         Ok(_) => ok(),
