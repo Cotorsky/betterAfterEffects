@@ -647,6 +647,19 @@ unsafe fn expressions(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
             )*};
         }
         read!(AEGP_StreamSuite1 4 AEGP_StreamSuite2 7 AEGP_StreamSuite3 8 AEGP_StreamSuite4 9 AEGP_StreamSuite5 10 AEGP_StreamSuite6 11);
+        macro_rules! named {
+            ($($suite:ident $version:literal)*) => {$(
+                let old: Option<&ae::$suite> = a.suite(ae::kAEGPStreamSuite, $version);
+                if let Some(old) = old {
+                    let mut name = [b'*' as c_char; 80];
+                    name[79] = 0;
+                    let e = call!(old, AEGP_GetStreamName(h, 1 as _, name.as_mut_ptr()));
+                    let used = name.iter().position(|c| *c == 0).unwrap_or(0);
+                    a.note(STREAM, concat!($version, " AEGP_GetStreamName"), e, format!("{used} {}", narrow(name[..].as_ptr())));
+                }
+            )*};
+        }
+        named!(AEGP_StreamSuite1 4 AEGP_StreamSuite2 7 AEGP_StreamSuite3 8);
         macro_rules! set {
             ($($suite:ident $version:literal $text:literal)*) => {$(
                 let old: Option<&ae::$suite> = a.suite(ae::kAEGPStreamSuite, $version);
