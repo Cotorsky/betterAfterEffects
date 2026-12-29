@@ -1,6 +1,7 @@
 //! The property trees of the layers of a comp the examiner is not in, while the user works
 //! (USER_CHANGED_PARAM 23): every property with what is said of it. Then (24) masks, shapes and
-//! texts changed through them.
+//! texts changed through them, and (26) a comp with every kind of shape and text selector, from
+//! which `gen/layer_tree.py` makes the sections of `gen/layer_tree.tsv` for them.
 
 use std::ffi::{CStr, c_char};
 use std::mem::zeroed;
@@ -27,8 +28,9 @@ struct Suites {
 /// # Safety
 /// Called in a command of an AE host.
 pub unsafe fn ask(a: &Ask) {
-    let (walks, changes) = (a.is("USER_CHANGED_PARAM 23"), a.is("USER_CHANGED_PARAM 24"));
-    if !walks && !changes {
+    let every = a.is("USER_CHANGED_PARAM 26");
+    let walks = a.is("USER_CHANGED_PARAM 23") || every;
+    if !walks && !a.is("USER_CHANGED_PARAM 24") {
         return;
     }
     // SAFETY: as the caller says; the suites' structs at those versions.
@@ -67,7 +69,8 @@ pub unsafe fn ask(a: &Ask) {
             outline,
             document,
         };
-        let Some(comp) = library::comp_called(a, "trees") else {
+        let which = if every { "all kinds" } else { "trees" };
+        let Some(comp) = library::comp_called(a, which) else {
             a.note(D, "the comp", 0, "is not there");
             return;
         };
@@ -237,21 +240,19 @@ unsafe fn walk(a: &Ask, s: &Suites, h: ae::AEGP_StreamRefH, about: &str, deep: u
         let (mut leader, mut follower) = (9, 9);
         let leads = call!(s.tree, AEGP_IsSeparationLeader(h, &mut leader));
         let follows = call!(s.tree, AEGP_IsSeparationFollower(h, &mut follower));
-        let mut said = std::ptr::null_mut();
-        call!(s.stream, AEGP_GetStreamName(a.id(), h, 1, &mut said));
+        let [mut english, mut own] = [std::ptr::null_mut(); 2];
+        call!(s.stream, AEGP_GetStreamName(a.id(), h, 1, &mut english));
+        call!(s.stream, AEGP_GetStreamName(a.id(), h, 0, &mut own));
         // (Those people can change; others are in the language of the host.)
-        let own = a.text(said);
-        let own = if own.contains("a ") {
-            own
-        } else {
-            String::new()
-        };
+        let own = Some(a.text(own)).filter(|own| own.starts_with("\"a "));
+        let own = own.unwrap_or_default();
+        let english = a.text(english);
         a.note(
             D,
             &format!("{about}: {name}"),
             0,
             format!(
-                "depth {depth} group {} flags {:#x} place {placed} {place} modified {modified} leads {leads} {leader} follows {follows} {follower} {own}",
+                "depth {depth} group {} flags {:#x} place {placed} {place} modified {modified} leads {leads} {leader} follows {follows} {follower} called {english} {own}",
                 group as i32, flags as u32
             ),
         );

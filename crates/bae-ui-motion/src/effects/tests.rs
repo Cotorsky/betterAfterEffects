@@ -570,8 +570,8 @@ fn pick_whip_references_read_their_parameter() {
     bae_anim::count_expressions(true);
     let (mut effects, mut params, mut wrong) = (0, 0, Vec::new());
     // The references that run on both paths: all but those the compiled path
-    // hands to QuickJS whatever their position (a Layer Control's layer, text
-    // parameters).
+    // hands to QuickJS whatever their position (parameters that are a layer in
+    // expressions, as a Layer Control's, and text parameters).
     let mut both = std::collections::HashSet::new();
     for compiled in [true, false] {
         bae_anim::set_compiled_expressions(compiled);
@@ -616,9 +616,8 @@ fn pick_whip_references_read_their_parameter() {
                 // expression (a property object is read when used).
                 let whip = format!("{r}.value; 0");
                 let back = format!("{name}({r}.propertyIndex).value; 0");
-                if def.match_name != "ADBE Layer Control"
-                    && !matches!(p.kind, bae_model::ParamKind::Text)
-                {
+                use bae_model::ParamKind;
+                if !matches!(p.kind, ParamKind::Layer | ParamKind::Text) {
                     both.insert(whip.clone());
                 }
                 if compiled && !bae_anim::expression_compiles(&whip) {
@@ -1692,6 +1691,8 @@ fn panel_menus_match_chinese_and_selection() {
         ),
         ("刷新列表", true, false),
         ("管理效果...", true, false),
+        // BAE's own.
+        ("在插件市场里找更多...", true, false),
     ];
     let observed: Vec<_> = before
         .iter()
@@ -2004,6 +2005,40 @@ fn after_effects_presets_are_listed_in_their_folders() {
     // (The newer one's folder and the effects' category.)
     let texts = drawn_texts(&fx, &mut panel);
     assert_eq!(texts.iter().filter(|t| *t == "Text").count(), 2);
+}
+
+/// The presets of plug-ins are among the user's own, in a folder with the plug-in's name, and
+/// they come and go with it.
+#[test]
+fn presets_of_plug_ins_are_listed_in_a_folder_with_their_name() {
+    use crate::presets::PresetIndex;
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("Presets");
+    let plug_in = dir.path().join("org.example.moves/in.baepreset");
+    for file in [&user.join("Top.baepreset"), &plug_in] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "{}").unwrap();
+    }
+    let loaded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let plugged = loaded.clone();
+    let index = PresetIndex::with_plugged(
+        user,
+        Box::new(Vec::new),
+        Box::new(move || plugged.lock().unwrap().clone()),
+    );
+    let listed = || -> Vec<(String, String)> {
+        index.scan();
+        let entries = index.entries();
+        let named = entries.iter().map(|e| (e.folder.clone(), e.name.clone()));
+        named.collect()
+    };
+    let top = (String::new(), "Top".to_owned());
+    assert_eq!(listed(), std::slice::from_ref(&top));
+    let moves = ("Moves".to_owned(), "Slide In".to_owned());
+    *loaded.lock().unwrap() = vec![(moves.0.clone(), moves.1.clone(), plug_in)];
+    assert_eq!(listed(), [top.clone(), moves]);
+    loaded.lock().unwrap().clear();
+    assert_eq!(listed(), [top]);
 }
 
 /// There can be thousands of presets: the panel lays out the ones in sight, and those further
@@ -2949,6 +2984,15 @@ fn missing_effects_are_named_and_revealed_by_ff() {
     );
     let blur = bae_motion::effect::effects_of(&fx.stage, &layer)[0].clone();
     assert!(!is_missing(&fx.stage, &blur));
+    // Where to see why.
+    let says_why = |fx: &Fx| {
+        let texts = drawn_texts(fx, &mut crate::EffectControlsPanel::default());
+        let page = ["Plug-in & Script Folders", "插件和脚本文件夹"];
+        texts
+            .iter()
+            .any(|t| page.iter().any(|page| t.contains(page)))
+    };
+    assert!(says_why(&fx));
     // Cineware and mocha shape are not missing: BAE does not support them, and
     // says so only here.
     for (match_name, name) in [
@@ -2962,6 +3006,7 @@ fn missing_effects_are_named_and_revealed_by_ff() {
         );
         assert!(!is_missing(&fx.stage, &missing));
         assert_eq!(shown_name(&fx.stage, &missing), "Unknown Glow");
+        assert!(!says_why(&fx));
         let mut panel = crate::EffectControlsPanel::default();
         let texts = drawn_texts(&fx, &mut panel);
         assert!(

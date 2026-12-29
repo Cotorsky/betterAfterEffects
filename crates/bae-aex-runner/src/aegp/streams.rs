@@ -18,7 +18,7 @@ use bae_aex_host::ipc::{LayerDetail, LayerInfo, LayerKind, LayerStream, Marker, 
 
 use super::dynamic;
 use super::masks::{free_outline, mask, new_outline};
-use super::script::utf16_handle;
+use super::script::{text_handle, utf16_handle};
 use super::{
     STUB_SLOTS, Stub, bad, by_name, draws, fresh, is_now, layer_seconds, locked, ok, own_effect,
     scene,
@@ -838,7 +838,19 @@ pub(super) fn value_at(
             Ok(value)
         }
         StreamRef::Tree { layer, index } => {
-            if super::dynamic::entry(frame, layer, index).is_some_and(|e| e.animated) {
+            let e = super::dynamic::entry(frame, layer, index).ok_or("that property")?;
+            let (moves, of) = (e.animated, e.stream);
+            // What moves and is a stream of the layer, too, is what that is then: it knows of
+            // expressions.
+            let sent = |which: &i32| {
+                let streams = layer_streams(frame, layer);
+                streams.is_some_and(|all| all.iter().any(|s| s.which == *which && s.animated))
+            };
+            if let Some(which) = of.filter(sent) {
+                let stream = StreamRef::Layer { layer, which };
+                return value_at(frame, stream, mode, t, pre_expression);
+            }
+            if moves {
                 frame.tells_of_now();
             }
             let e = super::dynamic::entry(frame, layer, index).ok_or("that property")?;
@@ -1255,11 +1267,12 @@ fn layer_stream_name(which: i32) -> &'static str {
     }
 }
 
-/// AEGP_GetStreamName: as a UTF-16 memory handle.
+/// AEGP_GetStreamName: as a UTF-16 memory handle. `english`: what it is called as long as
+/// nobody names it.
 unsafe extern "C" fn stream_name(
     _: ae::AEGP_PluginID,
     h: ae::AEGP_StreamRefH,
-    _: ae::A_Boolean,
+    english: ae::A_Boolean,
     out: *mut ae::AEGP_MemHandle,
 ) -> ae::A_Err {
     // SAFETY: called in a command or idle hook; the plug-in's handle and
@@ -1276,6 +1289,7 @@ unsafe extern "C" fn stream_name(
         },
         StreamRef::Tree { layer, index } => {
             match frame.and_then(|f| super::dynamic::entry(f, layer, index)) {
+                Some(e) if english != 0 => e.english.to_string(),
                 Some(e) => e.name.to_string(),
                 None => return bad(),
             }
@@ -1390,10 +1404,18 @@ unsafe extern "C" fn properties(
                     range: Some((f, least, most)),
                     ..
                 }) => {
-                    let limits = ae::AEGP_StreamFlag_HAS_MIN | ae::AEGP_StreamFlag_HAS_MAX;
-                    let limited = f & limits as u32 != 0;
-                    let limits = limited.then_some((*least, *most));
-                    (*f as ae::AEGP_StreamFlags, limits)
+                    // (Some have a least only.)
+                    let has = |flag| f & flag as u32 != 0;
+                    // SAFETY: the plug-in's optional out values.
+                    unsafe {
+                        if let Some(m) = min.as_mut().filter(|_| has(ae::AEGP_StreamFlag_HAS_MIN)) {
+                            *m = *least;
+                        }
+                        if let Some(m) = max.as_mut().filter(|_| has(ae::AEGP_StreamFlag_HAS_MAX)) {
+                            *m = *most;
+                        }
+                    }
+                    (*f as ae::AEGP_StreamFlags, None)
                 }
                 Some(e)
                     if matches!(e.kind, StreamKind::TwoDSpatial | StreamKind::ThreeDSpatial) =>
@@ -1634,7 +1656,9 @@ unsafe extern "C" fn dispose_value(value: *mut ae::AEGP_StreamValue2) -> ae::A_E
     ) {
         // SAFETY: a marker value's member is `markerP`; one that is none is left alone.
         unsafe {
-            super::markers::free(v.val.markerP);
+            if !super::markers::free(v.val.markerP) {
+                super::markers::free_old(v.val.markerP.cast());
+            }
             v.val.markerP = std::ptr::null_mut();
         }
         return ok();
@@ -1785,8 +1809,9 @@ fn expression(frame: &FrameCall, s: StreamRef) -> Option<&str> {
         .as_deref()
 }
 
-/// AEGP_GetExpression: as a UTF-16 memory handle (empty without one).
-unsafe extern "C" fn get_expression(
+/// AEGP_GetExpression: as a memory handle (empty without one), in UTF-16 (`WIDE`,
+/// AEGP_StreamSuite5 on) or in the system's code page.
+unsafe extern "C" fn get_expression<const WIDE: bool>(
     _: ae::AEGP_PluginID,
     h: ae::AEGP_StreamRefH,
     out: *mut ae::AEGP_MemHandle,
@@ -1809,7 +1834,7 @@ unsafe extern "C" fn get_expression(
             }
         }
     };
-    *out = utf16_handle(&text);
+    *out = text_handle(&text, !WIDE);
     ok()
 }
 
@@ -1822,7 +1847,11 @@ unsafe fn change(s: Option<StreamRef>, body: &str) -> ae::A_Err {
     if draws() {
         return locked();
     }
-    match s.map(|s| on_stream(s, body)) {
+    let changed = s.map(|s| match s {
+        StreamRef::Of { effect, param } => super::idle_effects::change_param(effect, param, body),
+        _ => on_stream(s, body),
+    });
+    match changed {
         Some(Ok(_)) => ok(),
         Some(Err(e)) => e,
         None => bad(),
@@ -1830,7 +1859,7 @@ unsafe fn change(s: Option<StreamRef>, body: &str) -> ae::A_Err {
 }
 
 /// AEGP_SetStreamValue (AEGP_StreamSuite3 on).
-unsafe extern "C" fn set_stream_value(
+unsafe extern "C" fn set_stream_value<const OLD: bool>(
     _: ae::AEGP_PluginID,
     h: ae::AEGP_StreamRefH,
     value: *mut ae::AEGP_StreamValue2,
@@ -1852,7 +1881,7 @@ unsafe extern "C" fn set_stream_value(
     {
         // SAFETY: a value of that stream; called in a command or idle hook.
         return unsafe {
-            match super::keys_idle::literal_of(s, &v.val) {
+            match super::keys_idle::literal_of(s, &v.val, OLD) {
                 Some(value) => {
                     let value = super::keys_idle::within(&value);
                     change(s, &format!("p.setValue({value});"))
@@ -1976,6 +2005,16 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
             unsafe extern "C" fn(P, S, *const std::ffi::c_void) -> E
         )
     };
+    type SetValue = unsafe extern "C" fn(P, S, *mut ae::AEGP_StreamValue2) -> E;
+    let set_value = match version < ae::kAEGPStreamSuiteVersion3 as i32 {
+        true => slot!(set_stream_value::<true>, SetValue),
+        false => slot!(set_stream_value::<false>, SetValue),
+    };
+    type Expression = unsafe extern "C" fn(P, S, *mut ae::AEGP_MemHandle) -> E;
+    let expression = match wide {
+        true => slot!(get_expression::<true>, Expression),
+        false => slot!(get_expression::<false>, Expression),
+    };
     let given = [
         (
             "AEGP_IsStreamLegal",
@@ -2092,13 +2131,7 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
                 unsafe extern "C" fn(*mut ae::AEGP_StreamValue2) -> E
             ),
         ),
-        (
-            "AEGP_SetStreamValue",
-            slot!(
-                set_stream_value,
-                unsafe extern "C" fn(P, S, *mut ae::AEGP_StreamValue2) -> E
-            ),
-        ),
+        ("AEGP_SetStreamValue", set_value),
         (
             "AEGP_GetLayerStreamValue",
             slot!(
@@ -2128,13 +2161,7 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
                 unsafe extern "C" fn(P, S, ae::A_Boolean) -> E
             ),
         ),
-        (
-            "AEGP_GetExpression",
-            slot!(
-                get_expression,
-                unsafe extern "C" fn(P, S, *mut ae::AEGP_MemHandle) -> E
-            ),
-        ),
+        ("AEGP_GetExpression", expression),
         ("AEGP_SetExpression", set_expression),
         (
             "AEGP_DuplicateStreamRef",

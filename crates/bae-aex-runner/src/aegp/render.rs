@@ -251,7 +251,7 @@ unsafe extern "C" fn get_downsample(
 
 /// `pixels` (BAE sent them `premultiplied`, or straight as a frame's are) as a
 /// new AEGP world of `format`, straight when `straight`.
-fn world_from(
+pub(super) fn world_from(
     pixels: &ae::PF_EffectWorld,
     premultiplied: bool,
     format: u32,
@@ -738,13 +738,13 @@ type RenderLayer = unsafe extern "C" fn(
 ) -> ae::A_Err;
 type Checkin = unsafe extern "C" fn(ae::AEGP_FrameReceiptH) -> ae::A_Err;
 type ReceiptWorld = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::AEGP_WorldH) -> ae::A_Err;
+type Stamp = unsafe extern "C" fn(*mut ae::AEGP_TimeStamp) -> ae::A_Err;
+type Guid = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::AEGP_MemHandle) -> ae::A_Err;
 type Region = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::A_LRect) -> ae::A_Err;
 
 /// The Render suite from version 4 (AEGP_RenderSuite4) on: version 5 put
 /// the asynchronous render and its cancel after RenderAndCheckoutLayerFrame.
 fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
-    type Stamp = unsafe extern "C" fn(*mut ae::AEGP_TimeStamp) -> ae::A_Err;
-    type Guid = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::AEGP_MemHandle) -> ae::A_Err;
     let [frame, has_changed, worthwhile] = super::pictures::render_slots();
     table(
         stubs_of(ae::kAEGPRenderSuite),
@@ -781,6 +781,32 @@ fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
     )
 }
 
+/// The Render suite up to version 3: frames of comps alone. (The time a project is at came with
+/// version 2, the ids of frames with version 3.)
+fn old_render_table(version: u32) -> [Stub; STUB_SLOTS] {
+    let [frame, has_changed, worthwhile] = super::pictures::render_slots();
+    let mut slots = vec![
+        (0, frame),
+        (1, slot!(checkin, Checkin)),
+        (2, slot!(receipt_world, ReceiptWorld)),
+        (3, slot!(rendered_region, Region)),
+    ];
+    if version >= 2 {
+        slots.push((6, slot!(super::script::current_timestamp, Stamp)));
+        slots.extend([(7, has_changed), (8, worthwhile)]);
+    }
+    if version >= 3 {
+        slots.push((10, slot!(receipt_guid, Guid)));
+    }
+    table(stubs_of(ae::kAEGPRenderSuite), &slots)
+}
+
+pub(super) static RENDER_SUITE1: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
+    std::sync::LazyLock::new(|| old_render_table(1));
+pub(super) static RENDER_SUITE2: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
+    std::sync::LazyLock::new(|| old_render_table(2));
+pub(super) static RENDER_SUITE3: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
+    std::sync::LazyLock::new(|| old_render_table(3));
 pub(super) static RENDER_SUITE4: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
     std::sync::LazyLock::new(|| render_table(0));
 pub(super) static RENDER_SUITE5: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
@@ -819,7 +845,8 @@ type FastBlur = unsafe extern "C" fn(
 ) -> ae::A_Err;
 type FillOut = unsafe extern "C" fn(ae::AEGP_WorldH, *mut ae::PF_EffectWorld) -> ae::A_Err;
 
-/// The World suite: version 3 added GetBaseAddr32 after GetBaseAddr16.
+/// The World suite: version 2 added the platform worlds, version 3 GetBaseAddr32 after
+/// GetBaseAddr16.
 fn world_table(version: u32) -> [Stub; STUB_SLOTS] {
     let float = usize::from(version >= 3);
     let mut slots = vec![
@@ -836,17 +863,21 @@ fn world_table(version: u32) -> [Stub; STUB_SLOTS] {
     if float == 1 {
         slots.push((7, slot!(base_addr::<ARGB128>, BaseAddr)));
     }
-    slots.extend([
-        (9 + float, slot!(new_platform_world, NewPlatformWorld)),
-        (
-            10 + float,
-            slot!(dispose_platform_world, DisposePlatformWorld),
-        ),
-        (11 + float, slot!(reference, Reference)),
-    ]);
+    if version >= 2 {
+        slots.extend([
+            (9 + float, slot!(new_platform_world, NewPlatformWorld)),
+            (
+                10 + float,
+                slot!(dispose_platform_world, DisposePlatformWorld),
+            ),
+            (11 + float, slot!(reference, Reference)),
+        ]);
+    }
     table(stubs_of(ae::kAEGPWorldSuite), &slots)
 }
 
+pub(super) static WORLD_SUITE1: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
+    std::sync::LazyLock::new(|| world_table(1));
 pub(super) static WORLD_SUITE2: std::sync::LazyLock<[Stub; STUB_SLOTS]> =
     std::sync::LazyLock::new(|| world_table(2));
 pub(super) static WORLD_SUITE3: std::sync::LazyLock<[Stub; STUB_SLOTS]> =

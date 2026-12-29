@@ -213,3 +213,36 @@ pub unsafe fn drawn(a: &Ask, x: &ae::PF_SmartRenderExtra, none: usize) {
         }
     }
 }
+
+/// What is left of a handle that was given back: plug-ins look at some all the same. (Asked
+/// last: the memory may be gone.)
+pub unsafe fn given_back(a: &Ask) {
+    // SAFETY: the host's functions; what was given back is only read.
+    unsafe {
+        let Some(utils) = a.i.as_ref().and_then(|i| i.utils.as_ref()) else {
+            return;
+        };
+        for size in [100_u64, 100_000] {
+            let h = utils.host_new_handle.expect("there")(size);
+            if h.is_null() {
+                continue;
+            }
+            let at = utils.host_lock_handle.expect("there")(h).cast::<u8>();
+            let points = || h.cast::<*mut u8>().read_volatile();
+            let about = |what: &str| format!("a handle of {size}: {what}");
+            a.note(I, &about("points to its bytes"), 0, points() == at);
+            at.write_bytes(0x5a, size as usize);
+            utils.host_unlock_handle.expect("there")(h);
+            utils.host_dispose_handle.expect("there")(h);
+            let left = match points() {
+                p if p == at => "the same",
+                p if p.is_null() => "nothing",
+                _ => "something else",
+            };
+            a.note(I, &about("points then to"), 0, left);
+            let kept = (0..size as usize).filter(|k| at.add(*k).read_volatile() == 0x5a);
+            let kept = kept.count() * 100 / size as usize;
+            a.note(I, &about("its bytes left"), 0, format!("{kept} %"));
+        }
+    }
+}

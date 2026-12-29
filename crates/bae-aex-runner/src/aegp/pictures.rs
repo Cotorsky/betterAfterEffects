@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use after_effects_sys as ae;
 
 use super::render::{Receipt, format_of};
+use super::script::item_id;
 use super::{STUB_SLOTS, Stub, bad, by_name, draws, fresh, idle, locked, ok, script};
 use crate::host::{ARGB32, make_world, store_pixel};
 
@@ -310,6 +311,34 @@ unsafe extern "C" fn has_changed(
     let e = unsafe { script::current_timestamp(&mut now) };
     *out = (e != ok() || now.a != since.a).into();
     ok()
+}
+
+/// AEGP_GetItemMRUView: something that stands for the viewer.
+pub(super) unsafe extern "C" fn view(item: ae::AEGP_ItemH, out: *mut ae::AEGP_ItemViewP) -> E {
+    static VIEW: u64 = 0;
+    // SAFETY: the plug-in's out value.
+    match (item_id(item), unsafe { fresh(out) }) {
+        (Some(_), Some(out)) => {
+            *out = (&raw const VIEW).cast_mut().cast();
+            ok()
+        }
+        _ => bad(),
+    }
+}
+
+/// AEGP_DoesViewHaveColorSpaceXform: the frame is as BAE's viewer shows it.
+pub(super) unsafe extern "C" fn view_changes_colors(
+    _: ae::AEGP_ItemViewP,
+    out: *mut ae::A_Boolean,
+) -> E {
+    // SAFETY: the plug-in's out value.
+    match unsafe { fresh(out) } {
+        Some(out) => {
+            *out = 0;
+            ok()
+        }
+        None => bad(),
+    }
 }
 
 /// The Render suite's functions about these: a whole frame, whether something changed, and

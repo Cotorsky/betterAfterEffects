@@ -435,7 +435,13 @@ impl Serves for Host {
     }
 
     fn ended(self, why: RunnerError) {
-        BAE.lock().residents.retain(|(n, ..)| *n != self.number);
+        let owner = {
+            let mut bae = BAE.lock();
+            bae.residents.retain(|(n, ..)| *n != self.number);
+            bae.owner
+        };
+        // (It may have had a window open that BAE's waited for.)
+        bae_platform::process::take_input_again(owner.unwrap_or_default());
         let mut kept = self.kept.lock();
         if let Some(known) = kept.files.get_mut(&self.path) {
             let soon = self.began.elapsed() < SOON;

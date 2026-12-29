@@ -329,7 +329,7 @@ unsafe extern "C" fn parent(
 }
 
 /// AEGP_GetStreamIndexInParent: of a member of an indexed group; AE (26.2.1) says error 3
-/// for others.
+/// for others, and 0.
 unsafe extern "C" fn index_in_parent(h: ae::AEGP_StreamRefH, out: *mut ae::A_long) -> ae::A_Err {
     // SAFETY: called in a command; the plug-in's handle.
     let Some((e, layer, index)) = (unsafe { placed(h) }) else {
@@ -339,7 +339,9 @@ unsafe extern "C" fn index_in_parent(h: ae::AEGP_StreamRefH, out: *mut ae::A_lon
     let siblings = e
         .parent
         .and_then(|p| unsafe { scene::frame_of(layer) }.and_then(|f| entry(f, layer, p)));
-    if siblings.is_some_and(|p| p.group != StreamGroup::Indexed) {
+    if siblings.is_none_or(|p| p.group != StreamGroup::Indexed) {
+        // SAFETY: the plug-in's out value.
+        unsafe { put(out, 0) };
         return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err);
     }
     match siblings.and_then(|p| p.children.iter().position(|&c| c == index)) {
@@ -545,7 +547,7 @@ unsafe extern "C" fn for_mask(
 const PARTS: [&str; 3] = ["ADBE Position_0", "ADBE Position_1", "ADBE Position_2"];
 
 /// The streams with parts of their own: a layer's position (AEGP_IsSeparationLeader), and the
-/// parts (AEGP_IsSeparationFollower, `PART`).
+/// parts (AEGP_IsSeparationFollower, `PART`). AE (26.2.1) says error 3 of a group.
 unsafe extern "C" fn separates<const PART: bool>(
     h: ae::AEGP_StreamRefH,
     out: *mut ae::A_Boolean,
@@ -557,6 +559,10 @@ unsafe extern "C" fn separates<const PART: bool>(
         unsafe { stream(h) },
         Some(StreamRef::Layer { which: 1, .. })
     );
+    // SAFETY: as above.
+    if unsafe { node(h) }.is_some_and(|(e, ..)| e.group != StreamGroup::Leaf) {
+        return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err);
+    }
     let is = match name {
         Some(name) if PART => PARTS.iter().any(|p| *name == *p),
         Some(name) => *name == *"ADBE Position",

@@ -263,15 +263,18 @@ pub(super) fn given(version: i32) -> Vec<(&'static str, Stub)> {
     let named = match version >= ae::kAEGPItemSuiteVersion8 as i32 {
         true => [
             f!("AEGP_SetItemName", set_name::<true>, Item, Text),
-            f!("AEGP_SetItemComment", set_comment::<true>, Item, Text),
             f!("AEGP_CreateNewFolder", new_folder::<true>, Text, Item, *mut Item),
         ],
         false => [
             f!("AEGP_SetItemName", set_name::<false>, Item, Text),
-            f!("AEGP_SetItemComment", set_comment::<false>, Item, Text),
             f!("AEGP_CreateNewFolder", new_folder::<false>, Text, Item, *mut Item),
         ],
     };
     fns.extend(named);
+    // (Comments became UTF-16 one version later than names.)
+    fns.push(match version >= ae::kAEGPItemSuiteVersion9 as i32 {
+        true => f!("AEGP_SetItemComment", set_comment::<true>, Item, Text),
+        false => f!("AEGP_SetItemComment", set_comment::<false>, Item, Text),
+    });
     fns
 }

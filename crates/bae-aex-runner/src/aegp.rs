@@ -662,6 +662,8 @@ unsafe fn tell<T>(to: *mut T, value: T) -> ae::A_Err {
 macro_rules! slot {
     ($f:expr, $ty:ty) => {{
         let f: $ty = $f;
+        #[cfg(test)]
+        crate::shape::put::<$ty>(f as *const () as usize);
         // SAFETY: the slot is called with this function's signature; the
         // table only stores it.
         unsafe { std::mem::transmute::<$ty, Stub>(f) }
@@ -787,6 +789,7 @@ fn color_settings_suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_GetColorProfileApproximateGamma", profiles::approximate_gamma, Of, *mut ae::A_FpShort),
         f!("AEGP_IsRGBColorProfile", profiles::is_rgb, Of, Is),
         f!("AEGP_SetWorkingColorSpace", profiles::set_working, Id, ae::AEGP_CompH, Of),
+        f!("AEGP_DoesViewHaveColorSpaceXform", pictures::view_changes_colors, ae::AEGP_ItemViewP, Is),
         f!("AEGP_IsOCIOColorManagementUsed", ocio_used, Id, Is),
         f!("AEGP_GetOCIOConfigurationFile", ocio_configuration, Id, Text),
         f!("AEGP_GetOCIOConfigurationFilePath", ocio_file, Id, Text),
@@ -1033,6 +1036,7 @@ mod times;
 
 pub use application::wants_idle_time;
 pub(crate) use comp::step;
+pub(crate) use idle_effects::answers_for_several;
 pub(crate) use menus::{asked, changed, chosen, commands};
 pub(crate) use panels::float;
 pub use register::over;
@@ -1143,11 +1147,23 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             (&raw const *render::OPTIONS_SUITE2).cast()
         }
         n if n == ae::kAEGPRenderOptionsSuite => pictures::options_suite(version)?,
+        n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion1) => {
+            (&raw const *render::RENDER_SUITE1).cast()
+        }
+        n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion2) => {
+            (&raw const *render::RENDER_SUITE2).cast()
+        }
+        n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion3) => {
+            (&raw const *render::RENDER_SUITE3).cast()
+        }
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion4) => {
             (&raw const *render::RENDER_SUITE4).cast()
         }
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion5) => {
             (&raw const *render::RENDER_SUITE5).cast()
+        }
+        n if n == ae::kAEGPWorldSuite && v(ae::kAEGPWorldSuiteVersion1) => {
+            (&raw const *render::WORLD_SUITE1).cast()
         }
         n if n == ae::kAEGPWorldSuite && v(ae::kAEGPWorldSuiteVersion2) => {
             (&raw const *render::WORLD_SUITE2).cast()
@@ -1297,20 +1313,30 @@ fn masks_bounds(masks: &[bae_aex_host::ipc::MaskPath]) -> Option<[f64; 4]> {
 /// masks cover when it has some.
 unsafe extern "C" fn layer_masked_bounds(
     layer: ae::AEGP_LayerH,
-    _: ae::AEGP_LTimeMode,
-    _: *const ae::A_Time,
+    mode: ae::AEGP_LTimeMode,
+    time: *const ae::A_Time,
     bounds: *mut ae::A_FloatRect,
 ) -> ae::A_Err {
     // SAFETY: the layer handle is a `When` from `effect_layer`; `bounds` is
     // the plug-in's out value.
     match unsafe { (layer.cast::<When>().as_ref(), fresh(bounds)) } {
         (Some(when), Some(out)) if idle::layer(layer).is_some() => {
-            let all = idle::layer(layer).map_or(when.layer.bounds, |l| l.when.layer.bounds);
+            let its = idle::layer(layer).map(|l| l.when.layer);
+            let its = its.unwrap_or(when.layer);
             let id = when.layer.id;
-            // SAFETY: called while the plug-in runs a command or an idle hook.
-            let frame = unsafe { scene::frame_of(id) };
-            let masks = frame.map_or_else(Vec::new, |f| f.masks_of(id));
-            let bounds = masks_bounds(&masks).unwrap_or(all);
+            // SAFETY: the plug-in's time.
+            let then = unsafe { time.as_ref() }.map(|t| {
+                let seconds = f64::from(t.value) / f64::from(t.scale.max(1));
+                match in_comp(mode) {
+                    true => seconds,
+                    false => its.to_comp(seconds),
+                }
+            });
+            let bounds = scene::masks_at(id, then).and_then(|m| masks_bounds(&m));
+            let drawn = matches!(its.kind, LayerKind::Text | LayerKind::Shape);
+            let bounds = bounds
+                .or_else(|| then.filter(|_| drawn).and_then(|t| scene::drawn_at(id, t)))
+                .unwrap_or(its.bounds);
             let [left, top, right, bottom] = bounds;
             *out = ae::A_FloatRect {
                 left,
@@ -1766,14 +1792,20 @@ fn installed_for_tests(match_name: &str, name: &str) {
     }
 }
 
+/// The match names of BAE's own effects, which After Effects comes with.
+static OWN: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+
 /// [`INSTALLED`] with every effect BAE has; those that have a key keep it.
 fn every_installed() -> std::sync::MutexGuard<'static, Vec<[String; 3]>> {
     static ASKED: std::sync::Once = std::sync::Once::new();
     ASKED.call_once(|| {
         let every = crate::general::effects();
+        let own = every.iter().filter(|(_, own)| *own);
+        let _ = OWN.set(own.map(|(names, _)| names[0].clone()).collect());
+        let every = every.into_iter().map(|(names, _)| names);
         let mut all = INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
         let known: std::collections::HashSet<String> = all.iter().map(|n| n[0].clone()).collect();
-        all.extend(every.into_iter().filter(|n| !known.contains(&n[0])));
+        all.extend(every.filter(|n| !known.contains(&n[0])));
     });
     INSTALLED.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -1788,8 +1820,7 @@ unsafe extern "C" fn is_internal(
     // SAFETY: the plug-in's out value.
     match (at.and_then(|i| all.get(i)), unsafe { fresh(out) }) {
         (Some([name, ..]), Some(out)) => {
-            let own = ["ADBE ", "CC ", "CS "];
-            *out = own.iter().any(|p| name.starts_with(p)).into();
+            *out = OWN.get().is_some_and(|own| own.contains(name)).into();
             ok()
         }
         _ => crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err),

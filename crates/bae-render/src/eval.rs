@@ -514,6 +514,13 @@ impl<'a> MockPass<'a> {
                 });
             if out.active {
                 out.content = self.content(layer, &kind, local, depth)?;
+                out.source = match sample(layer, "source", local) {
+                    Some(Value::PrimRef(path) | Value::AssetRef(path)) => stage
+                        .prim(&path)
+                        .is_some_and(|v| v.is_a(&PrimType::ASSET))
+                        .then_some(crate::input::Dependency { path, time: local }),
+                    _ => None,
+                };
                 out.effects = self.effects(layer, local);
                 if !boolean(layer, "effects_enabled", local).unwrap_or(true) {
                     out.effects_off = !out.effects.is_empty();
@@ -1150,10 +1157,12 @@ pub fn layer_tree(stage: &Stage, layer: &PrimPath, time: Time) -> Option<crate::
         let view = stage.prim(path)?;
         // AE's properties exist whether set or not: the schema's animatable
         // attributes (of the layer's kind) in the schema's order, at their
-        // defaults when not set, then the other attributes that are set.
+        // defaults when not set, then the other attributes that are set. (A text animator has
+        // but the properties somebody added.)
         let kind = sample(&view, "kind", t).and_then(|v| v.as_str().map(str::to_owned));
         let mut names: Vec<String> = view
             .prim_type()
+            .filter(|t| **t != PrimType::TEXT_ANIMATOR)
             .map(schema::attr_defs)
             .unwrap_or_default()
             .into_iter()

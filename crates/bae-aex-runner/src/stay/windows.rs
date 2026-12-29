@@ -7,14 +7,19 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use bae_aex_host::ipc::Reply;
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetActiveWindow, GetAsyncKeyState, GetKeyState, IsWindowEnabled,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumThreadWindows,
-    GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, IDC_ARROW, IsWindowVisible,
-    KillTimer, LoadCursorW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, RegisterClassW,
-    SW_HIDE, SW_SHOW, SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow, TranslateMessage,
-    WM_CLOSE, WM_NULL, WNDCLASSW, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP,
-    WS_SYSMENU, WS_THICKFRAME,
+    GWL_EXSTYLE, GetForegroundWindow, GetMessageW, GetWindowLongW, GetWindowThreadProcessId,
+    IDC_ARROW, IsWindowVisible, KillTimer, LoadCursorW, MSG, PM_NOREMOVE, PeekMessageW,
+    PostThreadMessageW, RegisterClassW, SW_HIDE, SW_SHOW, SetForegroundWindow, SetTimer,
+    SetWindowTextW, ShowWindow, TranslateMessage, WM_CLOSE, WM_NULL, WNDCLASSW, WS_CAPTION,
+    WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use super::{EVERY, NEW, Next, PANEL, bae_in_front, tick};
@@ -29,6 +34,11 @@ static TOOK: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn begin(owner: usize) {
     dialog::OWNER.store(owner, Ordering::Relaxed);
+    // As AE's process (26.2.1): the plug-in reckons in the pixels of the screen its window is on.
+    // In one that does not, Windows scales what it says once more (FX Console's window was half
+    // as wide again as what is in it, at 150 %).
+    // SAFETY: before the plug-in is there.
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let mut message = MSG::default();
     // SAFETY: looks for a message, which makes the thread's queue: what others post it from
     // now on is there.
@@ -67,12 +77,34 @@ pub(super) fn in_front() -> bool {
     !front.is_null() && is_own(front)
 }
 
-/// Whether the plug-in has a window that is seen.
+/// `GetKeyState` as the plug-in has it ([`super::program`]). The system's knows of the keys a
+/// thread's own windows are given; in AE these are all there are, here BAE's windows get them:
+/// while BAE is in front it is told what is down. (Found by GrushTom, #2839: FX Console asks
+/// this function for its keys.)
+///
+/// Nothing is written to the thread's own table: once a window of the plug-in's belongs to
+/// BAE's, Windows has one table for both (tried), so BAE could lose a Ctrl it was just given.
+pub(super) unsafe extern "system" fn key_state(key: i32) -> i16 {
+    // SAFETY: asks for a key.
+    unsafe {
+        let own = GetKeyState(key);
+        if !bae_in_front() || in_front() {
+            return own;
+        }
+        // (The lowest bit: whether Caps Lock and the like are on.)
+        let down = if GetAsyncKeyState(key) < 0 { -128 } else { 0 };
+        own & 1 | down
+    }
+}
+
+/// Whether the plug-in has a window that is seen and can have the keyboard: an input method's
+/// bar, which lives in the thread it types for, cannot.
 fn has_window() -> bool {
     unsafe extern "system" fn seen(window: HWND, found: LPARAM) -> i32 {
         // SAFETY: a window of this thread, and `found` below.
         unsafe {
-            if IsWindowVisible(window) != 0 {
+            let bar = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE != 0;
+            if IsWindowVisible(window) != 0 && IsWindowEnabled(window) != 0 && !bar {
                 *(found as *mut bool) = true;
                 return 0;
             }
