@@ -364,8 +364,11 @@ impl Chunks {
                 kind,
                 effects::SLIDER | effects::FIX_SLIDER | effects::FLOAT_SLIDER
             );
-            let ranged =
-                slider || matches!(kind, FILL_OPACITY | PAINT_PAIR | PAINT_SPAN | FONT_AXIS_KIND);
+            let ranged = slider
+                || matches!(
+                    kind,
+                    FILL_OPACITY | PAINT_PAIR | PAINT_SPAN | FONT_AXIS_KIND
+                );
             let range = range.or_else(|| slider.then(|| range_of(a)));
             if let Some((min, max)) = range.filter(|_| ranged) {
                 prop.leaf(b"tdum", &min.to_be_bytes());
