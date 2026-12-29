@@ -3108,7 +3108,7 @@ mod idle_tests {
         let mut idle = Idle::new(Some(Duration::ZERO));
         let begin = idle.worked;
         let ms = Duration::from_millis;
-        let mut look = |idle: &mut Idle, at: u64, cpu: Option<u64>, waits| {
+        let look = |idle: &mut Idle, at: u64, cpu: Option<u64>, waits| {
             idle.look(cpu.map(ms), waits, begin + ms(at));
             idle.counts
         };
