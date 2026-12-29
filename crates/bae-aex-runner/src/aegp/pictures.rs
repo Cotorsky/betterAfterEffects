@@ -278,6 +278,23 @@ unsafe extern "C" fn render(
     ok()
 }
 
+/// AEGP_IsRenderedFrameSufficient: AE (26.2.1) looks at how large the frames are and how deep,
+/// not at when they are.
+unsafe extern "C" fn sufficient(
+    rendered: Options,
+    proposed: Options,
+    out: *mut ae::A_Boolean,
+) -> E {
+    // SAFETY: the plug-in's handles and out value.
+    match unsafe { (asked(rendered), asked(proposed), fresh(out)) } {
+        (Some(a), Some(b), Some(out)) => {
+            *out = ((a.item, a.down, a.world) == (b.item, b.down, b.world)).into();
+            ok()
+        }
+        _ => bad(),
+    }
+}
+
 /// AEGP_IsItemWorthwhileToRender: BAE keeps no frames that are not.
 unsafe extern "C" fn worthwhile(
     _: Options,
@@ -341,9 +358,10 @@ pub(super) unsafe extern "C" fn view_changes_colors(
     }
 }
 
-/// The Render suite's functions about these: a whole frame, whether something changed, and
-/// whether it is worthwhile.
-pub(super) fn render_slots() -> [Stub; 3] {
+/// The Render suite's functions about these: a whole frame, whether one is enough for another,
+/// whether something changed, and whether it is worthwhile.
+pub(super) fn render_slots() -> [Stub; 4] {
+    type Enough = unsafe extern "C" fn(Options, Options, *mut ae::A_Boolean) -> E;
     type Render = unsafe extern "C" fn(
         Options,
         ae::AEGP_RenderSuiteCheckForCancel,
@@ -360,6 +378,7 @@ pub(super) fn render_slots() -> [Stub; 3] {
     ) -> E;
     [
         slot!(render, Render),
+        slot!(sufficient, Enough),
         slot!(has_changed, Changed),
         slot!(worthwhile, Worth),
     ]
