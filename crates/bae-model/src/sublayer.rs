@@ -120,7 +120,9 @@ fn renamed(
     old: &FxHashMap<TreeID, Arc<Node>>,
     new: &FxHashMap<TreeID, Arc<Node>>,
 ) -> Vec<(TreeID, String)> {
-    let both = old.iter().filter_map(|(id, was)| Some((*id, was, new.get(id)?)));
+    let both = old
+        .iter()
+        .filter_map(|(id, was)| Some((*id, was, new.get(id)?)));
     both.filter(|(_, was, is)| !Arc::ptr_eq(was, is))
         .filter_map(|(id, was, is)| {
             let (was, is) = (was.shown_name(id)?, is.shown_name(id)?);
@@ -1177,7 +1179,10 @@ impl Sublayer {
                 Some(ValueOrContainer::Container(loro::Container::Map(all))) => Some(all),
                 _ => None,
             };
-            let was_called = attrs.iter().any(|a| a == "name").then(|| node.shown_name(id));
+            let was_called = attrs
+                .iter()
+                .any(|a| a == "name")
+                .then(|| node.shown_name(id));
             let was_called = was_called.flatten().map(str::to_owned);
             let node = Arc::make_mut(node);
             for name in attrs {
