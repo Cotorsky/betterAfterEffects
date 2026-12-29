@@ -359,11 +359,12 @@ fn an_edit_reaches_the_frames_that_are_not_on_screen() {
         ),
     ];
     for (what, edit, [in_a, in_b]) in edits {
-        v.colors.clear();
+        let before = std::mem::take(&mut v.colors);
         edit(&mut v);
         let drawn = v.check(&views, what);
         eprintln!("{what}: {drawn:?} of {FRAMES} drawn again");
-        if v.colors.len() == 1 {
+        // (What they changed under in the step before is drawn again in this one.)
+        if before.union(&v.colors).count() == 1 {
             let most = [in_a, in_a, in_a, in_b, in_b];
             // (The frame on screen can be drawn twice, and once more for its copy in RAM.)
             let few = drawn.iter().zip(most).all(|(&n, most)| n <= most + 2);
