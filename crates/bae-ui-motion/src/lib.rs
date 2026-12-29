@@ -54,6 +54,7 @@ mod graph;
 mod i18n;
 pub mod import;
 mod interop;
+mod item_icon;
 mod item_keys;
 mod layer_panel;
 mod layer_styles;
@@ -71,13 +72,14 @@ mod panel_columns;
 mod panels;
 mod path_menu;
 mod path_nulls;
+mod pick;
 mod playback;
 mod prefs;
 mod presets;
 mod vision_bake;
 pub use presets::{
-    RecentPresets, WritePreset, register_preset_index, register_preset_writer,
-    register_recent_presets,
+    FindPlugged, RecentPresets, WritePreset, presets_changed, register_preset_index,
+    register_preset_writer, register_recent_presets,
 };
 pub use vision_bake::last_failure as generation_failure;
 pub mod presence;
@@ -96,6 +98,7 @@ pub mod session;
 pub use remote_drag::DragSample;
 mod source_view_menu;
 mod text_outlines;
+mod thumbnails;
 mod timeline;
 pub mod tools;
 mod tracker;

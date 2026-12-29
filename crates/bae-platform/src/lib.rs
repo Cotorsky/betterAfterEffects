@@ -29,6 +29,7 @@ pub mod disk;
 pub mod links;
 pub mod logging;
 pub mod memory;
+pub mod plain_temp;
 pub mod process;
 pub mod registry;
 pub mod settings;
@@ -45,6 +46,7 @@ pub use cli::{CliSubcommand, GlobalOptions, Invocation};
 pub use dirs::{AppDirs, OwnFolder, PluginDir, PluginScope};
 pub use settings::{SettingsFile, VersionedSettings};
 pub use single_instance::SingleInstance;
+pub use time::{day_of, today};
 
 /// Product name shown to users.
 pub const APP_NAME: &str = "BAE";
