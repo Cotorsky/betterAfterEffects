@@ -1706,6 +1706,12 @@ impl Panel for CompositionViewer {
         if self.space_taken.is_some() {
             ui.ctx().request_repaint();
         }
+        // (The tools below wait while a preview plays.)
+        let pans_playing = self.space_press && session.lock().is_playing();
+        if pans_playing && resp.dragged_by(egui::PointerButton::Primary) {
+            self.pan += hand_pan(ui, resp.drag_delta());
+            ui.ctx().request_repaint();
+        }
         // (Not where the picture is moved with Space: the preview goes on.)
         let used = pressed || resp.dragged() || resp.clicked();
         if used && !self.space_press
@@ -1948,8 +1954,16 @@ impl Panel for CompositionViewer {
             }
             // The tools wait for the end of it; the pointer stays theirs.
             if resp.hovered() {
-                let tool = crate::tools::shared(cx.resources).current();
-                cursor::show(ui, cursor::for_tool(tool, Hover::default()));
+                let dragging = self.space_press && resp.dragged();
+                let tool = match self.space_hold.is_some() || dragging {
+                    true => Tool::Hand,
+                    false => crate::tools::shared(cx.resources).current(),
+                };
+                let hover = Hover {
+                    dragging,
+                    ..Hover::default()
+                };
+                cursor::show(ui, cursor::for_tool(tool, hover));
             }
             Self::paint_guides(cx, &painter, &clip, comp_rect, &view, opts);
             let (fps, dropped) = {
@@ -2716,7 +2730,7 @@ impl Panel for CompositionViewer {
             self.panning = true;
         }
         if self.panning {
-            if resp.dragged_by(egui::PointerButton::Primary) {
+            if !pans_playing && resp.dragged_by(egui::PointerButton::Primary) {
                 self.pan += hand_pan(ui, resp.drag_delta());
             }
             if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
