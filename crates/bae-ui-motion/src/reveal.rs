@@ -610,6 +610,55 @@ fn is_list(ask: &str) -> bool {
     )
 }
 
+/// An expression is written: the Timeline opens down to it and has its text in
+/// view, focused (AE). In an open layer that lists what a key asked for, the
+/// property joins the list.
+pub(crate) fn edit_expression(stage: &Stage, s: &mut Session, path: &PrimPath, attr: &str) {
+    s.edit_expression(path, attr);
+    let Some(layer) = query::owning_layer(stage, path) else {
+        return;
+    };
+    let item = (path.clone(), attr.to_owned());
+    let tree = props::layer_tree(stage, &layer);
+    let mut above = Vec::new();
+    if !groups_above(&tree, &item, &mut above) {
+        return;
+    }
+    if let Some(hidden) = s.hidden_rows.get_mut(&layer) {
+        hidden.remove(&hidden_key(&layer, &item));
+        hidden.retain(|id| !above.contains(id));
+    }
+    if let Some(now) = s.reveal.get(&layer) {
+        let list = items_in(stage, &layer, &tree, now);
+        if !list.is_empty() || is_emptied(now) {
+            if !list.contains(&item) {
+                let next = joined(now, list, vec![item], "");
+                let others = besides(s, &layer).to_vec();
+                relist(s, &layer, next, others);
+            }
+            return;
+        }
+        s.reveal.remove(&layer);
+    }
+    s.open_groups.push(layer.to_string());
+    s.open_groups.append(&mut above);
+}
+
+/// The ids of the groups that lead to a property; false where it is not listed.
+fn groups_above(nodes: &[Node], item: &Item, above: &mut Vec<String>) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Group { id, children, .. } => {
+            above.push(id.clone());
+            let inside = groups_above(children, item, above);
+            if !inside {
+                above.pop();
+            }
+            inside
+        }
+        Node::Prop { path, attr, .. } => *path == item.0 && *attr == item.1,
+    })
+}
+
 /// Whether taking out `item` takes `listed` with it: an effect goes with what is
 /// listed in it (U, then Shift+E: AE).
 fn covers(item: &Item, listed: &Item) -> bool {

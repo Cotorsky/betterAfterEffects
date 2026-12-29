@@ -3680,6 +3680,43 @@ fn click(at: Pos2) -> [Vec<egui::Event>; 2] {
     [down, vec![press(false)]]
 }
 
+/// Alt+click on a stopwatch in Effect Controls: an expression, not a keyframe, and
+/// the Timeline is open for it to be written (AE); again takes it away.
+#[test]
+fn alt_click_on_a_stopwatch_adds_an_expression() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    fx.run(
+        "effect.apply",
+        json!({"layers": [layer], "match_name": "ADBE Gaussian Blur 2"}),
+    );
+    let effect = bae_motion::effect::effects_of(&fx.stage, &layer).remove(0);
+    let mut panel = crate::EffectControlsPanel::default();
+    seen(&fx, &mut panel, Vec::new());
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    for has in [true, false] {
+        let (_, all) = seen(&fx, &mut panel, Vec::new());
+        let watch = |w: &&(egui::accesskit::Role, String, String, Rect)| {
+            w.1.contains("Blurriness") && w.1.contains(bae_ui::tr("Time-Vary Stopwatch"))
+        };
+        let at = all.iter().find(watch).expect("its stopwatch").3.center();
+        let mut asked = PanelRequests::default();
+        for mut events in click(at) {
+            events.insert(0, egui::Event::ModifiersChanged(egui::Modifiers::ALT));
+            asked
+                .invocations
+                .extend(seen(&fx, &mut panel, events).0.invocations);
+        }
+        fx.exec_all(asked);
+        let spec = bae_motion::query::attr_spec(&fx.stage, &effect, "param:0001").unwrap();
+        assert_eq!(spec.expression.is_some(), has);
+        assert!(!spec.is_animated());
+    }
+    let open = session.lock().open_groups.clone();
+    assert!(open.contains(&layer.to_string()), "{open:?}");
+    assert!(open.contains(&format!("{layer}#{effect}")), "{open:?}");
+}
+
 /// AE 26.2.1: beside the menu of every layer parameter, whatever the effect and also on
 /// None, is one for how much of the layer it reads. Choosing there is one step.
 #[test]
