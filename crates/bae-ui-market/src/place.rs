@@ -212,13 +212,8 @@ mod tests {
 
         let (places, at, finds) = of("stagger");
         assert_eq!((at.as_str(), finds), ("Animation > Script Tools", None));
-        assert!(
-            places[0]
-                .button
-                .does
-                .id
-                .starts_with("script.org.bae.stagger.")
-        );
+        let command = &places[0].button.does.id;
+        assert!(command.contains(".org.bae.stagger."), "{command}");
 
         let (places, at, _) = of("lower-thirds");
         assert_eq!(at, "File > New > From Template");

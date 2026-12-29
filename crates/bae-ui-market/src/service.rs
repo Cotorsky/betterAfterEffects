@@ -236,9 +236,7 @@ impl Service {
     fn refresh(&self) -> Option<Problem> {
         // The one of the last time is there at once.
         if self.state().catalog.is_none() {
-            let known = self.market.known().map(Arc::new);
-            self.state().catalog = known;
-            self.read_installed();
+            self.read_with(self.market.known().map(Arc::new));
             self.told();
         }
         let problem = match self.market.look() {
@@ -390,10 +388,21 @@ impl Service {
 
     /// What is installed, read from the disk.
     fn read_installed(&self) {
+        self.read_with(None);
+    }
+
+    /// The same with the `first` catalog there is. Both are there at once: what is installed is
+    /// never offered to be installed, not for a moment.
+    fn read_with(&self, first: Option<Arc<Catalog>>) {
         let installed = Arc::new(self.market.store.all());
-        let catalog = self.state().catalog.clone();
-        let mut updates = catalog.map(|c| self.market.updates(&c)).unwrap_or_default();
+        let known = self.state().catalog.clone();
+        let catalog = known.or_else(|| first.clone());
+        let updates = catalog.as_ref().map(|c| self.market.updates(c));
+        let mut updates = updates.unwrap_or_default();
         let mut state = self.state();
+        if state.catalog.is_none() {
+            state.catalog = first;
+        }
         // (What was updated or removed since is no news.)
         let still = |update: &&Update| {
             let now = installed.iter().find(|i| i.id() == update.installed.id());
