@@ -135,6 +135,8 @@ const BAE_ONLY: &[&str] = &[
     "shell.window.activity_log",
     // Help ▸ Check for Updates….
     "shell.help.check_updates",
+    // Window ▸ Plug-in Market….
+    "shell.window.plugin_market",
 ];
 
 /// The rest of AE's menu bar (`menu.*` ids) comes from the AE command catalog,
