@@ -102,6 +102,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Comes with BAE", "自带"),
     ("Will be in {place}", "装好以后在 {place}"),
     ("Add to Layer", "加到图层"),
+    ("What Is in It", "里面有什么"),
     ("Run", "运行"),
     (
         "“{name}” is installed: {place}.",

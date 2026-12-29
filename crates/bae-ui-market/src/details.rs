@@ -85,7 +85,8 @@ impl MarketPanel {
         self.places_ui(ui, service, listing);
     }
 
-    /// Where everything in it is, each with its button; where it will be before it is installed.
+    /// Where it is, and the button if there is one thing in it; where it will be before it is
+    /// installed.
     fn places_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, listing: &Listing) {
         let there = service.state().installed(&listing.id).cloned();
         let Some(there) = there else {
@@ -101,23 +102,30 @@ impl MarketPanel {
             return;
         }
         let places = place::places(&there);
-        ui.spacing_mut().item_spacing.y = 6.0;
+        let Some((at, shows)) = place::together(&there, &places) else {
+            return;
+        };
+        let mut row = place_row(ui, "place");
+        if let [one] = &places[..] {
+            self.place_button(&mut row, one);
+        }
+        self.place_link(&mut row, &at, shows);
+    }
+
+    /// Everything in it, each with its button.
+    fn inside_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, id: &str) {
+        let there = service.state().installed(id).cloned();
+        let places = there.filter(|there| there.enabled);
+        let places = places.map_or_else(Vec::new, |there| place::places(&there));
+        if places.len() < 2 {
+            return;
+        }
+        ui.add_space(14.0);
+        heading(ui, tr("What Is in It"));
         for place in &places {
-            let row = vec2(ui.available_width(), dialog::CONTROL_H);
-            let (rect, _) = ui.allocate_exact_size(row, Sense::hover());
-            let mut row = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(rect)
-                    .id_salt(("place", &place.name, &place.button.does.id))
-                    .layout(Layout::left_to_right(Align::Center)),
-            );
-            row.spacing_mut().item_spacing.x = 12.0;
+            let mut row = place_row(ui, &place.name);
             self.place_button(&mut row, place);
-            if places.len() > 1 {
-                let name = RichText::new(&place.name).color(color::TEXT_STRONG);
-                row.label(name);
-            }
-            self.place_link(&mut row, &place.at, place.shows.clone());
+            row.label(RichText::new(&place.name).color(color::TEXT_STRONG));
         }
     }
 
@@ -233,6 +241,7 @@ impl MarketPanel {
         };
         ui.spacing_mut().item_spacing.y = 6.0;
         ui.add(egui::Label::new(RichText::new(about).color(color::TEXT_STRONG)).wrap());
+        self.inside_ui(ui, service, &listing.id);
         ui.add_space(14.0);
         heading(ui, tr("What It Can Do on This Computer"));
         may_ui(ui, release);
@@ -255,6 +264,20 @@ impl MarketPanel {
             }
         }
     }
+}
+
+/// A line for a button and what is beside it.
+fn place_row(ui: &mut Ui, of: &str) -> Ui {
+    let size = vec2(ui.available_width(), dialog::CONTROL_H);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let mut row = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect)
+            .id_salt(("place", of))
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    row.spacing_mut().item_spacing.x = 12.0;
+    row
 }
 
 /// What a version may do, in words.
