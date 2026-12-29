@@ -68,6 +68,18 @@ class Names:
         self.a = comtypes.client.CreateObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", interface=A.IUIAutomation)
         self.window = window
 
+    def all(self):
+        """Every name there is, for the log."""
+        from comtypes import COMError
+
+        found, names = self.a.ElementFromHandle(self.window).FindAll(4, self.a.CreateTrueCondition()), []
+        for i in range(found.Length):
+            try:
+                names.append(found.GetElement(i).CurrentName or "")
+            except COMError:
+                pass
+        return [n for n in names if n]
+
     def find(self, part, whole=False):
         """The name that has `part` in it, or that is it, and its middle. (What went while it was asked is no
         answer: the next look tells.)"""
@@ -250,6 +262,8 @@ def asked_later(results, front, bae, names, said, ours, asks):
     # (F3 closes them, too, where they were open. Without a graphics card they take their time.)
     box = until(lambda: names.find("Asks", True), 60, None)
     if not box:
+        bae.shot("no_checkbox")
+        print("what has a name there:", names.all()[:120])
         press(0x72)
         box = until(lambda: names.find("Asks", True), 60, None)
     print("checkbox", box)
