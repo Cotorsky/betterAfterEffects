@@ -237,6 +237,33 @@ pub(super) fn drawn(
 }
 
 impl Drawn {
+    /// Only its `part` (in pixels of full size, each `every`th of which is there), as AE (26.2.1)
+    /// gives a frame of which a part was asked: all of it while that is empty.
+    fn cut(self, part: &ae::A_LRect, every: ae::A_short) -> Drawn {
+        let every = i32::from(every.max(1));
+        let [width, height] = self.size;
+        let ends = |from: ae::A_long, to: ae::A_long, size: i32| {
+            let from = (from.max(0) as i32 / every).min(size);
+            let to = (to.max(0) as i32).saturating_add(every - 1) / every;
+            [from, to.clamp(from, size)]
+        };
+        let [left, right] = ends(part.left, part.right, width);
+        let [top, bottom] = ends(part.top, part.bottom, height);
+        if left == right || top == bottom {
+            return self;
+        }
+        let each = self.bytes.len() / (width * height) as usize;
+        let rows = (top..bottom).flat_map(|y| {
+            let row = (y * width) as usize * each;
+            &self.bytes[row + left as usize * each..row + right as usize * each]
+        });
+        Drawn {
+            size: [right - left, bottom - top],
+            corner: [left * every, top * every].map(f64::from),
+            bytes: rows.copied().collect(),
+        }
+    }
+
     /// A receipt with it in a world of `format`, its colours straight or multiplied with its
     /// alpha, their order turned round or not.
     pub(super) fn receipt(
@@ -304,7 +331,7 @@ unsafe extern "C" fn render(
     let time = f64::from(asked.time.value) / f64::from(asked.time.scale.max(1));
     let every = asked.down[0].max(asked.down[1]);
     let picture = match drawn(&idle::comp_expr(asked.item), time, every, format, None) {
-        Ok(picture) => picture,
+        Ok(picture) => picture.cut(&asked.region, every),
         Err(e) => return e,
     };
     let straight = asked.matte as u32 == ae::AEGP_MatteMode_STRAIGHT as u32;
@@ -457,4 +484,32 @@ pub(super) fn options_suite(version: i32) -> Option<*const std::ffi::c_void> {
         f!("AEGP_SetRenderQuality", set_quality, Options, ae::AEGP_ItemQuality),
     ];
     by_name(ae::kAEGPRenderOptionsSuite, version, &given, &TABLES)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A part of a frame is as large as it is, and begins where it does (AE 26.2.1); one that
+    /// ends beyond the frame ends with it.
+    #[test]
+    fn a_part_of_a_frame_is_cut_out() {
+        let whole = || Drawn {
+            size: [160, 90],
+            corner: [0.0; 2],
+            bytes: (0..160 * 90).flat_map(|i: u32| i.to_le_bytes()).collect(),
+        };
+        let part = |left, top, right, bottom| ae::A_LRect {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let first = |of: &Drawn| u32::from_le_bytes(of.bytes[..4].try_into().unwrap());
+        let cut = whole().cut(&part(40, 20, 200, 120), 2);
+        assert_eq!((cut.size, cut.corner), ([80, 50], [40.0, 20.0]));
+        assert_eq!((first(&cut), cut.bytes.len()), (10 * 160 + 20, 80 * 50 * 4));
+        assert_eq!(whole().cut(&part(300, 170, 400, 200), 2).size, [10, 5]);
+        assert_eq!(whole().cut(&part(0, 0, 0, 0), 2).size, [160, 90]);
+    }
 }
