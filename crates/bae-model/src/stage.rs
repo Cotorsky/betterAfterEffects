@@ -759,7 +759,7 @@ impl Stage {
                 }
                 self.ref_index = None;
                 if !self.previewing {
-                    self.commit_layers(&touched, author, &format!("rollback: {label}"), &[]);
+                    self.commit_layers(&touched, author, &format!("rollback: {label}"), None, &[]);
                 }
                 self.in_step = false;
                 Err(e)
@@ -819,7 +819,12 @@ impl Stage {
         group: Option<(UndoGroup, bool)>,
         notes: Vec<EditNote>,
     ) -> StageEvent {
-        self.commit_layers(&touched, author, label, &changes);
+        let again = match origin {
+            EventOrigin::Undo => Some("undo"),
+            EventOrigin::Redo => Some("redo"),
+            _ => None,
+        };
+        self.commit_layers(&touched, author, label, again, &changes);
         for id in &touched {
             if let Some(layer) = self.sublayers.get_mut(id) {
                 changes.extend(layer.settle_names());
@@ -876,6 +881,7 @@ impl Stage {
         touched: &[SublayerId],
         author: &AuthorId,
         label: &str,
+        again: Option<&str>,
         changes: &[Change],
     ) {
         if touched.is_empty() {
@@ -895,7 +901,13 @@ impl Stage {
             }
             format!("{:x}", h.finish())
         };
-        let message = serde_json::json!({ "author": author, "label": label, "at": at }).to_string();
+        let mut message = serde_json::json!({ "author": author, "label": label, "at": at });
+        // (Undo and Redo have the label of the step, which can be an agent's: this one is the
+        // user's own.)
+        if let Some(again) = again {
+            message["again"] = again.into();
+        }
+        let message = message.to_string();
         for id in touched {
             if let Some(layer) = self.sublayers.get(id) {
                 layer.commit(&message);
