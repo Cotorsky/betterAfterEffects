@@ -434,5 +434,16 @@ unsafe fn register(a: &Ask) {
                 AEGP_RegisterIdleHook(id, Some(idle), std::ptr::null_mut())
             );
         }
+        let files: Option<&ae::AEGP_FIMSuite4> =
+            a.suite(ae::kAEGPFIMSuite, ae::kAEGPFIMSuiteVersion4 as u32);
+        if let Some(files) = files {
+            let mut flavor = -7;
+            let e = call!(
+                files,
+                AEGP_RegisterImportFlavor(c"BAE Examiner's".as_ptr(), &mut flavor)
+            );
+            let about = "AEGP_RegisterImportFlavor";
+            a.note("AEGP File Import Manager Suite", about, e, flavor > 0);
+        }
     }
 }

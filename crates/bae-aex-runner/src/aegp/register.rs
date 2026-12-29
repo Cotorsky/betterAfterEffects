@@ -5,6 +5,7 @@
 
 use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use after_effects_sys as ae;
@@ -75,7 +76,9 @@ unsafe extern "C" fn artisan(
     ok()
 }
 
-/// A kind of file it reads or writes, or (Stardust) a way to be asked at the start.
+/// A kind of file it reads or writes, or (Stardust) a way to be asked at the start. (AE 26.2.1
+/// has two later versions of the suite, with another function here: Cineware's kind of file
+/// registers with that. What it hands over is not looked at but for whether it is there.)
 unsafe extern "C" fn file_kind(
     _: ae::AEGP_PluginID,
     _: ae::AEGP_IORefcon,
@@ -182,13 +185,81 @@ pub(super) static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(
     )
 });
 
-/// The same as AE 26.2.1 gives it under two later versions: one of its functions is another,
-/// which nobody has said anything of.
-pub(super) static REGISTER_SUITE7: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
-    let mut all = *REGISTER_SUITE5;
-    all[7] = super::STUB_TABLES[stubs_of(ae::kAEGPRegisterSuite)][7];
-    all
-});
+/// AEGP_RegisterImportFlavor: a kind of file it imports by itself, by a number from 1.
+unsafe extern "C" fn import_flavor(
+    name: *const c_char,
+    out: *mut ae::AE_FIM_ImportFlavorRef,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    match (name.is_null(), unsafe { fresh(out) }) {
+        (false, Some(out)) => {
+            not_yet("kinds of files");
+            *out = FLAVORS.fetch_add(1, Ordering::Relaxed) + 1;
+            ok()
+        }
+        _ => bad(),
+    }
+}
+
+/// How many kinds of files plug-ins said they import.
+static FLAVORS: AtomicI32 = AtomicI32::new(0);
+
+fn is_flavor(flavor: ae::AE_FIM_ImportFlavorRef) -> bool {
+    (1..=FLAVORS.load(Ordering::Relaxed)).contains(&flavor)
+}
+
+unsafe extern "C" fn flavor_types(
+    flavor: ae::AE_FIM_ImportFlavorRef,
+    _: ae::A_long,
+    _: *const ae::AEIO_FileKind,
+    _: ae::A_long,
+    _: *const ae::AEIO_FileKind,
+) -> ae::A_Err {
+    if is_flavor(flavor) { ok() } else { bad() }
+}
+
+unsafe extern "C" fn flavor_callbacks(
+    flavor: ae::AE_FIM_ImportFlavorRef,
+    _: ae::AE_FIM_ImportFlags,
+    callbacks: *const ae::AE_FIM_ImportCallbacks,
+) -> ae::A_Err {
+    if is_flavor(flavor) && !callbacks.is_null() {
+        ok()
+    } else {
+        bad()
+    }
+}
+
+/// The File Import Manager suite: BAE imports nothing through a plug-in, but those that say
+/// they could do more than that (Cineware's exporter and OpenEXR have menu commands).
+pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
+    static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
+    type Flavor = unsafe extern "C" fn(*const c_char, *mut ae::AE_FIM_ImportFlavorRef) -> ae::A_Err;
+    type Types = unsafe extern "C" fn(
+        ae::AE_FIM_ImportFlavorRef,
+        ae::A_long,
+        *const ae::AEIO_FileKind,
+        ae::A_long,
+        *const ae::AEIO_FileKind,
+    ) -> ae::A_Err;
+    type Callbacks = unsafe extern "C" fn(
+        ae::AE_FIM_ImportFlavorRef,
+        ae::AE_FIM_ImportFlags,
+        *const ae::AE_FIM_ImportCallbacks,
+    ) -> ae::A_Err;
+    let given = [
+        ("AEGP_RegisterImportFlavor", slot!(import_flavor, Flavor)),
+        (
+            "AEGP_RegisterImportFlavorFileTypes",
+            slot!(flavor_types, Types),
+        ),
+        (
+            "AEGP_RegisterImportFlavorImportCallbacks",
+            slot!(flavor_callbacks, Callbacks),
+        ),
+    ];
+    super::by_name(ae::kAEGPFIMSuite, version, &given, &TABLES)
+}
 
 /// AEGP_GetPluginPaths: where AE keeps plug-ins, and where it is itself (asked of AE 26.2.1;
 /// for the plug-in's own path it stops with an error).

@@ -1103,13 +1103,10 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             (&raw const *PERSISTENT_DATA_SUITE3).cast()
         }
         n if n == ae::kAEGPUtilitySuite => utility_suite(version)?,
-        n if n == ae::kAEGPRegisterSuite && v(ae::kAEGPRegisterSuiteVersion5) => {
+        n if n == ae::kAEGPRegisterSuite && (6..=8).contains(&version) => {
             (&raw const *register::REGISTER_SUITE5).cast()
         }
-        // (AE 26.2.1 has two later ones, the same but for one function.)
-        n if n == ae::kAEGPRegisterSuite && (v(7) || v(8)) => {
-            (&raw const *register::REGISTER_SUITE7).cast()
-        }
+        n if n == ae::kAEGPFIMSuite => register::import_suite(version)?,
         n if n == ae::kAEGPCommandSuite && v(ae::kAEGPCommandSuiteVersion1) => {
             (&raw const *menus::SUITE1).cast()
         }
