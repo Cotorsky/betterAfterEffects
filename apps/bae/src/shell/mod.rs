@@ -30,6 +30,8 @@ mod font_changes;
 #[cfg(any(target_os = "macos", windows, test))]
 mod import_options;
 #[cfg(target_os = "macos")]
+mod mac_cursor;
+#[cfg(target_os = "macos")]
 mod mac_panels;
 #[cfg(target_os = "macos")]
 mod mac_quit;
@@ -39,10 +41,13 @@ mod numpad;
 #[cfg(target_os = "macos")]
 mod open_documents;
 mod play_report;
+mod pointer_size;
 mod project_read;
+mod redraws;
 #[cfg(any(windows, test))]
 mod save_guard;
 mod script_bindings;
+mod seen;
 pub(crate) mod system_color;
 mod upkeep;
 #[cfg(windows)]
@@ -699,6 +704,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         repaint_at: None,
         heard: None,
         last_present: None,
+        redraws: Default::default(),
+        hidden: None,
+        passed: None,
+        owed: false,
         to_show: None,
         last_resize: None,
         recoveries: 0,
@@ -738,6 +747,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         agent_pointers: crate::collab::AgentPointers::default(),
         editing_told: crate::collab::EditingTold::default(),
         editing_notice_at: None,
+        step_notice: Default::default(),
         plugin_failures: Default::default(),
         misplaced: None,
         unlike_illustrator: Default::default(),
@@ -752,7 +762,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         cep_sessions: Default::default(),
     };
     shell.pending.extend(startup_ae.flatten());
-    shell.workspace.updates = updates;
+    shell.workspace.updates = updates.map(|mut updates| {
+        updates.plug_ins = shell.app.resource::<Arc<bae_ui_market::Service>>().cloned();
+        updates
+    });
     if let Some(discovery) = shell.app.resource::<Arc<crate::cep::Discovery>>() {
         discovery.log();
     }
@@ -946,6 +959,8 @@ struct Shell {
     /// When the notice became “… is editing …”: a change right after it
     /// (the drag that started it ending) does not clear it.
     editing_notice_at: Option<Instant>,
+    /// What of the last thing the user did could not be done.
+    step_notice: ui::step_notice::StepNotice,
     /// Plug-ins that could not be loaded and the user has not looked at.
     plugin_failures: crate::plugin_failures::PluginFailures,
     /// Plug-ins and scripts in the wrong place that the user was not told of yet.
@@ -1012,6 +1027,14 @@ struct Shell {
     last_present: Option<Instant>,
     /// When the oldest pointer event no frame has shown yet came.
     heard: Option<Instant>,
+    /// Who asks for the pictures.
+    redraws: redraws::Redraws,
+    /// Whether nobody sees any of the windows, and when they were looked at.
+    hidden: Option<(Instant, bool)>,
+    /// When the interface's last pass was.
+    passed: Option<Instant>,
+    /// The windows have not shown the last pass: nobody saw them.
+    owed: bool,
     /// When others' edits were taken in that no frame has shown yet, and how
     /// long this thread was busy with them after.
     to_show: Option<(Instant, Duration)>,
@@ -1238,6 +1261,7 @@ impl Shell {
         bae_ui::clicks::configure(&egui_ctx, double_click_distance());
         // A click shorter than a pass still is a press, then a release.
         bae_ui::clicks::split_passes(&egui_ctx);
+        pointer_size::read();
         // Floating panels: OS windows of their own (`floating`), or drawn in
         // the main window.
         let native_floating = floating::enabled() && self.smoke.is_none();
@@ -1519,6 +1543,7 @@ impl Shell {
                         taken.record(&notes);
                     }
                     let text = crate::ui::edit_notice(self.document.stage(), &notes);
+                    let text = self.step_notice.after(&inv, None).unwrap_or(text);
                     // The drag that started “… is editing …” ending does not
                     // clear it.
                     let editing_notice = self
@@ -1547,7 +1572,9 @@ impl Shell {
                 ),
                 Outcome::Failed(error) => {
                     tracing::warn!("command `{}` failed: {error}", inv.id);
-                    self.set_notice(ui::failure_notice(&error));
+                    let failure = Some(ui::failure_notice(&error));
+                    let text = self.step_notice.after(&inv, failure);
+                    self.set_notice(text.unwrap_or_default());
                 }
             },
         }
@@ -2629,6 +2656,10 @@ impl Shell {
             return;
         }
         let language_changed = self.menu_lang != lang;
+        // (Made anew when somebody sees it, before the first picture: `about_to_wait`.)
+        if !language_changed && self.hidden.is_some_and(|(_, hidden)| hidden) {
+            return;
+        }
         let now = Instant::now();
         // (Plug-ins are found a few at a time: not a new menu bar for each.)
         if !language_changed && let Some(at) = self.menu_made.later(now) {
@@ -2995,6 +3026,13 @@ impl Shell {
             return;
         };
         let mut notices = runtime.take_notices();
+        // (It is off now: the market shows that, and it is not loaded any more.)
+        let off = |n: &bae_plugin::Notice| n.kind == bae_plugin::NoticeKind::TooSlow;
+        if notices.iter().any(off)
+            && let Some(market) = self.app.resource::<Arc<bae_ui_market::Service>>()
+        {
+            market.read_again();
+        }
         if self.plugin_failures.collect(&mut notices) {
             let (text, action) = self.plugin_failures.notice();
             self.set_notice(text);
@@ -3118,7 +3156,9 @@ impl Shell {
         (last + interval).saturating_duration_since(Instant::now())
     }
 
+    #[track_caller]
     fn request_redraw(&self) {
+        self.redraws.asked(std::panic::Location::caller());
         if let Some(view) = &self.view {
             view.window.request_redraw();
             // Floating windows on: a covered or minimized window may not be
@@ -3952,6 +3992,33 @@ impl Shell {
         false
     }
 
+    /// Whether nobody sees any of BAE's windows ([`seen`]): then they are not drawn.
+    fn is_hidden(&mut self, now: Instant) -> bool {
+        // (Those count the pictures that come to the screen.)
+        let Some(view) = &self.view else {
+            return false;
+        };
+        // (Windows shows a window empty that has not been drawn yet.)
+        let empty = cfg!(windows) && self.last_present.is_none();
+        if self.smoke.is_some() || self.play_report.is_some() || empty {
+            return false;
+        }
+        let fresh = |at: Instant| now.saturating_duration_since(at) < seen::LOOK;
+        if self.hidden.is_none_or(|(at, _)| !fresh(at)) {
+            let hidden = seen::hidden(&view.window)
+                && self.floats.borrow().windows().all(|w| seen::hidden(w));
+            tracing::debug!(target: "bae_why", hidden, looked_us = now.elapsed().as_micros());
+            self.hidden = Some((now, hidden));
+        }
+        self.hidden.is_some_and(|(_, hidden)| hidden)
+    }
+
+    /// Where nobody sees the windows: the interface has no other pass before this.
+    fn next_hidden_pass(&self) -> Option<Instant> {
+        self.hidden.filter(|(_, hidden)| *hidden)?;
+        Some(self.passed? + seen::PACE)
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         // Floating windows on: every window asking draws one frame (it draws
         // them all).
@@ -3959,6 +4026,25 @@ impl Shell {
             && std::mem::replace(&mut self.redrawn, true)
         {
             return;
+        }
+        // Nobody sees it: what goes on in the interface goes on, a few times a second and
+        // without a picture. (A command may wait for the pass, `CommitGate`.)
+        let now = Instant::now();
+        let hidden = self.is_hidden(now);
+        if hidden
+            && !self.gate.is_waiting()
+            && let Some(at) = self.next_hidden_pass().filter(|at| now < *at)
+        {
+            self.repaint_at = Some(self.repaint_at.map_or(at, |other| other.min(at)));
+            return;
+        }
+        if self.owed && !hidden {
+            // The first picture after a while that nobody saw has the menu bar as it is now.
+            self.menu_items.asked();
+        }
+        (self.passed, self.owed) = (Some(now), hidden);
+        if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
+            session.lock().set_window_seen(!hidden);
         }
         if let Some(locks) = self.app.resource::<bae_ui::keylocks::KeyLocks>() {
             locks.set_caps_lock(caps_lock::on());
@@ -4079,6 +4165,16 @@ impl Shell {
         });
         self.ui_passes += 1;
         let ui_took = before_ui.elapsed();
+        let causes = view.egui_ctx.repaint_causes();
+        let session = self.app.resource::<bae_ui_motion::SharedSession>();
+        // (A pass nobody sees is no picture.)
+        let works = hidden
+            || session.is_some_and(|s| s.lock().is_playing())
+            || crate::view_state::rendering(&self.app).is_some();
+        let now = Instant::now();
+        if let Some(told) = self.redraws.drawn(now, &causes, events, works) {
+            tracing::info!("{told}");
+        }
         // The floating windows' passes (run inside the main one).
         let (float_passes, float_textures) = {
             let mut floats = self.floats.borrow_mut();
@@ -4118,7 +4214,11 @@ impl Shell {
             #[cfg(not(target_os = "macos"))]
             let text_focus = view.egui_ctx.text_edit_focused() || float_typing;
             let now = Instant::now();
+            // Where nobody sees the windows it waits until they are seen again, but for what
+            // a command changed: macOS shows the menu bar of a minimized window too.
+            let waits = hidden && !self.menu_items.is_asked();
             match self.menu_items.later(now) {
+                _ if waits => {}
                 None => {
                     menu.sync(workspace.keymap(), &cx, text_focus);
                     self.menu_items.done(now);
@@ -4142,11 +4242,10 @@ impl Shell {
             menu.sync_preview_visibility(&view.window, resources);
         }
         let alone = copies(&output.platform_output).then(clipboard::alone);
-        view.egui_state.handle_platform_output_with_event_loop(
-            &view.window,
-            event_loop,
-            output.platform_output,
-        );
+        let mut platform = output.platform_output;
+        settle_cursor(&view.window, &mut platform);
+        view.egui_state
+            .handle_platform_output_with_event_loop(&view.window, event_loop, platform);
         drop(alone);
 
         // Root-viewport commands from the UI (custom title bar: drag, minimize,
@@ -4205,9 +4304,10 @@ impl Shell {
                 ..SurfaceOptions::default()
             };
             let mut floats = self.floats.borrow_mut();
-            for pass in float_passes {
+            for mut pass in float_passes {
                 if let Some(f) = floats.get_mut(pass.id) {
                     f.typing = pass.platform.ime.is_some();
+                    settle_cursor(&f.window, &mut pass.platform);
                     let _alone = copies(&pass.platform).then(clipboard::alone);
                     f.state.handle_platform_output_with_event_loop(
                         &f.window,
@@ -4264,7 +4364,11 @@ impl Shell {
         // is not relied on: if the one that ends it did not come, the old
         // picture would stay for good (#1160).
         let before = Instant::now();
-        let frame = view.surface.acquire();
+        let frame = if hidden {
+            Ok(None)
+        } else {
+            view.surface.acquire()
+        };
         let waited = before.elapsed();
         match frame {
             Ok(Some(frame)) => {
@@ -4302,7 +4406,7 @@ impl Shell {
                     Err(GpuError::DeviceLost(_)) => device_lost = true,
                     Err(error) => tracing::warn!("frame skipped: {error}"),
                     // (macOS says the same of a window it does not show.)
-                    Ok(_) if cfg!(windows) && view.surface.behind() => {
+                    Ok(_) if cfg!(windows) && !hidden && view.surface.behind() => {
                         tracing::debug!("the GPU is behind: this frame is left out");
                         view.window.request_redraw();
                     }
@@ -4331,7 +4435,7 @@ impl Shell {
             }
         }
         if native_floating {
-            if !device_lost {
+            if !device_lost && !hidden {
                 device_lost = self.present_floats(float_frames, background);
                 // Nothing presented to a hidden main window paces the frames:
                 // count this one as shown, so idle repaints wait a refresh.
@@ -4358,6 +4462,7 @@ impl Shell {
         view.gpu.poll();
         if let Some(shapes) = screenshot_shapes
             && (presented || view.surface.behind())
+            && !hidden
             && !device_lost
         {
             let ppp = output.pixels_per_point;
@@ -4630,6 +4735,23 @@ fn copies(output: &egui::PlatformOutput) -> bool {
     use egui::OutputCommand::{CopyImage, CopyText};
     let mut commands = output.commands.iter();
     commands.any(|c| matches!(c, CopyText(_) | CopyImage(_)))
+}
+
+/// The pointer of a pass, for the system to show: one of BAE's own
+/// ([`bae_ui::cursor`]) or one of the system's.
+fn settle_cursor(window: &Window, output: &mut egui::PlatformOutput) {
+    bae_ui::cursor::settle(output);
+    #[cfg(target_os = "macos")]
+    {
+        let own = output.cursor_image.take();
+        if own.is_some() {
+            // (What is under it: `None` would hide the pointer.)
+            output.cursor_icon = egui::CursorIcon::Default;
+        }
+        mac_cursor::show(window, own.as_ref(), window.scale_factor() as f32);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
 }
 
 /// Where the pointer is at an event that comes without its moves: while the Finder or the
@@ -5051,6 +5173,9 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::Focused(true)) {
+            pointer_size::read();
+        }
         if let WindowEvent::Focused(front) = event
             && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
         {
@@ -5062,6 +5187,15 @@ impl ApplicationHandler<UserEvent> for Shell {
         #[cfg(windows)]
         if matches!(event, WindowEvent::Resized(_)) {
             self.redrawn = false;
+        }
+        if matches!(
+            event,
+            WindowEvent::Focused(_)
+                | WindowEvent::Occluded(_)
+                | WindowEvent::Resized(_)
+                | WindowEvent::Moved(_)
+        ) {
+            self.hidden = None;
         }
         // The user is at work: a shared folder's large compaction waits
         // (#1110).
@@ -5201,8 +5335,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.request_redraw();
                 }
             }
-            UserEvent::Folders(crate::folders::Told::List(folders)) => {
-                self.workspace.set_folders(&folders);
+            UserEvent::Folders(crate::folders::Told::List(folders, unused)) => {
+                self.workspace.set_folders(&folders, &unused);
                 self.request_redraw();
             }
             UserEvent::Folders(crate::folders::Told::Searched(text)) => {
@@ -5533,6 +5667,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             .resource::<bae_ui_motion::SharedSession>()
             .and_then(|s| s.lock().playback_deadline())
         {
+            let at = self.next_hidden_pass().map_or(at, |next| at.max(next));
             if at <= now {
                 self.request_redraw();
             } else {
@@ -5545,6 +5680,16 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.request_redraw();
             } else {
                 deadline = Some(deadline.map_or(at, |d| d.min(at)));
+            }
+        }
+        // Not every system says that a window is seen again.
+        if self.owed {
+            if self.is_hidden(now) {
+                let at = now + seen::LOOK_AGAIN;
+                deadline = Some(deadline.map_or(at, |d| d.min(at)));
+            } else {
+                self.sync_menus();
+                self.request_redraw();
             }
         }
         event_loop.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
