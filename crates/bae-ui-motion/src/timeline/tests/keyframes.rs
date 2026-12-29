@@ -581,22 +581,22 @@ fn mask_reveals_mask_keys_and_keyframe_selection_shortcuts() {
         let s = s.lock();
         tl.prop_rows(&h.stage, &h.comp, &s)
     };
-    // M: the mask's path under Masks > Mask 1; MM: all four mask properties.
+    // M: the mask's path under Mask 1 (AE has no row Masks above it); MM: all
+    // four mask properties.
     h.action(&mut tl, reveal("mask_path", false));
     assert_eq!(shown(&h, &mut tl), vec![(mask.clone(), "path".to_owned())]);
     {
         let s = h.session();
         let s = s.lock();
         let groups = tl.group_rows(&h.stage, &h.comp, &s);
-        assert!(groups.iter().any(|g| g.ends_with("#masks")), "{groups:?}");
-        assert!(
-            groups.iter().any(|g| g.ends_with(mask.as_str())),
-            "{groups:?}"
-        );
+        assert_eq!(groups, [format!("{solid}#{mask}")]);
     }
     h.action(&mut tl, reveal("mask_path", false));
     assert_eq!(shown(&h, &mut tl).len(), 4, "MM");
-    // F: the feather.
+    // F: MM has the feather listed, so the layer closes (AE); then the feather.
+    h.action(&mut tl, reveal("mask_feather", false));
+    assert!(shown(&h, &mut tl).is_empty());
+    h.session().lock().last_reveal = None;
     h.action(&mut tl, reveal("mask_feather", false));
     assert_eq!(
         shown(&h, &mut tl),
