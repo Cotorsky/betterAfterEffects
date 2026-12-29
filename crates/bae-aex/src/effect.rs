@@ -2111,8 +2111,14 @@ impl AexEffect {
                 .iter()
                 .map(|m| self.moment(params, m))
                 .collect(),
+            // Of what an effect before drew around the layer AE 26.2.1 names all, whatever
+            // part shows; of a layer with a mask only what that leaves, which is what it gets.
             all: (params.input_all)
-                .filter(|_| params.layer_adjustment && self.goes_by_all())
+                .filter(|all| {
+                    let layer = Self::whole_input(params);
+                    let grown = || all.intersect(&layer) != *all;
+                    self.goes_by_all() && (params.layer_adjustment || grown())
+                })
                 .map(|all| [all.x0, all.y0, all.x1, all.y1]),
         }
     }
