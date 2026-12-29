@@ -688,6 +688,8 @@ pub(crate) struct NumStyle {
     pub plus: bool,
     /// As many decimals, not what the property has.
     pub places: Option<usize>,
+    /// Decibels written and typed as the share of the loudness they leave, in percent.
+    pub share: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -710,6 +712,11 @@ pub(crate) fn number(
         if mixed {
             "–".to_owned()
         } else {
+            let x = if style.share {
+                100.0 * 10.0_f64.powf(x / 20.0)
+            } else {
+                x
+            };
             let text = if style.trim {
                 crate::ae_panels::character::trimmed(x, places)
             } else {
@@ -723,7 +730,14 @@ pub(crate) fn number(
         }
     };
     let levels = attr == LEVELS;
-    let parse = |t: &str| widgets::eval(t.trim_end().trim_end_matches(suffix));
+    let parse = |t: &str| {
+        let t = t.trim_end().trim_end_matches(suffix);
+        if style.share {
+            let share = widgets::eval(t.trim_end_matches('%'))?;
+            return (share >= 0.0).then(|| 20.0 * (share / 100.0).log10());
+        }
+        widgets::eval(t)
+    };
     let resp = ui
         .push_id(id, |ui| {
             let mut hot = HotNumber::new(&mut v)

@@ -245,6 +245,37 @@ fn a_typed_level_goes_up_to_24_and_may_have_its_unit() {
     assert_eq!(typed([4.4, 6.8], 1, "3dB"), [4.4, 3.0]);
 }
 
+/// With percent chosen in its options the panel's numbers are in percent as well: 166 and 218.8,
+/// and 50 typed is −6.02 dB (AE 26.2.1).
+#[test]
+fn the_audio_panel_writes_levels_in_the_unit_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, layer) = with_sound(dir.path());
+    set_levels(&mut h, &layer, [4.4, 6.8]);
+    let state = json!({"percentage": true, "minimum_db": -12});
+    let mut panel = crate::panels::audio::AudioPanel::from_state(Some(&state));
+    let found = written(&mut h, &mut panel, |t| t == "166" || t == "218.8");
+    let texts: Vec<_> = found.iter().map(|t| t.0.as_str()).collect();
+    assert_eq!(texts, ["166", "218.8"]);
+    h.click(&mut panel, found[0].1.center(), Modifiers::NONE);
+    h.frame(&mut panel, vec![], Modifiers::NONE);
+    h.frame(&mut panel, vec![Event::Text("50".into())], Modifiers::NONE);
+    let enter = [true, false].map(|pressed| Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    let r = h.frame(&mut panel, enter.to_vec(), Modifiers::NONE);
+    h.apply(&r);
+    let [left, right] = levels(&h, &layer);
+    assert!(
+        (left + 6.0206).abs() < 1e-3 && right == 6.8,
+        "{left} {right}"
+    );
+}
+
 /// AE's Audio panel: the left side, both and the right one, of the one layer selected.
 #[test]
 fn the_audio_panel_sets_the_levels_of_the_selected_layer() {

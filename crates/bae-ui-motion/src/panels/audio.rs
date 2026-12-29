@@ -277,6 +277,7 @@ impl Panel for AudioPanel {
                 let style = common::NumStyle {
                     trim: true,
                     places: Some(1),
+                    share: options.percentage,
                     range: layer
                         .as_ref()
                         .and_then(|l| common::value_range(cx.stage, l, common::LEVELS)),
