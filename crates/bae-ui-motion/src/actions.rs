@@ -2892,7 +2892,7 @@ fn save_current_preview(cx: &mut PanelContext<'_>, session: &SharedSession, shif
             s.preview_options()
         };
         (
-            options.range.bounds(&info, s.time(&info.path)),
+            options.range_of(&info, s.time(&info.path)),
             options.resolution,
         )
     };

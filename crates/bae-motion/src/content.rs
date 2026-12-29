@@ -33,7 +33,7 @@ pub fn copy_content(stage: &Stage, prims: &[PrimPath]) -> Vec<CopiedContent> {
 }
 
 /// "Rectangle 2" → "Rectangle" (AE numbers copies from the base name).
-fn base_name(name: &str) -> &str {
+pub(crate) fn base_name(name: &str) -> &str {
     match name.rsplit_once(' ') {
         Some((base, n)) if !base.is_empty() && n.parse::<u32>().is_ok() => base,
         _ => name,
