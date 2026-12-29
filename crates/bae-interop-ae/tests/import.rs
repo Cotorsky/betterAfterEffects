@@ -368,6 +368,8 @@ fn audio_levels_change_sides_on_the_way_in_and_out() {
     let back = bae_interop_ae::export::export(&r.stage, &Default::default());
     let mut has = Vec::new();
     levels(&mut serde_json::to_value(&back).unwrap(), &mut has, false);
+    // (Every layer goes back with its levels, those that nobody set, too.)
+    has.retain(|l| *l != serde_json::json!([0.0, 0.0]));
     assert_eq!(has, had);
     std::fs::remove_dir_all(&dir).ok();
 }
