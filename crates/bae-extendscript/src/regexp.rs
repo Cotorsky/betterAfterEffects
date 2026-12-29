@@ -320,4 +320,19 @@ mod tests {
         let text = u(&"a".repeat(40));
         assert!(r.exec(&re, &text, 0, None).is_err());
     }
+
+    /// A match that took too long leaves nothing behind: the next one is as good as ever. (By the
+    /// author of #2858.)
+    #[test]
+    fn after_a_time_out_matching_goes_on() {
+        let mut r = Regexps::new(Arc::new(AtomicBool::new(false)));
+        let slow = r.compile(JsString::of("(a*)*b"), Flags::default()).unwrap();
+        let text = u(&"a".repeat(40));
+        let past = Instant::now() - std::time::Duration::from_millis(1);
+        let stopped = r.exec(&slow, &text, 0, Some(past));
+        assert!(matches!(stopped, Err(Failed::Stopped)));
+        let number = r.compile(JsString::of("(\\d+)"), Flags::default()).unwrap();
+        let found = r.exec(&number, &u("v42"), 0, None).ok().unwrap();
+        assert_eq!(found, Some(vec![Some((1, 3)), Some((1, 3))]));
+    }
 }
