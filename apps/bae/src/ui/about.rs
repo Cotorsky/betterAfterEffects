@@ -29,6 +29,8 @@ const HOW_TO_REPORT: &str = "Opens GitHub with BAE's version, the system and the
 const COPIED: f64 = 1.5;
 
 pub const ZH: &[(&str, &str)] = &[
+    // (The command's name too: the shell's menu says it before that table is in.)
+    ("Report a Problem...", "报告问题..."),
     ("Click to copy", "点一下复制"),
     ("Copied", "已复制"),
     ("What's New", "更新了什么"),
