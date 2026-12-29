@@ -3626,16 +3626,24 @@ fn import_file_and_files_dropped_on_the_project_panel() {
 /// long as one likes (AE). Two of them were a film of two frames.
 #[test]
 fn dropped_numbered_pictures_are_stills() {
-    let dir = tempfile::tempdir().unwrap();
-    let pictures = ["图1.png", "图2.png"].map(|name| dir.path().join(name));
-    for picture in &pictures {
+    let (dir, alone) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let both = ["图1.png", "图2.png"].map(|name| dir.path().join(name));
+    // One picture with a number and none beside it: a film of one frame before.
+    let one = [alone.path().join("图7.png")];
+    for picture in both.iter().chain(&one) {
         std::fs::write(picture, PNG_1X1).unwrap();
     }
     let fixed = [
         ("import.still_footage_duration_mode", "fixed_duration"),
         ("import.still_footage_duration_timecode", "0:00:03:00"),
     ];
-    for (dropped, fixed_length) in [(1, false), (2, false), (2, true)] {
+    for (pictures, fixed_length) in [
+        (&one[..], false),
+        (&both[..1], false),
+        (&both[..], false),
+        (&both[..], true),
+    ] {
+        let dropped = pictures.len();
         let mut h = Harness::new();
         let (comp, _, _) = h.comp_with_layers();
         let mut prefs = bae_prefs::Preferences::default();
@@ -3653,7 +3661,7 @@ fn dropped_numbered_pictures_are_stills() {
         for panel in ["project", "composition"] {
             let raw = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
-                dropped_files: (pictures[..dropped].iter())
+                dropped_files: (pictures.iter())
                     .map(|p| std::sync::Arc::new(Dropped(p.clone())) as _)
                     .collect(),
                 events: vec![egui::Event::PointerMoved(pos2(200.0, 200.0))],
