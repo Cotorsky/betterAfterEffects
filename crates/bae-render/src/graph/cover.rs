@@ -133,7 +133,7 @@ impl Builder<'_, '_> {
             least: 0,
         };
         // In other light than the buffers' every blend reads what is below.
-        if self.blend_gamma.is_some() || region.is_empty() {
+        if self.blend_gamma.is_some() || region.is_empty() || self.whole_layers {
             return cover;
         }
         for (index, layer) in comp.layers.iter().enumerate().skip(first) {
