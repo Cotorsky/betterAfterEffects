@@ -59,6 +59,10 @@ MOVIES = {
     "rest": (even(100, 3000), 60 * 3000, ["-bf", "2", "-g", "50"]),
     "shaky": (shaky(), 3003, ["-bf", "2", "-g", "30"]),
     "fast": (fast(), 750, ["-bf", "2", "-g", "60"]),
+    # In fragments: the first one in the header, whose length is not the movie's; and without edits, so
+    # that the first picture comes as late as the later ones are reordered.
+    "parts": (even(100, 3000), None, ["-bf", "0", "-g", "10", "-movflags", "frag_keyframe"]),
+    "parts-b": (even(100, 3000), None, ["-bf", "2", "-g", "10", "-movflags", "frag_keyframe+empty_moov"]),
     "phone": (phone(120), 3000, ["-bf", "2", "-g", "30"]),
     "screen": (screen(), 9000, ["-bf", "3", "-g", "250"]),
 }
