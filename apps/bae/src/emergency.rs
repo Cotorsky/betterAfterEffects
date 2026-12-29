@@ -186,6 +186,8 @@ fn write(job: &CopyJob, dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
         .find(|p| std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == ErrorKind::NotFound))
         .context("no name is free")?;
     job.write(&target)?;
+    // (It is promised to the user: seen, not assumed.)
+    anyhow::ensure!(target.is_file(), "the copy is not there");
     crate::autosave::own::wrote_while_crashing(&target);
     Ok(target)
 }
