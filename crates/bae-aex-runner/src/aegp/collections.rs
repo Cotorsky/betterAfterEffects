@@ -185,7 +185,7 @@ unsafe extern "C" fn erase(
 fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
     type H = ae::AEGP_Collection2H;
     type E = ae::A_Err;
-    let (get, add) = if version < ae::kAEGPCollectionSuiteVersion2 as i32 {
+    let (item, push) = if version < ae::kAEGPCollectionSuiteVersion2 as i32 {
         (
             slot!(
                 item_1,
@@ -221,8 +221,8 @@ fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
             "AEGP_GetCollectionNumItems",
             slot!(count, unsafe extern "C" fn(H, *mut ae::A_u_long) -> E),
         ),
-        ("AEGP_GetCollectionItemByIndex", get),
-        ("AEGP_CollectionPushBack", add),
+        ("AEGP_GetCollectionItemByIndex", item),
+        ("AEGP_CollectionPushBack", push),
         (
             "AEGP_CollectionErase",
             slot!(

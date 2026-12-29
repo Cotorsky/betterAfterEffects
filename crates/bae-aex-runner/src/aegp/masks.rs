@@ -352,6 +352,33 @@ unsafe fn answer<T>(
     }
 }
 
+/// AEGP_GetMaskName (to AEGP_MaskSuite4): a buffer of AE's mask name size.
+unsafe extern "C" fn mask_name(m: ae::AEGP_MaskRefH, name: *mut ae::A_char) -> ae::A_Err {
+    let text = match draws() {
+        // SAFETY: the plug-in's handle, in a command.
+        true => unsafe { mask(m) }.map(|(_, m)| m.name.clone()),
+        // SAFETY: the plug-in's handle, in a command or idle hook.
+        false => unsafe { now(m) }.map(|(_, fact)| fact.name),
+    };
+    let (Some(text), false) = (text, name.is_null()) else {
+        return bad();
+    };
+    let bytes = crate::host::platform_text_in(&text, ae::AEGP_MAX_MASK_NAME_SIZE as usize);
+    // SAFETY: the plug-in's buffer of AEGP_MAX_MASK_NAME_SIZE bytes.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr().cast(), name, bytes.len()) };
+    ok()
+}
+
+/// AEGP_SetMaskName (AEGP_MaskSuite3 and 4).
+unsafe extern "C" fn set_mask_name(m: ae::AEGP_MaskRefH, name: *mut ae::A_char) -> ae::A_Err {
+    // SAFETY: the plug-in's NUL-terminated text.
+    let Some(name) = (unsafe { idle::name(name.cast_const().cast(), false) }) else {
+        return bad();
+    };
+    // SAFETY: the plug-in's handle.
+    unsafe { change(m, &format!("p.name = {};", idle::quoted(&name))) }
+}
+
 /// AEGP_GetMaskInvert.
 unsafe extern "C" fn mask_invert(m: ae::AEGP_MaskRefH, out: *mut ae::A_Boolean) -> ae::A_Err {
     // SAFETY: the plug-in's handle and out value.
@@ -882,6 +909,14 @@ pub(super) fn mask_suite(version: i32) -> Option<*const std::ffi::c_void> {
         (
             "AEGP_DisposeMask",
             slot!(dispose_mask, unsafe extern "C" fn(M) -> E),
+        ),
+        (
+            "AEGP_GetMaskName",
+            slot!(mask_name, unsafe extern "C" fn(M, *mut ae::A_char) -> E),
+        ),
+        (
+            "AEGP_SetMaskName",
+            slot!(set_mask_name, unsafe extern "C" fn(M, *mut ae::A_char) -> E),
         ),
         (
             "AEGP_GetMaskInvert",

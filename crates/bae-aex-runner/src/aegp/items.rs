@@ -415,6 +415,12 @@ fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
         item_label,
         unsafe extern "C" fn(I, *mut ae::AEGP_LabelID) -> E
     ));
+    fns.push(f!(
+        "AEGP_GetNextItem",
+        super::project::next_of_all,
+        unsafe extern "C" fn(I, *mut I) -> E
+    ));
+    fns.extend(super::footage::of_items());
     fns.extend(super::library::given(version));
     // Comments became UTF-16 handles in AEGP_ItemSuite9, names in AEGP_ItemSuite8.
     if version >= ae::kAEGPItemSuiteVersion9 as i32 {
