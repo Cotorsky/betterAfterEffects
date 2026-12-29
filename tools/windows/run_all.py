@@ -47,7 +47,7 @@ TOO_SLOW = ["CC Drizzle", "CC Particle Systems II"]
 # Its name, the script with its arguments, how many minutes it may take.
 PICTURES = [
     ("shaders", ["shipped_shaders.py"], 15),
-    ("shader_scenes", ["shipped_shaders.py", "--scenes", os.path.join(HERE, "shipped_scenes.jsx")], 15),
+    *((f"shader_scenes_{part}", ["shipped_shaders.py", "--scenes", os.path.join(HERE, "shipped_scenes.jsx"), "--part", f"{part}/4"], 15) for part in range(1, 5)),
     *((f"shader_variants_{part}", ["effect_variants.py", "--part", f"{part}/4", "--minutes", "30", "--skip", *TOO_SLOW], 40) for part in range(1, 5)),
 ]
 
