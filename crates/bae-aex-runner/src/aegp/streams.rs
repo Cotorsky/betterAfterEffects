@@ -1905,7 +1905,10 @@ unsafe extern "C" fn get_expression<const WIDE: bool>(
             }
         }
     };
-    *out = text_handle(&text, !WIDE);
+    *out = match WIDE {
+        true => utf16_handle(&text),
+        false => text_handle(&text, true),
+    };
     ok()
 }
 
