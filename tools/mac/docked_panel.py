@@ -47,13 +47,21 @@ def osa(text, language="JavaScript"):
     return done.stdout.strip()
 
 
+def ours():
+    """What is sent goes to whatever is in front: that has to be the BAE of this test, or it ends here."""
+    front = osa('ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier')
+    assert front == str(ours.pid), f"the program in front is {front}, not BAE ({ours.pid}): nothing was sent"
+
+
 def click(x, y, right=False):
+    ours()
     down, up, button = (3, 4, 1) if right else (1, 2, 0)
     osa(EVENTS + f"mouse(5, {x}, {y}); mouse({down}, {x}, {y}, {button}); mouse({up}, {x}, {y}, {button});")
     time.sleep(0.4)
 
 
 def key(name, command=False):
+    ours()
     osa(EVENTS + f"key({KEYS[name]}, {0x100000 if command else 0});")
     time.sleep(0.4)
 
@@ -93,6 +101,7 @@ class Test:
         log = open(os.path.join(self.out, "bae.txt"), "ab")
         program = os.path.join(self.app, "Contents", "MacOS", "bae")
         self.bae = subprocess.Popen([program, "--log", "info"], stdout=log, stderr=log, env={**os.environ, "BAE_HOME": self.home})
+        ours.pid = self.bae.pid
         self.width, self.height = [int(v) for v in osa('ObjC.import("AppKit"); const f = $.NSScreen.mainScreen.frame.size; f.width + " " + f.height').split()]
         time.sleep(25)
         size = (int(self.width * 0.9), int(self.height * 0.8)) if self.restored else (self.width, self.height - 30)
