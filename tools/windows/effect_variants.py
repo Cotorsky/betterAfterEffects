@@ -24,7 +24,7 @@ import time
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 import shipped_shaders
-from shipped_shaders import KINDS, NEAR, Bae
+from shipped_shaders import KINDS, NEAR, H, W, Bae
 
 # A mean difference (of 255) nobody sees: single points at the edges of a fractal.
 HARDLY = 0.1
@@ -64,8 +64,9 @@ class Drawer(threading.Thread):
     def effect(self, name, folder):
         """A script may run for 30 seconds only, so a few pictures at a time."""
         lines, first, many = [], 0, 12
+        step = self.step(name, folder)
         while True:
-            values = {"NAME": name, "OUT": folder.replace("\\", "/"), "AT": 0.5, "FROM": first, "MANY": many}
+            values = {"NAME": name, "OUT": folder.replace("\\", "/"), "AT": 0.5, "STEP": step, "FROM": first, "MANY": many}
             try:
                 said = str(self.bae.script("".join(f"var {k} = {json.dumps(v)};\n" for k, v in values.items()) + self.source))
             except (SystemExit, OSError) as ended:
@@ -83,6 +84,18 @@ class Drawer(threading.Thread):
             if not more:
                 return lines
             first += many
+
+    def step(self, name, folder):
+        """How far values can be moved with something left to see: an empty picture is the same everywhere."""
+        for step in (1, 0.3, 0.1, 0.03):
+            values = {"NAME": name, "OUT": folder.replace("\\", "/"), "AT": 0.5, "STEP": step, "FROM": 1, "MANY": 1}
+            try:
+                said = str(self.bae.script("".join(f"var {k} = {json.dumps(v)};\n" for k, v in values.items()) + self.source))
+                if said.startswith("1.png") and len(shown(os.path.join(folder, "1.png")).getcolors(W * H)) > 2:
+                    return step
+            except (SystemExit, OSError):
+                self.start_bae()
+        return 1
 
     def by_tools(self, name, effect, *calls):
         def call(tool, arguments):
@@ -159,9 +172,13 @@ def compare(tested, shipped):
     """Per effect: (name, pictures that differ, pictures, worst mean, worst peak, what, the two pictures, empty in); and what was not drawn."""
     off, failed, pictures = [], [], 0
     for name, ways in tested.items():
-        others, worst, count, empty = {what: (file, error) for what, file, error in shipped.get(name, [])}, None, 0, set()
+        # By the number of the picture: two menus of an effect may have the same name.
+        def key(what, file):
+            return os.path.basename(file) if file else what
+
+        others, worst, count, empty = {key(what, file): (file, error) for what, file, error in shipped.get(name, [])}, None, 0, set()
         for what, file, error in ways:
-            other, other_error = others.get(what, (None, "not there"))
+            other, other_error = others.get(key(what, file), (None, "not there"))
             if not file or not other:
                 failed.append(f"{name}, {what}: tested: {error or 'drawn'} | shipped: {other_error or 'drawn'}")
                 continue
