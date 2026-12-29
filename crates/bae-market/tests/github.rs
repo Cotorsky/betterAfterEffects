@@ -176,8 +176,8 @@ fn the_newest_release_is_installed_and_updated_from_the_same_repository() {
     let update = update.unwrap();
     assert_eq!(update.version.to_string(), "1.1.0");
     assert_eq!(update.changes.en, "New in 1.1.0.");
-    // (Nobody has looked at it: the user says when.)
-    assert!(!update.comes_by_itself());
+    // (Nobody has looked at it, but it is tried small before it is drawn.)
+    assert!(update.comes_by_itself());
     let never = AtomicBool::new(false);
     let fetched = world.market.fetch_update(&update, None, &never, &|_| {});
     let (staged, origin) = fetched.unwrap();
