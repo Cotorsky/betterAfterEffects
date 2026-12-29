@@ -459,7 +459,11 @@ impl FileAudio {
         };
         let core = native.as_ref().ok().filter(|reader| !reader.searched);
         let core = core.map(NativeAudio::core_rate);
-        let backend = match crate::system_sound::SystemSound::open(path, core) {
+        let system = match bare::is_for_the_system(path) {
+            true => crate::system_sound::SystemSound::open(path, core),
+            false => Err(MediaError::decode(path, "not a known kind of file")),
+        };
+        let backend = match system {
             Ok(reader) => Reader::System(Box::new(reader)),
             Err(system) => {
                 tracing::debug!(%system, path = %path.display(), "no system decoder for this sound");

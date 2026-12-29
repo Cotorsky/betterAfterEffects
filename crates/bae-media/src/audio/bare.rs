@@ -51,6 +51,49 @@ pub(super) fn is_what_it_seems(path: &Path, kind: &str) -> bool {
     false
 }
 
+/// Whether the system may be asked for the sound: it searches files it does not know, too
+/// (Windows gives noise for DTS and DV). One that begins as some container does, or is a stream
+/// by its extension.
+pub(super) fn is_for_the_system(path: &Path) -> bool {
+    let ext = path.extension().unwrap_or_default();
+    if NAMES.iter().any(|name| ext.eq_ignore_ascii_case(name)) {
+        return true;
+    }
+    let mut b = Vec::new();
+    let read = std::fs::File::open(path).and_then(|file| file.take(512).read_to_end(&mut b));
+    read.is_ok() && begins_as_a_container(&b)
+}
+
+fn begins_as_a_container(b: &[u8]) -> bool {
+    const FIRST: [&[u8]; 14] = [
+        b"RIFF",
+        b"RF64",
+        b"RIFX",
+        b"riff",
+        b"FORM",
+        b"caff",
+        b"OggS",
+        b"FLV",
+        b"#!AMR",
+        b".snd",
+        // Matroska, Windows Media, a program stream of MPEG, AC-3.
+        &[0x1a, 0x45, 0xdf, 0xa3],
+        &[0x30, 0x26, 0xb2, 0x75],
+        &[0, 0, 1],
+        &[0x0b, 0x77],
+    ];
+    // QuickTime and MP4: the name of their first part.
+    const PARTS: [&[u8]; 9] = [
+        b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip", b"pnot", b"styp", b"uuid",
+    ];
+    // A transport stream: 0x47 in every packet, of 188 bytes, or of 192 with a time in front.
+    let packets = |at: usize, size: usize| (0..2).all(|i| b.get(at + i * size) == Some(&0x47));
+    FIRST.iter().any(|first| b.starts_with(first))
+        || PARTS.iter().any(|part| b.get(4..8) == Some(part))
+        || packets(0, 188)
+        || packets(4, 192)
+}
+
 /// Nine bytes of ten are in frames that end where the next one begins, and there are some.
 fn mostly_frames(bytes: &[u8]) -> bool {
     let (mut at, mut good, mut frames) = (0, 0, 0);
@@ -189,6 +232,15 @@ mod tests {
         let sevens = [21, 14, 7, 0].map(|at| (size >> at) as u8 & 127);
         let tag = [&b"ID3\x03\0\0"[..], &sevens, &vec![0xff; size as usize]].concat();
         assert!(seems(&[tag, mp3()].concat(), "mp3"));
+        // The system is not asked for what nobody knows.
+        assert!(!begins_as_a_container(&[
+            0x7f, 0xfe, 0x80, 0x01, 0xfc, 0x3c, 0x75, 0xb0
+        ]));
+        assert!(!begins_as_a_container(&[0x1f, 7, 0, 0xbf]) && !begins_as_a_container(b""));
+        assert!(begins_as_a_container(b"\0\0\0\x20ftypM4A "));
+        assert!(begins_as_a_container(
+            &[&[0x47; 1][..], &[0; 187], &[0x47; 9]].concat()
+        ));
         // What is called a sound is believed.
         let damaged = dir.path().join("sound.MP3");
         std::fs::write(&damaged, packed(&mp3(), &[1, 2, 3])).unwrap();
