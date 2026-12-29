@@ -706,6 +706,8 @@ pub fn set_max_percent(percent: u32) {
 /// The limit in percent of the system's GPU memory budget.
 pub fn max_percent() -> u32 {
     match MAX_PERCENT.load(Ordering::Relaxed) {
+        // (A film does not depend on it.)
+        _ if bae_gpu::level::exports() => bae_gpu::level::now().percent,
         0 => bae_gpu::level::now().percent,
         percent => percent,
     }

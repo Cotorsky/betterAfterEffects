@@ -5,7 +5,10 @@
 //!
 //! A level never changes what is exported: nothing in [`Limits`] may be used for a decision
 //! that a finished picture or sound shows. (What an effect may ask for goes by the card,
-//! whatever the level: `bae_render`'s `pictures_room`.) Only a preview may be drawn smaller.
+//! whatever the level: `bae_render`'s `pictures_room`.) Only a preview may be drawn smaller,
+//! and while something is exported ([`exporting`]) every level has the same numbers.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use parking_lot::RwLock;
 
@@ -282,9 +285,47 @@ pub fn limits(level: Option<Level>) -> Limits {
     }
 }
 
+/// So many exports are under way ([`exporting`]).
+static EXPORTS: AtomicUsize = AtomicUsize::new(0);
+
+/// While it lives a film is made, which no performance level has a part in: a layer that is
+/// drawn again because its picture had to go may be off by the last bit, and with less to
+/// have that happens elsewhere.
+#[derive(Debug)]
+pub struct Exporting(());
+
+/// From now on ([`Exporting`]).
+#[must_use]
+pub fn exporting() -> Exporting {
+    EXPORTS.fetch_add(1, Ordering::Relaxed);
+    Exporting(())
+}
+
+impl Drop for Exporting {
+    fn drop(&mut self) {
+        EXPORTS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// The numbers in effect. Costs next to nothing.
 pub fn now() -> Limits {
-    match chosen() {
+    in_effect(chosen(), exports())
+}
+
+/// Whether an export is under way ([`exporting`]).
+pub fn exports() -> bool {
+    EXPORTS.load(Ordering::Relaxed) > 0
+}
+
+fn in_effect(chosen: Chosen, exports: bool) -> Limits {
+    match chosen {
+        // (How many at once: the user's own numbers count.)
+        Chosen::Custom(own) if exports => Limits {
+            frames: own.frames.max(1),
+            plug_in_processes: own.plug_in_processes.max(1),
+            ..USUAL
+        },
+        _ if exports => USUAL,
         Chosen::Auto => limits(None),
         Chosen::Level(level) => limits(Some(level)),
         Chosen::Custom(own) => Limits {
@@ -337,6 +378,32 @@ mod tests {
             [8, 16, 18, 24, 32, 36, 64].map(|ram| Level::of(with(Kind::Unified, ram))),
             [Medium, High, High, VeryHigh, VeryHigh, Ultra, Ultra]
         );
+    }
+
+    /// Films are made with the same numbers whatever the level; the user's own ones count.
+    #[test]
+    fn no_level_has_a_part_in_an_export() {
+        for level in Level::ALL {
+            assert_eq!(in_effect(Chosen::Level(level), true), USUAL);
+        }
+        assert_eq!(in_effect(Chosen::Auto, true), USUAL);
+        let low = in_effect(Chosen::Level(Level::Low), false);
+        assert!(low.most < USUAL.most && low.frames < USUAL.frames);
+        let own = Chosen::Custom(Custom {
+            percent: 30,
+            drawn_least: 0,
+            decoders: 1,
+            frames: 2,
+            plug_in_processes: 1,
+            play_pixels: 1,
+        });
+        let now = in_effect(own, true);
+        assert_eq!((now.frames, now.plug_in_processes), (2, 1));
+        assert_eq!(
+            (now.percent, now.drawn_least),
+            (USUAL.percent, USUAL.drawn_least)
+        );
+        assert_eq!(in_effect(own, false).percent, 30);
     }
 
     /// What `nvidia-smi` and what Windows say of a card sold with 8 GB.

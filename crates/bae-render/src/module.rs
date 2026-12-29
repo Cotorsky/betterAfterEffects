@@ -270,16 +270,6 @@ fn args(cmd: clap::Command) -> clap::Command {
             .help("Encoder threads for image sequences (default: one per core)"),
     )
     .arg(
-        Arg::new("performance-level")
-            .long("performance-level")
-            .value_name("LEVEL")
-            .value_parser(["auto", "low", "medium", "high", "very_high", "ultra"])
-            .help(
-                "How much of the computer to take for this export (default: what Preferences \
-                 say); the picture is the same with every level",
-            ),
-    )
-    .arg(
         Arg::new("memory")
             .long("memory")
             .value_name("SIZE")
@@ -588,6 +578,7 @@ fn run(
     wording: &Wording,
 ) -> anyhow::Result<ExitCode> {
     let entered = Instant::now();
+    let _exporting = bae_gpu::level::exporting();
     let project_path = m.get_one::<PathBuf>("project").expect("required");
     let comp_arg = m.get_one::<String>("comp").expect("required");
     let json = m.get_flag("json");
@@ -715,10 +706,6 @@ fn run(
     );
     settings.validate(rate, &request)?;
 
-    if let Some(key) = m.get_one::<String>("performance-level") {
-        use bae_gpu::level::{Chosen, Level, choose};
-        choose(Level::from_key(key).map_or(Chosen::Auto, Chosen::Level));
-    }
     #[cfg(feature = "media")]
     if let Some(bytes) = m.get_one::<u64>("memory") {
         bae_media::memory::set_most(*bytes);
