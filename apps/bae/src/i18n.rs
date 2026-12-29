@@ -354,17 +354,14 @@ const ZH: &[(&str, &str)] = &[
         "显卡停止了响应。BAE 已重新连接显卡；工程没有改动，缓存的帧已清空。",
     ),
     (
-        crate::shell::GPU_GONE,
-        "显卡没有反应了，BAE 没法继续，只能先退出。",
+        crate::shell::GPU_GONE_KEPT,
+        "显卡驱动停了，没存的改动已经留了一份，下次打开 BAE 时可以恢复。",
     ),
     (
-        crate::shell::PROJECT_KEPT,
-        "你的工程存好了。再打开 BAE，会问你要不要打开它。",
+        crate::shell::GPU_GONE_NOT_KEPT,
+        "显卡驱动停了，BAE 只能退出。上次保存以后的改动没能存下来：{why}",
     ),
-    (
-        crate::shell::PROJECT_NOT_KEPT,
-        "上次保存以后的改动没能存下来：{why}",
-    ),
+    (crate::shell::GPU_GONE, "显卡驱动停了，BAE 只能退出。"),
     (
         crate::shell::NO_CARD,
         "没有找到能用的显卡，BAE 打不开。请更新显卡驱动，或者重启电脑再试。",
@@ -508,7 +505,7 @@ const ZH: &[(&str, &str)] = &[
     ),
     (
         crate::ui::crash_repair::CARD_MESSAGE,
-        "上次打开时显卡没有反应了，BAE 只能退出。",
+        "上次打开时显卡驱动停了，BAE 只能退出。",
     ),
     (
         crate::ui::crash_repair::COPY_SAVED,

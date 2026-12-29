@@ -97,11 +97,13 @@ def case(kind, exe, out, r):
     first.bae.shot("message")
     said = words(window) if window else ""
     r.add(bool(window), f"{kind}: it says why it ends, after {time.time() - began:.0f} s: {said[:260]!r}")
-    r.add("project is kept" in said or "存好了" in said, f"{kind}: and that the project is kept")
+    r.add("not saved is kept" in said or "留了一份" in said, f"{kind}: and that a copy is kept")
     if window:
         press(ENTER)
     r.add(until(lambda: first.bae.process.poll() is not None, 40, None) is not None, f"{kind}: then it ends, with {first.bae.process.poll()}")
     copies = [f for f in glob.glob(os.path.join(out, "**", "*crash recovery*.bae"), recursive=True)]
+    if kind != "untitled":
+        r.add(os.path.isfile(project) and os.path.abspath(project) not in map(os.path.abspath, copies), f"{kind}: beside the project, not in its place")
     r.add(len(copies) == 1 and all(holds(exe, copies[0], name) for name in want), f"{kind}: the copy has {want}: {[os.path.relpath(c, out) for c in copies]}")
     if second:
         r.add(second.bae.process.poll() is None and any("UNSAVED" in c for c in second.bae.comps()), "team: the other one goes on, with all of it")
@@ -112,7 +114,7 @@ def case(kind, exe, out, r):
     again = Session(exe, out)
     asked = until(lambda: [n[0] for n in again.panels.read() if "last session" in n[0] or "上次打开" in n[0]], 30, None)
     again.bae.shot("next_start")
-    r.add(bool(asked) and any("graphics card" in a or "显卡" in a for a in asked), f"{kind}: the next start says it was the card: {asked}")
+    r.add(bool(asked) and any("graphics driver" in a or "显卡" in a for a in asked), f"{kind}: the next start says it was the card: {asked}")
     r.add(again.button("Open Project|打开项目"), f"{kind}: and offers the project")
     r.add(bool(until(lambda: any("UNSAVED" in c for c in again.bae.comps()), 90, None)), f"{kind}: it opens with what was not saved: {again.bae.comps()}")
     time.sleep(3)

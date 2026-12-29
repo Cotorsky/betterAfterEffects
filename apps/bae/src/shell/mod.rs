@@ -103,14 +103,11 @@ pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. 
 /// `BAE_DEBUG_LOSE_CARD=<file>`: once the file is there the device is removed as by the
 /// system; while `gone` is in it no other is found. For `tools/windows/card_gone.py`.
 const DEBUG_LOSE_CARD: &str = "BAE_DEBUG_LOSE_CARD";
-/// BAE ends: the card was lost and cannot be had again.
-pub(crate) const GPU_GONE: &str =
-    "The graphics card stopped responding and BAE cannot go on without it.";
-/// What became of the open project then.
-pub(crate) const PROJECT_KEPT: &str =
-    "Your project is kept. Start BAE again: it asks whether to open it.";
-pub(crate) const PROJECT_NOT_KEPT: &str =
-    "What was changed since the project was last saved could not be kept: {why}";
+/// BAE ends: the card was lost and cannot be had again. What became of the open project,
+/// or that there was none.
+pub(crate) const GPU_GONE_KEPT: &str = "The graphics driver stopped. A copy of what was not saved is kept, and can be restored the next time BAE starts.";
+pub(crate) const GPU_GONE_NOT_KEPT: &str = "The graphics driver stopped, and BAE has to end. What was changed since the project was last saved could not be kept: {why}";
+pub(crate) const GPU_GONE: &str = "The graphics driver stopped, and BAE has to end.";
 /// BAE does not start.
 pub(crate) const NO_CARD: &str = "BAE found no graphics card it can use and cannot start. Update the graphics driver, or restart the computer.";
 /// Other programs have the graphics card's memory, and BAE gave some back for them.
@@ -4083,16 +4080,11 @@ impl Shell {
         if self.smoke.is_none() {
             let outcomes =
                 crash::report_fatal(&format!("{}: {error:#}", crate::emergency::CARD_GONE));
-            let mut words = tr(GPU_GONE).to_owned();
-            let project = match crate::emergency::of_the_project(&outcomes) {
-                Some(Ok(_)) => Some(tr(PROJECT_KEPT).to_owned()),
-                Some(Err(why)) => Some(tr(PROJECT_NOT_KEPT).replace("{why}", why)),
-                None => None,
+            let words = match crate::emergency::of_the_project(&outcomes) {
+                Some(Ok(_)) => tr(GPU_GONE_KEPT).to_owned(),
+                Some(Err(why)) => tr(GPU_GONE_NOT_KEPT).replace("{why}", why),
+                None => tr(GPU_GONE).to_owned(),
             };
-            if let Some(project) = project {
-                words.push_str("\n\n");
-                words.push_str(&project);
-            }
             self.last_words = Some(words);
         }
         self.fail(event_loop, error);

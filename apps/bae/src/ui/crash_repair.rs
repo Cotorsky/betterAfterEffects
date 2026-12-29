@@ -15,7 +15,7 @@ pub const START_IN_SAFE_MODE: &str = "crash_repair.start_in_safe_mode";
 pub const MESSAGE: &str = "We detected a crash in your last session. Crashes can potentially be caused by faulty plugins. We recommend starting a Safe Mode session in order to diagnose the problem. During a Safe Mode session installed plugins are not loaded.";
 /// The text instead where no plug-in is to blame: the graphics card stopped.
 pub const CARD_MESSAGE: &str =
-    "The graphics card stopped responding in your last session, and BAE had to end.";
+    "The graphics driver stopped in your last session, and BAE had to end.";
 /// The recovery copy line (AE 26's words from its crash alert).
 pub const COPY_SAVED: &str = "A copy of your project was saved at: {path}.";
 
