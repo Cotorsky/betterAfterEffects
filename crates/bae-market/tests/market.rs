@@ -272,7 +272,10 @@ fn what_came_with_bae_needs_no_net() {
     fs::create_dir_all(app.join("market/packages")).unwrap();
     let package = format!("packages/{ID}-1.0.0.baeplugin");
     for name in ["catalog.signed", package.as_str()] {
-        let served = world.server.files.lock().unwrap()[name].clone();
+        let page = world.server.files.lock().unwrap()[name].clone();
+        let server::Page::File(served) = page else {
+            panic!("{name}");
+        };
         fs::write(app.join("market").join(name), served).unwrap();
     }
     let user = |name: &str, address: String| {
