@@ -143,10 +143,9 @@ impl Made<'_> {
         if let Some(effect) = (self.definition)(&node.match_name) {
             let of_path = effect.params.iter().filter(|p| p.kind == ParamKind::Path);
             paths.extend(of_path.map(|p| p.id));
+            // (One people named is called so in English, too.)
             if node.name.is_empty() {
                 node.name.clone_from(&effect.name);
-            } else {
-                node.english.clone_from(&effect.name);
             }
             let effect = Definition::of(effect);
             node.definition = Some(effect.id);

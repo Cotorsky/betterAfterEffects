@@ -70,6 +70,8 @@ for node in nodes:
         open_items[-1][2].append(line(node, depth - open_items[-1][1]))
     groups[depth] = group
 
+# (After Effects has these in its own language only.)
+english |= {"ADBE Data Group": "Data", "ADBE Layer Sets": "Sets"}
 text = table.read_text(encoding="utf-8")
 text = text.split("[items]\n")[0]
 lines = []
