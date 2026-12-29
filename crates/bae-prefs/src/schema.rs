@@ -56,6 +56,8 @@ pub enum Kind {
     },
     /// System default or the stable ID of a native audio output device.
     AudioOutput,
+    /// The name of a graphics card of this computer; empty: BAE chooses.
+    GraphicsCard,
     /// Label index 0..=16, shown as label names with swatches.
     Label,
     /// `#rrggbb` color swatch.
@@ -131,6 +133,8 @@ pub struct Pref {
     pub quiet: bool,
     /// A setting BAE does not do yet: drawn greyed.
     pub unsupported: bool,
+    /// What it does, in English, where the label does not say: shown when the pointer is on it.
+    pub hint: &'static str,
 }
 
 impl Pref {
@@ -161,6 +165,7 @@ impl Pref {
             indent: false,
             quiet: false,
             unsupported: false,
+            hint: "",
         }
     }
     pub(crate) const fn unit(mut self, unit: &'static str) -> Self {
@@ -181,6 +186,10 @@ impl Pref {
     }
     pub(crate) const fn quiet(mut self) -> Self {
         self.quiet = true;
+        self
+    }
+    pub(crate) const fn hint(mut self, hint: &'static str) -> Self {
+        self.hint = hint;
         self
     }
     pub(crate) const fn unsupported(mut self) -> Self {
@@ -254,6 +263,9 @@ pub(crate) const fn choice(
 pub(crate) const fn audio_output(key: &'static str, text: &'static str, v: &'static str) -> Pref {
     Pref::new(key, text, Kind::AudioOutput, DefaultValue::Str(v))
 }
+pub(crate) const fn graphics_card(key: &'static str, text: &'static str) -> Pref {
+    Pref::new(key, text, Kind::GraphicsCard, DefaultValue::Str(""))
+}
 pub(crate) const fn label(key: &'static str, text: &'static str, v: i64) -> Pref {
     Pref::new(key, text, Kind::Label, DefaultValue::Int(v))
 }
@@ -292,6 +304,8 @@ pub enum Item {
     Table(&'static str, &'static [&'static str]),
     /// Notes the host fills, each a name with a text, below their title; nothing without any.
     Notes(&'static str),
+    /// Items shut away behind their title until the user opens them.
+    Fold(&'static str, &'static [Item]),
     /// Live preview drawn by the dialog (the expression editor's).
     Preview(&'static str),
     /// An item enabled only when the condition holds.
@@ -308,7 +322,9 @@ impl Item {
             for item in items {
                 match item {
                     Item::P(p) => out.push(p),
-                    Item::Row(list) | Item::Group(_, list) => settings(list, out),
+                    Item::Row(list) | Item::Group(_, list) | Item::Fold(_, list) => {
+                        settings(list, out)
+                    }
                     Item::Cols(cols) => cols.iter().for_each(|c| settings(c, out)),
                     Item::When(_, item) | Item::Only(_, item) => {
                         settings(std::slice::from_ref(*item), out)
@@ -364,6 +380,12 @@ pub static HIDDEN: &[Pref] = &[
         "Offer to Import from After Effects",
         true,
     ),
+    // BAE: the first start with performance levels asks for one, once.
+    b(
+        crate::keys::LEVEL_ASKED,
+        "The Performance Level Was Asked For",
+        false,
+    ),
     // BAE: the folders added on the page Plug-in & Script Folders, one on each line.
     text(crate::keys::ADDED_FOLDERS, "Added Folders", ""),
 ];
@@ -399,7 +421,7 @@ pub fn visit(items: &'static [Item], f: &mut impl FnMut(&'static Pref)) {
 fn visit_item(item: &'static Item, f: &mut impl FnMut(&'static Pref)) {
     match item {
         Item::P(p) => f(p),
-        Item::Row(items) | Item::Group(_, items) => visit(items, f),
+        Item::Row(items) | Item::Group(_, items) | Item::Fold(_, items) => visit(items, f),
         Item::Cols(cols) => {
             for col in *cols {
                 visit(col, f);
@@ -418,7 +440,7 @@ pub fn visit_here(items: &'static [Item], f: &mut impl FnMut(&'static Pref)) {
         match item {
             Item::Only(os, _) if !os.current() => {}
             Item::Only(_, item) | Item::When(_, item) => visit_here(std::slice::from_ref(*item), f),
-            Item::Row(items) | Item::Group(_, items) => visit_here(items, f),
+            Item::Row(items) | Item::Group(_, items) | Item::Fold(_, items) => visit_here(items, f),
             Item::Cols(cols) => {
                 for col in *cols {
                     visit_here(col, f);

@@ -464,6 +464,8 @@ pub struct Workspace {
     /// Preferences (app resource `Arc<PrefsStore>`; in memory when absent).
     prefs: Arc<bae_prefs::PrefsStore>,
     settings: bae_ui::settings::SettingsDialog,
+    /// The names of the graphics cards, and that of the one in use.
+    graphics_cards: (Vec<String>, String),
     audio_page_visible: bool,
     /// AE's Crash Repair Options at the launch after a crash.
     crash_repair: Option<super::crash_repair::CrashRepair>,
@@ -491,6 +493,10 @@ pub struct Workspace {
     aep_query: bool,
     /// The page Preferences showed last.
     settings_page: Option<&'static str>,
+    /// The first start with performance levels asks for one.
+    first_level: Option<super::performance::FirstLevel>,
+    /// Who has the graphics card's memory, on Preferences' page of it.
+    card_memory: super::card_memory::CardMemory,
     /// AE-style alerts in turn (the first shows), over everything else.
     alerts: std::collections::VecDeque<PendingAlert>,
     /// New versions of BAE; none in tests and where nobody looks.
@@ -550,6 +556,7 @@ impl Workspace {
             home: false,
             audio_page_visible: false,
             crash_repair: None,
+            graphics_cards: Default::default(),
             start_after_crash_repair: false,
             home_rows: None,
             ae_to_offer: None,
@@ -561,6 +568,8 @@ impl Workspace {
             host_requests: Vec::new(),
             aep_query: false,
             settings_page: None,
+            first_level: None,
+            card_memory: Default::default(),
             alerts: std::collections::VecDeque::new(),
             updates: None,
             busy: None,
@@ -615,11 +624,27 @@ impl Workspace {
         state.show(&mut self.settings);
     }
 
+    /// The graphics cards Preferences offer.
+    pub fn set_graphics_cards(&mut self, gpu: &bae_gpu::GpuContext) {
+        let mut names: Vec<String> = Vec::new();
+        for card in gpu.available_adapters() {
+            let software = card.device_type == bae_gpu::wgpu::DeviceType::Cpu;
+            if !software && !names.contains(&card.name) {
+                names.push(card.name.clone());
+            }
+        }
+        self.graphics_cards = (names, gpu.adapter_info().name.clone());
+    }
+
     /// Opens Preferences (macOS: Settings) on `page` (`general`, …).
     pub fn show_settings(&mut self, page: Option<&str>) {
         let current = self.prefs.current();
-        self.settings
-            .set_gpu_memory(bae_media::gpu_memory().map(|m| (m.budget, m.total)));
+        self.settings.set_levels(bae_ui::settings::Levels {
+            automatic: bae_gpu::level::automatic().key(),
+            details: bae_host::prefs::level_details,
+        });
+        let (cards, used) = &self.graphics_cards;
+        self.settings.set_graphics_cards(cards.clone(), used);
         self.settings.open(page, &current);
         // The default app for .aep files may have changed meanwhile.
         self.aep_query = true;
@@ -937,6 +962,39 @@ impl Workspace {
         self.clear_cache = Some(super::clear_cache::ClearCache::new(purge, false));
     }
 
+    /// BAE starts for its user, with a window: the performance level is asked for if it never
+    /// was.
+    pub fn offer_performance_level(&mut self) {
+        self.first_level = super::performance::FirstLevel::new(&self.prefs.current());
+    }
+
+    /// Whether that window is there: it waits for whatever else asks something.
+    fn asks_for_level(&self) -> bool {
+        self.first_level.is_some()
+            && bae_gpu::level::machine().is_some()
+            && self.crash_repair.is_none()
+            && self.alerts.is_empty()
+            && self.clear_cache.is_none()
+            && self.ae_import.is_none()
+            && !self.settings.is_open()
+    }
+
+    fn show_first_level(&mut self, ctx: &egui::Context) -> Option<Invocation> {
+        if !self.asks_for_level() {
+            return None;
+        }
+        let machine = bae_gpu::level::machine()?;
+        let window = self.first_level.as_mut()?;
+        if !window.show(ctx, &self.graphics_cards.1, machine) {
+            return None;
+        }
+        let window = self.first_level.take()?;
+        let mut prefs = (*self.prefs.current()).clone();
+        window.answer(&mut prefs);
+        let error = self.prefs.set(prefs).err()?;
+        Some(bae_ui::panel::settings_not_saved(&error))
+    }
+
     /// The last session crashed: show Crash Repair Options (`copy`: the
     /// recovery copy it wrote, when still on disk).
     pub fn offer_crash_repair(&mut self, copy: Option<std::path::PathBuf>) {
@@ -989,8 +1047,10 @@ impl Workspace {
         if self.home {
             self.home = false;
             // Native events can arrive before another frame refreshes the workbench.
+            let asks_for_level = self.asks_for_level();
             self.workbench.set_external_modal(
-                self.settings.is_open()
+                asks_for_level
+                    || self.settings.is_open()
                     || !self.alerts.is_empty()
                     || self.crash_repair.is_some()
                     || self.clear_cache.is_some()
@@ -1083,6 +1143,13 @@ impl Workspace {
             for (placeholder, value) in updates.infos() {
                 self.settings.set_info(placeholder, value);
             }
+        }
+        if self.settings.is_open() && self.settings.page() == super::card_memory::PAGE {
+            let media = resources.get::<Arc<bae_media::MediaLibrary>>();
+            let bar = self.card_memory.bar(ui.ctx(), media.map(|m| &**m));
+            self.settings.set_memory_bar(bar);
+        } else {
+            self.card_memory.closed();
         }
         let mut out = self.frame_ui(ui, status, doc, resources);
         out.extend(answered);
@@ -1251,8 +1318,10 @@ impl Workspace {
                 bae_ui::PanelId::new("composition"),
             );
         }
+        let asks_for_level = self.asks_for_level();
         self.workbench.set_external_modal(
-            self.settings.is_open()
+            asks_for_level
+                || self.settings.is_open()
                 || !self.alerts.is_empty()
                 || self.crash_repair.is_some()
                 || self.clear_cache.is_some()
@@ -1372,6 +1441,7 @@ impl Workspace {
                 out.extend(notice.inner);
             }
         }
+        out.extend(self.show_first_level(ui.ctx()));
         self.show_ae_import(ui.ctx(), resources);
         // Over Preferences when a button there opened it: drawn first, it
         // takes Enter and Esc before the Preferences window sees them.
@@ -1453,6 +1523,12 @@ impl Workspace {
                 false => self.ae_import_asked = true,
             }
             return None;
+        }
+        if inv.id == super::performance::LOWER {
+            let mut prefs = (*self.prefs.current()).clone();
+            super::performance::lower(&mut prefs);
+            let error = self.prefs.set(prefs).err()?;
+            return Some(bae_ui::panel::settings_not_saved(&error));
         }
         if self.workbench.handle(&inv, &cx) {
             return None;

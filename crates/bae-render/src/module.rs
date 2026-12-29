@@ -578,6 +578,7 @@ fn run(
     wording: &Wording,
 ) -> anyhow::Result<ExitCode> {
     let entered = Instant::now();
+    let _exporting = bae_gpu::level::exporting();
     let project_path = m.get_one::<PathBuf>("project").expect("required");
     let comp_arg = m.get_one::<String>("comp").expect("required");
     let json = m.get_flag("json");

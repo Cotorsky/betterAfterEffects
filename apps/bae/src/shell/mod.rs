@@ -77,8 +77,8 @@ use anyhow::Context as _;
 use bae_app::{App, AppBuilder, AppModule};
 use bae_gpu::viewport::{ViewportTextureId, ViewportTextureRegistry};
 use bae_gpu::{
-    DeviceLostSubscription, GpuContext, GpuContextDescriptor, GpuError, PresentModePreference,
-    SurfaceColorPreference, SurfaceOptions, WindowSurface, wgpu,
+    AdapterSelection, DeviceLostSubscription, GpuContext, GpuContextDescriptor, GpuError,
+    PresentModePreference, SurfaceColorPreference, SurfaceOptions, WindowSurface, wgpu,
 };
 use bae_platform::single_instance::SingleInstanceError;
 use bae_platform::{AppDirs, GlobalOptions, SettingsFile, SingleInstance, clipboard, crash};
@@ -104,9 +104,24 @@ pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. 
 pub(crate) const CROWDED_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.";
 /// The same, where the program that has most is known.
 pub(crate) const CROWDED_BY_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory, {program} the most ({most}). BAE takes less for now and is slower.";
+/// The card chosen in Preferences was given up (`graphics_card`).
+pub(crate) const CARD_NOTICE: &str = "BAE could not start with the graphics card “{card}” and has gone back to Automatic (Preferences > Memory & CPU).";
 pub(crate) const GPU_MEMORY_NOTICE: &str = "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.";
+/// Part of what BAE draws with is in the computer's memory ([`bae_media::memory::take_borrowed`]).
+pub(crate) const BORROWED_NOTICE: &str = "The graphics card's memory is not enough: BAE uses the computer's memory as well, which is slower.";
 use bae_ui::history::HistoryLog;
 use window_state::{WindowState, WorkbenchSettings};
+
+/// Environment variable: the window of the first start shows although BAE has a home of its
+/// own ([`starts_for_its_user`]).
+const FIRST_START_ENV: &str = "BAE_FIRST_START";
+
+/// Whether the user starts BAE, not a script or a test: those give it a home of its own.
+fn starts_for_its_user() -> bool {
+    let set = |name| std::env::var_os(name).is_some();
+    let measures = set("BAE_PLAY_REPORT");
+    set(FIRST_START_ENV) || !set(bae_platform::dirs::HOME_ENV) && !measures
+}
 
 /// [`CROWDED_NOTICE`] with its numbers.
 fn crowded_notice(crowded: &bae_media::memory::Crowded) -> String {
@@ -662,6 +677,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     if startup.is_none() && global.smoke_test.is_none() && !global.safe_mode {
         workspace.start_without_project();
     }
+    if global.smoke_test.is_none() && !global.safe_mode && starts_for_its_user() {
+        workspace.offer_performance_level();
+    }
 
     let folders = crate::folders::Searcher::new(&app, {
         let proxy = Proxy::new(proxy.clone());
@@ -749,6 +767,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         agent_pointers: crate::collab::AgentPointers::default(),
         editing_told: crate::collab::EditingTold::default(),
         editing_notice_at: None,
+        lower_level_offered: false,
         step_notice: Default::default(),
         plugin_failures: Default::default(),
         misplaced: None,
@@ -961,6 +980,8 @@ struct Shell {
     /// When the notice became “… is editing …”: a change right after it
     /// (the drag that started it ending) does not clear it.
     editing_notice_at: Option<Instant>,
+    /// The notice of too little graphics memory offered a lower performance level.
+    lower_level_offered: bool,
     /// What of the last thing the user did could not be done.
     step_notice: ui::step_notice::StepNotice,
     /// Plug-ins that could not be loaded and the user has not looked at.
@@ -1168,12 +1189,23 @@ impl Shell {
 
     /// Creates the GPU context, surface, egui state and renderer for `window`.
     fn create_view(&mut self, window: Arc<Window>) -> anyhow::Result<WindowView> {
-        let desc = self
+        let mut desc = self
             .app
             .resource::<GpuContextDescriptor>()
             .cloned()
             .unwrap_or_default();
-        let (gpu, surface) = GpuContext::new_with_surface(desc, window.clone())?;
+        let (gpu, surface) = match GpuContext::new_with_surface(desc.clone(), window.clone()) {
+            // The card the user chose does not work.
+            Err(_) if matches!(desc.adapter, AdapterSelection::Named(_)) => {
+                if let AdapterSelection::Named(card) = std::mem::take(&mut desc.adapter) {
+                    crate::graphics_card::gave_up(&self.prefs, card);
+                }
+                self.app.insert_resource(desc.clone());
+                GpuContext::new_with_surface(desc, window.clone())?
+            }
+            made => made?,
+        };
+        self.workspace.set_graphics_cards(&gpu);
         let size = window.inner_size();
         let options = SurfaceOptions {
             present_mode: if self.smoke.is_some() {
@@ -3091,8 +3123,24 @@ impl Shell {
     /// A GPU allocation failed (once per run): caches already gave memory
     /// back, BAE goes on with the last picture; the user learns why.
     fn show_gpu_memory_notice(&mut self) {
-        if bae_media::memory::take_notice() {
+        let out = bae_media::memory::take_notice();
+        let borrowed = bae_media::memory::take_borrowed();
+        if out {
             self.set_notice(tr(GPU_MEMORY_NOTICE).to_owned());
+        }
+        if borrowed {
+            self.set_notice(tr(BORROWED_NOTICE).to_owned());
+        }
+        // Offered once.
+        if (out || borrowed)
+            && !std::mem::replace(&mut self.lower_level_offered, true)
+            && bae_gpu::level::level().lower().is_some()
+            && let Some(view) = &mut self.view
+        {
+            view.status.notice_action = Some(ui::NoticeAction {
+                label: tr("Use a Lower Performance Level").to_owned(),
+                invocation: Invocation::new(ui::performance::LOWER),
+            });
         }
         if let Some(crowded) = bae_media::memory::take_crowded() {
             self.set_notice(crowded_notice(&crowded));
@@ -4519,6 +4567,12 @@ impl Shell {
         }
 
         if presented {
+            if self.last_present.is_none()
+                && let Some(card) = crate::graphics_card::started()
+            {
+                self.editing_notice_at = None;
+                (view.status).say(tr(CARD_NOTICE).replace("{card}", &card));
+            }
             self.last_present = Some(Instant::now());
             if let Some(updates) = &mut self.workspace.updates {
                 updates.window_shown(Instant::now());
@@ -5190,7 +5244,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                         .current()
                         .bool("startup_repair.show_system_compatibility_issues")
                 {
-                    self.set_notice(tr("BAE is using software rendering. Check that a hardware GPU driver is available.").to_owned());
+                    self.set_notice(tr("BAE found no graphics card it can use: the processor draws, which is much slower. If this computer has one, update its driver.").to_owned());
                 }
                 if self.menu.is_none() {
                     self.menu_lang = bae_ui::i18n::lang();

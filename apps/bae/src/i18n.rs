@@ -320,9 +320,34 @@ const ZH: &[(&str, &str)] = &[
         "Restart BAE with installed plugins disabled for this session?",
         "重新启动 BAE，并在本次运行中停用已安装的插件？",
     ),
+    ("Choose a Performance Level", "选一个性能档位"),
+    ("Start Using BAE", "开始使用"),
+    ("Automatic (recommended)", "自动（推荐）"),
+    ("This computer: {level}", "这台电脑用“{level}”"),
+    ("Keep my settings", "保留我现在的设置"),
     (
-        "BAE is using software rendering. Check that a hardware GPU driver is available.",
-        "BAE 正在使用软件渲染。请检查显卡驱动是否可用。",
+        "Exports are the same. You can change it in Preferences.",
+        "导出都一样，以后在首选项里能改",
+    ),
+    (
+        "No graphics card, or less than {b} GB",
+        "没有独立显卡，或显存不到 {b} GB",
+    ),
+    ("Less than {b} GB of memory", "内存不到 {b} GB"),
+    ("{a} to {b} GB", "{a} 到 {b} GB"),
+    ("{a} GB and more", "{a} GB 以上"),
+    ("No graphics card was found", "没有找到显卡"),
+    ("{card}, {n} GB", "{card}，{n} GB"),
+    ("{card}, {n} GB of memory", "{card}，{n} GB 内存"),
+    ("Drawn layers", "画好的图层"),
+    ("Decoded footage", "解码好的素材"),
+    ("Most: {program}", "最多的是 {program}"),
+    ("Other programs", "其他程序"),
+    ("Free", "空闲"),
+    ("Use a Lower Performance Level", "换成低一档"),
+    (
+        "BAE found no graphics card it can use: the processor draws, which is much slower. If this computer has one, update its driver.",
+        "没有能用的显卡，BAE 让处理器来画，会慢很多。电脑上有显卡的话，请更新显卡驱动。",
     ),
     (
         "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.",
@@ -331,6 +356,14 @@ const ZH: &[(&str, &str)] = &[
     (
         "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.",
         "显存不足：分几次画，会慢一些；画不出来的停在上一帧。工程没有受影响，可以照常保存。",
+    ),
+    (
+        "The graphics card's memory is not enough: BAE uses the computer's memory as well, which is slower.",
+        "显存不够，用了内存，会慢一些。",
+    ),
+    (
+        "BAE could not start with the graphics card “{card}” and has gone back to Automatic (Preferences > Memory & CPU).",
+        "用显卡“{card}”启动不了，BAE 已改回“自动”（首选项 > 内存和 CPU）。",
     ),
     (
         "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.",
