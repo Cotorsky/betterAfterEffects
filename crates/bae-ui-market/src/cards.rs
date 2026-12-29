@@ -488,15 +488,10 @@ fn address_ui(ui: &mut Ui, service: &Arc<Service>, address: &Address) {
     let bold = theme::bold(ui.ctx(), 12.5).unwrap_or_else(theme::body);
     let title = tr("Install {repository} from GitHub");
     let title = title.replace("{repository}", &address.to_string());
-    let (about, ink) = match failed {
-        Some(problem) => (problem, color::TRAFFIC_CLOSE),
-        None => {
-            let text = tr("Published by {owner}. Nobody at BAE has looked at it.");
-            let text = text.replace("{owner}", address.repository.owner());
-            let text = format!("{text} {}", tr(bae_market::github::MAY_HANG));
-            (text, color::TEXT_DIM)
-        }
-    };
+    // (Whose it is stays there when something went wrong: another try is one click away.)
+    let whose = tr("Published by {owner}. Nobody at BAE has looked at it.");
+    let whose = whose.replace("{owner}", address.repository.owner());
+    let whose = format!("{whose} {}", tr(bae_market::github::MAY_HANG));
     strip(ui, |ui| {
         // (Two lines high: the button is in the middle of both.)
         let size = vec2(ui.available_width(), 34.0);
@@ -512,7 +507,11 @@ fn address_ui(ui: &mut Ui, service: &Arc<Service>, address: &Address) {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 let title = egui::RichText::new(title).font(bold);
                 ui.add(egui::Label::new(title.color(color::TEXT_STRONG)).truncate());
-                ui.add(egui::Label::new(egui::RichText::new(about).color(ink)).wrap());
+                let failed = failed.map(|problem| (problem, color::TRAFFIC_CLOSE));
+                let whose = Some((whose, color::TEXT_DIM));
+                for (text, ink) in failed.into_iter().chain(whose) {
+                    ui.add(egui::Label::new(egui::RichText::new(text).color(ink)).wrap());
+                }
             });
         });
     });

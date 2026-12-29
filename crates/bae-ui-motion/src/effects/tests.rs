@@ -2041,6 +2041,60 @@ fn presets_of_plug_ins_are_listed_in_a_folder_with_their_name() {
     assert_eq!(listed(), [top]);
 }
 
+/// Scripts of plug-ins are no effects: a search for one says where it is and runs it. The way to
+/// the market takes the word along.
+#[test]
+fn a_search_says_where_scripts_are_and_goes_on_in_the_market() {
+    let mut fx = Fx::new();
+    fx.comp_with_layer();
+    let place = "Script: Animation > Script Tools";
+    let tool = browser::PluggedTool {
+        name: "Stagger Layers".into(),
+        find: "Stagger Layers\n错开图层".into(),
+        place: place.into(),
+        button: "Run".into(),
+        does: Invocation::new("script.org.example.stagger.go"),
+    };
+    let tools = browser::PluggedTools(Box::new(move || vec![tool.clone()]));
+    fx.resources.insert(tools);
+    let mut panel = browser::EffectsPanel::default();
+    let has = |texts: &[String], text: &str| texts.iter().any(|t| t == text);
+    assert!(!has(&drawn_texts(&fx, &mut panel), "Stagger Layers"));
+    panel.search("错开");
+    let texts = drawn_texts(&fx, &mut panel);
+    assert!(
+        has(&texts, "Stagger Layers") && has(&texts, place),
+        "{texts:?}"
+    );
+    let mut click = |text: &str| -> Vec<Invocation> {
+        let (_, out) = fx.frame_with_input("effects", &mut panel, Vec::new());
+        let pos = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == text => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        });
+        let pos = pos.unwrap_or_else(|| panic!("no {text}"));
+        let mut asked = Vec::new();
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let events = vec![egui::Event::PointerMoved(pos), button];
+            let (requests, _) = fx.frame_with_input("effects", &mut panel, events);
+            asked.extend(requests.invocations);
+        }
+        asked
+    };
+    assert_eq!(click("Run")[0].id, "script.org.example.stagger.go");
+    let market = click("Find More in the Plug-in Market...");
+    assert_eq!(market[0].params["id"], bae_ui::PLUGIN_MARKET);
+    assert_eq!(market[0].params["search"], "错开");
+}
+
 /// There can be thousands of presets: the panel lays out the ones in sight, and those further
 /// down are there when it is scrolled.
 #[test]
