@@ -574,10 +574,8 @@ version = "0.2.5"
 dependencies = [
  "bae-aex-host",
  "bae-app",
- "bae-catalog",
  "bae-color",
  "bae-gpu",
- "bae-i18n",
  "bae-interop-ae",
  "bae-ipc",
  "bae-model",
