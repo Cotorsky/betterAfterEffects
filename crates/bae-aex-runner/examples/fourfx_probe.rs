@@ -188,7 +188,6 @@ fn one_layer(
         keys: None,
     };
     let comp = CompInfo {
-        project: None,
         id: 3,
         name: "comp".into(),
         width,
@@ -211,6 +210,7 @@ fn one_layer(
         downsample: 1,
         label: 15,
         comment: String::new(),
+        ..CompInfo::default()
     };
     let context = FrameContext {
         comp: Some(comp),

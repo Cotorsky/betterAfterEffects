@@ -14,10 +14,15 @@ def check(f,expected):
     expect(result.lower()==expected.lower(),f.name)
 cfg=read(state/"State/workspaces.json")["data"]
 snapshot=read(root/"workspace/cotorsky.json")
-for key in ("custom","current","saved"):
-    for name,value in snapshot[key].items():
-        expect(cfg[key][name]==value,"workspace "+key+" "+name)
-print("Recorded layouts match:",len(snapshot["custom"]),"Active:",cfg["custom"].get(cfg["active"],{}).get("title","other"))
+# Render-only updates can be checked separately from the user's mutable
+# window arrangement. The default still checks all recorded layouts.
+if sys.argv[1:] in (["--runtime-only"],["--bae-only"]):
+    print("Runtime-only check. Window layouts excluded.")
+else:
+    for key in ("custom","current","saved"):
+        for name,value in snapshot[key].items():
+            expect(cfg[key][name]==value,"workspace "+key+" "+name)
+    print("Recorded layouts match:",len(snapshot["custom"]),"Active:",cfg["custom"].get(cfg["active"],{}).get("title","other"))
 profiles=read(root/"launch/entries.json")
 for name,sha in profiles["launchers"].items():
     check(Path(os.path.expandvars(profiles["entry"])) if name=="entry" else app/name,sha)
@@ -39,16 +44,17 @@ cep=read(root/"panels/cep.json")
 for name,data in cep.items():
     folder=state/"data/CEP/extensions"/name
     if data["manifest"]:check(folder/"CSXS/manifest.xml",data["manifest"])
-    if "compat" in data:
-        check(folder/data["compat"],data["compat_sha256"])
+    if "html" in data:
         check(folder/data["html"],data["entry_sha256"])
-        expect((folder/data["compat"]).read_text().strip()==(root/"panels/BAE-compat.js").read_text().strip(),"CEP bridge")
-print("ScriptUI files:",len(scripts),"CEP manifests:",len(cep),"bridges:",sum("compat" in x for x in cep.values()))
+print("ScriptUI files:",len(scripts),"CEP manifests:",len(cep),"using the native CEP bridge")
 for name,sha in read(root/"decoder/package.json")["files"].items():
     for path in ("Decoders","data/Decoders"):check(state/path/"ffmpeg"/name,sha)
 print("Both decoder locations match")
 data=read(root/"deploy/cuda.json")
 for name,sha in data["installed"].items():check(app/name,sha)
+if sys.argv[1:]==["--bae-only"]:
+    print("BAE files checked. External plug-ins excluded.")
+    sys.exit(0)
 for path in root.rglob("*.py"):ast.parse(path.read_text(encoding="utf8"))
 print("CUDA Bokeh runner and parallel host confirmed")
 

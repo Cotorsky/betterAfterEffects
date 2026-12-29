@@ -54,14 +54,15 @@ def install():
  new,done,skip=merge(read(dest))
  scriptdir=root/'Scripts/ScriptUI Panels'
  pairs=[]
- for f in (job/'Scripts').glob('*.jsxbin'):
+ targets={'Explode Shape Layers','TextExploder','iExpressions3'}
+ for stem in sorted(targets):
+  f=job/'Scripts'/(stem+'.jsxbin')
   dst=scriptdir/f.name;original=job/'Scripts/BAE originals'/f.name
   assert sha(original)==sha(wd/'backup/Scripts/ScriptUI Panels'/f.name)
   if sha(dst) not in [sha(original),sha(f)]:raise RuntimeError('Panel changed '+f.name)
   saved=scriptdir/'BAE originals'/f.name
   if saved.exists() and sha(saved)!=sha(original):raise RuntimeError('Source conflict')
   pairs.append((dst,original,saved,f))
- assert len(pairs)==4
  if (state/'bae-gui.pid').exists() or dest.read_bytes()!=orig:return
  bak=wd/'backup/before-apply.json'
  if not bak.exists():atomic(bak,orig)

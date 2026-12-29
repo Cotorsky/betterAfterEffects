@@ -1,7 +1,7 @@
 //! Resident, single-pass rendering for the verified YY_Ramp+ build.
 //! All misses use the unchanged plug-in pipeline, including its pre-render.
 use super::*;
-use bae_gpu::{GpuContext, wgpu::util::DeviceExt};
+use bae_gpu::{BufferInit, GpuContext};
 use std::sync::{OnceLock, Weak};
 
 const RAMP: &str = "YY_Ramp+/2/AndrewYY's _3ECF151";
@@ -115,7 +115,7 @@ impl AexEffect {
         let format = image.texture.format();
         let pipe = pipeline(ctx.gpu, format)?;
         let device = ctx.gpu.device();
-        let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buf = device.buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("fourfx.ramp"),
             contents: &uni,
             usage: wgpu::BufferUsages::UNIFORM,

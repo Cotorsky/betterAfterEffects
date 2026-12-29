@@ -2,7 +2,7 @@
 //! the graph's existing byte-limited GPU cache. Under VRAM pressure keep only
 //! a short ring of completed host outputs, already present in shared memory.
 use super::*;
-use bae_gpu::wgpu::util::DeviceExt;
+use bae_gpu::BufferInit;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -194,6 +194,8 @@ impl Samples {
 impl AexEffect {
     pub(super) fn exact_build(&self, p: &EffectParams<'_>) -> bool {
         self.plugin.match_name == "Twixtor 45"
+            && p.moments.is_empty()
+            && !self.moments.lock().any(&p.effect.path)
             && *self.plugin.time_build.get_or_init(|| {
                 let path = &self.plugin.path;
                 std::env::var_os("BAE_DISABLE_TWIXTOR_CACHE").is_none() && verified_effect(path)
@@ -310,7 +312,7 @@ pub(super) fn restore(
     let src = ctx
         .gpu
         .device()
-        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        .buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("bae.temporal.host-hit"),
             contents: bytes,
             usage: wgpu::BufferUsages::STORAGE,

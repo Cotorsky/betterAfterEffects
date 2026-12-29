@@ -13,9 +13,9 @@ hashes=json.loads((keep/'before.json').read_text(encoding='utf-8-sig'))
 for key,expected in hashes.items():
     f=Path(key)
     if f==plug/'Bokeh.aex':f=app/'CotorskyBokehStore/Bokeh.native'
-    if f==loc/'Programs/BAE/bae.exe':
+    if f in (loc/'Programs/BAE/bae.exe',loc/'Programs/BAE/bae-aex-runner.exe'):
         manifest=Path(__file__).resolve().parents[3]/'deploy/cuda.json'
-        expected=json.loads(manifest.read_text(encoding='utf-8-sig'))['installed']['bae.exe']
+        expected=json.loads(manifest.read_text(encoding='utf-8-sig'))['installed'][f.name]
     assert sha(f)==expected, f
 assert sha(keep/'AE2027/Bokeh.aex')==hashes[str(plug/'Bokeh.aex')]
 assert sha(plug/'CotorskyBokeh.aex')==(base/'installed.sha256').read_text().strip()

@@ -54,6 +54,10 @@ impl AexEffect {
         }
         let depth = self.depth(params);
         let origin = Self::origin(input);
+        // An expanded input uses the regular path, which pads it before delivery.
+        if self.world(params, input) != (origin, [w, h]) {
+            return Ok(None);
+        }
         let bounds = IRect::new(
             origin[0],
             origin[1],
@@ -61,7 +65,11 @@ impl AexEffect {
             origin[1] + h as i32,
         );
         let pre = self.pre_render(params, bounds, None)?;
-        if !pre.renders.is_empty() || !pre.times.is_empty() || !pre.values_at.is_empty() {
+        if !pre.renders.is_empty()
+            || !pre.times.is_empty()
+            || !pre.values_at.is_empty()
+            || !pre.moments_at.is_empty()
+        {
             return Ok(None);
         }
         let s = input.pixel_scale;
@@ -107,9 +115,9 @@ impl AexEffect {
             ctx.gpu,
             ctx.encoder(),
             &input.texture,
-            [0, 0],
+            ([0, 0], [w, h]),
             [w, h],
-            input.alpha,
+            (input.alpha, params.hidden_colors),
             depth,
             frames.target(),
             layout.input.start as u64,
@@ -134,6 +142,8 @@ impl AexEffect {
                     .render_in_place(seed, at, &values, frame, &[], &comp, &context)
                     .is_ok()
                     && runner.take_asked().is_empty()
+                    && runner.take_unheard().is_empty()
+                    && runner.take_moments().is_empty()
                     && runner.alive();
                 tracing::debug!(target: "bae_aex::timing",
                     "Bokeh: parallel end {path} at {time} s, worker {}, ok={ok}",

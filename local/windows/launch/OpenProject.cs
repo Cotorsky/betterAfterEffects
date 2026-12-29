@@ -6,7 +6,7 @@ using System.Text;
 using System.Windows.Forms;
 [assembly: AssemblyTitle("BAE")]
 [assembly: AssemblyProduct("BAE")]
-[assembly: AssemblyDescription("BAE - Better After Effects")]
+[assembly: AssemblyDescription("BAE - BetterEffects")]
 [assembly: AssemblyVersion("1.2.0.0")]
 internal static class ProjectOpener {
     [STAThread] static int Main(string[] args) {

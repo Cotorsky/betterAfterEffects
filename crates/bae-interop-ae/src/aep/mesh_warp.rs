@@ -117,14 +117,11 @@ pub(super) fn as_ae_keeps(effect: &PrimTree) -> Cow<'_, PrimTree> {
         for value in a.value.iter_mut().chain(keys) {
             let Value::Bytes(b) = value else { continue };
             let aes = as_read.as_ref().filter(|(current, raw)| {
-                current == b
+                current[..] == b[..]
                     || bae_model::mesh_warp::repair_original(raw, b, cells[1], cells[0]).is_some()
             });
-            if let Some(mesh) = aes
-                .map(|(_, b)| (*b).clone())
-                .or_else(|| aes_mesh(b, cells))
-            {
-                *value = Value::Bytes(mesh);
+            if let Some(mesh) = aes.map(|(_, b)| b.to_vec()).or_else(|| aes_mesh(b, cells)) {
+                *value = Value::Bytes(mesh.into());
             }
         }
     }

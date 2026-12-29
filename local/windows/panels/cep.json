@@ -8,43 +8,31 @@
   "com.mtmograph.motion-next": {
     "manifest": "996ad2fae161bcc1aef1e3b228c77f649c5aae692a0ceff646d53277a9cb1e9a",
     "html": "./index.html",
-    "entry_sha256": "4ebe0f7a12302820688e4fe2dd50284fad63ec9a5eb3122173babd855d389c12",
-    "compat": "BAE-compat.js",
-    "compat_sha256": "d2faa39ebe461412f2b0c75622bf44615b7968980ace60c2611378b4a55edf26"
+    "entry_sha256": "bcc152e10ccab77e05e73cd293d5ef96d62a271d08c00a9beac3120310c76be8"
   },
   "com.redgiant.colorista": {
     "manifest": "9511a1d7132498203bf8718afc189cc2e49bd562bc5c0352d4ac772c112d4c3d",
     "html": "./index.html",
-    "entry_sha256": "694c1b540189c904fd521963df22d92301fa388b486ffc2291d19cdffee0623e",
-    "compat": "BAE-compat.js",
-    "compat_sha256": "d2faa39ebe461412f2b0c75622bf44615b7968980ace60c2611378b4a55edf26"
+    "entry_sha256": "d1a188222f53a4de3aa20ae71c69f192a9d6c14dce0229e481bf0d090970f3af"
   },
   "com.redgiant.uni.dashboard": {
     "manifest": "73704e3bda2be0a554ca5ece3cf3317c2cc3a610bc8b8b47dcbdb4c003317760",
     "html": "./index.html",
-    "entry_sha256": "e7c7fb3424492a68191d06a66712c2cd4c67ad87dd71eb17903bbaf5156ebd97",
-    "compat": "BAE-compat.js",
-    "compat_sha256": "d2faa39ebe461412f2b0c75622bf44615b7968980ace60c2611378b4a55edf26"
+    "entry_sha256": "8ad188aa44dc61a9dae9d8c4bca522fee38713ad6c7d9fbdc95090a7b7ca76b8"
   },
   "crazy_shapes": {
     "manifest": "03e2f55da0082c0517b6d691264b3389951041d8f024d2d0c3743ed83ce337d8",
     "html": "./panel/panel.html",
-    "entry_sha256": "d9d3c6f6999e40a12439dfe9334d4eca2f19f534c76492b5b459d4c7d5d9790c",
-    "compat": "panel/BAE-compat.js",
-    "compat_sha256": "d2faa39ebe461412f2b0c75622bf44615b7968980ace60c2611378b4a55edf26"
+    "entry_sha256": "2cde07eddf45498f1c9d446ed4786a72fd6cb54d4722bef8ee7a110e97380c15"
   },
   "flow v1.5.2": {
     "manifest": "7b56653eaf56ef7a68e51526aa06153f15c7679f7d59741d18fe96229d1f45ef",
     "html": "./panel/index.html",
-    "entry_sha256": "88b14c283d17ba29459238c42be4914f89af74a07aa3c0225070f7181555eab9",
-    "compat": "panel/BAE-compat.js",
-    "compat_sha256": "d2faa39ebe461412f2b0c75622bf44615b7968980ace60c2611378b4a55edf26"
+    "entry_sha256": "e8bd3939d73b9aa0dbbb79301d421a47e39c8bc06805cac031a0d7f88111238b"
   },
   "mattetool_v1.7.0": {
     "manifest": "193b473a2c3b1948f31f262cf7c63afa4aab6a4c3ac25bfb1cb136aab5e46a5b",
     "html": "index.html",
-    "entry_sha256": "02ec6c0fb5c5f1279057bcb5c888192ac39ec43ef10493b30e151de0c5943f8f",
-    "compat": "BAE-compat.js",
-    "compat_sha256": "d2faa39ebe461412f2b0c75622bf44615b7968980ace60c2611378b4a55edf26"
+    "entry_sha256": "164ee616fda8451767a174574bff9ad7af24252746edf04fcd3c91f3e42259b9"
   }
 }
