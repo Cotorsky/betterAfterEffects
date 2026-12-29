@@ -123,6 +123,41 @@ pub fn graphics_memory(pid: u32) -> Option<[u64; 2]> {
     }
 }
 
+/// Whether the window in front is one of this program's, also when what has the keyboard is
+/// a part of it that another program draws (a panel of WebView2's). Windows only.
+pub fn is_in_front() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        let mut process = 0;
+        // SAFETY: a window or null, and an out value.
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
+        process == std::process::id()
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// Puts `window` (an HWND) of the process `pid` before this program's, which has to be the
+/// one in front: no other may do that. Windows only.
+pub fn bring_forward(pid: u32, window: usize) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            AllowSetForegroundWindow, SetForegroundWindow,
+        };
+        // SAFETY: a process id, and a window that may be gone.
+        unsafe {
+            AllowSetForegroundWindow(pid);
+            SetForegroundWindow(window as _);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (pid, window);
+}
+
 /// Sends the process `pid` a signal of Unix' (0: none, only whether it runs). Windows
 /// knows only two: 0, and every other ends it.
 pub fn signal(pid: u32, signal: i32) -> std::io::Result<()> {

@@ -16,8 +16,8 @@ use bae_aex_host::caps::EffectCaps;
 use bae_aex_host::ipc::{
     Animation, CompInfo, CompLayer, DefaultCamera, Depth, Frame, FrameContext, FrameLayout,
     FrameMemory, FrameTime, IDENTITY, Kept, LayerDetail, LayerInfo, LayerKind, LayerRender,
-    LayerTime, MaskPath, NestedComp, OtherFrame, ParamCurve, ParamKey, ParamKeys, PreRendered,
-    Rect, Runner, RunnerError, Sound, SoundAsk,
+    LayerTime, MaskPath, NestedComp, OtherFrame, ParamCurve, ParamKey, ParamKeys, PluginScript,
+    PreRendered, Rect, Runner, RunnerError, Sound, SoundAsk,
 };
 use bae_aex_host::layers::CompList;
 use bae_aex_host::params::{ParamDescriptor, ParamKind, ParamValue};
