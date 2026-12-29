@@ -4951,23 +4951,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         let on = !timed
                             .iter()
                             .all(|l| switch_on(stage, l, "time_remap_enabled"));
-                        cx.invoke_with(
-                            "layer.time_remap",
-                            json!({"layers": timed.clone(), "enabled": on}),
-                        );
-                        // Ctrl+Alt+T reveals the Time Remap property (and its
-                        // keyframes) in the timeline, as in AE.
+                        cx.invoke_with("layer.time_remap", json!({"layers": timed, "enabled": on}));
+                        // Its row is listed then.
                         if on {
-                            for l in &timed {
-                                let mut attrs = match s.reveal.get(l) {
-                                    Some(Reveal::Attrs(v)) => v.clone(),
-                                    _ => Vec::new(),
-                                };
-                                if !attrs.iter().any(|a| a == "time_remap") {
-                                    attrs.push("time_remap".to_owned());
-                                }
-                                s.reveal.insert(l.clone(), Reveal::Attrs(attrs));
-                            }
+                            crate::reveal::time_remap(stage, &mut s, &timed);
                         }
                     }
                     ids::TIME_REVERSE => {
