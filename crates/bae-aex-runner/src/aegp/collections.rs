@@ -1,6 +1,6 @@
-//! The AEGP Collection suite (version 2): lists of things a plug-in
-//! selects or hands over (the Comp suite's selections), owned by the plug-in
-//! until it disposes of them.
+//! The AEGP Collection suite: lists of things a plug-in selects or hands over
+//! (the Comp suite's selections), owned by the plug-in until it disposes of
+//! them. An item of version 1 is one of version 2 without its last field.
 
 use std::sync::Mutex;
 
@@ -123,6 +123,49 @@ unsafe extern "C" fn push(
     }
 }
 
+const _: () = assert!(
+    std::mem::offset_of!(ae::AEGP_CollectionItem, u)
+        == std::mem::offset_of!(ae::AEGP_CollectionItemV2, u)
+        && size_of::<ae::AEGP_CollectionItem>() <= size_of::<ae::AEGP_CollectionItemV2>()
+);
+
+/// AEGP_GetCollectionItemByIndex (version 1).
+unsafe extern "C" fn item_1(
+    h: ae::AEGP_Collection2H,
+    index: ae::A_u_long,
+    out: *mut ae::AEGP_CollectionItem,
+) -> ae::A_Err {
+    // SAFETY: all-zero is an item: numbers and pointers alone.
+    let mut whole: ae::AEGP_CollectionItemV2 = unsafe { std::mem::zeroed() };
+    // SAFETY: the plug-in's collection and out value.
+    let (err, out) = unsafe { (item(h, index, &mut whole), fresh(out)) };
+    match out {
+        // SAFETY: the same fields, in the same places (checked above).
+        Some(out) if err == ok() => *out = unsafe { std::mem::transmute_copy(&whole) },
+        Some(_) => return err,
+        None => return bad(),
+    }
+    ok()
+}
+
+/// AEGP_CollectionPushBack (version 1).
+unsafe extern "C" fn push_1(
+    h: ae::AEGP_Collection2H,
+    item: *const ae::AEGP_CollectionItem,
+) -> ae::A_Err {
+    // SAFETY: all-zero is an item: numbers and pointers alone.
+    let mut whole: ae::AEGP_CollectionItemV2 = unsafe { std::mem::zeroed() };
+    if item.is_null() {
+        return bad();
+    }
+    // SAFETY: the plug-in's item; the same fields, in the same places
+    // (checked above).
+    unsafe {
+        *(&raw mut whole).cast::<ae::AEGP_CollectionItem>() = *item;
+        push(h, &whole)
+    }
+}
+
 /// AEGP_CollectionErase: items `first` up to (not including) `last`.
 unsafe extern "C" fn erase(
     h: ae::AEGP_Collection2H,
@@ -139,9 +182,32 @@ unsafe extern "C" fn erase(
     }
 }
 
-fn implemented() -> Vec<(&'static str, Stub)> {
+fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
     type H = ae::AEGP_Collection2H;
     type E = ae::A_Err;
+    let (get, add) = if version < ae::kAEGPCollectionSuiteVersion2 as i32 {
+        (
+            slot!(
+                item_1,
+                unsafe extern "C" fn(H, ae::A_u_long, *mut ae::AEGP_CollectionItem) -> E
+            ),
+            slot!(
+                push_1,
+                unsafe extern "C" fn(H, *const ae::AEGP_CollectionItem) -> E
+            ),
+        )
+    } else {
+        (
+            slot!(
+                item,
+                unsafe extern "C" fn(H, ae::A_u_long, *mut ae::AEGP_CollectionItemV2) -> E
+            ),
+            slot!(
+                push,
+                unsafe extern "C" fn(H, *const ae::AEGP_CollectionItemV2) -> E
+            ),
+        )
+    };
     vec![
         (
             "AEGP_NewCollection",
@@ -155,20 +221,8 @@ fn implemented() -> Vec<(&'static str, Stub)> {
             "AEGP_GetCollectionNumItems",
             slot!(count, unsafe extern "C" fn(H, *mut ae::A_u_long) -> E),
         ),
-        (
-            "AEGP_GetCollectionItemByIndex",
-            slot!(
-                item,
-                unsafe extern "C" fn(H, ae::A_u_long, *mut ae::AEGP_CollectionItemV2) -> E
-            ),
-        ),
-        (
-            "AEGP_CollectionPushBack",
-            slot!(
-                push,
-                unsafe extern "C" fn(H, *const ae::AEGP_CollectionItemV2) -> E
-            ),
-        ),
+        ("AEGP_GetCollectionItemByIndex", get),
+        ("AEGP_CollectionPushBack", add),
         (
             "AEGP_CollectionErase",
             slot!(
@@ -181,10 +235,12 @@ fn implemented() -> Vec<(&'static str, Stub)> {
 
 static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
 
-/// The suite at `version` 2 (version 1's collections hold other items).
+/// The suite at `version`.
 pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
-    if version != ae::kAEGPCollectionSuiteVersion2 as i32 {
-        return None;
-    }
-    by_name(ae::kAEGPCollectionSuite, version, &implemented(), &TABLES)
+    by_name(
+        ae::kAEGPCollectionSuite,
+        version,
+        &implemented(version),
+        &TABLES,
+    )
 }

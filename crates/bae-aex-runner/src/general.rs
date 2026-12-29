@@ -119,12 +119,12 @@ fn ask(question: Question) -> Option<Answer> {
     }
 }
 
-/// Every effect BAE has: match name, name and category.
-pub(crate) fn effects() -> Vec<[String; 3]> {
+/// Every effect BAE has: match name, name and category, and whether it is its own.
+pub(crate) fn effects() -> Vec<([String; 3], bool)> {
     match ask(Question::Effects) {
         Some(Answer::Effects(all)) => all
             .into_iter()
-            .map(|e| [e.match_name, e.name, e.category])
+            .map(|e| ([e.match_name, e.name, e.category], e.own))
             .collect(),
         _ => Vec::new(),
     }
@@ -571,6 +571,9 @@ pub(crate) fn library_of(id: ae::AEGP_PluginID) -> Option<PathBuf> {
     of(id, |p| p.library.clone())?
 }
 
+/// The After Effects plug-ins are told this is: 26.2.
+const YEAR: u32 = 2026;
+
 /// The general plug-ins started here.
 static STARTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
@@ -625,6 +628,12 @@ fn started_as(plugin: &Path, guest: bool) -> Result<(), String> {
         // SAFETY: the PiPL names this symbol as a general plug-in's entry point.
         let entry =
             *unsafe { library.get::<Entry>(entry.symbol.as_bytes()) }.map_err(|e| e.to_string())?;
+        #[cfg(any(windows, target_os = "macos"))]
+        if !guest {
+            let aes = bae_aex_host::scan::ae_program(YEAR);
+            // SAFETY: the plug-in is never unloaded, and does nothing yet.
+            unsafe { crate::stay::program::says(&aes, entry as *const c_void) };
+        }
         let id = number(Numbered {
             library: Some(file.library.clone()),
             refcon: 0,

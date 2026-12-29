@@ -86,6 +86,40 @@ pub(super) unsafe fn frame_of<'a>(layer: u32) -> Option<&'a mut FrameCall> {
     }
 }
 
+/// The masks of layer `layer` at comp second `at`, or where the comp's time is.
+pub(super) fn masks_at(layer: u32, at: Option<f64>) -> Vec<MaskPath> {
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let Some(frame) = (unsafe { frame_of(layer) }) else {
+        return Vec::new();
+    };
+    let masks = frame.masks_of(layer);
+    let other = at.filter(|t| (t - frame.when.comp_seconds()).abs() > 1e-4);
+    match (other, frame.still_comp()) {
+        (Some(t), Some(comp)) if !masks.is_empty() => {
+            let then = scene_at(comp, t).map(FrameCall::of_scene);
+            then.map_or(masks, |f| f.masks_of(layer))
+        }
+        _ => masks,
+    }
+}
+
+/// What is drawn of layer `layer`, a text or shapes, at comp second `at`: left, top, right and
+/// bottom in the layer.
+pub(super) fn drawn_at(layer: u32, at: f64) -> Option<[f64; 4]> {
+    let text = idle::run(&format!(
+        "(function (l) {{ var r = l.sourceRectAtTime({at}, false); \
+         return [r.left, r.top, r.left + r.width, r.top + r.height].join(' '); }})(app.project.layerByID({layer}))"
+    ));
+    let text = text.ok()?;
+    let mut numbers = text.split(' ').map(|n| n.parse().ok());
+    Some([
+        numbers.next()??,
+        numbers.next()??,
+        numbers.next()??,
+        numbers.next()??,
+    ])
+}
+
 /// A property of a layer: the groups it is in and itself, each with its place in the one before.
 #[derive(Clone, PartialEq)]
 struct Node {

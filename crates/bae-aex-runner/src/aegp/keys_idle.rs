@@ -114,16 +114,28 @@ fn kind(s: StreamRef) -> Result<i64, E> {
     })
 }
 
+/// Whether `s`, a property of a layer's tree, may have keyframes.
+fn varies(s: StreamRef) -> bool {
+    let StreamRef::Tree { layer, index } = s else {
+        return false;
+    };
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let frame = unsafe { super::scene::frame_of(layer) };
+    let entry = frame.and_then(|f| super::dynamic::entry(f, layer, index));
+    entry.is_some_and(|e| e.varies)
+}
+
 fn is_place(kind: i64) -> bool {
     kind == ae::AEGP_StreamType_TwoD_SPATIAL as i64
         || kind == ae::AEGP_StreamType_ThreeD_SPATIAL as i64
 }
 
-/// A value of a stream of type `kind` as a script has it.
+/// A value of a stream of type `kind` as a script has it. (`old`: an AEGP_StreamVal, whose
+/// markers have another shape.)
 ///
 /// # Safety
 /// `v` is one of a stream of that type.
-unsafe fn literal(kind: i64, v: &ae::AEGP_StreamVal2) -> Option<String> {
+unsafe fn literal(kind: i64, v: &ae::AEGP_StreamVal2, old: bool) -> Option<String> {
     let of = |t: i64| t == kind;
     // SAFETY: the union member of the stream's type.
     Some(unsafe {
@@ -143,7 +155,10 @@ unsafe fn literal(kind: i64, v: &ae::AEGP_StreamVal2) -> Option<String> {
         } else if of(ae::AEGP_StreamType_MASK_ID as i64) {
             v.mask_id.to_string()
         } else if of(ae::AEGP_StreamType_MARKER as i64) {
-            marker(super::markers::marker(v.markerP)?)
+            match old {
+                true => marker(&super::markers::of_old(v.markerP.cast())?),
+                false => marker(super::markers::marker(v.markerP)?),
+            }
         } else if of(ae::AEGP_StreamType_MASK as i64) {
             super::scene::shape(super::masks::outline(v.mask)?)
         } else if of(ae::AEGP_StreamType_TEXT_DOCUMENT as i64) {
@@ -163,9 +178,13 @@ unsafe fn literal(kind: i64, v: &ae::AEGP_StreamVal2) -> Option<String> {
 ///
 /// # Safety
 /// `v` is one of that stream.
-pub(super) unsafe fn literal_of(s: Option<StreamRef>, v: &ae::AEGP_StreamVal2) -> Option<String> {
+pub(super) unsafe fn literal_of(
+    s: Option<StreamRef>,
+    v: &ae::AEGP_StreamVal2,
+    old: bool,
+) -> Option<String> {
     // SAFETY: as the caller accepts.
-    unsafe { literal(kind(s?).ok()?, v) }
+    unsafe { literal(kind(s?).ok()?, v, old) }
 }
 
 /// A marker as a script makes one.
@@ -321,7 +340,8 @@ pub(super) fn count(s: StreamRef, out: &mut ae::A_long) -> E {
         Err(e) => return e,
     };
     if kind == ae::AEGP_StreamType_NO_DATA as i64 {
-        *out = -1;
+        // (One that may have keyframes has none.)
+        *out = if varies(s) { 0 } else { -1 };
         return ok();
     }
     match on(s, "return String(p.numKeys);").and_then(|n| json::<ae::A_long>(n.trim())) {
@@ -461,14 +481,14 @@ unsafe extern "C" fn delete(h: Stream, at: Index) -> E {
 }
 
 /// AEGP_SetKeyframeValue.
-unsafe extern "C" fn set_value(h: Stream, at: Index, v: *const Value) -> E {
+unsafe extern "C" fn set_value<const OLD: bool>(h: Stream, at: Index, v: *const Value) -> E {
     // SAFETY: the plug-in's handle and value.
     let (s, v) = unsafe { (streams::stream(h), v.as_ref()) };
     let (Some(s), Some(v)) = (s, v) else {
         return bad();
     };
     // SAFETY: a value of that stream.
-    match kind(s).map(|kind| unsafe { literal(kind, &v.val) }) {
+    match kind(s).map(|kind| unsafe { literal(kind, &v.val, OLD) }) {
         // SAFETY: the plug-in's handle.
         Ok(Some(value)) => unsafe {
             change_key(h, at, &format!("p.setValueAtKey(i, {});", within(&value)))
@@ -529,7 +549,7 @@ unsafe extern "C" fn set_tangents(
     };
     let one = |v: Option<&Value>, now: &str| match v {
         // SAFETY: a value of that stream.
-        Some(v) => unsafe { literal(kind, &v.val) }.unwrap_or_else(|| now.into()),
+        Some(v) => unsafe { literal(kind, &v.val, false) }.unwrap_or_else(|| now.into()),
         None => now.to_owned(),
     };
     let body = format!(
@@ -758,7 +778,7 @@ unsafe extern "C" fn add(
 }
 
 /// AEGP_SetAddKeyframe.
-unsafe extern "C" fn set_added(h: Many, at: ae::A_long, v: *const Value) -> E {
+unsafe extern "C" fn set_added<const OLD: bool>(h: Many, at: ae::A_long, v: *const Value) -> E {
     // SAFETY: the plug-in's value.
     let Some(v) = (unsafe { v.as_ref() }) else {
         return bad();
@@ -766,7 +786,7 @@ unsafe extern "C" fn set_added(h: Many, at: ae::A_long, v: *const Value) -> E {
     let set = adding(h, |a| {
         let kind = kind(a.stream)?;
         // SAFETY: a value of that stream.
-        let value = unsafe { literal(kind, &v.val) }.ok_or_else(bad)?;
+        let value = unsafe { literal(kind, &v.val, OLD) }.ok_or_else(bad)?;
         let when = usize::try_from(at).ok().and_then(|i| a.times.get(i));
         let when = *when.ok_or_else(bad)?;
         let mut new = a.new.iter_mut();
@@ -824,16 +844,19 @@ pub(super) fn given(version: i32) -> Vec<(&'static str, Stub)> {
         f!("AEGP_EndAddKeyframes", end, Is, Many),
         f!("AEGP_GetKeyframeLabelColorIndex", label, Stream, Index, *mut Long),
         f!("AEGP_SetKeyframeLabelColorIndex", set_label, Stream, Index, Long),
+        f!("AEGP_GetNewKeyframeSpatialTangents", tangents, ae::AEGP_PluginID, Stream, Index, *mut Value, *mut Value),
+        f!("AEGP_SetKeyframeSpatialTangents", set_tangents, Stream, Index, *const Value, *const Value),
     ];
-    // (The values of versions 1 and 2 have another shape.)
-    if version >= ae::kAEGPKeyframeSuiteVersion3 as i32 {
-        #[rustfmt::skip]
-        fns.extend([
-            f!("AEGP_SetKeyframeValue", set_value, Stream, Index, *const Value),
-            f!("AEGP_GetNewKeyframeSpatialTangents", tangents, ae::AEGP_PluginID, Stream, Index, *mut Value, *mut Value),
-            f!("AEGP_SetKeyframeSpatialTangents", set_tangents, Stream, Index, *const Value, *const Value),
-            f!("AEGP_SetAddKeyframe", set_added, Many, Long, *const Value),
-        ]);
-    }
+    #[rustfmt::skip]
+    fns.extend(match version < ae::kAEGPKeyframeSuiteVersion4 as i32 {
+        true => [
+            f!("AEGP_SetKeyframeValue", set_value::<true>, Stream, Index, *const Value),
+            f!("AEGP_SetAddKeyframe", set_added::<true>, Many, Long, *const Value),
+        ],
+        false => [
+            f!("AEGP_SetKeyframeValue", set_value::<false>, Stream, Index, *const Value),
+            f!("AEGP_SetAddKeyframe", set_added::<false>, Many, Long, *const Value),
+        ],
+    });
     fns
 }

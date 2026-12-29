@@ -74,7 +74,7 @@ pub struct Resident {
 
 enum Event {
     Said(std::io::Result<Vec<u8>>),
-    Now(Now),
+    Now(Box<Now>),
     /// The user chose a command of its.
     Command(i32),
     /// [`Resident`] is gone.
@@ -111,7 +111,7 @@ impl Resident {
                 let why = loop {
                     let done = match events.recv_timeout(LOOKS) {
                         Ok(Event::Said(message)) => said_by(&mut runner, message, &mut serves),
-                        Ok(Event::Now(now)) => runner.tell(&Request::Now(now)),
+                        Ok(Event::Now(now)) => runner.tell(&Request::Now(*now)),
                         Ok(Event::Command(id)) => runner.tell(&Request::Command(id)),
                         Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return,
                         Err(RecvTimeoutError::Timeout) => runner.looked_at(&mut watch),
@@ -130,7 +130,7 @@ impl Resident {
     /// Tells it what is now.
     pub fn tell(&self, now: Now) {
         // (Its end was reported.)
-        let _ = self.tell.send(Event::Now(now));
+        let _ = self.tell.send(Event::Now(Box::new(now)));
     }
 
     /// The user chose its command `id`.

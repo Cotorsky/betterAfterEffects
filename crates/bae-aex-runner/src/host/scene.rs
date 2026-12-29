@@ -119,6 +119,11 @@ impl FrameCall {
         frame
     }
 
+    /// The comp's item, when nothing of it is drawn.
+    pub(crate) fn still_comp(&self) -> Option<u32> {
+        self.still.as_ref().map(|s| s.comp)
+    }
+
     /// Layer `id` is one of the comp itself, not of one in it.
     pub(crate) fn has(&self, id: u32) -> bool {
         self.comp.iter().any(|s| s.when.layer.id == id)

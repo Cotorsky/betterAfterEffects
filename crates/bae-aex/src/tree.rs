@@ -145,6 +145,8 @@ impl Made<'_> {
             paths.extend(of_path.map(|p| p.id));
             if node.name.is_empty() {
                 node.name.clone_from(&effect.name);
+            } else {
+                node.english.clone_from(&effect.name);
             }
             let effect = Definition::of(effect);
             node.definition = Some(effect.id);
@@ -191,11 +193,20 @@ fn group<'a>(parent: &'a mut StreamNode, path: &[(&str, StreamGroup)]) -> &'a mu
 /// The properties of a `prim_type` prim, each where AE has it.
 fn leaves(node: &mut StreamNode, prim_type: &str, prim: &TreeNode) {
     let aims = ["ADBE Camera Layer", "ADBE Light Layer"].contains(&node.match_name.as_str());
+    let on = |attr: &str| {
+        let a = prim.attrs.iter().find(|a| a.attr == attr);
+        a.is_some_and(|a| a.value.as_bool() == Some(true))
+    };
+    // (The parts of a position are told of when it is separated, and of a 3D layer all three.)
+    let apart = on("transform:separate_dimensions");
+    let deep = aims || on("three_d");
     for a in &prim.attrs {
         // AE keeps a camera's or light's point of interest where others have the anchor.
         let attr = match a.attr.as_str() {
             "transform:anchor_point" if aims => continue,
             "transform:point_of_interest" if aims => "transform:anchor_point",
+            "transform:position_x" | "transform:position_y" if !apart => continue,
+            "transform:position_z" if !(apart && deep) => continue,
             attr => attr,
         };
         let Some(m) = mapping::property_of_attr(prim_type, attr) else {
