@@ -11,7 +11,8 @@
 #![allow(clippy::unnecessary_cast)]
 
 use std::borrow::Cow;
-use std::sync::Mutex;
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
 
 use after_effects_sys as ae;
 use bae_aex_host::ipc::{LayerDetail, LayerInfo, LayerKind, LayerStream, Marker, StreamKind};
@@ -46,7 +47,7 @@ pub(super) enum StreamRef {
 
 /// The stream handles given out and not disposed of: a plug-in passes others
 /// too (what it left in a value a call did not fill), and AE goes on.
-static LIVE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+static LIVE: LazyLock<Mutex<HashSet<usize>>> = LazyLock::new(Mutex::default);
 
 /// What a stream handle holds.
 #[derive(Clone, Copy)]
@@ -66,7 +67,7 @@ pub(super) fn new_stream(s: StreamRef) -> ae::AEGP_StreamRefH {
     let h: ae::AEGP_StreamRefH = Box::into_raw(Box::new(held)).cast();
     LIVE.lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push(h as usize);
+        .insert(h as usize);
     h
 }
 
@@ -313,7 +314,7 @@ fn slot_then<'a>(
     what: &'static str,
 ) -> Option<&'a crate::host::CompSlot> {
     match comp_seconds(frame, id, seconds) {
-        Some(t) => frame.then_at(t, what)?.slot(id),
+        Some(t) => frame.then_at(t, what, id)?.slot(id),
         None => {
             crate::gaps::as_now(what);
             None
@@ -880,7 +881,7 @@ pub(super) fn value_at(
                     false => frame.when.layer.to_comp(seconds),
                 };
                 let (id, apart) = (frame.when.layer.id, lie_in_comp(frame));
-                let at = frame.then_at(t, "a mask");
+                let at = frame.then_at(t, "a mask", id);
                 then = at.and_then(|then| {
                     let m = then.masks.get(index)?;
                     let slot = then.slot(id).filter(|_| apart);
@@ -1206,12 +1207,14 @@ unsafe extern "C" fn new_mask_stream(
 /// AEGP_DisposeStream.
 unsafe extern "C" fn dispose_stream(h: ae::AEGP_StreamRefH) -> ae::A_Err {
     let mut live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(at) = live.iter().position(|l| *l == h as usize) else {
+    if !live.remove(&(h as usize)) {
         return bad();
-    };
-    live.swap_remove(at);
+    }
+    drop(live);
     // SAFETY: a live handle is a box from `new_stream`, disposed of once.
-    drop(unsafe { Box::from_raw(h.cast::<Held>()) });
+    if let Held::Node(node) = *unsafe { Box::from_raw(h.cast::<Held>()) } {
+        scene::release(node);
+    }
     ok()
 }
 

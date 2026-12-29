@@ -137,6 +137,7 @@ fn show(plugin: &Path, commands: Vec<MenuCommand>) {
 /// The user chose command `id` of `plugin`: it runs there, and the plug-in is started for it
 /// if it is not there yet. Waits for nothing.
 pub fn choose(plugin: &Path, id: i32) {
+    crate::effect::scripts::hurry();
     let bae = BAE.lock();
     if let Some((.., resident)) = bae.residents.iter().find(|(_, path, _)| path == plugin) {
         return resident.choose(id);

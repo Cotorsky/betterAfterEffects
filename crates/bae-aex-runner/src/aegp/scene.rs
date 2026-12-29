@@ -7,7 +7,8 @@
 //! is another one after a change.
 
 use std::cell::RefCell;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use bae_aex_host::ipc::{MaskPath, Scene, StreamGroup};
 
@@ -15,16 +16,33 @@ use super::{draws, idle, script};
 use crate::host::tree::TreeEntry;
 use crate::host::{FrameCall, running};
 
-thread_local! {
-    /// The comps asked about, with the project's stamp then.
-    static COMPS: RefCell<Vec<(u64, Box<FrameCall>)>> = const { RefCell::new(Vec::new()) };
+/// A comp that was asked about, in a state of the project.
+struct Known {
+    stamp: u64,
+    frame: Box<FrameCall>,
+    /// The layers BAE said all of; of the others it said where and when they are.
+    whole: HashSet<u32>,
+    /// How many layers it is asked for the next time: one that looks at them all has them in
+    /// ever larger parts, one that wants a single property has one layer.
+    next: usize,
 }
 
-/// The comp `of` (an ExtendScript expression) gives, at comp second `at` or where its time is.
-fn read(of: &str, at: Option<f64>) -> Option<Scene> {
-    let at = at.map_or(String::new(), |t| t.to_string());
+/// What is in the scripts that have BAE describe a comp.
+pub(super) const ASKS: &str = ".__scene(";
+
+/// BAE says no more layers at once, which takes it a moment.
+const MOST_AT_ONCE: usize = 64;
+
+thread_local! {
+    static COMPS: RefCell<Vec<Known>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The comp `of` (an ExtendScript expression) gives, at comp second `at` or where its time is:
+/// all of the layers `whole`, and, unless there are to be `only` these, where the others are.
+fn read(of: &str, at: Option<f64>, whole: &[u32], only: bool) -> Option<Scene> {
+    let at = at.map_or("undefined".into(), |t| t.to_string());
     let text = idle::run(&format!(
-        "(function () {{ var c = {of}; return c ? c.__scene({at}) : ''; }})()"
+        "(function () {{ var c = {of}; return c ? c{ASKS}{at}, {whole:?}, {only}) : ''; }})()"
     ));
     let text = text.ok().filter(|t| !t.is_empty())?;
     match bae_model::read_json(text.as_bytes()) {
@@ -36,35 +54,96 @@ fn read(of: &str, at: Option<f64>) -> Option<Scene> {
     }
 }
 
-/// Comp `comp` at comp second `t`.
-pub(crate) fn scene_at(comp: u32, t: f64) -> Option<Scene> {
-    read(&idle::comp_expr(comp), Some(t))
+/// The layers `scene` says all of.
+fn whole(scene: &Scene) -> impl Iterator<Item = u32> {
+    let told = scene.layers.iter().filter(|l| l.tree.is_some());
+    told.map(|l| l.id)
 }
 
-/// The comp layer `layer` is in, as it is now.
+/// Layer `layer` of comp `comp` at comp second `t`.
+pub(crate) fn scene_at(comp: u32, t: f64, layer: u32) -> Option<Scene> {
+    read(&idle::comp_expr(comp), Some(t), &[layer], true)
+}
+
+/// The comp layer `layer` is in, as it is now, with all of that layer.
 pub(super) fn comp_of<'a>(layer: u32) -> Option<&'a mut FrameCall> {
     let now = script::idle_stamp()?.now;
-    let known = |all: &mut Vec<(u64, Box<FrameCall>)>| {
-        let found = all.iter_mut().find(|(at, f)| *at == now && f.has(layer));
-        found.map(|(_, f)| &raw mut **f)
-    };
-    let found = COMPS.with_borrow_mut(known).or_else(|| {
-        let of = format!(
-            "(function (l) {{ return l ? l.containingComp : null; }})(app.project.layerByID({layer}))"
-        );
-        let comp = Box::new(FrameCall::of_scene(read(&of, None)?));
-        COMPS.with_borrow_mut(|all| {
-            // (Who is still at one of before goes on with it: the last two stay.)
-            let old = all.iter().filter(|(at, _)| *at != now).count();
-            let mut gone = old.saturating_sub(2);
-            all.retain(|(at, _)| {
-                let goes = gone > 0 && *at != now;
-                gone -= usize::from(goes);
-                !goes
+    /// What there is of the layer: nothing, where it is (and what is to be asked for: the comp,
+    /// its time, the layers), or all.
+    enum There {
+        No,
+        Part(u32, f64, Vec<u32>),
+        Whole,
+    }
+    let there = COMPS.with_borrow_mut(|all| {
+        let found = all
+            .iter_mut()
+            .find(|k| k.stamp == now && k.frame.has(layer));
+        let Some(k) = found else {
+            return There::No;
+        };
+        if k.whole.contains(&layer) {
+            return There::Whole;
+        }
+        let Some(comp) = k.frame.still_comp() else {
+            return There::No;
+        };
+        let ids = k.frame.still_layers().skip_while(|id| *id != layer);
+        let ids = ids.filter(|id| !k.whole.contains(id)).take(k.next);
+        let ids: Vec<u32> = ids.collect();
+        k.next = (k.next * 2).min(MOST_AT_ONCE);
+        There::Part(comp, k.frame.when.comp_seconds(), ids)
+    });
+    // (No comp is held while BAE is asked.)
+    match there {
+        There::Whole => {}
+        There::Part(comp, at, ids) => {
+            let more = read(&idle::comp_expr(comp), Some(at), &ids, true)?;
+            COMPS.with_borrow_mut(|all| {
+                let k = all
+                    .iter_mut()
+                    .find(|k| k.stamp == now && k.frame.has(layer))?;
+                k.whole.extend(whole(&more));
+                // (One BAE says nothing of is not asked for again.)
+                k.whole.extend(ids);
+                k.frame.tell_more(more);
+                Some(())
+            })?;
+        }
+        There::No => {
+            let of = format!(
+                "(function (l) {{ return l ? l.containingComp : null; }})(app.project.layerByID({layer}))"
+            );
+            let Some(scene) = read(&of, None, &[layer], false) else {
+                nodes().forget(layer);
+                return None;
+            };
+            let all_of: HashSet<u32> = whole(&scene).collect();
+            let frame = Box::new(FrameCall::of_scene(scene));
+            COMPS.with_borrow_mut(|all| {
+                // (Who is still at one of before goes on with it: the last two stay.)
+                let old = all.iter().filter(|k| k.stamp != now).count();
+                let mut gone = old.saturating_sub(2);
+                all.retain(|k| {
+                    let goes = gone > 0 && k.stamp != now;
+                    gone -= usize::from(goes);
+                    !goes
+                });
+                all.push(Known {
+                    stamp: now,
+                    frame,
+                    whole: all_of,
+                    next: 1,
+                });
             });
-            all.push((now, comp));
-            known(all)
-        })
+            sweep();
+        }
+    }
+    let found = COMPS.with_borrow_mut(|all| {
+        let found = all
+            .iter_mut()
+            .find(|k| k.stamp == now && k.frame.has(layer));
+        found.map(|k| &raw mut *k.frame)
     })?;
     // SAFETY: boxes stay where they are, and as long as the caller, which asks for no other
     // project twice meanwhile.
@@ -96,7 +175,7 @@ pub(super) fn masks_at(layer: u32, at: Option<f64>) -> Vec<MaskPath> {
     let other = at.filter(|t| (t - frame.when.comp_seconds()).abs() > 1e-4);
     match (other, frame.still_comp()) {
         (Some(t), Some(comp)) if !masks.is_empty() => {
-            let then = scene_at(comp, t).map(FrameCall::of_scene);
+            let then = scene_at(comp, t, layer).map(FrameCall::of_scene);
             then.map_or(masks, |f| f.masks_of(layer))
         }
         _ => masks,
@@ -120,20 +199,112 @@ pub(super) fn drawn_at(layer: u32, at: f64) -> Option<[f64; 4]> {
     ])
 }
 
-/// A property of a layer: the groups it is in and itself, each with its place in the one before.
-#[derive(Clone, PartialEq)]
+/// Where a property is in its layer: the groups it is in and itself, each with its place in the
+/// one before.
+type Path = Vec<(String, u32)>;
+
+/// A property plug-ins hold.
 struct Node {
     layer: u32,
-    path: Vec<(String, u32)>,
+    path: Path,
+    /// How many handles there are to it.
+    held: usize,
 }
 
-static NODES: Mutex<Vec<Node>> = Mutex::new(Vec::new());
+/// The properties plug-ins hold, each by a number of its own as long as there is a handle to it.
+#[derive(Default)]
+struct Nodes {
+    all: HashMap<u32, Node>,
+    /// The number of a property by its layer and place. (Those that are gone from their group
+    /// are in none.)
+    numbers: HashMap<u32, HashMap<Path, u32>>,
+    last: u32,
+}
 
-fn nodes() -> MutexGuard<'static, Vec<Node>> {
+impl Nodes {
+    /// The number of the property at `path` of `layer`, which has one handle more.
+    fn hold(&mut self, layer: u32, path: Path) -> u32 {
+        let there = self.numbers.entry(layer).or_default();
+        let number = *there.entry(path).or_insert_with_key(|path| {
+            self.last = self.last.wrapping_add(1);
+            let node = Node {
+                layer,
+                path: path.clone(),
+                held: 0,
+            };
+            self.all.insert(self.last, node);
+            self.last
+        });
+        if let Some(node) = self.all.get_mut(&number) {
+            node.held += 1;
+        }
+        number
+    }
+
+    /// A handle to property `number` is gone.
+    fn release(&mut self, number: u32) {
+        let Some(node) = self.all.get_mut(&number) else {
+            return;
+        };
+        node.held = node.held.saturating_sub(1);
+        if node.held > 0 {
+            return;
+        }
+        let Some(node) = self.all.remove(&number) else {
+            return;
+        };
+        if let Some(there) = self.numbers.get_mut(&node.layer) {
+            if there.get(&node.path) == Some(&number) {
+                there.remove(&node.path);
+            }
+            if there.is_empty() {
+                self.numbers.remove(&node.layer);
+            }
+        }
+    }
+
+    /// Layer `layer` is gone, and what plug-ins hold of it is nothing any more.
+    fn forget(&mut self, layer: u32) {
+        if self.numbers.remove(&layer).is_some() {
+            self.all.retain(|_, node| node.layer != layer);
+        }
+    }
+}
+
+static NODES: LazyLock<Mutex<Nodes>> = LazyLock::new(Mutex::default);
+
+fn nodes() -> MutexGuard<'static, Nodes> {
     NODES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn path_of(tree: &[TreeEntry], index: u32) -> Option<Vec<(String, u32)>> {
+/// A plug-in that gives no handle back would have the properties of all projects it ever saw
+/// kept: once there are many, those of layers that are gone are forgotten.
+fn sweep() {
+    const MANY: usize = 10_000;
+    static NEXT: Mutex<usize> = Mutex::new(MANY);
+    let mut next = NEXT.lock().unwrap_or_else(PoisonError::into_inner);
+    let layers: Vec<u32> = {
+        let nodes = nodes();
+        if nodes.all.len() < *next {
+            return;
+        }
+        nodes.numbers.keys().copied().collect()
+    };
+    let there = idle::run(&format!(
+        "(function () {{ var all = {layers:?}, o = [], i; for (i = 0; i < all.length; i++) \
+         if (app.project.layerByID(all[i])) o.push(all[i]); return o.join(' '); }})()"
+    ));
+    let mut nodes = nodes();
+    if let Ok(there) = there {
+        let there: HashSet<u32> = there.split(' ').filter_map(|n| n.parse().ok()).collect();
+        for layer in layers.iter().filter(|l| !there.contains(l)) {
+            nodes.forget(*layer);
+        }
+    }
+    *next = MANY.max(2 * nodes.all.len());
+}
+
+fn path_of(tree: &[TreeEntry], index: u32) -> Option<Path> {
     let mut path = Vec::new();
     let mut at = index;
     while let Some(parent) = tree.get(at as usize)?.parent {
@@ -146,25 +317,29 @@ fn path_of(tree: &[TreeEntry], index: u32) -> Option<Vec<(String, u32)>> {
 }
 
 /// A number for property `index` of `layer`'s tree that stays its number: to be asked for
-/// again with [`found`]. None while a frame is drawn, which has one tree.
+/// again with [`found`], until it was [`release`]d as often as it was given. None while a frame
+/// is drawn, which has one tree.
 pub(super) fn node(layer: u32, index: u32) -> Option<u32> {
     if draws() {
         return None;
     }
     // SAFETY: called while the plug-in runs a command or an idle hook.
     let path = path_of(unsafe { frame_of(layer) }?.slot(layer)?.entries(), index)?;
-    let node = Node { layer, path };
-    let mut all = nodes();
-    let at = all.iter().position(|n| *n == node).unwrap_or_else(|| {
-        all.push(node);
-        all.len() - 1
-    });
-    Some(at as u32)
+    Some(nodes().hold(layer, path))
+}
+
+/// A handle to property `node` was given back.
+pub(super) fn release(node: u32) {
+    nodes().release(node);
 }
 
 /// The layer of property `node`, and its place in the layer's tree as it is now.
 pub(super) fn found(node: u32) -> Option<(u32, u32)> {
-    let Node { layer, path } = nodes().get(node as usize)?.clone();
+    let (layer, path) = {
+        let nodes = nodes();
+        let node = nodes.all.get(&node)?;
+        (node.layer, node.path.clone())
+    };
     // SAFETY: called while the plug-in runs a command or an idle hook.
     let tree = unsafe { frame_of(layer) }?.slot(layer)?.entries();
     let mut at = 0;
@@ -184,8 +359,8 @@ pub(super) fn found(node: u32) -> Option<(u32, u32)> {
 
 /// The layer of property `node`, and its place in the group it is in.
 pub(super) fn place(node: u32) -> Option<(u32, usize)> {
-    let all = nodes();
-    let node = all.get(node as usize)?;
+    let nodes = nodes();
+    let node = nodes.all.get(&node)?;
     let place = node.path.last()?.1;
     (place != u32::MAX).then_some((node.layer, place as usize))
 }
@@ -193,20 +368,26 @@ pub(super) fn place(node: u32) -> Option<(u32, usize)> {
 /// The members of the group `node` is in are at other places now: `to` says where the one at
 /// a place is, none if it is gone. (What a plug-in holds goes with them.)
 fn moved(node: u32, to: impl Fn(u32) -> Option<u32>) {
-    let mut all = nodes();
-    let Some(Node { layer, path }) = all.get(node as usize).cloned() else {
+    let mut nodes = nodes();
+    let Nodes { all, numbers, .. } = &mut *nodes;
+    let Some((layer, path)) = all.get(&node).map(|n| (n.layer, n.path.clone())) else {
         return;
     };
-    let Some((_, around)) = path.split_last() else {
+    let (Some((_, around)), Some(there)) = (path.split_last(), numbers.get_mut(&layer)) else {
         return;
     };
-    for n in all.iter_mut() {
-        if n.layer == layer && n.path.len() > around.len() && n.path.starts_with(around) {
-            // (A place nothing is at.)
-            let place = &mut n.path[around.len()].1;
-            if *place != u32::MAX {
-                *place = to(*place).unwrap_or(u32::MAX);
-            }
+    let inside = |path: &Path| path.len() > around.len() && path.starts_with(around);
+    let moving: Vec<(Path, u32)> = there.extract_if(|path, _| inside(path)).collect();
+    for (mut path, number) in moving {
+        // (A place nothing is at.)
+        let place = &mut path[around.len()].1;
+        *place = to(*place).unwrap_or(u32::MAX);
+        let gone = *place == u32::MAX;
+        if let Some(node) = all.get_mut(&number) {
+            node.path.clone_from(&path);
+        }
+        if !gone {
+            there.insert(path, number);
         }
     }
 }
@@ -430,6 +611,104 @@ mod tests {
         let place = |i: usize| format!(r#"l.property("ADBE Mask Parade").property({i})"#);
         assert!(changes[0].contains(&place(2)), "{changes:#?}");
         assert!(changes[1].contains(&place(1)), "{changes:#?}");
+    }
+
+    /// A plug-in that looks at every property of a thousand layers, and holds them all, is
+    /// done at once: BAE is asked for ever more layers at a time, and says each once.
+    #[test]
+    fn a_large_comp_is_walked_in_no_time() {
+        const LAYERS: u32 = 1000;
+        const EACH: u32 = 100;
+        let tree = |id: u32| {
+            let leaf = |i: u32| node(&format!("Part {i}"), StreamGroup::Leaf, Vec::new());
+            let group = |g: u32| {
+                let all = (0..10).map(|i| leaf(id % 7 + 10 * g + i)).collect();
+                node(&format!("Group {g}"), StreamGroup::Named, all)
+            };
+            node(
+                "ADBE AV Layer",
+                StreamGroup::Named,
+                (0..EACH / 10).map(group).collect(),
+            )
+        };
+        let mut asked: Vec<usize> = Vec::new();
+        let mut script = |source: &str| {
+            let list = |text: &str| -> Vec<u32> {
+                let ids = text.split_once('[').and_then(|(_, t)| t.split_once(']'));
+                let ids = ids.map_or("", |(ids, _)| ids).split(", ");
+                ids.filter_map(|id| id.parse().ok()).collect()
+            };
+            let Some((_, rest)) = source.split_once(ASKS) else {
+                return Ok(String::new());
+            };
+            let (whole, only) = (list(rest), rest.contains("true)"));
+            asked.push(whole.len());
+            let layers = (1..=LAYERS).filter(|id| !only || whole.contains(id));
+            let layers = layers.map(|id| layer(id, whole.contains(&id).then(|| tree(id))));
+            let said = Scene {
+                layers: layers.collect(),
+                masks: Vec::new(),
+                ..scene()
+            };
+            Ok(serde_json::to_string(&said).unwrap())
+        };
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        COMPS.with_borrow_mut(Vec::clear);
+        let mut held = Vec::new();
+        let began = std::time::Instant::now();
+        with_idle(None, 7, &mut script, || {
+            for id in 1..=LAYERS {
+                let many = comp_of(id).unwrap().slot(id).unwrap().entries().len() as u32;
+                assert!(many > EACH, "{many}");
+                for index in 1..many {
+                    let node = super::node(id, index).unwrap();
+                    assert_eq!(found(node), Some((id, index)));
+                    held.push(node);
+                }
+            }
+        });
+        let took = began.elapsed();
+        println!(
+            "{} properties of {LAYERS} layers in {took:?}, asked {asked:?}",
+            held.len()
+        );
+        assert_eq!(asked.iter().sum::<usize>(), LAYERS as usize, "each once");
+        assert!(asked.len() < 30 && asked[0] == 1, "{asked:?}");
+        assert_eq!(nodes().numbers.len(), LAYERS as usize);
+        assert!(took.as_secs() < 30, "{took:?}");
+        // Given back they are nowhere any more.
+        held.into_iter().for_each(release);
+        assert!(nodes().all.is_empty() && nodes().numbers.is_empty());
+    }
+
+    /// What plug-ins hold of a layer is forgotten with the layer.
+    #[test]
+    fn a_layer_takes_its_properties_with_it() {
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let path = |place| {
+            vec![
+                ("ADBE Mask Parade".to_owned(), 0),
+                ("ADBE Mask Atom".to_owned(), place),
+            ]
+        };
+        let of = |layer, place| nodes().hold(layer, path(place));
+        let [first, again, second, other] = [of(3, 0), of(3, 0), of(3, 1), of(4, 0)];
+        assert!(first == again && first != second && second != other);
+        // The first mask goes: the second one is in its place, and nothing is the first.
+        taken(second, 0);
+        assert_eq!([place(first), place(second)], [None, Some((3, 0))]);
+        assert_eq!(of(3, 0), second);
+        // (There was a handle more.)
+        release(second);
+        assert_eq!(place(second), Some((3, 0)));
+        nodes().forget(3);
+        assert_eq!([place(second), place(other)], [None, Some((4, 0))]);
+        release(other);
+        assert_eq!(place(other), None);
     }
 
     #[test]

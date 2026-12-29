@@ -1447,6 +1447,10 @@ pub struct PluginScript {
     pub source: String,
     /// The step of the user's it is a part of, if the plug-in began one.
     pub step: Option<UndoStep>,
+    /// It takes BAE a moment, and nobody waits for it: the plug-in asks by itself, in idle
+    /// time. While the user drags something or BAE plays, it has to wait.
+    #[serde(default)]
+    pub can_wait: bool,
 }
 
 /// What a plug-in does between AEGP_StartUndoGroup and AEGP_EndUndoGroup.

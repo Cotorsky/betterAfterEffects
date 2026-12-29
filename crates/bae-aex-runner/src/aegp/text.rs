@@ -123,7 +123,7 @@ unsafe extern "C" fn new_outlines(
                 }
                 (Some(seconds), false) => {
                     let comp = s.when.layer.to_comp(seconds);
-                    let then = frame.then_at(comp, WHAT);
+                    let then = frame.then_at(comp, WHAT, id);
                     let then = then.and_then(|m| Some(contours(m.slot(id)?, m.layers_around(id))));
                     Found::Outlines(then.unwrap_or(now))
                 }

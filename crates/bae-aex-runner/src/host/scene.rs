@@ -1,6 +1,8 @@
 //! A comp of the project while nothing of it is drawn ([`Scene`]): as a frame of it would have
 //! it, so that the suites read it like one.
 
+use std::collections::HashMap;
+
 use bae_aex_host::ipc::{Scene, SceneMask};
 
 use super::*;
@@ -9,7 +11,16 @@ use super::*;
 pub(crate) struct Still {
     /// The comp's item.
     pub(crate) comp: u32,
-    masks: Vec<(u32, Vec<SceneMask>)>,
+    masks: HashMap<u32, Vec<SceneMask>>,
+    /// Where its layers are in it, by their ids.
+    places: HashMap<u32, usize>,
+}
+
+impl Still {
+    /// Which layer of the comp `id` is.
+    pub(super) fn place(&self, id: u32) -> Option<usize> {
+        self.places.get(&id).copied()
+    }
 }
 
 /// So many other times of a comp are kept.
@@ -111,9 +122,11 @@ impl FrameCall {
         let slots = layers.map(|l| comp_slot_at(&when, scene.time, l)).collect();
         let none: &[CompLayer] = &[];
         let mut frame = FrameCall::bare(when, slots, none);
+        let ids = scene.layers.iter().map(|l| l.id);
         frame.still = Some(Still {
             comp: info.id,
-            masks: scene.masks,
+            masks: scene.masks.into_iter().collect(),
+            places: ids.zip(0..).collect(),
         });
         frame.comp_info = Some(scene.comp);
         frame
@@ -124,16 +137,50 @@ impl FrameCall {
         self.still.as_ref().map(|s| s.comp)
     }
 
+    /// The comp's layers, when nothing of it is drawn, the top one first.
+    pub(crate) fn still_layers(&self) -> impl Iterator<Item = u32> {
+        self.comp.iter().map(|s| s.when.layer.id)
+    }
+
     /// Layer `id` is one of the comp itself, not of one in it.
     pub(crate) fn has(&self, id: u32) -> bool {
-        self.comp.iter().any(|s| s.when.layer.id == id)
+        self.still.as_ref().is_some_and(|s| s.place(id).is_some())
+    }
+
+    /// BAE says all of more of its layers, which stay where they are: plug-ins have handles to
+    /// them.
+    pub(crate) fn tell_more(&mut self, mut more: Scene) {
+        tree::learn(&mut more.layers);
+        let Some(still) = &mut self.still else {
+            return;
+        };
+        for l in &more.layers {
+            let Some(slot) = still.place(l.id).and_then(|at| self.comp.get_mut(at)) else {
+                continue;
+            };
+            let CompSlot {
+                when: _,
+                effects,
+                streams,
+                keys,
+                facts,
+                tree,
+                text_outlines,
+                nested,
+            } = comp_slot_at(&self.when, more.time, l);
+            (slot.effects, slot.streams, slot.keys) = (effects, streams, keys);
+            (slot.facts, slot.tree) = (facts, tree);
+            (slot.text_outlines, slot.nested) = (text_outlines, nested);
+        }
+        still.masks.extend(more.masks);
     }
 
     /// What the property tree does not say of the masks of layer `id`.
     pub(crate) fn mask_facts(&self, id: u32) -> &[SceneMask] {
         let still = self.still.as_ref();
-        let masks = still.and_then(|s| s.masks.iter().find(|(layer, _)| *layer == id));
-        masks.map_or(&[], |(_, masks)| masks)
+        still
+            .and_then(|s| s.masks.get(&id))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// The masks of layer `id`, any of the comp's, as its property tree and [`Self::mask_facts`]
@@ -171,10 +218,10 @@ impl FrameCall {
         masks.iter().enumerate().map(one).collect()
     }
 
-    /// The comp at second `t`, where nothing is drawn: BAE is asked for it at once.
-    pub(super) fn moment_of_still(&mut self, t: f64) -> Option<()> {
+    /// Layer `layer` at comp second `t`, where nothing is drawn: BAE is asked for it at once.
+    pub(super) fn moment_of_still(&mut self, t: f64, layer: u32) -> Option<()> {
         let comp = self.still.as_ref()?.comp;
-        let mut scene = crate::aegp::scene_at(comp, t)?;
+        let mut scene = crate::aegp::scene_at(comp, t, layer)?;
         tree::learn(&mut scene.layers);
         let layers = scene.layers.iter();
         let comp = layers.map(|l| comp_slot_at(&self.when, t, l)).collect();
@@ -183,6 +230,7 @@ impl FrameCall {
         }
         self.moments.push(Moment {
             time: t,
+            of: Some(layer),
             comp,
             masks: Vec::new(),
         });

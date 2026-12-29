@@ -186,10 +186,13 @@ fn tick() -> Next {
             aegp::in_chinese(now.chinese);
             aegp::now(now.active_comp, now.stamp);
         }
-        aegp::asked();
+        aegp::by_itself(aegp::asked);
     }
     let chosen = std::mem::take(&mut *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner));
-    chosen.into_iter().for_each(aegp::chosen);
+    for command in chosen {
+        aegp::called();
+        aegp::chosen(command);
+    }
     if let Some(all) = aegp::changed() {
         general::turn().say(&Reply::Commands(all));
     }

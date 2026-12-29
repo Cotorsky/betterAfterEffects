@@ -587,8 +587,9 @@
     return {comp:l.containingComp._p, layer:l._p};
   })});
   // The composition as an AE plug-in is told of it, as JSON (`bae_aex_host::ipc::Scene`).
-  Object.defineProperty(g.CompItem.prototype, "__scene", {value: function (time) {
-    return host("scene", {comp:this._p, time:time === undefined ? this.time : Number(time)});
+  // `whole`: the layers it is told all of, by their ids; `only`: those alone.
+  Object.defineProperty(g.CompItem.prototype, "__scene", {value: function (time, whole, only) {
+    return host("scene", {comp:this._p, time:time === undefined ? this.time : Number(time), whole:whole || [], only:!!only});
   }});
   // The transform that puts a layer's upper left, upper right and lower left
   // corners at three points (AE 26.2.1).

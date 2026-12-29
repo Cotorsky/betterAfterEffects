@@ -852,8 +852,7 @@ unsafe extern "C" fn comp_layer_by_index(
     // SAFETY: called while the plug-in runs a command or an idle hook.
     let frame = unsafe { frame_with(comp) };
     if let (None, Some(id)) = (&frame, comp::id_of(comp)) {
-        let found = idle::layer_handle(Some(id), &format!("c.layer({})", i64::from(index) + 1));
-        return match found {
+        return match idle::layer_at(id, index as i32) {
             Ok(h) if h.is_null() => bad(),
             // SAFETY: the plug-in's out value.
             found => unsafe { idle::give(found, layer) },
@@ -1043,7 +1042,7 @@ pub(crate) use panels::float;
 pub use register::over;
 pub(crate) use scene::scene_at;
 pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};
-pub(crate) use script::{hooks, now, with_idle};
+pub(crate) use script::{by_itself, called, hooks, now, with_idle};
 
 /// Function `name` of `suite` at `version`, as a plug-in gets it.
 #[cfg(test)]
@@ -3251,6 +3250,7 @@ pub fn script(source: &str) -> Reply {
     Reply::Script(PluginScript {
         source: source.to_owned(),
         step: (undo.open > 0).then(|| undo.step.clone()),
+        can_wait: script::is_idle() && source.contains(scene::ASKS),
     })
 }
 

@@ -3602,6 +3602,11 @@ impl Shell {
                 bae_ui_motion::plugin_menus::refresh(&menu, &owner);
             }
         }
+        let plays = (self.app.resource::<bae_ui_motion::SharedSession>())
+            .is_some_and(|s| s.lock().is_playing());
+        let drags =
+            (self.view.as_ref()).is_some_and(|v| v.egui_ctx.input(|i| i.pointer.any_down()));
+        bae_aex::effect::scripts::set_busy(plays || drags);
         let mut changed = false;
         bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, asked| {
             let mut source = asked.source.clone();

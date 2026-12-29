@@ -319,7 +319,9 @@ unsafe extern "C" fn dispose_mask(mask: ae::AEGP_MaskRefH) -> ae::A_Err {
         return bad();
     }
     // SAFETY: mask handles are boxes from `give`, disposed once.
-    drop(unsafe { Box::from_raw(mask.cast::<Held>()) });
+    if let Held::Node(node) = *unsafe { Box::from_raw(mask.cast::<Held>()) } {
+        scene::release(node);
+    }
     ok()
 }
 

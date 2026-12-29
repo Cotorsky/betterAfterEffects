@@ -1370,6 +1370,8 @@ const MOST_MOMENTS: usize = bae_aex_host::ipc::MOST_MOMENTS;
 pub(crate) struct Moment {
     /// Comp seconds.
     time: f64,
+    /// The layer it is of alone, while nothing is drawn; else it is of all.
+    of: Option<u32>,
     comp: Vec<CompSlot>,
     /// The masks of the effect's layer.
     pub(crate) masks: Vec<MaskPath>,
@@ -1712,6 +1714,9 @@ impl FrameCall {
         if self.is_default_camera(id) {
             return self.default_camera.as_deref();
         }
+        if let Some(at) = self.still.as_ref().and_then(|s| s.place(id)) {
+            return self.comp.get(at);
+        }
         let (_, slot) = find_slot(&self.comp, id, None)?;
         // SAFETY: a slot of `self`'s.
         Some(unsafe { &*slot })
@@ -1719,17 +1724,18 @@ impl FrameCall {
 
     /// The comp at comp second `t`, for what BAE has to work out itself: expressions, masks
     /// and texts that move. `None`: it was not sent, and is with the frame once it is drawn
-    /// again; `what` is as in this one until then.
-    pub(crate) fn then_at(&mut self, t: f64, what: &'static str) -> Option<&Moment> {
+    /// again; `what`, which is layer `id`'s, is as in this one until then.
+    pub(crate) fn then_at(&mut self, t: f64, what: &'static str, id: u32) -> Option<&Moment> {
         // (Times go through BAE's own unit.)
         let near = |at: f64| (at - t).abs() <= 1e-6;
-        let there = self.moments.iter().position(|m| near(m.time));
         if self.still.is_some() {
-            if there.is_none() {
-                self.moment_of_still(t)?;
+            let its = |m: &Moment| near(m.time) && m.of == Some(id);
+            if !self.moments.iter().any(its) {
+                self.moment_of_still(t, id)?;
             }
-            return self.moments.iter().find(|m| near(m.time));
+            return self.moments.iter().find(|m| its(m));
         }
+        let there = self.moments.iter().position(|m| near(m.time));
         if there.is_none() && !self.moments_wanted.iter().any(|at| near(*at)) {
             if self.moments_wanted.len() < MOST_MOMENTS {
                 self.moments_wanted.push(t);
@@ -6266,6 +6272,7 @@ impl Module {
                 moments: (context.moments.iter())
                     .map(|m| Moment {
                         time: m.time,
+                        of: None,
                         comp: (m.layers.iter())
                             .map(|l| comp_slot_at(&when, m.time, l))
                             .collect(),
