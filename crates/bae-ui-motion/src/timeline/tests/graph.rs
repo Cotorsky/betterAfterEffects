@@ -874,3 +874,65 @@ fn shift_keeps_a_speed_graph_handle_level() {
     assert!((e.speed - was.speed).abs() < 1e-6, "{was:?} -> {e:?}");
     assert!((e.influence - 60.0).abs() < 1.0, "{e:?}");
 }
+
+/// AE 26.2.1's speed graph: a key's point dragged up or down changes the speed. Where the key
+/// is reached at another speed than it is left with there are two points, each for its side;
+/// a continuous key changes on both. The influence stays, a linear side becomes Bezier.
+#[test]
+fn a_point_of_the_speed_graph_dragged_up_changes_the_speed_of_its_side() {
+    use bae_model::Interpolation::{Bezier, Linear};
+    let mut h = H::new();
+    h.keys(
+        ROT,
+        &[
+            (0.0, float(0.0)),
+            (1.0, float(90.0)),
+            (3.0, float(90.0 + 60.0)),
+        ],
+    );
+    let k = h.key(ROT, 1.0);
+    let mut tl = h.graph();
+    tl.graph_editor().settings.graph_type = crate::graph::GraphType::Speed;
+    let points = |h: &mut H, tl: &mut TimelinePanel| -> Vec<Pos2> {
+        h.session().lock().selected_keys = vec![k.clone()];
+        h.frame(tl, Vec::new(), Modifiers::NONE);
+        h.frame(tl, Vec::new(), Modifiers::NONE);
+        let keys = &tl.graph_editor().last.keys;
+        keys.iter().filter(|p| p.0 == k).map(|p| p.2).collect()
+    };
+    let drag = |h: &mut H, tl: &mut TimelinePanel, point: usize, up: f64| {
+        let from = points(h, tl)[point];
+        let to = from - vec2(0.0, (up / vaxis(tl, ROT).per_point()) as f32);
+        let r = h.drag(tl, from, to, Modifiers::NONE);
+        assert_eq!(r.invocations.len(), 1, "one step");
+        h.apply(&r);
+        h.spec(ROT).keyframes[&Time(SEC)].clone()
+    };
+    // Linear: left with 30 °/s, reached at 90.
+    assert_eq!(points(&mut h, &mut tl).len(), 2);
+    let e = drag(&mut h, &mut tl, 0, 12.0);
+    assert!((e.ease_out[0].speed - 42.0).abs() < 1.5, "{e:?}");
+    assert!((e.ease_out[0].influence - 16.67).abs() < 0.1, "{e:?}");
+    assert_eq!((e.interp_in, e.interp_out), (Linear, Bezier));
+    h.undo();
+    let e = drag(&mut h, &mut tl, 1, -10.0);
+    assert!((e.ease_in[0].speed - 80.0).abs() < 1.5, "{e:?}");
+    assert_eq!((e.interp_in, e.interp_out), (Bezier, Linear));
+    h.undo();
+    // Continuous: one point, both sides, each with its own influence.
+    let ease = |influence: f64| json!([{"speed": 40.0, "influence": influence}]);
+    h.run(
+        "key.edit",
+        json!({"edits": [{"key": k, "interp_in": "bezier", "interp_out": "bezier",
+            "ease_in": ease(20.0), "ease_out": ease(40.0), "continuous": true}]}),
+    );
+    assert_eq!(points(&mut h, &mut tl).len(), 1);
+    let e = drag(&mut h, &mut tl, 0, -60.0);
+    assert!((e.ease_out[0].speed + 20.0).abs() < 1.5, "below 0: {e:?}");
+    assert_eq!(e.ease_in[0].speed, e.ease_out[0].speed);
+    assert_eq!(
+        (e.ease_in[0].influence, e.ease_out[0].influence),
+        (20.0, 40.0)
+    );
+    assert!(e.flags.temporal_continuous);
+}
