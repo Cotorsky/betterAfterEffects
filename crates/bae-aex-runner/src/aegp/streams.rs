@@ -17,7 +17,7 @@ use after_effects_sys as ae;
 use bae_aex_host::ipc::{LayerDetail, LayerInfo, LayerKind, LayerStream, Marker, StreamKind};
 
 use super::dynamic;
-use super::masks::{free_outline, mask, new_outline};
+use super::masks::{free_outline, in_layer, lie_in_comp, mask, new_outline, of_layer};
 use super::script::{text_handle, utf16_handle};
 use super::{STUB_SLOTS, Stub, bad, by_name, fresh, is_now, layer_seconds, locked, ok, own_effect};
 use crate::host::tree::TreeEntry;
@@ -783,10 +783,17 @@ fn value_at(
                     true => seconds,
                     false => frame.when.layer.to_comp(seconds),
                 };
+                let (id, apart) = (frame.when.layer.id, lie_in_comp(frame));
                 let at = frame.then_at(t, "a mask");
-                then = at.and_then(|m| m.masks.get(index)).cloned();
+                then = at.and_then(|then| {
+                    let m = then.masks.get(index)?;
+                    let slot = then.slot(id).filter(|_| apart);
+                    let own = slot.and_then(|s| in_layer(m, s.entries(), index));
+                    Some(own.unwrap_or_else(|| m.clone()))
+                });
             }
-            let m = then.as_ref().or(frame.masks.get(index));
+            let then = then.or_else(|| of_layer(frame).into_iter().nth(index));
+            let m = then.as_ref();
             let m = m.ok_or("that mask")?;
             Ok(match which {
                 OUTLINE => ae::AEGP_StreamVal2 {

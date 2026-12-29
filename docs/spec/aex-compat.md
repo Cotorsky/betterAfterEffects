@@ -504,6 +504,7 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面�
 - 用户发来日志时，`gen/from_log.py <日志>` 把里面“要了没有的”对到总表上：是哪个插件、要的是哪一样、现在是什么状态。
 - **考官。**`examples/examiner` 是自己写的一个插件，把接口里问得到的都问一遍，答案一行一条写进文件；`tools/aex-examiner/run.py` 让它在 AE 里（macOS，不开窗口）和 BAE 里各问一次，场景是同一个脚本 `scene.js`。AE 26.2.1 的答案存在 `tests/examiner/ae-26.2.1.tsv`，以后只重跑 BAE：`run.py bae` 问脚本里和画帧时的，`run.py used` 问“用户改了参数”时的（那时插件能跑脚本、能改工程），`run.py diff` 说哪里不一样。看过、决定不改的写在 `known.tsv`，每条一句原因，`diff` 单独数。
 - 考官量出来、文档里没有的几条规矩：画帧时改工程一律答“工程现在不许改”（`A_Err_CONST_PROJECT_MODIFICATION`），用户在点插件时才许改，改完当场读得到；`SEQUENCE_SETUP` 时已经问得到合成和里面的图层；问别的时间的镜头、图层、蒙版、文字，答的是那个时间的；同一个图层永远是同一个句柄；没有合成打开时，时间写成空的字。
+- 形状图层、文字图层上的效果画在合成那么大的画面里：`PF Path Query` / `PF Path Data` 答的蒙版是它在这张画面里的位置，跟着分辨率缩；`AEGP Stream` / `AEGP Mask Outline` 答的是图层自己的坐标，永远是全分辨率（AE 26.2.1，考官的 `shaped` 场景）。
 - `crates/bae-aex-runner/gen/interface.py` 生成 `aex-interface.tsv`，另写一份带“BAE 有没有”（`yes`、`no`；`no suite` 是整个 suite 都不给）和“结果写在哪”两列的到 `target/aex-interface-bae.tsv`，用法写在文件头上。加函数、改函数都不用动表。
 - 量过的手工记在 `gen/measured.tsv`：量一条记一条，按字母顺序放，写明 AE 的规则在哪里。测试 `what_was_compared_is_there` 会查名字对不对、BAE 是不是真有。
 - 字段、标志、命令的“有”只看代码里用没用到这个名字，偏宽；以探针插件量的为准。
