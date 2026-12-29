@@ -570,8 +570,8 @@ fn pick_whip_references_read_their_parameter() {
     bae_anim::count_expressions(true);
     let (mut effects, mut params, mut wrong) = (0, 0, Vec::new());
     // The references that run on both paths: all but those the compiled path
-    // hands to QuickJS whatever their position (a Layer Control's layer, text
-    // parameters).
+    // hands to QuickJS whatever their position (parameters that are a layer in
+    // expressions, as a Layer Control's, and text parameters).
     let mut both = std::collections::HashSet::new();
     for compiled in [true, false] {
         bae_anim::set_compiled_expressions(compiled);
@@ -616,9 +616,8 @@ fn pick_whip_references_read_their_parameter() {
                 // expression (a property object is read when used).
                 let whip = format!("{r}.value; 0");
                 let back = format!("{name}({r}.propertyIndex).value; 0");
-                if def.match_name != "ADBE Layer Control"
-                    && !matches!(p.kind, bae_model::ParamKind::Text)
-                {
+                use bae_model::ParamKind;
+                if !matches!(p.kind, ParamKind::Layer | ParamKind::Text) {
                     both.insert(whip.clone());
                 }
                 if compiled && !bae_anim::expression_compiles(&whip) {
