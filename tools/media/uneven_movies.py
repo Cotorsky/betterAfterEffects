@@ -1,11 +1,12 @@
 """Exports a movie whose pictures are not evenly spaced, and looks whether picture and sound of what comes out are together:
 
-    python tools/media/uneven_movies.py <bae> <out folder> [--mkv]
+    python tools/media/uneven_movies.py <bae> <out folder> [--mkv | --h265]
 
 The movie is made here (FFmpeg: the one of the PATH, or `pip install imageio-ffmpeg`): each picture says which one it is, and with
 some of them there is a click in the sound. It has a hole of two seconds, one near the end, too, pictures that are left
 out and a slow part, as recordings of a screen and movies of telephones have it. No window is opened: `bae mcp` makes the project,
-`bae render` exports it. `--mkv`: the same in a file that only the decoder component reads; it has to be installed.
+`bae render` exports it. `--mkv`: the same in a file that only the decoder component reads; it has to be installed. `--h265`: as
+telephones record; Windows without Microsoft's extension needs the component for it, too.
 `--movflags=frag_keyframe+empty_moov`: an MP4 in fragments, as recorders write it.
 """
 import json, os, random, re, shutil, struct, subprocess, sys
@@ -77,7 +78,7 @@ def make(movie, times, clicks, length):
 
     when = add([f"eq(N,{k})*{t}" for k, t in enumerate(times)])
     command = [ffmpeg(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{WIDTH}x{HEIGHT}", "-r", "30", "-i", "-", "-i", wav,
-               "-vf", f"settb=1/{SECOND},setpts='{when}',format=yuv420p", "-fps_mode", "passthrough", "-enc_time_base:v", f"1/{SECOND}", "-c:v", "libx264", "-crf", "14", "-bf", "2", "-g", "60",
+               "-vf", f"settb=1/{SECOND},setpts='{when}',format=yuv420p", "-fps_mode", "passthrough", "-enc_time_base:v", f"1/{SECOND}", *(["-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hvc1"] if "--h265" in sys.argv else ["-c:v", "libx264"]), "-crf", "14", "-bf", "2", "-g", "60",
                "-c:a", "aac", "-b:a", "128k"]
     if movie.endswith(".mp4"):
         command += ["-video_track_timescale", str(SECOND)]
