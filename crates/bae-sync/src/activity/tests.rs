@@ -561,18 +561,24 @@ fn what_holds_the_first_one_was_not_added() {
     let mut activity = Activity::new();
     activity.update(&stage);
     let entries = activity.entries();
-    let named = |i: usize| {
-        let e: &super::Entry = &entries[i];
-        node_info(&stage, &e.sublayer, e.what.node()).unwrap().name
+    let of = |author: &AuthorId| -> Vec<(&What, String)> {
+        let theirs = entries.iter().filter(|e| e.author.as_ref() == Some(author));
+        let named = |e: &super::Entry| {
+            let info = node_info(&stage, &e.sublayer, e.what.node());
+            info.unwrap().name
+        };
+        theirs.map(|e| (&e.what, named(e))).collect()
     };
+    let edited = of(&agent);
+    assert_eq!((edited.len(), edited[0].1.as_str()), (1, "A"));
     assert!(
-        matches!(&entries[0].what, What::Changed { attr, .. } if attr == "opacity"),
-        "{:?}",
-        entries[0].what
+        matches!(edited[0].0, What::Changed { attr, .. } if attr == "opacity"),
+        "{edited:?}"
     );
-    assert_eq!(named(0), "A");
-    assert!(matches!(entries[1].what, What::Created { more: 0, .. }));
-    assert_eq!(named(1), "Blur");
-    assert!(matches!(entries[2].what, What::Created { more: 0, .. }));
-    assert_eq!(named(2), "C");
+    let made = of(&me);
+    assert_eq!(made.len(), 2, "{made:?}");
+    for ((what, name), wanted) in made.iter().zip(["Blur", "C"]) {
+        assert!(matches!(what, What::Created { more: 0, .. }), "{what:?}");
+        assert_eq!(name, wanted);
+    }
 }

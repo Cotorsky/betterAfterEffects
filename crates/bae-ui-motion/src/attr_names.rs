@@ -152,7 +152,7 @@ pub(crate) fn of(prim_type: Option<&PrimType>, attr: &str) -> Option<&'static st
         "scale" => "Scale",
         "confidence" => "Confidence",
         "target" | "target_attr" => "Essential Properties",
-        "match_name" | "plugin:id" | "plugin:version" => "Effect",
+        "match_name" | "plugin:id" | "plugin:version" | "state" | "definition" => "Effect",
         "extent" => "Extent",
         "in_front" => "In Front",
         "attach_point" | "attach_offset" => "Attach Point",
@@ -208,6 +208,8 @@ mod tests {
         const LATER: [&str; 7] = [
             "Artboard", "Board", "Panel", "Shot", "Sequence", "Track", "Clip",
         ];
+        // (In AE's own words in both languages; what is said in Chinese is not in a table.)
+        const AS_IT_IS: [&str; 2] = ["RotoBezier", "Cycles"];
         let mut raw = Vec::new();
         for s in schema::SCHEMAS {
             if LATER.contains(&s.prim_type.as_str()) {
@@ -215,7 +217,7 @@ mod tests {
             }
             for a in schema::attr_defs(&s.prim_type) {
                 let name = crate::attr_name_of(Some(&s.prim_type), None, a.name);
-                if !bae_ui::i18n::has_translation(&name) && name != "RotoBezier" {
+                if !bae_ui::i18n::has_translation(&name) && !AS_IT_IS.contains(&name.as_str()) {
                     raw.push(format!("{} {}: {name}", s.prim_type, a.name));
                 }
             }
