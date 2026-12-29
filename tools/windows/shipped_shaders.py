@@ -11,7 +11,7 @@ Each effect goes onto one small picture with its default settings, without a win
 not the same: how far the furthest channel is off (of 255), the mean, how many pixels, and which of the two is
 empty (as the picture without the effect does not count: an effect that draws nothing may be right).
 With --scenes the comps a script makes are drawn instead, each under its own name (blending modes, layer
-styles, lights). Ends with 1 where one is not the same or could not be drawn. The pictures of those stay in out_folder.
+styles, lights). Ends with 1 where somebody would see that one is not the same (`measured`), or one could not be drawn. The pictures of those stay in out_folder.
 Needs Pillow. On a Mac it runs as well, where the two are the same shaders.
 """
 
@@ -95,6 +95,19 @@ def picture(path):
     image.putdata([(x * 255 // (W - 1), y * 255 // (H - 1), (x // 20 + y // 20) % 2 * 200, 255 * inside(x, y))
                    for y in range(H) for x in range(W)])
     image.save(path)
+
+
+def measured(difference):
+    """How far a difference of two pictures goes, in the channel that is furthest off: the peak, the mean, the share of
+    pixels that are off, and whether somebody would see it. Single points at the edge of a fractal nobody sees, and the
+    optimizer moves them; a broken shader is off by a whole thing: on the average, or far off in many places."""
+    furthest = None
+    for channel in difference.split():
+        furthest = ImageChops.lighter(furthest, channel) if furthest else channel
+    counts, pixels = furthest.histogram(), difference.width * difference.height
+    mean = sum(value * count for value, count in enumerate(counts)) / pixels
+    far = sum(counts[32:]) / pixels
+    return furthest.getextrema()[1], mean, sum(counts[NEAR + 1:]) / pixels, mean > 1 or far > 0.005
 
 
 def drawn(path, seconds=60):
@@ -186,19 +199,20 @@ def main():
         if isinstance(tested, str) or isinstance(shipped, str):
             failed.append((name, *(s if isinstance(s, str) else "drawn" for s in (tested, shipped))))
             continue
-        far = [max(p) for p in ImageChops.difference(tested, shipped).getdata()]
-        if max(far) > NEAR:
+        most, mean, share, visible = measured(ImageChops.difference(tested, shipped))
+        if most > NEAR:
             empty = [kind for kind, image in zip(KINDS, (tested, shipped)) if not image.getchannel("A").getbbox() or not image.convert("RGB").getbbox()]
-            off.append((name, max(far), sum(far) / len(far), sum(v > NEAR for v in far), empty))
+            off.append((name, most, mean, share, empty, visible or bool(empty)))
             tested.save(os.path.join(out, f"{i}-tested.png"))
             shipped.save(os.path.join(out, f"{i}-shipped.png"))
-    print(f"{len(names)} {what} at {args.at} s in {time.time() - began:.0f} s: {len(off)} not the same, {len(failed)} not drawn")
-    for name, most, mean, pixels, empty in sorted(off, key=lambda o: -o[2]):
-        print(f"  {name}: up to {most}, mean {mean:.2f}, {pixels} pixels" + (f", EMPTY: {', '.join(empty)}" if empty else ""))
+    seen = sum(o[-1] for o in off)
+    print(f"{len(names)} {what} at {args.at} s in {time.time() - began:.0f} s: {seen} not the same, {len(off) - seen} hardly, {len(failed)} not drawn")
+    for name, most, mean, share, empty, visible in sorted(off, key=lambda o: (-o[-1], -o[2])):
+        print(f"  {name}: up to {most}, mean {mean:.2f}, {share:.2%} of the pixels" + (f", EMPTY: {', '.join(empty)}" if empty else "") + ("" if visible else " (nobody sees that)"))
     for name, tested, shipped in failed:
         print(f"  {name}: tested: {tested} | shipped: {shipped}")
-    print("RESULT", "ok" if not off and not failed else "NOT ok")
-    return 1 if off or failed else 0
+    print("RESULT", "NOT ok" if seen or failed else "ok")
+    return 1 if seen or failed else 0
 
 
 if __name__ == "__main__":

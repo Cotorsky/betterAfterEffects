@@ -21,13 +21,11 @@ import sys
 import threading
 import time
 
-from PIL import Image, ImageChops, ImageDraw, ImageStat
+from PIL import Image, ImageChops, ImageDraw
 
 import shipped_shaders
-from shipped_shaders import KINDS, NEAR, H, W, Bae
+from shipped_shaders import KINDS, NEAR, H, W, Bae, measured
 
-# A mean difference (of 255) nobody sees: single points at the edges of a fractal.
-HARDLY = 0.1
 HERE = os.path.dirname(os.path.abspath(__file__))
 # These draw nothing: sound, controls, and what only holds values for expressions.
 SILENT = ("ADBE CM ", "ADBE Aud ", "ADBE Aud_", "ADBE Param EQ")
@@ -169,14 +167,14 @@ def shown(path):
 
 
 def compare(tested, shipped):
-    """Per effect: (name, pictures that differ, pictures, worst mean, worst peak, what, the two pictures, empty in); and what was not drawn."""
+    """Per effect: (name, pictures that differ, pictures, worst mean, worst peak, what, the two pictures, empty in, whether somebody sees it); and what was not drawn."""
     off, failed, pictures = [], [], 0
     for name, ways in tested.items():
         # By the number of the picture: two menus of an effect may have the same name.
         def key(what, file):
             return os.path.basename(file) if file else what
 
-        others, worst, count, empty = {key(what, file): (file, error) for what, file, error in shipped.get(name, [])}, None, 0, set()
+        others, worst, worst_seen, count, empty, seen = {key(what, file): (file, error) for what, file, error in shipped.get(name, [])}, None, False, 0, set(), False
         for what, file, error in ways:
             other, other_error = others.get(key(what, file), (None, "not there"))
             if not file or not other:
@@ -185,26 +183,28 @@ def compare(tested, shipped):
             pictures += 1
             pair = shown(file), shown(other)
             difference = ImageChops.difference(*pair)
-            peak = max(high for _, high in difference.getextrema())
+            peak, mean, _, visible = measured(difference)
             if peak <= NEAR:
                 continue
             count += 1
-            mean = max(ImageStat.Stat(difference).mean)
             nothing = [kind for kind, image in zip(KINDS, pair) if not image.getchannel("A").getbbox()]
             if len(nothing) == 1:
                 empty.add(nothing[0])
-            if not worst or mean > worst[0]:
+            seen = seen or visible or len(nothing) == 1
+            # (One that somebody sees before one that is only further off on the average.)
+            if not worst or (visible, mean) > (worst_seen, worst[0]):
+                worst_seen = visible
                 worst = mean, peak, what, pair
         if worst:
-            off.append((name, count, len(ways), *worst, sorted(empty)))
-    return sorted(off, key=lambda o: -o[3]), failed, pictures
+            off.append((name, count, len(ways), *worst, sorted(empty), seen))
+    return sorted(off, key=lambda o: (-o[-1], -o[3])), failed, pictures
 
 
 def sheet(off, path):
     wide, high = 3 * 163 + 11, 136
     image = Image.new("RGB", (3 * wide, (len(off) + 2) // 3 * high), (70, 70, 70))
     words = ImageDraw.Draw(image)
-    for i, (name, _, _, mean, _, what, pair, _) in enumerate(off):
+    for i, (name, _, _, mean, _, what, pair, *_) in enumerate(off):
         x, y = i % 3 * wide, i // 3 * high
         for k, one in enumerate(pair):
             image.paste(one, (x + k * 163, y), one)
@@ -242,10 +242,10 @@ def main():
     for drawer in drawers:
         drawer.join()
     off, failed, pictures = compare(*(drawer.said for drawer in drawers))
-    seen = [o for o in off if o[3] > HARDLY or o[7]]
+    seen = [o for o in off if o[-1]]
     print(f"{len(drawers[0].said)} effects, {pictures} pictures in {time.time() - began:.0f} s: {len(seen)} not the same, {len(off) - len(seen)} hardly, {len(failed)} not drawn")
-    for name, count, of, mean, peak, what, _, empty in off:
-        print(f"  {name}: {count} of {of} pictures, worst '{what}': up to {peak}, mean {mean:.2f}" + (f", EMPTY: {', '.join(empty)}" if empty else ""))
+    for name, count, of, mean, peak, what, _, empty, visible in off:
+        print(f"  {name}: {count} of {of} pictures, worst '{what}': up to {peak}, mean {mean:.2f}" + (f", EMPTY: {', '.join(empty)}" if empty else "") + ("" if visible else " (nobody sees that)"))
     for line in failed:
         print("  not drawn:", line)
     if off:
