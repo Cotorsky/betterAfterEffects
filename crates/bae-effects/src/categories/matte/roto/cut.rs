@@ -1105,30 +1105,9 @@ impl<'a> Cutter<'a> {
     /// [`Self::hold`] has only what a stroke touches changes.
     pub fn correct(&mut self, image: &GpuImage) -> Result<(), RenderError> {
         self.look_again(image, 1..2)?;
-        if self.space.looks.len() > 1 {
-            // Its labels on the grid the rounds are on.
-            let u = self.uniform(1, 0);
-            let [fine, coarse] = [0, 1].map(|l| &self.space.levels[l]);
-            let buffers = [
-                &fine.cells,
-                &coarse.cells,
-                &fine.states[fine.current],
-                &coarse.states[coarse.current],
-            ]
-            .map(Clone::clone);
-            let size = coarse.size;
-            self.run(
-                "coarsen",
-                &u,
-                [&buffers.each_ref().map(Resource::Buffer)],
-                size,
-                1,
-            )?;
-        }
+        self.halve_labels()?;
         self.carried = false;
         self.learn(true)?;
-        // What the strokes took away must not come back by its colour.
-        self.mix(self.space.looks.len() - 1)?;
         self.carried = true;
         let mut u = self.uniform(0, 0);
         u.u32(120, 1);
@@ -1150,7 +1129,30 @@ impl<'a> Cutter<'a> {
             let buffers: Vec<_> = buffers.iter().map(|b| Resource::Buffer(b)).collect();
             self.run(entry, &u, [&buffers], size, 1)?;
         }
-        Ok(())
+        // What the strokes took away must not come back by its colour. (By the labels as they
+        // stay: before `mend` they may be wrong far from the strokes, and the frames after
+        // this one would lose what is only missing there.)
+        self.halve_labels()?;
+        self.mix(self.space.looks.len() - 1)
+    }
+
+    /// The labels on the grid the rounds of [`Self::learn`] are on.
+    fn halve_labels(&mut self) -> Result<(), RenderError> {
+        if self.space.looks.len() < 2 {
+            return Ok(());
+        }
+        let u = self.uniform(1, 0);
+        let [fine, coarse] = [0, 1].map(|l| &self.space.levels[l]);
+        let buffers = [
+            &fine.cells,
+            &coarse.cells,
+            &fine.states[fine.current],
+            &coarse.states[coarse.current],
+        ]
+        .map(Clone::clone);
+        let size = coarse.size;
+        let resources = buffers.each_ref().map(Resource::Buffer);
+        self.run("coarsen", &u, [&resources], size, 1)
     }
 
     /// The labels with the strokes on them, as signed distances to the

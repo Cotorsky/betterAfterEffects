@@ -467,7 +467,8 @@ fn weigh(@builtin(global_invocation_id) id: vec3u) {
     let p = vec2i(id.xy);
     let i = at(p);
     let kind = marks[i] & KIND;
-    var f = clamp(u.gain.z * color_preference(p) / (1.02 * u.gain.x), -3.0, 3.0);
+    // (In full: against a short outline alone, thin and small parts of the subject go.)
+    var f = color_preference(p);
     if kind == FOREGROUND { f = -3.0; }
     if kind == BACKGROUND { f = 3.0; }
     cells_out[i] = vec2f(f, edge_weight(p));
