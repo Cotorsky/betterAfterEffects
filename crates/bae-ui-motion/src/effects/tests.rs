@@ -2274,6 +2274,67 @@ fn effects_select_with_click_cmd_and_shift_like_ae() {
 /// effects or left of what is in their rows deselects them, and the layer stays;
 /// with Shift or Cmd/Ctrl nothing changes, and beside a value nothing either.
 #[test]
+fn right_click_in_effect_controls_adds_to_the_displayed_layer() {
+    use egui::{Event, PointerButton};
+    let _turn = last_effect();
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let other = fx.solid();
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    let read_only = bae_ui::read_only::ProjectReadOnly::default();
+    fx.resources.insert(read_only.clone());
+    let mut panel = crate::EffectControlsPanel::default();
+    fx.frame("effect_controls", &mut panel);
+    panel.set_locked(true);
+
+    // First effect, another below it, and a disabled choice in a read-only project.
+    for count in 0..=2 {
+        read_only.set(count == 2);
+        session.lock().selected_layers = vec![other.clone()];
+        let mut frame = |events| fx.frame_with_input("effect_controls", &mut panel, events);
+        let blank = pos2(150.0, 250.0);
+        frame(vec![Event::PointerMoved(blank)]);
+        for pressed in [true, false] {
+            frame(vec![Event::PointerButton {
+                pos: blank,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        let mut requests = PanelRequests::default();
+        for title in ["Blur & Sharpen", "Gaussian Blur"] {
+            frame(vec![]);
+            let (_, out) = frame(vec![]);
+            let at = out.shapes.iter().rev().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == bae_ui::tr(title) => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            });
+            let at = at.unwrap_or_else(|| panic!("no {title} with {count} effects"));
+            frame(vec![Event::PointerMoved(at)]);
+            for events in click(at) {
+                requests = frame(events).0;
+            }
+        }
+        if count == 2 {
+            assert!(requests.invocations.is_empty());
+        } else {
+            assert_eq!(
+                requests.invocations[0].params["match_name"],
+                "ADBE Gaussian Blur 2"
+            );
+            fx.exec_all(requests);
+        }
+        assert_eq!(fx.stack(&layer).len(), (count + 1).min(2));
+        assert!(fx.stack(&other).is_empty());
+    }
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(fx.stack(&layer).len(), 1);
+}
+
+#[test]
 fn an_empty_place_of_effect_controls_deselects_the_effects_alone() {
     let mut fx = Fx::new();
     let layer = fx.comp_with_layer();

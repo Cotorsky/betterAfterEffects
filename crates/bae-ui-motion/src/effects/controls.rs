@@ -659,18 +659,15 @@ pub(crate) fn show(
     state: &mut ControlsState,
     layer: &PrimPath,
     now: Time,
-) -> bool {
+) {
     let effects = bae_motion::effect::effects_of(cx.stage, layer);
-    if effects.is_empty() {
-        return false;
-    }
     // Left of what is in the rows is empty (under them: the effects' arrows are
     // there), as is all below them.
     let margin = ui.available_rect_before_wrap();
     let margin = margin.with_max_x(margin.left() + 18.0);
     let margin = ui.interact(margin, ui.id().with("margin"), Sense::click());
     let margin = margin.labeled(egui::WidgetType::Other, tr("Effect Controls"));
-    empty_place(ui, session, &margin);
+    empty_place(ui, cx, session, layer, &margin);
     let registries = super::registries(cx.resources);
     if cx.focused && state.rename.is_none() && bae_ui::panel_key_pressed(ui, egui::Key::Enter) {
         let s = session.lock();
@@ -788,7 +785,7 @@ pub(crate) fn show(
         Sense::click(),
     );
     let end = end.labeled(egui::WidgetType::Other, tr("Effect Controls"));
-    empty_place(ui, session, &end);
+    empty_place(ui, cx, session, layer, &end);
     // In-layer reorder preview and drop: compute the gap from the pointer's Y
     // against every collapsed header row so the full panel width is a target
     // and insertion lines snap cleanly between rows (or after the last row).
@@ -836,15 +833,42 @@ pub(crate) fn show(
             egui::DragAndDrop::clear_payload(ui.ctx());
         }
     }
-    true
 }
 
 /// A click on an empty place deselects the effects, and the layer stays selected
 /// (AE 26; with Shift or Cmd/Ctrl nothing changes).
-fn empty_place(ui: &Ui, session: &SharedSession, place: &egui::Response) {
+fn empty_place(
+    ui: &Ui,
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    layer: &PrimPath,
+    place: &egui::Response,
+) {
     if place.clicked() && !ui.input(|i| i.modifiers.shift || i.modifiers.command) {
         session.lock().select_effects(Vec::new());
     }
+    place.context_menu(|ui| {
+        use bae_ui::native_menu::{Outcome, instead_of_popup};
+        let at = crate::timeline::menus::menu_at(ui);
+        let lines = || super::native_layer_menu(cx, true);
+        let chosen = match instead_of_popup(ui, ui.id(), at, lines) {
+            Outcome::Draw => super::choose_effect(ui, cx),
+            Outcome::Waiting => return,
+            Outcome::Dismissed => {
+                ui.close();
+                return;
+            }
+            Outcome::Chosen(c) => {
+                ui.close();
+                c.invocation
+                    .and_then(|inv| inv.params["match_name"].as_str().map(str::to_owned))
+            }
+        };
+        // Like a drop, target the displayed layer even if the timeline selection changed.
+        if let Some(name) = chosen {
+            super::apply(cx, std::slice::from_ref(layer), &name);
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]

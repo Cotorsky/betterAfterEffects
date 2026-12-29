@@ -615,11 +615,7 @@ impl EffectControlsPanel {
         ui.spacing_mut().item_spacing.y = 0.0;
         Self::layer_header(ui, stage, &layer);
         let now = session.lock().active_time();
-        let effects = props::effect_nodes(stage, &layer);
-        if effects.is_empty() {
-            return;
-        }
-        // Controls from the effect definitions (07's built-ins, plugins).
+        // The empty list also has a context menu for adding the first effect.
         if crate::effects::registries(cx.resources).is_some() {
             let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
             if let Some(y) = self.controls.take_drag_scroll() {
@@ -669,6 +665,10 @@ impl EffectControlsPanel {
                     }
                 }
             }
+            return;
+        }
+        let effects = props::effect_nodes(stage, &layer);
+        if effects.is_empty() {
             return;
         }
         egui::ScrollArea::vertical()
