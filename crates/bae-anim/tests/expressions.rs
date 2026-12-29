@@ -966,6 +966,73 @@ fn long_dependency_chains_fit_a_small_stack() {
     on_small_stack(long_dependency_chains_in_both_directions);
 }
 
+/// The same value when a property is asked for by itself (a panel's number, a script's
+/// `value`) as in the frame, and through links that read other times (a rig's follow-through).
+#[test]
+fn long_dependency_chains_are_followed_by_one_property_too() {
+    on_small_stack(|| {
+        let n = 23;
+        let s = stage(|b| {
+            for i in 0..n {
+                let l = b.layer(MAIN, &format!("l{i}"), "null");
+                let (above, earlier) = match i {
+                    0 => ("1".to_owned(), "time * 100".to_owned()),
+                    _ => (
+                        "thisComp.layer(index - 1).rotation + 1".to_owned(),
+                        "thisComp.layer(index - 1).opacity.valueAtTime(time - 0.01)".to_owned(),
+                    ),
+                };
+                b.expr(&l, "transform:rotation", 0.0, &above).expr(
+                    &l,
+                    "transform:opacity",
+                    0.0,
+                    &earlier,
+                );
+            }
+            // A circle longer than the stack: cut somewhere, and the rest goes on.
+            for i in 0..7 {
+                let l = b.layer(MAIN, &format!("c{i}"), "null");
+                let next = format!("thisComp.layer('c{}').rotation + 1", (i + 1) % 7);
+                b.expr(&l, "transform:rotation", 0.0, &next);
+            }
+        });
+        let ec = eval(&s, 0.5);
+        assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+        let mut e = Evaluator::new();
+        for i in [0, 3, 4, 5, 11, n - 1] {
+            let l = p(&format!("{MAIN}/layers/l{i}"));
+            for (attr, want, frame) in [
+                (
+                    "transform:rotation",
+                    i as f64 + 1.0,
+                    ec.layers[i].transform.rotation.z,
+                ),
+                (
+                    "transform:opacity",
+                    50.0 - i as f64,
+                    ec.layers[i].transform.opacity,
+                ),
+            ] {
+                assert!(
+                    (frame - want).abs() < 1e-6,
+                    "{attr} of {i} in the frame: {frame}"
+                );
+                let alone = e.evaluate_attribute(&s, &l, attr, Time::from_seconds(0.5));
+                let Ok(Value::Float(alone)) = alone else {
+                    panic!("{alone:?}");
+                };
+                assert!(
+                    (alone - want).abs() < 1e-6,
+                    "{attr} of {i} by itself: {alone}"
+                );
+            }
+        }
+        let in_a_circle = p(&format!("{MAIN}/layers/c3"));
+        let alone = e.evaluate_attribute(&s, &in_a_circle, "transform:rotation", Time::ZERO);
+        assert!(matches!(alone, Ok(Value::Float(v)) if v.is_finite()));
+    });
+}
+
 #[test]
 fn runaway_recursion_is_an_error_not_a_crash() {
     on_small_stack(|| {

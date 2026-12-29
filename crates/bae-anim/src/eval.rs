@@ -2309,6 +2309,7 @@ impl CompiledComp {
                 js,
             };
             expr::warm_up(
+                js.expect("js"),
                 props.len(),
                 |k| {
                     let (i, e) = props[k];
@@ -4267,13 +4268,14 @@ impl Evaluator {
                 let prop = index
                     .and_then(|i| compiled.layers[i].find_prop(prim.as_str(), attr))
                     .unwrap_or(fallback);
-                prop.sample(&Cx {
+                let cx = Cx {
                     comp: id,
                     layer: li,
                     ct: time,
                     lt,
                     js: Some(ctx),
-                })
+                };
+                expr::from_the_far_end(ctx, || prop.sample(&cx)).unwrap_or_else(|| prop.sample(&cx))
             })
         });
         (v, result)
