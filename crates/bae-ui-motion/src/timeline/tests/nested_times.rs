@@ -236,3 +236,43 @@ fn the_times_a_project_was_left_with_stay() {
     s.sync(&n.h.stage);
     assert_eq!((s.time(&outer), s.time(&inner)), (Time(6 * ONE), Time(ONE)));
 }
+
+/// What it costs to move the time in a project of 401 comps in three levels, each with 30 more
+/// layers: `cargo test --release -p bae-ui-motion --lib -- --ignored --nocapture moving_the_time`.
+#[test]
+#[ignore = "benchmark"]
+fn moving_the_time_in_four_hundred_nested_comps() {
+    let mut n = Nest::new();
+    let top = n.comp(25);
+    let mut leaf = top.clone();
+    for start in 0..20 {
+        let middle = n.comp(30);
+        n.show(&top, &middle, start % 5);
+        for start in 0..19 {
+            leaf = n.comp(24);
+            n.show(&middle, &leaf, start % 5);
+        }
+    }
+    let comps = query::comps(&n.h.stage);
+    for comp in &comps {
+        for _ in 0..30 {
+            let params = json!({"comp": comp, "kind": "solid"});
+            n.h.run("layer.create", params);
+        }
+    }
+    let ms = |n: &Nest, comp: &PrimPath, frame: i64| {
+        let start = std::time::Instant::now();
+        n.go(comp, frame);
+        start.elapsed().as_secs_f64() * 1e3
+    };
+    println!("{} comps", comps.len());
+    println!("the first after an edit: {:.2} ms", ms(&n, &top, 1));
+    for (name, comp) in [
+        ("in the comp around all", &top),
+        ("in one deep inside", &leaf),
+    ] {
+        let mut all: Vec<f64> = (0..100).map(|f| ms(&n, comp, f)).collect();
+        all.sort_by(f64::total_cmp);
+        println!("{name}: {:.3} ms, at most {:.3} ms", all[50], all[99]);
+    }
+}
