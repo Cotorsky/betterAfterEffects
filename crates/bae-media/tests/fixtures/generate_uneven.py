@@ -34,6 +34,12 @@ def shaky():
     return [3003 * (i if i < 60 else i + 15) + (turn.randint(-450, 450) if i else 0) for i in range(120)]
 
 
+def fast():
+    """120, each picture up to 0.3 ms early or late: still one for each frame (#2831)."""
+    turn = random.Random(5)
+    return [750 * i + (turn.randint(-27, 27) if i else 0) for i in range(240)]
+
+
 def screen():
     """What moves is recorded 60 times a second, and nothing while all rests."""
     times = even(30, 1500)
@@ -52,6 +58,7 @@ MOVIES = {
     "plain": (even(40, 3000), None, ["-bf", "2", "-g", "20", "-use_editlist", "0"]),
     "rest": (even(100, 3000), 60 * 3000, ["-bf", "2", "-g", "50"]),
     "shaky": (shaky(), 3003, ["-bf", "2", "-g", "30"]),
+    "fast": (fast(), 750, ["-bf", "2", "-g", "60"]),
     "phone": (phone(120), 3000, ["-bf", "2", "-g", "30"]),
     "screen": (screen(), 9000, ["-bf", "3", "-g", "250"]),
 }
@@ -108,9 +115,15 @@ def change(path, last, together):
     path.write_bytes(data)
 
 
+def add(terms):
+    """In pairs of pairs: FFmpeg takes no sum of hundreds one after the other."""
+    half = len(terms) // 2
+    return terms[0] if len(terms) == 1 else f"({add(terms[:half])}+{add(terms[half:])})"
+
+
 def make(name, times, last, options):
     path = OUT / f"{name}.mp4"
-    when = "+".join(f"eq(N,{k})*{t}" for k, t in enumerate(times))
+    when = add([f"eq(N,{k})*{t}" for k, t in enumerate(times)])
     command = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{WIDTH}x{HEIGHT}", "-r", "30", "-i", "-",
                "-vf", f"settb=1/{SECOND},setpts='{when}',format=yuv420p", "-fps_mode", "passthrough", "-enc_time_base", f"1/{SECOND}",
                "-video_track_timescale", str(SECOND), "-c:v", "libx264", "-crf", "14", "-x264-params", "scenecut=0", "-threads", "1",
