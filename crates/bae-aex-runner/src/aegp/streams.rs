@@ -2101,11 +2101,11 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
         ae::A_Boolean,
         *mut ae::AEGP_StreamValue2,
     ) -> E;
-    let value = match version < ae::kAEGPStreamSuiteVersion3 as i32 {
+    let new_value = match version < ae::kAEGPStreamSuiteVersion3 as i32 {
         true => slot!(new_value::<true>, Value),
         false => slot!(new_value::<false>, Value),
     };
-    let name = if version >= ae::kAEGPStreamSuiteVersion4 as i32 {
+    let stream_name = if version >= ae::kAEGPStreamSuiteVersion4 as i32 {
         slot!(
             stream_name,
             unsafe extern "C" fn(P, S, ae::A_Boolean, *mut ae::AEGP_MemHandle) -> E
@@ -2117,7 +2117,7 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
         )
     };
     type Expression = unsafe extern "C" fn(P, S, *mut ae::AEGP_MemHandle) -> E;
-    let expression = match wide {
+    let get_expression = match wide {
         true => slot!(get_expression::<true>, Expression),
         false => slot!(get_expression::<false>, Expression),
     };
@@ -2176,7 +2176,7 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
             "AEGP_DisposeStream",
             slot!(dispose_stream, unsafe extern "C" fn(S) -> E),
         ),
-        ("AEGP_GetStreamName", name),
+        ("AEGP_GetStreamName", stream_name),
         (
             "AEGP_GetStreamUnitsText",
             slot!(
@@ -2210,7 +2210,7 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
                 unsafe extern "C" fn(S, *mut ae::AEGP_StreamType) -> E
             ),
         ),
-        ("AEGP_GetNewStreamValue", value),
+        ("AEGP_GetNewStreamValue", new_value),
         (
             "AEGP_DisposeStreamValue",
             slot!(
@@ -2248,7 +2248,7 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
                 unsafe extern "C" fn(P, S, ae::A_Boolean) -> E
             ),
         ),
-        ("AEGP_GetExpression", expression),
+        ("AEGP_GetExpression", get_expression),
         ("AEGP_SetExpression", set_expression),
         (
             "AEGP_DuplicateStreamRef",

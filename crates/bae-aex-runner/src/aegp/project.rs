@@ -393,6 +393,15 @@ pub(super) unsafe extern "C" fn next_item(
     unsafe { put(out, next) }
 }
 
+/// AEGP_GetNextItem (AEGP_ItemSuite1 to 5): of the one project there is.
+pub(super) unsafe extern "C" fn next_of_all(
+    item: ae::AEGP_ItemH,
+    out: *mut ae::AEGP_ItemH,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    unsafe { next_item(project(), item, out) }
+}
+
 fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
     macro_rules! f {
         ($name:literal, $f:expr, $ty:ty) => {
