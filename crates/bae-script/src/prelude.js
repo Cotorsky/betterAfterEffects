@@ -2097,7 +2097,7 @@
       addProperty: function (name) {
         if (!masks.canAddProperty(name)) throw new Error("unknown mask type " + name);
         // As large as what the layer shows, 1 × 1 where that has no size of its own (AE 26.2.1).
-        var s = layer.source, w = s ? s.width : 1, h = s ? s.height : 1, none = [[0, 0], [0, 0], [0, 0], [0, 0]];
+        var s = layer.source || (layer.nullLayer ? { width: 100, height: 100 } : null), w = s ? s.width : 1, h = s ? s.height : 1, none = [[0, 0], [0, 0], [0, 0], [0, 0]];
         var path = H("invoke", { id: "mask.create", params: { layer: layer._p, kind: "path",
           path: { vertices: [[0, 0], [0, h], [w, h], [w, 0]], in_tangents: none, out_tangents: none, closed: true } } }).mask;
         return mask(memberAt(rows(), path));
@@ -2593,6 +2593,12 @@
     return new AVLayer(path);
   };
 
+  // The place of the layer another one moves beside.
+  function besideOther(layer, other) {
+    if (other._p === layer._p) throw new Error("After Effects error: Can not move a layer before or after itself.");
+    return other.index;
+  }
+
   var layerSetter = function (field) {
     return function (v) { H("setLayer", { path: this._p, field: field, value: toHost(v) }); };
   };
@@ -2712,11 +2718,11 @@
     moveToBeginning: function () { H("moveLayer", { path: this._p, index: 0 }); },
     moveToEnd: function () { H("moveLayer", { path: this._p, index: 1e9 }); },
     moveBefore: function (other) {
-      var a = this.index, b = other.index;
+      var a = this.index, b = besideOther(this, other);
       H("moveLayer", { path: this._p, index: a < b ? b - 2 : b - 1 });
     },
     moveAfter: function (other) {
-      var a = this.index, b = other.index;
+      var a = this.index, b = besideOther(this, other);
       H("moveLayer", { path: this._p, index: a < b ? b - 1 : b });
     },
     _table: function () { return GROUPS[this._i().kind] || OTHER_GROUPS; },

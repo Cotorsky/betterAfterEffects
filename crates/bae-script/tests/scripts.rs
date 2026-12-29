@@ -2685,6 +2685,9 @@ fn new_masks_solids_and_text_are_for_exporters_as_in_after_effects() {
             r.push(q.vertices.join(" ") + " " + q.closed, was + "," + l.canSetCollapseTransformation + "," + l.collapseTransformation + says);
         }
         r.push(L[0].source.frameDuration, L[0].source.frameRate, i.frameDuration);
+        var empty = c.layers.addNull().property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+        r.push(empty.name + " " + empty.property("ADBE Mask Shape").value.vertices.join(" "));
+        for (var how in { moveBefore: 1, moveAfter: 1 }) try { L[0][how](L[0]); } catch (e) { r.push(e.message); }
         r"#,
     );
     let refused = |name: &str| {
@@ -2705,7 +2708,10 @@ fn new_masks_solids_and_text_are_for_exporters_as_in_after_effects() {
             "false,true,true",
             1,
             0,
-            0.04
+            0.04,
+            "Mask 1 0,0 0,100 100,100 100,0",
+            "After Effects error: Can not move a layer before or after itself.",
+            "After Effects error: Can not move a layer before or after itself."
         ]))
     );
 }
