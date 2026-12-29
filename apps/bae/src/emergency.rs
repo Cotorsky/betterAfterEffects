@@ -46,10 +46,16 @@ pub struct PreviousCrash {
 /// How the message of a report begins that is no crash: BAE had no graphics card any more.
 pub const CARD_GONE: &str = "the graphics card is gone";
 
-/// Whether that is what a report is of.
+/// The line of a report that says how the graphics card is, once it was lost.
+pub const CARD: &str = "graphics card";
+pub const CARD_STOPPED: &str = "stopped";
+
+/// Whether that is what a report is of, or a crash after the card was lost.
 pub fn card_was_gone(report: &Path) -> bool {
-    std::fs::read_to_string(report)
-        .is_ok_and(|text| text.contains(&format!("\nmessage:\n{CARD_GONE}")))
+    std::fs::read_to_string(report).is_ok_and(|text| {
+        text.contains(&format!("\nmessage:\n{CARD_GONE}"))
+            || text.contains(&format!("\n{CARD}: {CARD_STOPPED}\n"))
+    })
 }
 
 /// The recovery copy a crash report names, when it still exists.

@@ -326,6 +326,21 @@ pub(crate) fn media_folders(
 }
 
 /// Quit, then start again in Safe Mode (installed plugins off).
+/// What BAE says when it ends for want of a graphics card, by what became of the project.
+fn last_words(outcomes: &[crash::EmergencyOutcome]) -> String {
+    match crate::emergency::of_the_project(outcomes) {
+        Some(Ok(_)) => tr(GPU_GONE_KEPT).to_owned(),
+        Some(Err(why)) => tr(GPU_GONE_NOT_KEPT).replace("{why}", why),
+        None => tr(GPU_GONE).to_owned(),
+    }
+}
+
+/// [`last_words`] of a crash.
+#[cfg(windows)]
+fn farewell(outcomes: &[crash::EmergencyOutcome]) {
+    win_stuck::say(&last_words(outcomes));
+}
+
 fn restart_in_safe_mode() -> Invocation {
     Invocation::with_params(ids::QUIT, serde_json::json!({ "restart_safe": true }))
 }
@@ -1258,12 +1273,24 @@ impl Shell {
 
         let lost_subscription = {
             let proxy = self.proxy.clone();
+            #[cfg(windows)]
+            let has_a_user = self.smoke.is_none();
             gpu.on_device_lost(move |info| {
                 if !info.destroyed {
+                    // Whatever crashes before there is another one crashes because of it.
+                    crash::set_context(crate::emergency::CARD, crate::emergency::CARD_STOPPED);
+                    #[cfg(windows)]
+                    if has_a_user {
+                        crash::set_farewell(Some(farewell));
+                    }
                     let _ = proxy.send_event(UserEvent::DeviceLost);
                 }
             })
         };
+        if self.recoveries > 0 {
+            crash::set_context(crate::emergency::CARD, "there again");
+            crash::set_farewell(None);
+        }
         self.app.insert_resource(gpu.clone());
         if let Some(desktop) = self
             .app
@@ -4080,12 +4107,8 @@ impl Shell {
         if self.smoke.is_none() {
             let outcomes =
                 crash::report_fatal(&format!("{}: {error:#}", crate::emergency::CARD_GONE));
-            let words = match crate::emergency::of_the_project(&outcomes) {
-                Some(Ok(_)) => tr(GPU_GONE_KEPT).to_owned(),
-                Some(Err(why)) => tr(GPU_GONE_NOT_KEPT).replace("{why}", why),
-                None => tr(GPU_GONE).to_owned(),
-            };
-            self.last_words = Some(words);
+            self.last_words = Some(last_words(&outcomes));
+            crash::set_farewell(None);
         }
         self.fail(event_loop, error);
     }
