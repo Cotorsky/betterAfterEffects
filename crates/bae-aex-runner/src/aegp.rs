@@ -1021,6 +1021,7 @@ mod text;
 mod times;
 
 pub use application::wants_idle_time;
+pub(crate) use idle_effects::answers_for_several;
 pub(crate) use register::commands;
 pub use register::over;
 pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};
