@@ -493,19 +493,45 @@ impl Desktop {
         Ok(Value::Null)
     }
 
-    /// A frame for an AE plug-in that asks for one: its working values, straight RGBA with 8
-    /// bits a channel or numbers of 32, to a file. How large it is.
+    /// A frame for an AE plug-in that asks for one, of a comp, of a piece of footage (`item`),
+    /// or of a comp's `layer` in its own space with its masks and its first `effects` effects:
+    /// its working values, straight RGBA with 8 bits a channel or numbers of 32, to a file. How
+    /// large it is, and where its upper left corner is.
     fn frame_pixels(&self, stage: &Stage, args: &Value) -> Result<Value> {
         bae_text::read_font_names();
         let number = |name: &str| args[name].as_f64().ok_or("expected a number");
-        let comp = PrimPath::new(args["comp"].as_str().ok_or("expected a composition")?)
-            .map_err(|e| e.to_string())?;
+        let path_of = |name: &str| {
+            let path = args[name].as_str().map(PrimPath::new).transpose();
+            path.map_err(|e| e.to_string())
+        };
+        let (comp, layer) = (path_of("comp")?, path_of("layer")?);
+        let item = path_of("item")?;
+        let effects = args["effects"].as_u64().map_or(usize::MAX, |n| n as usize);
         let time = bae_model::Time::from_seconds(number("time")?);
+        // (Where the layer's picture begins.)
+        let corner = std::cell::Cell::new(bae_anim::glam::DVec2::ZERO);
+        let missing = || bae_render::RenderError::Other("there is nothing to draw".into());
+        let look = |anim: &mut bae_render::anim::AnimEvaluator| {
+            use bae_render::CompEvaluator as _;
+            if let Some(item) = &item {
+                let file = stage.prim(item).and_then(|view| anim.footage_file(&view));
+                let picture = crate::footage_panel::picture(stage, item, time, file);
+                return picture.ok_or_else(missing);
+            }
+            let comp = comp.as_ref().ok_or_else(missing)?;
+            let Some(layer) = &layer else {
+                return anim.evaluate(stage, comp, time);
+            };
+            let all = anim.evaluated(stage, comp, time)?;
+            let (one, min) = crate::layer_panel::whole(&all, layer, effects).ok_or_else(missing)?;
+            corner.set(min);
+            anim.convert(stage, &one, 0)
+        };
         let resolution = bae_render::Resolution::Custom(number("every")? as u32);
         let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
         let eight = crate::project::render_depth(stage) == bae_render::BitDepth::Bpc8;
         let (size, bytes) = if number("bits")? as u32 == 8 {
-            let image = self.drawn(stage, &comp, time, resolution, |engine, frame| {
+            let image = self.drawn(stage, &look, resolution, |engine, frame| {
                 let straight = bae_render::OutputAlpha::Straight;
                 engine.renderer.read_rgba8(frame, straight)
             })?;
@@ -515,7 +541,7 @@ impl Desktop {
             });
             ([image.width, image.height], rows.copied().collect())
         } else {
-            self.drawn(stage, &comp, time, resolution, |engine, frame| {
+            self.drawn(stage, &look, resolution, |engine, frame| {
                 let gpu = engine.renderer.gpu().clone();
                 let pixels = bae_render::testing::read_pixels(&gpu, &frame.image)?;
                 let mut bytes = Vec::with_capacity(16 * pixels.len());
@@ -535,7 +561,8 @@ impl Desktop {
             })?
         };
         std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(json!(size))
+        let corner = corner.get();
+        Ok(json!([size[0], size[1], corner.x, corner.y]))
     }
 
     /// A composition as AE's plug-ins are told of it while nothing of it is drawn.
@@ -561,18 +588,22 @@ impl Desktop {
         time: bae_model::Time,
     ) -> Result<bae_gpu::transfer::ImageData> {
         let full = bae_render::Resolution::Full;
-        self.drawn(stage, comp, time, full, |engine, frame| {
+        let look = |anim: &mut bae_render::anim::AnimEvaluator| {
+            bae_render::CompEvaluator::evaluate(anim, stage, comp, time)
+        };
+        self.drawn(stage, look, full, |engine, frame| {
             let straight = bae_render::OutputAlpha::Straight;
             engine.renderer.read_rgba8(frame, straight)
         })
     }
 
-    /// What `read` makes of a frame of `comp`.
+    /// What `read` makes of the frame `look` gives.
     fn drawn<T>(
         &self,
         stage: &Stage,
-        comp: &PrimPath,
-        time: bae_model::Time,
+        look: impl Fn(
+            &mut bae_render::anim::AnimEvaluator,
+        ) -> std::result::Result<bae_render::RenderComp, bae_render::RenderError>,
         resolution: bae_render::Resolution,
         read: impl Fn(
             &mut crate::gpu_preview::RenderEngine,
@@ -586,14 +617,14 @@ impl Desktop {
             engine.anim.set_image_samples(Some(samples.clone()));
             let image = bae_gpu::drawn_whole(|| {
                 samples.clear();
-                let mut rc = engine.anim.evaluate(stage, comp, time)?;
+                let mut rc = look(&mut engine.anim)?;
                 for _ in 0..bae_anim::SAMPLE_ROUNDS {
                     if !samples.has_requests() {
                         break;
                     }
                     engine.read_samples(stage, &rc, &samples)?;
                     engine.renderer.wait_samples(&samples)?;
-                    rc = engine.anim.evaluate(stage, comp, time)?;
+                    rc = look(&mut engine.anim)?;
                 }
                 let request = bae_render::RenderRequest {
                     purpose: bae_render::RenderPurpose::Final,
