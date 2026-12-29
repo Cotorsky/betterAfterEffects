@@ -784,6 +784,7 @@ fn color_settings_suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_GetColorProfileApproximateGamma", profiles::approximate_gamma, Of, *mut ae::A_FpShort),
         f!("AEGP_IsRGBColorProfile", profiles::is_rgb, Of, Is),
         f!("AEGP_SetWorkingColorSpace", profiles::set_working, Id, ae::AEGP_CompH, Of),
+        f!("AEGP_DoesViewHaveColorSpaceXform", comp_frame::view_changes_colors, ae::AEGP_ItemViewP, Is),
         f!("AEGP_IsOCIOColorManagementUsed", ocio_used, Id, Is),
         f!("AEGP_GetOCIOConfigurationFile", ocio_configuration, Id, Text),
         f!("AEGP_GetOCIOConfigurationFilePath", ocio_file, Id, Text),
@@ -994,6 +995,7 @@ mod application;
 mod camera;
 mod collections;
 mod comp;
+mod comp_frame;
 mod composite;
 mod dialogs;
 mod dynamic;
@@ -1131,6 +1133,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         {
             (&raw const *render::OPTIONS_SUITE2).cast()
         }
+        n if n == ae::kAEGPRenderOptionsSuite => comp_frame::options_suite(version)?,
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion4) => {
             (&raw const *render::RENDER_SUITE4).cast()
         }
