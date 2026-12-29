@@ -1,0 +1,23 @@
+ var library=__LIB__;
+ function applyNew(layer,record){
+  var stack=layer.property('ADBE Effect Parade'),id=record[2];
+  if(!stack||!stack.canAddProperty(id))throw Error("Effect not available: "+record[1]);
+  var fx=stack.addProperty(id);
+  if(!fx)throw Error("Cannot load the requested effect");
+  try{
+   if(fx.matchName!==id)throw Error("Unexpected effect version");
+   for(var q=0;q<record[4].length;q++){
+    var row=record[4][q],prop=fx.property(row[0]),v=row[2];
+    if(!prop||prop.matchName!==row[1])throw Error( "Unexpected parameter: "+row[1]);
+    if(row[3])v=[v[0]*layer.width/1920,v[1]*layer.height/1080];
+    if(row[4].length){
+     for(var k=0;k<row[4].length;k++){
+      var key=row[4][k];
+      prop.setValueAtTime(layer.inPoint+key[0],key[1]);
+      prop.setInterpolationTypeAtKey(k+1,KeyframeInterpolationType.LINEAR,KeyframeInterpolationType.LINEAR);
+     }
+    }else prop.setValue(v);
+   }
+   return fx;
+  }catch(e){fx.remove();throw e;}
+ }

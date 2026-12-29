@@ -874,6 +874,35 @@ impl Effect for Told {
         self.effect.uses_comp_layers()
     }
 
+    fn allow_nested_ahead(&self, params: &EffectParams<'_>) -> bool {
+        self.effect.allow_nested_ahead(params)
+    }
+
+    fn start_sibling(
+        self: Arc<Self>,
+        ctx: &mut EncodeContext<'_>,
+        params: &EffectParams<'_>,
+        input: &GpuImage,
+        roi: IRect,
+    ) -> Option<bae_render::effect::PendingEffect> {
+        self.effect.clone().start_sibling(ctx, params, input, roi)
+    }
+
+    fn cache_own_layer(&self, params: &EffectParams<'_>) -> bool {
+        self.effect.cache_own_layer(params)
+    }
+
+    fn exact_sample_cache(
+        &self,
+        params: &EffectParams<'_>,
+    ) -> Option<bae_render::effect::SampleCache> {
+        self.effect.exact_sample_cache(params)
+    }
+
+    fn selects_held_input(&self) -> bool {
+        self.effect.selects_held_input()
+    }
+
     fn layer_detail(&self) -> bae_render::effect::LayerDetail {
         self.effect.layer_detail()
     }

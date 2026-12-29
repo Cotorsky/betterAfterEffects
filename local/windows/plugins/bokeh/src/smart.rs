@@ -362,12 +362,6 @@ fn plane(world: &ae::PF_LayerDef, bits: i16) -> bool {
         && world.rowbytes <= (1 << 24)
         && ((world.world_flags & ae::PF_WorldFlag_DEEP) != 0) == (bits == 16)
 }
-fn buffer(len: usize) -> Option<Vec<u8>> {
-    let mut b = Vec::new();
-    b.try_reserve_exact(len).ok()?;
-    b.resize(len, 0);
-    Some(b)
-}
 struct Checked(ae::PF_ProgPtr, ae::PF_SmartRenderCallbacks);
 impl Drop for Checked {
     fn drop(&mut self) {
@@ -436,21 +430,20 @@ fn draw(
     let (w, h) = (p.width as u32, p.height as u32);
     let bytes = if p.bits == 8 { 4 } else { 8 };
     let stride = kernel::stride(w, bytes);
-    let mut a = buffer(stride * h as usize).ok_or("input memory")?;
-    let mut b = buffer(a.len()).ok_or("output memory")?;
-    for y in 0..h as usize {
-        // SAFETY: checked row pitch, dimensions and destination buffer length.
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                src.data.cast::<u8>().add(y * src.rowbytes as usize),
-                a.as_mut_ptr().add(y * stride),
-                w as usize * bytes,
-            );
+    let (device, b, tight) = kernel::draw(w, h, bytes, &p.lens, |plane| {
+        for y in 0..h as usize {
+            // SAFETY: the checkout guard is live and the row pitch and active
+            // columns fit both the source and the private staging plane.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    src.data.cast::<u8>().add(y * src.rowbytes as usize),
+                    plane.as_mut_ptr().add(y * stride),
+                    w as usize * bytes,
+                );
+            }
         }
-    }
+    })?;
     drop(guard);
-    // Render into private storage. No host output bytes are touched on errors.
-    let device = kernel::draw(w, h, bytes, &mut a, &mut b, &p.lens, false)?;
     let mut output = null_mut();
     // SAFETY: the host supplies the output world for this call.
     if unsafe { give(d.effect_ref, &mut output) } != 0 {
@@ -479,7 +472,7 @@ fn draw(
         }
     }
     note(format_args!(
-        "cuda\tframe={}/{}\tdevice={device}\tinput={w}x{h}\toutput={}x{}@{x},{y}\tbpc={}\tms={:.2}",
+        "cuda\tframe={}/{}\tdevice={device}\tlimited={tight}\tinput={w}x{h}\toutput={}x{}@{x},{y}\tbpc={}\tms={:.2}",
         d.current_time,
         d.time_scale,
         dst.width,

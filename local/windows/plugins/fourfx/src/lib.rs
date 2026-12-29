@@ -24,6 +24,9 @@ mod controls;
 use controls::Plan;
 mod field;
 mod gpu;
+mod ramp_bounds;
+#[path = "../../resources.rs"]
+mod resources;
 const TAG: &str = env!("FOURFX_TAG");
 const BAD: i32 = ae::PF_Err_BAD_CALLBACK_PARAM;
 type Entry = unsafe extern "C" fn(
@@ -383,6 +386,21 @@ impl Call {
         let timing = self.cmd == ae::PF_Cmd_SMART_RENDER;
         let start = Instant::now();
         let err = self.original();
+        if TAG == "yy"
+            && self.cmd == ae::PF_Cmd_SMART_PRE_RENDER
+            && err == 0
+            && !self.i.is_null()
+            && !self.extra.is_null()
+        {
+            // SAFETY: this selector supplies a live input and a writable
+            // pre-render output. Leave the vendor data and callbacks intact.
+            unsafe {
+                let pre = &*self.extra.cast::<ae::PF_PreRenderExtra>();
+                if let Some(out) = pre.output.as_mut() {
+                    ramp_bounds::apply(&*self.i, out);
+                }
+            }
+        }
         if timing {
             trace(format_args!(
                 "original ms={:.3} result={err}",

@@ -1,0 +1,43 @@
+﻿(function(host){
+ __CORE__
+ function label(zh,en){return /^zh/i.test(app.isoLanguage||"")?zh:en;}
+ var pal=(host instanceof Panel)?host:new Window('palette','Ignite Presets',undefined,{resizeable:true});
+ pal.orientation='column';pal.alignChildren=['fill','top'];pal.spacing=7;pal.margins=12;
+ var h=pal.add('group');h.alignment=['fill','top'];var title=h.add('statictext',undefined,label('Ignite   /   预设库','Ignite   /   Presets'));
+ var count=h.add('statictext',undefined,'328');count.alignment=['right','center'];
+ var filter=pal.add('edittext',undefined,'');filter.helpTip=label('搜索效果或预设英文名','Filter by effect or preset');
+ var cats=[label('全部效果','All effects')],names=[],map=[];
+ for(var n=0;n<library.length;n++)if(names.length===0||names[names.length-1]!==library[n][1]){names.push(library[n][1]);cats.push(library[n][1]);}
+ var drop=pal.add('dropdownlist',undefined,cats);drop.selection=0;
+ var list=pal.add('listbox',undefined,[],{multiselect:false});list.alignment=['fill','fill'];list.preferredSize=[345,330];list.minimumSize=[246,90];
+ var note=pal.add('statictext',undefined,label('选中一个图层，双击预设或点下方按钮。','Select a layer and double-click a preset.'),{multiline:true});note.preferredSize=[300,39];
+ var add=pal.add('button',undefined,label('作为新效果添加','Add as a new effect'));add.helpTip=label('保留现有参数，可用 Ctrl+Z 撤销','Keeps the current effect. Ctrl+Z to undo.');
+ function refill(){
+  var text=filter.text.toLowerCase(),f=drop.selection?drop.selection.index:0;
+  list.removeAll();map=[];
+  for(var j=0;j<library.length;j++){
+   var e=library[j];
+   if(f>0&&cats[f]!==e[1])continue;
+   if((e[1]+' '+e[3]+' '+e[0]).toLowerCase().indexOf(text)<0)continue;
+   list.add('item',e[1]+'    /    '+e[3]);map.push(j);
+  }
+  count.text=String(map.length)+' / '+library.length;
+  if(map.length)list.selection=0;add.enabled=!!map.length;
+ }
+ function applySelection(){
+  var c=app.project&&app.project.activeItem;
+  if(!(c instanceof CompItem)||c.selectedLayers.length!==1){note.text=label('请在合成里选中一个图层。','Select one layer in a composition.');return;}
+  var l=c.selectedLayers[0];if(l.locked){note.text=label('该图层已锁定。','The layer is locked.');return;}
+  if(!list.selection)return;
+  var rec=library[map[list.selection.index]];
+  app.beginUndoGroup('Ignite '+rec[1]+' / '+rec[3]);
+  try{applyNew(l,rec);note.text=label('已添加 ','Added ')+rec[1]+' / '+rec[3]+label('。Ctrl+Z 可撤销。','. Ctrl+Z to undo.');}
+  catch(err){note.text=err.toString();}
+  finally{app.endUndoGroup();}
+ }
+ filter.onChanging=drop.onChange=refill;
+ add.onClick=list.onDoubleClick=applySelection;
+ pal.onResize=pal.onResizing=function(){this.layout.resize();};
+ refill();pal.layout.layout(true);pal.layout.resize();
+ if(pal instanceof Window){pal.center();pal.show();}
+})(this);

@@ -561,7 +561,7 @@ fn map(gpu: &GpuContext, slice: &wgpu::BufferSlice<'_>, mode: wgpu::MapMode) -> 
 ///
 /// # Safety
 /// `dst` holds `src.len()` writable bytes no one else touches meanwhile.
-unsafe fn copy_parallel(dst: *mut u8, src: &[u8]) {
+pub(crate) unsafe fn copy_parallel(dst: *mut u8, src: &[u8]) {
     use rayon::prelude::*;
     const CHUNK: usize = 1 << 20;
     let dst = dst as usize;

@@ -1256,6 +1256,18 @@ pub trait Effect: Send + Sync {
         false
     }
 
+    /// Admit a costly temporal sample on its first use. Unlike a local
+    /// effect, its full scene, dependencies and exact time stay in the key.
+    fn exact_sample_cache(&self, _params: &EffectParams<'_>) -> Option<SampleCache> {
+        None
+    }
+
+    /// When its single before-effect dependency resolves, the effect
+    /// returns that image unchanged instead of inspecting the current one.
+    fn selects_held_input(&self) -> bool {
+        false
+    }
+
     /// How much it reads of the comp's layers. Only with
     /// [`Effect::uses_comp_layers`].
     fn layer_detail(&self) -> LayerDetail {
@@ -1735,6 +1747,26 @@ fn pictures_room() -> u64 {
     }
     #[cfg(not(feature = "media"))]
     UNKNOWN
+}
+
+/// Where an effect can retain a verified exact-time result. A host
+/// cache does not request first-use admission to the GPU cache.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SampleCache {
+    /// Retain the graph image under its complete dependency key.
+    Device,
+    /// Keep the completed CPU output in the plug-in host.
+    Host,
+}
+
+/// Cached readings only. Never poll the driver on the render thread.
+pub fn frame_memory_pressure() -> bool {
+    #[cfg(feature = "media")]
+    {
+        bae_media::memory::tight() || bae_media::memory::under_pressure()
+    }
+    #[cfg(not(feature = "media"))]
+    false
 }
 
 /// The memory of the machine's largest graphics card, where the system tells.

@@ -94,7 +94,7 @@ impl Drop for Frames {
     }
 }
 
-fn layers(comp: &RenderComp) -> usize {
+pub(super) fn layers(comp: &RenderComp) -> usize {
     let inner = comp.layers.iter().map(|layer| match &layer.content {
         LayerContent::Comp(inner) => layers(inner),
         _ => 0,

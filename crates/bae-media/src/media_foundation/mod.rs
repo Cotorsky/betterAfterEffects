@@ -109,12 +109,26 @@ impl MediaFormat for MediaFoundationFormat {
     }
 }
 
+// The first sample is meant to appear at t=0. Some MF readers timestamp
+// it one or two frames late despite the MP4 edit that removes the reorder delay.
+// Do not infer an offset from the first sample returned *after* a seek.
+fn reorder_delay(s: crate::mp4::SampleTime, rate: FrameRate) -> Option<i64> {
+    let delay = s.decode.checked_neg()?;
+    (s.sync
+        && s.presentation == 0
+        && delay > 0
+        && (1..=2).any(|n| delay.abs_diff(timestamp(n, rate)) <= 2))
+    .then_some(delay)
+}
+
 struct Source {
     reader: IMFSourceReader,
     info: MediaInfo,
     display: crate::orientation::Display,
     rate: FrameRate,
     start: i64,
+    // Verified composition offset, pending the first decoded timestamp.
+    probe_delay: Option<i64>,
     next: Option<i64>,
     /// Only the current decoder output. Released before asking for another
     /// sample; half/full requests for this index share the native pixels.
@@ -340,6 +354,14 @@ impl Source {
                 info,
                 rate,
                 start,
+                probe_delay: if std::env::var_os("BAE_DISABLE_MF_PTS_CORRECTION").is_none() {
+                    moov.as_deref()
+                        .and_then(crate::mp4::video_samples)
+                        .and_then(|mut samples| samples.next())
+                        .and_then(|s| reorder_delay(s, rate))
+                } else {
+                    None
+                },
                 next: Some(0),
                 current: None,
                 shared_picture: None,
@@ -632,6 +654,9 @@ impl Source {
 
     fn read_picture(&mut self, index: i64, retain_preroll: bool) -> Result<IMFSample, MediaError> {
         check_index(&self.info, index)?;
+        if index != 0 && self.probe_delay.is_some() {
+            self.read_picture(0, false)?;
+        }
         if let Some((frame, sample)) = &self.current
             && *frame == index
         {
@@ -680,6 +705,13 @@ impl Source {
                     saving = None;
                 }
                 if let Some(sample) = sample {
+                    if let Some(delay) = self.probe_delay.take()
+                        // Readers can also normalize an empty leading movie edit
+                        // themselves. In that case subtracting it again loses frames.
+                        && (pts==0 || pts.abs_diff(delay) <= 2)
+                    {
+                        self.start = pts;
+                    }
                     let n = frame_index(pts - self.start, self.rate);
                     // Skip the rest of the GOP before touching the GPU cache.
                     // Include the target only if we passed pictures on the way:

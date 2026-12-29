@@ -905,9 +905,12 @@ pub fn scene_layers(
                 l.given = (!layer.effects.is_empty()).then(|| given.collect());
             }
         }
+        let ready = frames.prepare_properties(&mut layers, comp.time);
         for l in &mut layers {
-            l.properties = frames.layer_properties(&l.path, comp.time);
-            l.ae_id = frames.ae_id(&l.path);
+            if !ready {
+                l.properties = frames.layer_properties(&l.path, comp.time);
+                l.ae_id = frames.ae_id(&l.path);
+            }
             if detail >= LayerDetail::Facts {
                 l.facts = layer_facts(frames, &l.path);
             }
@@ -1309,6 +1312,14 @@ impl SourceResolver for NoSources {
 /// The comp evaluated at other times, for effects that read other frames
 /// ([`LayerDependency::time`]); `crate::eval::EvaluatorFrames` evaluates the stage.
 pub trait CompFrames {
+    /// Independent dependency times, without changing node submission order.
+    fn prepare_properties(&self, _layers: &mut [crate::effect::SceneLayer], _time: Time) -> bool {
+        false
+    }
+
+    /// Collect independent temporal dependency snapshots.
+    fn plan_times(&mut self, _comp: &PrimPath, _times: &[(Time, Option<&PrimPath>)]) {}
+
     /// The keyframes of an effect's animated controls `ids` (all when
     /// empty), for [`Effect::parameter_keys`].
     fn parameter_keys(
@@ -2200,6 +2211,8 @@ struct Builder<'a, 'f> {
     uncut: FxHashMap<NodeId, IRect>,
     /// Pre-comps with an alpha of 1 all over ([`Self::drawn_opaque`]).
     opaque_comps: FxHashSet<NodeId>,
+    // Propagate verified retimed inputs only along actual pixel edges.
+    retimed: FxHashSet<NodeId>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -2336,6 +2349,7 @@ impl<'a, 'f> Builder<'a, 'f> {
             ready: Vec::new(),
             uncut: FxHashMap::default(),
             opaque_comps: FxHashSet::default(),
+            retimed: FxHashSet::default(),
         }
     }
 
@@ -2367,6 +2381,17 @@ impl Builder<'_, '_> {
             return id;
         }
         let id = NodeId(self.nodes.len() as u32);
+        if !self.retimed.is_empty() {
+            let mut sampled = false;
+            let mut check = |dep| sampled |= self.retimed.contains(&dep);
+            match &node.kind {
+                NodeKind::Effect(fx) => fx.for_each_pixel_input(check),
+                kind => kind.for_each_input(&mut check),
+            }
+            if sampled {
+                self.retimed.insert(id);
+            }
+        }
         self.dedup.insert(node.key, id);
         self.nodes.push(node);
         self.owners.push(self.owner.clone());
@@ -5591,7 +5616,9 @@ impl Builder<'_, '_> {
         if effects.is_empty() || canvas.is_empty() || layer.opacity <= 0.0 {
             return Ok(below);
         }
-        if layer.blend_mode != BlendMode::Normal {
+        let screen = layer.blend_mode == BlendMode::Screen
+            && std::env::var_os("BAE_DISABLE_SCREEN_ADJUSTMENT").is_none();
+        if layer.blend_mode != BlendMode::Normal && !screen {
             self.warn(format!(
                 "{}: adjustment layers blend in Normal mode for now (`{}`)",
                 layer.path, layer.blend_mode
@@ -5634,7 +5661,7 @@ impl Builder<'_, '_> {
             if shown.is_empty() {
                 return Ok(below);
             }
-            if allowed {
+            if allowed && !screen {
                 let all = coverage.is_none()
                     || self.is_still(layer, &effects, &frame, scale, shown, |h, effects| {
                         for below in &comp.layers[index + 1..] {
@@ -5661,7 +5688,7 @@ impl Builder<'_, '_> {
         // What it makes, and what it leaves as it was.
         let made = rois[effects.len()].intersect(&canvas);
         let left = match &coverage {
-            _ if self.measured => canvas,
+            _ if self.measured || screen => canvas,
             Some(_) => made.union(&base_rect.intersect(&canvas)),
             None => made,
         };
@@ -5724,6 +5751,38 @@ impl Builder<'_, '_> {
                 depth,
             )?;
             self.cut_from(over, whole[i + 1]);
+        }
+        // Screen the effect output over the unmodified backdrop, then apply
+        // the adjustment mask / matte / opacity exactly once to that result.
+        if screen {
+            let backdrop = LayerOp::canvas(layer.path.clone(), base, base_rect, scale);
+            let mut flare = LayerOp::canvas(
+                layer.path.clone(),
+                over,
+                self.nodes[over.index()].rect,
+                scale,
+            );
+            flare.blend = BlendMode::Screen;
+            let key = hash_of(&(
+                "adjustment screen",
+                self.nodes[base.index()].key,
+                self.nodes[over.index()].key,
+                left,
+                scale.to_bits(),
+                self.clamp,
+            ));
+            over = self.push(Node {
+                kind: NodeKind::Composite(CompositeNode {
+                    prim: layer.path.clone(),
+                    time: comp.time,
+                    ops: vec![backdrop, flare],
+                    clamp: self.clamp,
+                }),
+                rect: left,
+                pixel_scale: scale,
+                key,
+                cacheable: false,
+            });
         }
         let out = match coverage {
             None => over,
@@ -6153,6 +6212,21 @@ impl Builder<'_, '_> {
             ..params
         };
         let dependencies = effect.layer_dependencies(&with_scene);
+        if dependencies.len() > 1
+            && let Some(frames) = self.frames.as_mut()
+        {
+            let reads: Vec<_> = dependencies
+                .iter()
+                .filter(|d| d.time != comp.time)
+                .map(|d| {
+                    (
+                        d.time,
+                        matches!(d.stage, LayerStage::BeforeEffect { .. }).then_some(&d.layer),
+                    )
+                })
+                .collect();
+            frames.plan_times(&comp.path, &reads);
+        }
         let region = (dependencies.len() == 1 && effect.accepts_aligned_layer_roi())
             .then_some((frame.layer_bounds, rect));
         let mut aligned_layer_roi = false;
@@ -6243,6 +6317,12 @@ impl Builder<'_, '_> {
         let asks_of_layers =
             effect.uses_comp_layers() && effect.layer_detail() >= LayerDetail::Facts;
         let starts = effect.starts_ahead(&with_scene);
+        if starts.len() > 1
+            && let Some(frames) = self.frames.as_mut()
+        {
+            let reads: Vec<_> = starts.iter().map(|(time, _)| (*time, None)).collect();
+            frames.plan_times(&comp.path, &reads);
+        }
         let read = layers.len();
         let mut next = Vec::new();
         let depends = self.time_dependent;
@@ -6260,7 +6340,19 @@ impl Builder<'_, '_> {
         }
         // (Those are other pictures.)
         self.time_dependent = depends;
-        let samples = effect.parameter_sample_times(&params).into_iter();
+        let times = effect.parameter_sample_times(&params);
+        if scene.is_some()
+            && times.len() > 1
+            && let Some(frames) = self.frames.as_mut()
+        {
+            let reads: Vec<_> = times
+                .iter()
+                .filter(|t| **t != comp.time)
+                .map(|t| (*t, None))
+                .collect();
+            frames.plan_times(&comp.path, &reads);
+        }
+        let samples = times.into_iter();
         let samples = samples.map(|t| (t, true));
         for (time, counts) in samples.chain(next.into_iter().map(|t| (t, false))) {
             let (sample, at) = if time == comp.time {
@@ -6321,6 +6413,19 @@ impl Builder<'_, '_> {
                 }
             }
         }
+        // Do not weaken any of the scene or camera dependencies above.
+        let exact = effect.exact_sample_cache(&params);
+        if let Some(storage) = exact {
+            (
+                "exact-sample",
+                document,
+                params.time,
+                params.comp_time,
+                params.seed,
+            )
+                .hash(&mut h);
+            prefer_cache = storage == crate::effect::SampleCache::Device;
+        }
         let samples = (!paths.is_empty()
             || !history.is_empty()
             || !parameter_samples.is_empty()
@@ -6350,6 +6455,32 @@ impl Builder<'_, '_> {
                 mode: crate::blend::MaskMode::Add,
                 ..mask.clone()
             });
+        // The selected sample was already resolved by the effect, including
+        // remap, stretch, time origin and rate. Disconnect only the unused
+        // input. A missing dependency, masked blend or crop keeps both.
+        let input = if limit.is_none()
+            && part.is_none()
+            && read == 1
+            && masks.is_empty()
+            && effect.selects_held_input()
+            && let [(dep, held)] = layers.as_slice()
+            // Restrict pruning to precomps whose two resolved branches both
+            // contain an audited retimer. Shape and ordinary image effects
+            // may use the current texture to determine storage rounding.
+            && matches!(layer.content,LayerContent::Comp(_))
+            && self.retimed.contains(&input) && self.retimed.contains(held)
+            && dep.layer == layer.path
+            && dep.time != comp.time
+            && matches!(&dep.stage, LayerStage::BeforeEffect {effect,..} if *effect==instance.path)
+            && self.nodes[held.index()].rect == self.nodes[input.index()].rect
+            && self.nodes[held.index()].pixel_scale == self.nodes[input.index()].pixel_scale
+            && !rect.is_empty()
+        {
+            tracing::debug!(target:"bae_aex::timing", "Posterize Time: reuse resolved prefix {} at {} s", layer.path,dep.time.as_seconds());
+            *held
+        } else {
+            input
+        };
         let settings = h.finish();
         rect.hash(&mut h);
         let read = layers[..read].iter().map(|(_, n)| n);
@@ -6391,6 +6522,9 @@ impl Builder<'_, '_> {
         });
         // Compositing Options > Masks: the effect's result inside the mask,
         // its input outside (AE 26.2.1, tests/aep t30).
+        if exact.is_some() {
+            self.retimed.insert(node);
+        }
         let Some(mut limit) = limit else {
             return Ok(node);
         };

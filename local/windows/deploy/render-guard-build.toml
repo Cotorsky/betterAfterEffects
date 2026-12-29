@@ -1,0 +1,4 @@
+# Same release profile as the current Windows host, reducing the final
+# executable crate for the repository's 50 MiB limit. Leave GPU kernels intact.
+[profile.release.package.bae]
+opt-level = "s"

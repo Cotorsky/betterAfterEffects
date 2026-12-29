@@ -21,15 +21,17 @@ fn fingerprint(path: &std::path::Path) -> Option<String> {
     Some(digest.finalize().to_hex().to_string())
 }
 // Local adapter fingerprints. Refresh only after paired validation.
-const RAMP_ADAPTER: &str = "c963f5930a7115a59a16f7ec0ae3c572a0c3015b3b53cadfc3a4e4931b44cd17";
-const GLITCH_ADAPTER: &str = "d7b53e6bd659a3be619679c84627df089b75d92cc3747de76c98e0ce106a91e1";
-fn verified(path: &std::path::Path, original: &str, adapter: &str) -> bool {
+const RAMP_ADAPTER: &str = "f39328bbb4ba9e0917608c23f54337a9dda5eb5529c8836f93a307bd21c4a9d4";
+const RAMP_BOUNDS_ADAPTER: &str =
+    "97082e1733936d53b10837df5c04ff087e93e483314019103efd53b9ccdac1ff";
+const GLITCH_ADAPTER: &str = "5a2a59436ddd3f57a783bfb88a648c8ab27309e67c68ba54f7efeff571772513";
+fn verified(path: &std::path::Path, original: &str, adapters: &[&str]) -> bool {
     let mut backend = path.as_os_str().to_os_string();
     backend.push(".vendor");
     let backend = std::path::Path::new(&backend);
     !path.is_symlink()
         && !backend.is_symlink()
-        && fingerprint(path).as_deref() == Some(adapter)
+        && fingerprint(path).is_some_and(|a| adapters.contains(&a.as_str()))
         && fingerprint(backend).as_deref() == Some(original)
 }
 impl AexEffect {
@@ -43,7 +45,11 @@ impl AexEffect {
                         ..self.caps
                     })
                     && self.params.iter().map(|v| v.disk_id.0).eq(IDS)
-                    && verified(&self.plugin.path, RAMP_ORIGINAL, RAMP_ADAPTER)
+                    && verified(
+                        &self.plugin.path,
+                        RAMP_ORIGINAL,
+                        &[RAMP_ADAPTER, RAMP_BOUNDS_ADAPTER],
+                    )
             })
     }
     pub(super) fn resident(
@@ -309,7 +315,7 @@ impl AexEffect {
                     ]
                     .iter()
                     .all(|&(i, d)| self.params[i - 1].disk_id.0 == d)
-                    && verified(&self.plugin.path, GLITCH_ORIGINAL, GLITCH_ADAPTER)
+                    && verified(&self.plugin.path, GLITCH_ORIGINAL, &[GLITCH_ADAPTER])
             })
     }
     fn unchanged_glitch(&self, params: &EffectParams<'_>) -> bool {
@@ -348,11 +354,18 @@ mod tests {
         write(&file, b"front");
         let a = fingerprint(&file).unwrap();
         let b = blake3::hash(b"back").to_hex().to_string();
-        assert!(!verified(&file, &b, &a));
+        assert!(!verified(&file, &b, &[&a]));
         write(&vendor, b"back");
-        assert!(verified(&file, &b, &a));
-        assert!(!verified(&file, &a, &a));
-        assert!(!verified(&file, &b, &b));
+        assert!(verified(&file, &b, &[&a]));
+        // A second known adapter for the same original is allowed. A different
+        // original, an empty list, or an unknown adapter must still fail.
+        assert!(verified(&file, &b, &[&b, &a]));
+        assert!(!verified(&file, &a, &[&a, &b]));
+        assert!(!verified(&file, &b, &[]));
+        assert!(!verified(&file, &b, &[RAMP_ADAPTER, RAMP_BOUNDS_ADAPTER]));
+        assert_ne!(RAMP_ADAPTER, RAMP_BOUNDS_ADAPTER);
+        assert!(!verified(&file, &a, &[&a]));
+        assert!(!verified(&file, &b, &[&b]));
         std::fs::remove_file(file).unwrap();
         std::fs::remove_file(vendor).unwrap();
     }

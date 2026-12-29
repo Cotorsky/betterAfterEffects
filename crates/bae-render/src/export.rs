@@ -41,6 +41,7 @@ use crate::source::GpuImage;
 
 #[cfg(feature = "media")]
 mod audio_blocks;
+mod dependencies;
 mod nested;
 mod prepare;
 mod replaced;
@@ -2444,7 +2445,9 @@ impl Run<'_> {
 
 /// Renders frame `index` of `job`. Effects reading other frames evaluate them
 /// with the same evaluator; effects that render ahead see the frames to come.
+#[allow(clippy::too_many_arguments)]
 fn render_frame(
+    plan: &mut dependencies::Plan,
     renderer: &mut Renderer,
     evaluator: &mut dyn CompEvaluator,
     job: &ExportJob<'_>,
@@ -2454,6 +2457,7 @@ fn render_frame(
     cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<RenderedFrame, RenderError> {
     let mut frames = Ahead {
+        plan,
         children: nested::Next::between(comp, upcoming),
         inner: crate::eval::EvaluatorFrames {
             stage: job.stage,
@@ -2521,6 +2525,7 @@ fn redraw(
     for mut pending in std::mem::take(&mut run.pending) {
         pending.stopped = bae_gpu::stopped_submissions();
         let rendered = render_frame(
+            &mut dependencies::Plan::default(),
             renderer,
             evaluator,
             job,
@@ -2576,6 +2581,7 @@ const MAX_AHEAD: usize = 8;
 /// The export's other frames: the evaluator's, and the times it renders
 /// next ([`crate::graph::CompFrames::next_times`]).
 struct Ahead<'a> {
+    plan: &'a mut dependencies::Plan,
     children: nested::Next,
     inner: crate::eval::EvaluatorFrames<'a>,
     next: Vec<Time>,
@@ -2594,6 +2600,9 @@ impl crate::graph::CompFrames for Ahead<'_> {
         self.inner.comp_facts(comp)
     }
 
+    fn prepare_properties(&self, layers: &mut [crate::effect::SceneLayer], time: Time) -> bool {
+        self.plan.properties(self.inner.stage, layers, time)
+    }
     fn layer_properties(&self, layer: &PrimPath, time: Time) -> Vec<crate::effect::LayerProperty> {
         self.inner.layer_properties(layer, time)
     }
@@ -2654,7 +2663,7 @@ impl crate::graph::CompFrames for Ahead<'_> {
         comp: &PrimPath,
         time: Time,
     ) -> Result<Option<crate::RenderComp>, RenderError> {
-        self.inner.comp_at(comp, time)
+        self.plan.get(&mut self.inner, comp, time, None)
     }
 
     fn comp_beyond(
@@ -2663,7 +2672,11 @@ impl crate::graph::CompFrames for Ahead<'_> {
         time: Time,
         layer: &PrimPath,
     ) -> Result<Option<crate::RenderComp>, RenderError> {
-        self.inner.comp_beyond(comp, time, layer)
+        self.plan.get(&mut self.inner, comp, time, Some(layer))
+    }
+
+    fn plan_times(&mut self, comp: &PrimPath, times: &[(Time, Option<&PrimPath>)]) {
+        self.plan.batch(&self.inner, comp, times);
     }
 
     fn next_nested(
@@ -2781,6 +2794,7 @@ fn export_continuous(
         let prepared = prepare::workers(scope, evaluator, job, depth, coming)?;
         let mut preview_target = None;
         let mut previewed: Option<Instant> = None;
+        let mut plan = dependencies::Plan::new(job.stage, evaluator);
         let mut lookahead = None;
         let nested_enabled = depth > 1 && std::env::var_os("BAE_DISABLE_NESTED_MFR").is_none();
         for (index, (frame, time)) in job.times.iter().enumerate() {
@@ -2849,14 +2863,16 @@ fn export_continuous(
                 .as_ref()
                 .and_then(|next| next.as_ref().ok())
                 .map(|p| &p.comp);
-            let rendered =
-                match render_frame(renderer, evaluator, job, &rc, index, upcoming, cancel) {
-                    Err(RenderError::Canceled) => {
-                        stopped = true;
-                        break;
-                    }
-                    frame => frame.map_err(at)?,
-                };
+            plan.frame = index;
+            let rendered = match render_frame(
+                &mut plan, renderer, evaluator, job, &rc, index, upcoming, cancel,
+            ) {
+                Err(RenderError::Canceled) => {
+                    stopped = true;
+                    break;
+                }
+                frame => frame.map_err(at)?,
+            };
             for f in &rendered.effect_failures {
                 failures
                     .entry(f.clone())
@@ -2898,6 +2914,7 @@ fn export_continuous(
             }
             for w in early_warnings
                 .into_iter()
+                .chain(plan.warnings.drain(..))
                 .chain(evaluator.take_warnings())
                 .chain(rendered.warnings.iter().cloned())
             {
@@ -3032,6 +3049,7 @@ mod ahead_tests {
         let mut evaluator = crate::AnimEvaluator::new(None);
         let rc = evaluator.evaluate(&stage, &comp, Time::ZERO).unwrap();
         let frames = Ahead {
+            plan: &mut dependencies::Plan::default(),
             children: Default::default(),
             inner: crate::eval::EvaluatorFrames {
                 stage: &stage,

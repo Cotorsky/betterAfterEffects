@@ -178,6 +178,7 @@ def build(tag, vendor, target, mode):
     ).strip()
     mode_key = hashlib.sha256(
         kernel.read_bytes()
+        + (base.parent / "resources.rs").read_bytes()
         + b"".join(f.read_bytes() for f in sorted((base / "src").glob("*.rs")))
     ).hexdigest()
     env.update(

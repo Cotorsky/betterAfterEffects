@@ -870,6 +870,10 @@ impl Effect for Temporal {
         matches!(self.kind, Kind::PixelMotionBlur | Kind::Timewarp)
     }
 
+    fn selects_held_input(&self) -> bool {
+        matches!(self.kind, Kind::Posterize) && std::env::var_os("BAE_DISABLE_HOLD_PRUNE").is_none()
+    }
+
     fn layer_dependencies(&self, p: &EffectParams<'_>) -> Vec<LayerDependency> {
         let v = Params::new(&self.def, p);
         match self.kind {

@@ -612,6 +612,7 @@ pub(crate) enum CompiledSource {
         path: PrimPath,
         rate: FrameRate,
         preserve: bool,
+        duration: Time,
         /// The comp's width and height.
         size: (u32, u32),
     },
@@ -676,6 +677,9 @@ pub(crate) struct CompiledEffect {
     pub(crate) params: Vec<(String, Prop)>,
     /// What expressions call them ([`crate::expr::ParamNames`]).
     pub(crate) names: crate::expr::ParamNames,
+    // Pseudo effects ship their own names; two projects may define the same
+    // match name differently, so keep them on the instance.
+    pub(crate) embedded: Option<Arc<bae_model::effect::EffectDef>>,
     /// Its sliders of percentages, by `param:<id>`.
     pub(crate) shares: Vec<(String, Share)>,
     /// The evaluated parameters when none animates: every frame shares them
@@ -1370,6 +1374,11 @@ fn compile_layer(
                     })
                     .unwrap_or(FrameRate::FPS_30),
                 preserve: setting_bool(&sv, &PrimType::COMP, c::PRESERVE_FRAME_RATE),
+                duration: if std::env::var_os("BAE_DISABLE_SOURCE_END").is_some() {
+                    Time::ZERO
+                } else {
+                    setting_time(&sv, &PrimType::COMP, c::DURATION).unwrap_or(Time::ZERO)
+                },
                 size: comp_size(&sv),
                 path: p,
             },
@@ -1644,6 +1653,19 @@ fn compile_layer(
                 Some((id.to_owned(), prop.shared(share(name))))
             })
             .collect();
+        // Only correct the derived render value. Preserve the stage, all
+        // animation, and the AE bytes used to save the project.
+        if match_name == "ADBE MESH WARP"
+            && let Some(Value::Bytes(raw)) = ev.value("ae:mesh")
+            && let Some(rows) = ev.value("param:0001").and_then(Value::as_f64)
+            && let Some(cols) = ev.value("param:0002").and_then(Value::as_f64)
+            && let Some((_, Prop::Static(Value::Bytes(field)))) =
+                params.iter_mut().find(|(id, _)| id == "0004")
+            && let Some(grid) =
+                bae_model::mesh_warp::repair_original(raw, field, rows as usize, cols as usize)
+        {
+            *field = grid;
+        }
         // What the 3D Camera Tracker shows is worked out from what it measured.
         let recorded = crate::camera_points::recorded(&ev);
         if let Some(recorded) = &recorded {
@@ -1671,6 +1693,13 @@ fn compile_layer(
                 ));
             }
         }
+        let embedded = (bae_model::effect::is_pseudo(&match_name)
+            && std::env::var_os("BAE_DISABLE_PSEUDO_NAMES").is_none())
+        .then(|| ev.value(bae_model::effect::DEFINITION_ATTR)?.as_str())
+        .flatten()
+        .and_then(|v| serde_json::from_str::<bae_model::effect::EffectDef>(v).ok())
+        .filter(|d| d.match_name == match_name)
+        .map(Arc::new);
         let fixed_params = params
             .iter()
             .map(|(id, p)| match p {
@@ -1680,6 +1709,7 @@ fn compile_layer(
             .collect::<Option<BTreeMap<_, _>>>()
             .map(Arc::new);
         Some(CompiledEffect {
+            embedded,
             fixed_params,
             names: Default::default(),
             shares,
@@ -2305,7 +2335,13 @@ impl CompiledComp {
                     lt,
                     js,
                 };
-                let active = layer.timing.is_active(frame);
+                // An imported layer can outlast its source by thousands of frames.
+                // Keep its transform available to children. Never cut a remapped
+                // hold or reverse playback, and use the shutter centre for visibility.
+                let past_end = matches!(&layer.source, CompiledSource::Comp { duration, .. }
+                    if layer.time_remap.is_none() && layer.timing.stretch_percent() > 0.
+                    && *duration > Time::ZERO && layer.timing.layer_time(frame) >= *duration);
+                let active = layer.timing.is_active(frame) && !past_end;
                 let visible = shown(layer, active);
                 let tf = sample_transform(layer, &cx);
                 EvaluatedLayer {
@@ -3046,6 +3082,8 @@ fn share_comp(stage: &Stage, comp: Arc<CompiledComp>) -> Arc<CompiledComp> {
 /// [`crate::evaluate_attribute`] use a throwaway evaluator.
 #[derive(Debug, Default)]
 pub struct Evaluator {
+    // Render-only, scoped to a call. Some effects extend one specific layer.
+    render_only: Option<Option<PrimPath>>,
     /// Only populated during evaluate_comp_traced. Unlike shared evaluations
     /// this pass actually visits every expression on the requested frame.
     frame_reads: Option<crate::FrameReads>,
@@ -3191,6 +3229,21 @@ impl Evaluator {
                 None => false,
             });
         self.stale.extend(stale);
+    }
+
+    /// Build only nested pictures the renderer can consume. Explicit
+    /// beyond-in/out checkouts keep the requested source even when inactive.
+    pub fn evaluate_render(
+        &mut self,
+        stage: &Stage,
+        comp: &PrimPath,
+        time: Time,
+        beyond: Option<&PrimPath>,
+    ) -> Result<EvaluatedComp, EvalError> {
+        let previous = self.render_only.replace(beyond.cloned());
+        let out = self.evaluate_comp(stage, comp, time);
+        self.render_only = previous;
+        out
     }
 
     /// Evaluate `comp` at comp time `time`.
@@ -3468,6 +3521,14 @@ impl Evaluator {
     ) {
         stack.push(comp.clone());
         for layer in &mut out.layers {
+            if !layer.active
+                && self
+                    .render_only
+                    .as_ref()
+                    .is_some_and(|keep| keep.as_ref() != Some(&layer.path))
+            {
+                continue;
+            }
             let (path, layer_time) = (layer.path.clone(), layer.layer_time);
             if let LayerSource::Comp { comp, time, nested } = &mut layer.source
                 && !stack.contains(comp)
@@ -3512,7 +3573,13 @@ impl Evaluator {
             let LayerSource::Comp { comp, .. } = &layer.source else {
                 continue;
             };
-            if !layer.switches.effects {
+            if !layer.switches.effects
+                || (!layer.active
+                    && self
+                        .render_only
+                        .as_ref()
+                        .is_some_and(|keep| keep.as_ref() != Some(&layer.path)))
+            {
                 continue;
             }
             let from = wanted.len();

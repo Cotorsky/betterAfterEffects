@@ -1,0 +1,5 @@
+/target/
+*.aex
+*.vendor
+/inputs/
+__pycache__/

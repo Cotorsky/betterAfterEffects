@@ -4445,3 +4445,32 @@ fn layers_tell_whether_they_are_still() {
     assert_eq!(paces(&s, within)["shows"], Pace::Unknown);
     assert_eq!(paces(&s, Vec::new())["shows"], Pace::Still);
 }
+
+#[test]
+fn embedded_pseudo_names_use_the_current_instance_and_keep_authored_values() {
+    for (id, expected) in [(3, 32.0), (7, 72.0)] {
+        let s = stage(|b| {
+            let l = b.layer(MAIN, "wind", "null");
+            let p = format!("{l}/effects/control");
+            let spec = serde_json::json!({
+                "name":"Wind","match_name":"Pseudo/TestWind",
+                "params":[{"id":id,"name":"Angle (all)","match_name":"Pseudo/TestWind-rate","kind":"angle"}]
+            });
+            b.prim(&format!("{l}/effects"), PrimType::FOLDER)
+                .prim(&p, PrimType::EFFECT)
+                .set(&p, "match_name", "Pseudo/TestWind")
+                .set(&p, "name", "Wind")
+                .set(&p, "definition", spec.to_string().as_str())
+                .set(&p, &format!("param:{id:04}"), f64::from(id) * 10.0)
+                .expr(
+                    &l,
+                    "transform:rotation",
+                    0.0,
+                    r#"effect("Wind")("Angle (all)")+2"#,
+                );
+        });
+        let ec = eval(&s, 1.0);
+        assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+        assert_eq!(ec.layers[0].transform.rotation.z, expected);
+    }
+}

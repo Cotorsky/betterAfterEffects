@@ -32,6 +32,7 @@ impl AexEffect {
         use std::sync::atomic::Ordering::Relaxed;
         let [w, h] = input.texel_size();
         if self.plugin.match_name != "CROSSPHERE_Bokeh"
+            || temporal_cache::limited()
             || std::env::var_os("BAE_DISABLE_BOKEH_PAIR").is_some()
             || !self.cache_own_layer(params)
             || !self.caps.threaded_rendering

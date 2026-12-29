@@ -5,6 +5,8 @@ use std::sync::{
 };
 #[path = "driver.rs"]
 mod driver;
+#[path = "../../resources.rs"]
+mod resources;
 
 #[derive(Clone, Copy)]
 struct Depth(usize);
@@ -123,47 +125,50 @@ pub(crate) fn reset() {
 pub(crate) fn stride(w: u32, bytes: usize) -> usize {
     Depth(bytes).row_bytes(w)
 }
+/// All host callbacks must stay outside the slot. The staging plane is first
+/// uploaded and only recycled for readback once CUDA has consumed the input.
 pub(crate) fn draw(
     w: u32,
     h: u32,
     bytes: usize,
-    src: &mut [u8],
-    out: &mut [u8],
     lens: &Aperture,
-    linear: bool,
-) -> Result<i32, String> {
-    let depth = Depth(bytes);
-    let input = World {
-        width: w,
-        height: h,
-        origin: [0, 0],
-        depth,
-        pixels: src,
-    };
-    let mut output = World {
-        width: w,
-        height: h,
-        origin: [0, 0],
-        depth,
-        pixels: out,
-    };
-    let spans = lens.spans();
-    {
-        let mut state = CUDA[0]
+    fill: impl FnOnce(&mut [u8]),
+) -> Result<(i32, Vec<u8>, bool), String> {
+    let tight = resources::host_low() || resources::device_low();
+    let mut state = if tight {
+        // Drain the second lane without blocking the first on an in-flight job.
+        if let Ok(mut other) = CUDA[1].try_lock() {
+            *other = None;
+        }
+        CUDA[0].lock().unwrap_or_else(|e| e.into_inner())
+    } else {
+        CUDA[0]
             .try_lock()
             .or_else(|_| CUDA[1].try_lock())
             .unwrap_or_else(|_| {
                 CUDA[NEXT.fetch_add(1, Ordering::Relaxed) % 2]
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-            });
-        let gpu = state
-            .get_or_insert_with(driver::Gpu::open)
-            .as_ref()
-            .map_err(Clone::clone)?;
-        if !gpu.draw(&input, &mut output, lens, &spans, linear)? {
-            return Err("transparent pixels".into());
-        }
-        Ok(gpu.ordinal)
+            })
+    };
+    let gpu = state
+        .get_or_insert_with(driver::Gpu::open)
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let len = stride(w, bytes) * h as usize;
+    let mut plane = Vec::new();
+    plane.try_reserve_exact(len).map_err(|_| "staging memory")?;
+    plane.resize(len, 0);
+    fill(&mut plane);
+    let mut world = World {
+        width: w,
+        height: h,
+        origin: [0, 0],
+        depth: Depth(bytes),
+        pixels: &mut plane,
+    };
+    if !gpu.draw(&mut world, lens, &lens.spans(), false)? {
+        return Err("transparent pixels".into());
     }
+    Ok((gpu.ordinal, plane, tight))
 }

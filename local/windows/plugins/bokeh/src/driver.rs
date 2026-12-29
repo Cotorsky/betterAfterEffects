@@ -156,16 +156,15 @@ impl Gpu {
 
     pub(crate) fn draw(
         &self,
-        src: &World<'_>,
         dst: &mut World<'_>,
         params: &Aperture,
         taps: &[Span],
         linear: bool,
     ) -> Result<bool> {
         let api = &self.api;
-        let (mut w, mut h) = (src.width, src.height);
-        let mut bits = src.depth.pixel_bytes() as u32 * 2;
-        let mut pitch = src.depth.row_bytes(w) as u32;
+        let (mut w, mut h) = (dst.width, dst.height);
+        let mut bits = dst.depth.pixel_bytes() as u32 * 2;
+        let mut pitch = dst.depth.row_bytes(w) as u32;
         // The runner ABI provides only a linear flag. BAE's default
         // unmanaged projects use a pure 2.4 curve. Preserve the sRGB
         // alternative for projects with that working transfer.
@@ -188,11 +187,7 @@ impl Gpu {
         let prefix = w as usize * h as usize * 16;
         let spans = std::mem::size_of_val(taps);
         let required = pixels + prefix + spans + 4;
-        if src.pixels.len() != pixels
-            || dst.pixels.len() != out_len
-            || out_len > pixels
-            || taps.is_empty()
-        {
+        if dst.pixels.len() != pixels || pixels != out_len || taps.is_empty() {
             return Err("invalid pixel layout".into());
         }
         // SAFETY: private context is live; the guard restores the previous
@@ -205,7 +200,8 @@ impl Gpu {
         // SAFETY: sizes were bounded by the eligibility checks in bokeh.rs.
         unsafe {
             ok((api.memory)(&mut avail, &mut total), "memory")?;
-            if required > avail.saturating_sub(1024 << 20).min(total / 5) {
+            super::resources::observe(avail.saturating_sub(required), total);
+            if required > total / 5 || !super::resources::fits(required, avail, total) {
                 return Err("VRAM reserve".into());
             }
             ok((api.alloc)(&mut buffer, required), "allocate")?;
@@ -226,10 +222,10 @@ impl Gpu {
         // SAFETY: all ranges are non-overlapping, aligned and sized above.
         // Kernel arguments are passed by address in the same order and size
         // as bokeh.cu. Synchronous downloads wait for both default-stream
-        // launches; the input and output worlds are separate slices.
+        // launches. The upload finishes before readback into the same plane.
         unsafe {
             ok(
-                (api.upload)(buffer, src.pixels.as_ptr().cast(), pixels),
+                (api.upload)(buffer, dst.pixels.as_ptr().cast(), pixels),
                 "input",
             )?;
             ok((api.upload)(table, taps.as_ptr().cast(), spans), "spans")?;

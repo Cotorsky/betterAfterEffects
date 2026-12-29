@@ -193,16 +193,22 @@ impl Gpu {
         unsafe {
             check((api.push)(self.ctx), "push")?;
             let _guard = Scope(api, self.stream);
-            if self.capacity < bytes {
+            let (mut free, mut total) = (0, 0);
+            check((api.memory)(&mut free, &mut total), "memory")?;
+            let grow = self.capacity < bytes;
+            let low = super::resources::observe(
+                free.saturating_sub(bytes.saturating_sub(self.capacity)),
+                total,
+            );
+            if grow {
                 self.field = None;
                 if self.buf != 0 {
                     check((api.free)(self.buf), "free")?;
                     self.capacity = 0;
                     self.buf = 0;
                 }
-                let (mut free, mut total) = (0, 0);
                 check((api.memory)(&mut free, &mut total), "memory")?;
-                if bytes > free.saturating_sub(1536 << 20).min(total / 8) {
+                if bytes > total / 8 || !super::resources::fits(bytes, free, total) {
                     return Err("VRAM reserve".into());
                 }
                 check((api.allocate)(&mut self.buf, bytes), "allocate")?;
@@ -303,6 +309,14 @@ impl Gpu {
             check((api.sync)(self.stream), "kernel sync")?;
             check((api.copy)(&download, self.stream), "download")?;
             check((api.sync)(self.stream), "readback")?;
+            // The stream has finished all host accesses. Release on pressure
+            // even if the previous capacity happened to fit this frame.
+            if low && (api.free)(self.buf) == 0 {
+                trace(format_args!("trim scratch bytes={}", self.capacity));
+                self.buf = 0;
+                self.capacity = 0;
+                self.field = None;
+            }
         }
         Ok(())
     }
@@ -326,7 +340,14 @@ pub fn render(a: &ae::PF_LayerDef, b: &ae::PF_LayerDef, bits: i32, plan: &Plan) 
     }
     let mut slot = GPU.lock().map_err(|_| "device lock")?;
     match slot.get_or_insert_with(Gpu::new) {
-        Ok(g) => g.draw(a, b, bits, plan),
+        Ok(g) => {
+            let result = g.draw(a, b, bits, plan);
+            if result.is_err() {
+                // Drop owns synchronization and unwinds partially built state.
+                *slot = None;
+            }
+            result
+        }
         Err(e) => Err(e.clone()),
     }
 }

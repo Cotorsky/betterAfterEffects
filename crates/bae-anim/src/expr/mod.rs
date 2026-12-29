@@ -1909,7 +1909,8 @@ fn property_chain(
         match control_param_names(&e.match_name) {
             Some([name, _]) if attr == "param:0001" => name.to_owned(),
             _ => id
-                .and_then(|id| crate::effect_params::effect_params()?.name(&e.match_name, id))
+                .and_then(|id| e.embedded.as_ref()?.param(id).map(|p| p.name.clone()))
+                .or_else(|| crate::effect_params::effect_params()?.name(&e.match_name, id?))
                 .unwrap_or_else(|| attr.to_owned()),
         }
     } else if let Some((e, pin)) = layer.effects.iter().find_map(|e| {
@@ -2900,6 +2901,12 @@ fn param_attr(e: &crate::eval::CompiledEffect, which: fast::Which<'_>) -> Option
         fast::Which::Name(s) => {
             if control_param_name(&e.match_name, s) {
                 ("0001".into(), true)
+            } else if let Some(p) = e.embedded.as_ref().and_then(|d| {
+                d.params
+                    .iter()
+                    .find(|p| !s.is_empty() && (p.name == s || p.match_name.as_deref() == Some(s)))
+            }) {
+                (format!("{:04}", p.id), true)
             } else if let Some(id) = defined.and_then(|p| p.id(&e.match_name, s)) {
                 (format!("{id:04}"), true)
             } else {

@@ -1,6 +1,6 @@
 //! Mesh Warp's Distortion Mesh (`ADBE MESH WARP-0004`).
 //!
-//! AE keeps it as a grid of Bezier patches: a header (columns and rows of
+//! AE keeps it as a grid of Bezier patches: a header (rows and columns of
 //! vertices, big-endian u32, then 12 bytes) and per vertex, row by row, ten
 //! big-endian f32 — the vertex and the tips of its up, right, down and left
 //! handles, in layer-normalized coordinates (y down). Undistorted, the handles
@@ -24,65 +24,7 @@ const MESH: u32 = 4;
 /// read from it.
 pub(super) const AS_READ: &str = "ae:mesh";
 
-/// BAE's grid, sampled from the AE mesh `data`; `None` when it is not one.
-pub(super) fn grid(data: &[u8]) -> Option<Vec<u8>> {
-    let be = |i: usize| -> Option<u32> {
-        Some(u32::from_be_bytes(data.get(i..i + 4)?.try_into().ok()?))
-    };
-    let (cols, rows) = (be(0)? as usize, be(4)? as usize);
-    if !(2..=32).contains(&cols) || !(2..=32).contains(&rows) || data.len() != 20 + cols * rows * 40
-    {
-        return None;
-    }
-    let f = |i: usize| {
-        f64::from(f32::from_be_bytes(
-            data[20 + i * 4..24 + i * 4].try_into().expect("4 bytes"),
-        ))
-    };
-    // Vertex (r, c): point k (0 vertex, 1 up, 2 right, 3 down, 4 left).
-    let point = |r: usize, c: usize, k: usize| -> P {
-        let i = (r * cols + c) * 10 + k * 2;
-        [f(i), f(i + 1)]
-    };
-    let bezier = |a: P, b: P, c: P, d: P, t: f64| -> P {
-        let s = 1.0 - t;
-        std::array::from_fn(|k| {
-            s * s * s * a[k] + 3.0 * s * s * t * b[k] + 3.0 * s * t * t * c[k] + t * t * t * d[k]
-        })
-    };
-    const N: usize = 32;
-    let mut out = vec![N as u8, N as u8];
-    for j in 0..N {
-        for i in 0..N {
-            let (u, v) = (i as f64 / (N - 1) as f64, j as f64 / (N - 1) as f64);
-            let x = u * (cols - 1) as f64;
-            let y = v * (rows - 1) as f64;
-            let (c, r) = ((x as usize).min(cols - 2), (y as usize).min(rows - 2));
-            let (s, t) = (x - c as f64, y - r as f64);
-            let (p00, p10, p01, p11) = (
-                point(r, c, 0),
-                point(r, c + 1, 0),
-                point(r + 1, c, 0),
-                point(r + 1, c + 1, 0),
-            );
-            let top = bezier(p00, point(r, c, 2), point(r, c + 1, 4), p10, s);
-            let bottom = bezier(p01, point(r + 1, c, 2), point(r + 1, c + 1, 4), p11, s);
-            let left = bezier(p00, point(r, c, 3), point(r + 1, c, 1), p01, t);
-            let right = bezier(p10, point(r, c + 1, 3), point(r + 1, c + 1, 1), p11, t);
-            let at: P = std::array::from_fn(|k| {
-                (1.0 - t) * top[k] + t * bottom[k] + (1.0 - s) * left[k] + s * right[k]
-                    - ((1.0 - s) * (1.0 - t) * p00[k]
-                        + s * (1.0 - t) * p10[k]
-                        + (1.0 - s) * t * p01[k]
-                        + s * t * p11[k])
-            });
-            for (k, rest) in [u, v].into_iter().enumerate() {
-                out.extend_from_slice(&((at[k] - rest) as f32).to_le_bytes());
-            }
-        }
-    }
-    Some(out)
-}
+pub(super) use bae_model::mesh_warp::grid;
 
 /// How far BAE's `grid` moves the point `at` (0 to 1): bilinear between its
 /// nodes, as it is drawn. `None` when it is no grid of BAE's.
@@ -129,7 +71,7 @@ fn aes_mesh(grid: &[u8], [columns, rows]: [usize; 2]) -> Option<Vec<u8>> {
         std::array::from_fn(|k| (18.0 * b[k] - 5.0 * a[k] - 9.0 * c[k] + 2.0 * d[k]) / 6.0)
     };
     let mut out = Vec::new();
-    for n in cells {
+    for n in [cells[1], cells[0]] {
         out.extend((n as u32 + 1).to_be_bytes());
     }
     out.extend([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0d, 0x0d]);
@@ -174,7 +116,10 @@ pub(super) fn as_ae_keeps(effect: &PrimTree) -> Cow<'_, PrimTree> {
         let keys = a.keyframes.values_mut().map(|k| &mut k.value);
         for value in a.value.iter_mut().chain(keys) {
             let Value::Bytes(b) = value else { continue };
-            let aes = as_read.as_ref().filter(|(grid, _)| grid == b);
+            let aes = as_read.as_ref().filter(|(current, raw)| {
+                current == b
+                    || bae_model::mesh_warp::repair_original(raw, b, cells[1], cells[0]).is_some()
+            });
             if let Some(mesh) = aes
                 .map(|(_, b)| (*b).clone())
                 .or_else(|| aes_mesh(b, cells))
@@ -198,8 +143,8 @@ mod tests {
     /// An AE mesh of `cols` × `rows` vertices, undistorted, then `edit`ed.
     fn mesh(cols: usize, rows: usize, edit: impl Fn(usize, usize, &mut [f32; 10])) -> Vec<u8> {
         let mut data = Vec::new();
-        data.extend_from_slice(&(cols as u32).to_be_bytes());
         data.extend_from_slice(&(rows as u32).to_be_bytes());
+        data.extend_from_slice(&(cols as u32).to_be_bytes());
         data.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0d, 0x0d]);
         let (dx, dy) = (1.0 / (cols - 1) as f32, 1.0 / (rows - 1) as f32);
         for r in 0..rows {

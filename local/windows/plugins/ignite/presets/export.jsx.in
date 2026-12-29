@@ -1,0 +1,46 @@
+// Build a fresh preset catalog, or export one native preset from that catalog.
+(function(){
+    __CORE__
+    var en=!/^zh/i.test(app.isoLanguage||'');
+    var project=app.project;
+    if(!project||project.renderQueue.rendering)return;
+    var catalog='Ignite - local preset source';
+    function create(){
+        if(project.file||project.numItems||project.dirty)
+            throw Error(en?'Start with an empty project.':'请先打开空白工程。');
+        var c=project.items.addComp(catalog,1920,1080,1,50,24);
+        var seed=c.layers.addSolid([.28,.61,.82],'Source',1920,1080,1,50);
+        var solid=seed.source;seed.remove();
+        for(var j=0;j<library.length;j++){
+            var rec=library[j],l=c.layers.add(solid);
+            l.name=rec[1]+' / '+rec[3];
+            var effect=applyNew(l,rec);
+            for(var n=0;n<rec[4].length;n++){
+                var row=rec[4][n];
+                if(row[4].length&&row[4][0][0]>0){
+                    var p=effect.property(row[0]);
+                    p.setValueAtTime(0,row[4][0][1]);
+                    p.setInterpolationTypeAtKey(1,KeyframeInterpolationType.LINEAR,KeyframeInterpolationType.LINEAR);
+                }
+            }
+        }
+        c.time=0;c.openInViewer();
+    }
+    var active=project.activeItem;
+    if(!active||!(active instanceof CompItem)||active.name!==catalog){
+        app.beginUndoGroup('Build local preset source');
+        try{create();}finally{app.endUndoGroup();}
+        alert(en?'Select one catalog layer, then run again to export it.':'选中一个目录图层，再运行一次即可导出。');
+        return;
+    }
+    if(active.selectedLayers.length!==1)throw Error(en?'Select one preset.':'请选中一个预设图层。');
+    var idx=active.numLayers-active.selectedLayers[0].index;
+    var effect=active.selectedLayers[0].property('ADBE Effect Parade').property(1);
+    if(!library[idx]||effect.matchName!==library[idx][2])throw Error('Catalog order changed.');
+    active.time=0;
+    var selected=active.selectedProperties;
+    for(var k=0;k<selected.length;k++)selected[k].selected=false;
+    effect.selected=true;
+    if(active.selectedProperties.length!==1)throw Error('Select the effect only.');
+    app.executeCommand(3075);
+})();

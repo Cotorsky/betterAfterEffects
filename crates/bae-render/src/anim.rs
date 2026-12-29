@@ -421,10 +421,13 @@ impl AnimEvaluator {
                 max: MAX_DEPTH,
             });
         }
-        let ec = self
-            .inner
-            .evaluate_comp(stage, comp, time)
-            .map_err(|e| RenderError::Other(format!("{comp}: {e}")))?;
+        let ec = if std::env::var_os("BAE_DISABLE_DEP_CULL").is_none() {
+            self.inner
+                .evaluate_render(stage, comp, time, self.beyond.as_ref())
+        } else {
+            self.inner.evaluate_comp(stage, comp, time)
+        }
+        .map_err(|e| RenderError::Other(format!("{comp}: {e}")))?;
         self.convert(stage, &ec, depth)
     }
 
@@ -1260,6 +1263,10 @@ fn playing(stage: &Stage, l: &EvaluatedLayer, time: Time) -> Option<crate::input
 }
 
 impl CompEvaluator for AnimEvaluator {
+    fn dependency_epoch(&self) -> Option<u64> {
+        Some(font_revision())
+    }
+
     fn project_file(&self) -> Option<std::path::PathBuf> {
         self.assets.location().map(std::path::Path::to_owned)
     }

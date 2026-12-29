@@ -41,6 +41,7 @@ mod excess;
 mod fourfx;
 mod parallel;
 pub mod scripts;
+mod temporal_cache;
 
 /// How much memory the plug-in took that a failed effect's `message` says was stopped for
 /// that, its layer drawn without it.
@@ -94,6 +95,8 @@ pub struct Plugin {
     learned: Arc<crate::learned::Learned>,
     local_build: std::sync::OnceLock<Option<BokehBuild>>,
     fourfx_build: std::sync::OnceLock<bool>,
+    time_build: std::sync::OnceLock<bool>,
+    samples: Mutex<temporal_cache::Samples>,
     /// Its runner waits in [`WARM_UP_QUEUE`] or warms up ([`Plugin::prepare`]).
     queued: std::sync::atomic::AtomicBool,
     /// The most memory its own runner held, and what it held after the last call.
@@ -763,7 +766,20 @@ fn start_reclaimer() {
         .name("bae-aex-reclaim".into())
         .spawn(|| {
             loop {
-                std::thread::sleep(RECLAIM_EVERY);
+                // Sample the card off the render thread. Five seconds of new
+                // runner launches can otherwise precede the first reaction.
+                if cfg!(windows) {
+                    for _ in 1..RECLAIM_EVERY.as_secs() {
+                        std::thread::sleep(Duration::from_secs(1));
+                        temporal_cache::observe(card_left());
+                        if temporal_cache::limited() {
+                            break;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                } else {
+                    std::thread::sleep(RECLAIM_EVERY);
+                }
                 reclaim_idle(Instant::now());
             }
         });
@@ -777,6 +793,7 @@ fn start_reclaimer() {
 fn reclaim_idle(now: Instant) {
     let room = room_for_runner();
     let left = card_left();
+    temporal_cache::observe(left);
     let full = left.is_some_and(|left| left < CARD_ROOM);
     CARD_FULL.store(full, std::sync::atomic::Ordering::Relaxed);
     // Dropped here, off the plug-ins' locks.
@@ -1073,7 +1090,8 @@ impl Plugin {
         let too_much = held > ahead_budget() && others > few_runners();
         let short = |free| free < LEAVE_FREE || free < taken_again();
         let card = CARD_FULL.load(std::sync::atomic::Ordering::Relaxed);
-        if too_much || card || free.is_some_and(short) {
+        let excess = temporal_cache::limited() && (others > 1 || temporal_cache::host_low());
+        if too_much || card || excess || free.is_some_and(short) {
             tracing::debug!("{}: a runner leaves, memory is short", self.name);
             let (pid, order) = (runner.0.pid(), std::sync::atomic::Ordering::Relaxed);
             AHEAD_RUNNERS.lock().retain(|r| r.pid.load(order) != pid);
@@ -1097,6 +1115,8 @@ impl Plugin {
             path,
             local_build: Default::default(),
             fourfx_build: Default::default(),
+            time_build: Default::default(),
+            samples: Default::default(),
             effect,
             name,
             runner_exe,
@@ -1497,7 +1517,12 @@ impl Plugin {
             _ => OWN_IDLE_SHORT,
         };
         let card = CARD_FULL.load(std::sync::atomic::Ordering::Relaxed);
-        let ahead_idle = match room && !card {
+        if self.time_build.get() == Some(&true) {
+            self.samples
+                .lock()
+                .prune(now, !room || temporal_cache::host_low());
+        }
+        let ahead_idle = match room && !card && !temporal_cache::limited() {
             true => AHEAD_IDLE,
             false => AHEAD_IDLE_SHORT,
         };
@@ -1586,7 +1611,11 @@ impl Plugin {
         let mut ahead = self.ahead.lock();
         // They failed, nothing is missing, or the system is short of memory (as
         // for warming runners up): the frames render in the effect's own runner.
-        if ahead.off || pool <= ahead.runners + ahead.starting || !room_for_runner() {
+        if ahead.off
+            || pool <= ahead.runners + ahead.starting
+            || !room_for_runner()
+            || temporal_cache::limited()
+        {
             return;
         }
         let (pool, mut turn) = match ONE_BY_ONE {
@@ -2612,6 +2641,12 @@ impl AexEffect {
         // As many as there are runners for: the others would be drawn up to
         // this effect for nothing.
         let runners = (ahead.runners + ahead.starting).saturating_sub(ahead.leaving.len());
+        if temporal_cache::host_low() {
+            // Keep the requested frame, skip speculative input rendering.
+            return Vec::new();
+        }
+        let runners =
+            temporal_cache::ahead_limit(&self.plugin.name, runners, temporal_cache::limited());
         let runners = match turn {
             None => runners,
             // One beside this frame, or none.
@@ -2805,14 +2840,18 @@ impl AexEffect {
             TRIAL.lock().frame(&self.of(params), at_once.is_some());
         }
         let times = self.ahead_times(params);
-        if slow && self.renders_ahead(params) {
+        // Keep useful in-flight work. Do not repeatedly construct warm-up
+        // frames and reserve new helpers while the device is constrained.
+        if slow && self.renders_ahead(params) && !temporal_cache::limited() {
             let pool = pool_size(self.frame_bytes(params)) - 1;
             let pool = match at_once {
                 Some(AtOnce::Many) if !params.nested_ahead => pool,
                 _ => pool.min(1),
             };
-            self.plugin
-                .start_ahead_runners(pool, || self.warm_up(params, depth));
+            self.plugin.start_ahead_runners(
+                temporal_cache::ahead_limit(&self.plugin.name, pool, false),
+                || self.warm_up(params, depth),
+            );
         }
         if times.is_empty() {
             return Ok(());
@@ -3361,6 +3400,35 @@ impl AexEffect {
                 .writes_input
                 .load(std::sync::atomic::Ordering::Relaxed);
         let plugin = &self.plugin;
+        let memo = if ctx.late() || writes_input {
+            None
+        } else {
+            self.host_request(
+                params,
+                frame,
+                input,
+                &others,
+                &values,
+                &comp,
+                &context,
+                layout.output.len(),
+            )
+        };
+        if let Some(ref key) = memo {
+            let hit = plugin.samples.lock().lookup(key);
+            if let Some(entry) = hit
+                && entry.pixels.len() == layout.output.len()
+            {
+                timing!(
+                    "{}: RAM sample hit at {} s ({} bytes)",
+                    self.def.name,
+                    params.comp_time.as_seconds(),
+                    entry.pixels.len()
+                );
+                return temporal_cache::restore(ctx, &entry.pixels, frame, out);
+            }
+        }
+        let mut saved = None;
         let (frames, frame_memory, asked) = plugin.with_served_input(|runner, memory, last| {
             steps[0] = Instant::now();
             let (frames, frame_memory) = memory_buffer(ctx, runner, memory, layout.len)?;
@@ -3469,6 +3537,16 @@ impl AexEffect {
             }
             self.plugin.weigh(runner, layout.len);
             steps[2] = Instant::now();
+            if memo.is_some()
+                && rounds == 0
+                && !plugin
+                    .writes_input
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                // SAFETY: the runner completed the mapped frame. The state lock
+                // prevents a new request or unmapping it during this copy.
+                saved = unsafe { temporal_cache::snapshot(frame_memory, layout.output.clone()) };
+            }
             Ok((frames, frame_memory, asked))
         })?;
         self.note_own(ctx.gpu, params, (steps[1], steps[2]));
@@ -3484,6 +3562,17 @@ impl AexEffect {
             out,
             frame,
         );
+        if image.is_ok()
+            && let (Some(key), Some(bytes)) = (memo, saved)
+        {
+            timing!(
+                "{}: RAM sample store at {} s ({} bytes)",
+                self.def.name,
+                params.comp_time.as_seconds(),
+                bytes.len()
+            );
+            plugin.samples.lock().record(key, bytes);
+        }
         steps[3] = Instant::now();
         timing!(
             "{}: frame at {} s ({}x{} {:?}, input {:?} at {} layer px/texel, output {:?}, render \
@@ -3996,7 +4085,7 @@ enum BokehBuild {
 
 fn local_bokeh_build(path: &std::path::Path) -> Option<BokehBuild> {
     const NATIVE: &str = "fc975b0462db15729e04f2769a0f13743d695487ff23ddac8a4e3c435b94c688";
-    const ADAPTER: &str = "99821895a0f87bcae2757243094a68638fd2b5a0d1ae4606ecb48b4f92575360";
+    const ADAPTER: &str = "ffaac64cdf37b1baef6e3d64e956de076f1150b68bf53946183a9d1444447df2";
     fn fingerprint(file: &std::path::Path) -> Option<blake3::Hash> {
         let mut h = blake3::Hasher::new();
         h.update_reader(std::fs::File::open(file).ok()?).ok()?;
@@ -4253,6 +4342,20 @@ impl Effect for AexEffect {
                 None
             }
         }
+    }
+
+    fn exact_sample_cache(
+        &self,
+        params: &EffectParams<'_>,
+    ) -> Option<bae_render::effect::SampleCache> {
+        use bae_render::effect::SampleCache;
+        self.exact_build(params).then(|| {
+            if temporal_cache::limited() {
+                SampleCache::Host
+            } else {
+                SampleCache::Device
+            }
+        })
     }
 
     fn cache_own_layer(&self, params: &EffectParams<'_>) -> bool {

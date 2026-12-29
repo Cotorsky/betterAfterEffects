@@ -43,6 +43,15 @@ fn opaque(src: &ae::PF_LayerDef) -> bool {
     true
 }
 pub(super) fn prepare(call: Call, l: Lease, plan: &mut Plan, bits: i32) -> bool {
+    if super::resources::host_low() {
+        reset();
+        // The coordinate renderer requires two full calibration surfaces
+        // and a retained map. Keep ordinary non-calibrated effects eligible.
+        if plan.args[0] >= 3. {
+            trace(format_args!("RAM reserve: native geometry"));
+            return false;
+        }
+    }
     if plan.args[0] < 3. {
         return true;
     }
@@ -120,8 +129,14 @@ pub(super) fn prepare(call: Call, l: Lease, plan: &mut Plan, bits: i32) -> bool 
     let row = (w as usize).next_multiple_of(8);
     let n = row * h as usize;
     // Extra row plus alignment padding are not part of the actual picture.
-    let mut inp = vec![0u128; n / 2 + row];
-    let mut out = vec![0u128; n / 2 + row];
+    let len = n / 2 + row;
+    let mut inp = Vec::<u128>::new();
+    let mut out = Vec::<u128>::new();
+    if inp.try_reserve_exact(len).is_err() || out.try_reserve_exact(len).is_err() {
+        return false;
+    }
+    inp.resize(len, 0);
+    out.resize(len, 0);
     // SAFETY: these spans are aligned and fully contained in their owners.
     let input = unsafe { std::slice::from_raw_parts_mut(inp.as_mut_ptr().cast::<u64>(), n) };
     for y in 0..h as usize {
@@ -155,7 +170,11 @@ pub(super) fn prepare(call: Call, l: Lease, plan: &mut Plan, bits: i32) -> bool 
     }
     let out = unsafe { std::slice::from_raw_parts(out.as_ptr().cast::<u64>(), n) };
     let basic = plan.args[0] == 3.;
-    let mut field = Vec::with_capacity(w as usize * h as usize);
+    drop(inp);
+    let mut field = Vec::new();
+    if field.try_reserve_exact(w as usize * h as usize).is_err() {
+        return false;
+    }
     let mut real = 0;
     for (cy, line) in out.chunks_exact(row).enumerate() {
         for (cx, &code) in line[..w as usize].iter().enumerate() {

@@ -947,3 +947,87 @@ fn vectors_in_a_magnified_pre_comp_stay_sharp() {
         .expect("one picture");
     assert!(matches!(l.content, LayerContent::Comp(_)));
 }
+
+#[test]
+fn compatibility_screen_adjustment_preserves_blue_and_applies_opacity_once() {
+    let Some(mut r) = renderer() else { return };
+    for (opacity, rgb) in [(100., [255, 255, 64]), (50., [159, 159, 64])] {
+        let mut s = Scene::new();
+        let main = s.main.clone();
+        let center = [240., 135., 0.];
+        let adj = s.solid(
+            &main,
+            "flare",
+            WHITE,
+            [480, 270],
+            center,
+            &[
+                ("adjustment_layer", Value::Bool(true)),
+                ("blend_mode", Value::Enum("screen".into())),
+                ("transform:opacity", Value::Float(opacity)),
+            ],
+        );
+        s.effect(&adj, YELLOW);
+        s.solid(&main, "base", GRAY, [480, 270], center, &[]);
+        let f = s.draw(&mut r);
+        color(f.px(240, 135), rgb, "screen adjustment");
+    }
+}
+
+#[test]
+fn compatibility_precomp_has_a_finite_source_even_with_an_overlong_layer() {
+    for (t, visible) in [(Time::ZERO, true), (Time::ONE_SECOND, false)] {
+        let mut s = Scene::new();
+        let (main, child) = (s.main.clone(), s.comp("short"));
+        s.set(
+            &main,
+            &[("duration", Value::Time(Time::ONE_SECOND + Time::ONE_SECOND))],
+        );
+        let pre =
+            s.b.layer(&main, "extended", "pre_comp", Some(&child))
+                .unwrap();
+        s.set(
+            &pre,
+            &[(
+                "out_point",
+                Value::Time(Time::ONE_SECOND + Time::ONE_SECOND),
+            )],
+        );
+        let stage = s.b.into_stage();
+        let rc = AnimEvaluator::new(None).evaluate(&stage, &main, t).unwrap();
+        assert_eq!(rc.layers[0].active, visible);
+    }
+}
+
+#[test]
+fn compatibility_keeps_remapped_holds_and_explicit_source_reads() {
+    let mut s = Scene::new();
+    let (main, child) = (s.main.clone(), s.comp("held"));
+    let end = Time::ONE_SECOND + Time::ONE_SECOND;
+    s.set(&main, &[("duration", Value::Time(end))]);
+    let hold = s.b.layer(&main, "hold", "pre_comp", Some(&child)).unwrap();
+    s.set(
+        &hold,
+        &[
+            ("out_point", Value::Time(end)),
+            ("time_remap_enabled", Value::Bool(true)),
+            ("time_remap", Value::Time(Time::ZERO)),
+        ],
+    );
+    let gone = s.b.layer(&main, "gone", "pre_comp", Some(&child)).unwrap();
+    s.set(&gone, &[("out_point", Value::Time(Time::ONE_SECOND))]);
+    let stage = s.b.into_stage();
+    let mut ev = AnimEvaluator::new(None);
+    let rc = ev.evaluate(&stage, &main, Time::ONE_SECOND).unwrap();
+    let held = rc.layers.iter().find(|l| l.path == hold).unwrap();
+    assert!(
+        held.active
+            && matches!(&held.content,bae_render::LayerContent::Comp(c) if c.time==Time::ZERO)
+    );
+    let extended = ev
+        .evaluate_beyond(&stage, &main, Time::ONE_SECOND, &gone)
+        .unwrap();
+    assert!(extended.layers.iter().any(|l| l.path == gone
+        && l.active
+        && matches!(l.content, bae_render::LayerContent::Comp(_))));
+}
