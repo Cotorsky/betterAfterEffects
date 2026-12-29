@@ -66,3 +66,57 @@ fn resolution_recurse_sets_nested_comps_and_ae_shortcuts_are_bound() {
         .expect("Half bound");
     assert_eq!(half.chord.to_string(), "Cmd+Shift+J");
 }
+
+#[test]
+fn mouse_wheel_over_resolution_field_steps_and_clamps_resolution() {
+    let mut h = H::new();
+    // Default session uses Auto resolution, shown in parentheses as "(Full)".
+    let pos = h.labeled("(Full)").expect("resolution field");
+    let scroll = |h: &mut H, dy: f32| {
+        h.move_to(pos, Modifiers::NONE, Vec::new());
+        h.move_to(
+            pos,
+            Modifiers::NONE,
+            vec![Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: vec2(0.0, dy),
+                modifiers: Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+            }],
+        )
+    };
+
+    // Scrolling up at (Full) (1) clamps without emitting a command.
+    let r = scroll(&mut h, 1.0);
+    assert!(r.invocations.is_empty(), "{:?}", r.invocations);
+    assert_eq!(h.viewer.render_factor, [1; 2]);
+
+    // Scroll down through Half (2), Third (3), Quarter (4); stepping fixes resolution.
+    for expected in [2u32, 3, 4] {
+        let r = scroll(&mut h, -1.0);
+        let p = one(&r, "comp.set_settings");
+        assert_eq!(p["resolution"], json!([expected, expected]));
+        h.apply(&r);
+        assert!(h.session().lock().fixed_resolution);
+        assert_eq!(h.viewer.render_factor, [expected; 2]);
+    }
+
+    // Scrolling down at Quarter (4) clamps without emitting a command.
+    let r = scroll(&mut h, -1.0);
+    assert!(r.invocations.is_empty(), "{:?}", r.invocations);
+    assert_eq!(h.viewer.render_factor, [4; 2]);
+
+    // Scroll back up to Third (3), Half (2), Full (1).
+    for expected in [3u32, 2, 1] {
+        let r = scroll(&mut h, 1.0);
+        let p = one(&r, "comp.set_settings");
+        assert_eq!(p["resolution"], json!([expected, expected]));
+        h.apply(&r);
+        assert_eq!(h.viewer.render_factor, [expected; 2]);
+    }
+
+    // Scrolling up at fixed Full (1) clamps without emitting a command.
+    let r = scroll(&mut h, 1.0);
+    assert!(r.invocations.is_empty(), "{:?}", r.invocations);
+    assert_eq!(h.viewer.render_factor, [1; 2]);
+}
