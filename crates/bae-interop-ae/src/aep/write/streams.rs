@@ -665,12 +665,14 @@ impl Chunks {
                 "ADBE Mask Opacity",
                 "ADBE Mask Offset",
             ] {
-                if let Some(a) = m.spec.attrs.get(&names::encode_names(&[mn])) {
+                let key = names::encode_names(&[mn]);
+                if let Some(a) = m.spec.attrs.get(&key) {
                     if mn == "ADBE Mask Shape" {
                         let roto = flag(m, "ae:rotoBezier", false);
                         let roto = if roto { Roto::Mask } else { Roto::Off };
                         props.path(mn, a, timing, units, roto)?;
                     } else {
+                        let start = props.0.len();
                         props.property(
                             mn,
                             a,
@@ -681,6 +683,9 @@ impl Chunks {
                                 [1.; 3]
                             },
                         )?;
+                        if unlinked(m, &key) {
+                            props.unlink(start);
+                        }
                     }
                 }
             }
