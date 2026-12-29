@@ -440,41 +440,47 @@ impl Beside {
 /// Around the outside of a corner they are round; where two sides of the path come together
 /// inside, each ends where it meets the other.
 fn outlines_beside(path: &Beside, f: f64) -> Vec<Vec<Point>> {
-    let mut points: Vec<(Point, bool)> = Vec::with_capacity(path.feet.len() + 64);
-    let mut corners = path.corners.iter().peekable();
+    let most = path.feet.len() + path.corners.iter().map(|c| c.2.len()).sum::<usize>();
+    let mut points: Vec<Point> = Vec::with_capacity(most);
+    // The parts that stay, from the first point of each to the last.
+    let mut parts: Vec<(usize, usize)> = Vec::new();
     let mut closer = 0;
+    let mut add = |foot: &Foot, off: f64| {
+        let i = points.len();
+        let (point, good) = path.point(foot, off, &mut closer);
+        points.push(point);
+        match parts.last_mut() {
+            Some(last) if good && last.1 + 1 == i => last.1 = i,
+            _ if good => parts.push((i, i)),
+            _ => {}
+        }
+    };
+    let mut corners = path.corners.iter().peekable();
     for (i, (foot, [out, into])) in path.feet.iter().zip(&path.ends).enumerate() {
         let off = -into + f * (into + out);
-        points.push(path.point(foot, off, &mut closer));
+        add(foot, off);
         if let Some((_, side, between)) = corners.next_if(|c| c.0 == i)
             && side * off > 0.0
         {
-            points.extend(
-                between
-                    .iter()
-                    .map(|foot| path.point(foot, off, &mut closer)),
-            );
+            for foot in between {
+                add(foot, off);
+            }
         }
     }
     let n = points.len();
-    let good = |i: usize| points[i % n].1;
-    let at = |i: usize| points[i % n].0;
-    let Some(first) = (0..n).find(|&i| !good(i)) else {
-        return vec![points.into_iter().map(|p| p.0).collect()];
-    };
-    // The parts that stay, from the first point of each to the last.
-    let mut parts: Vec<(usize, usize)> = Vec::new();
-    let mut i = first;
-    while i < first + n {
-        if good(i) {
-            let start = i;
-            while i + 1 < first + n && good(i + 1) {
-                i += 1;
+    match parts.first().copied() {
+        Some((0, last)) if last + 1 == n => return vec![points],
+        // (The one from the first point on is the last, or the end of it.)
+        Some((0, last)) => {
+            parts.remove(0);
+            match parts.last_mut() {
+                Some(end) if end.1 + 1 == n => end.1 = n + last,
+                _ => parts.push((n, n + last)),
             }
-            parts.push((start, i));
         }
-        i += 1;
+        _ => {}
     }
+    let at = |i: usize| points[i % n];
     // Each goes on in the one it runs into, mostly the next.
     let runs_into = |k: usize| {
         let end = parts[k].1;
@@ -492,7 +498,9 @@ fn outlines_beside(path: &Beside, f: f64) -> Vec<Vec<Point>> {
         let mut outline = Vec::new();
         let mut k = from;
         while !std::mem::replace(&mut seen[k], true) {
-            outline.extend((parts[k].0..=parts[k].1).map(at));
+            let (start, end) = (parts[k].0, parts[k].1 + 1);
+            outline.extend_from_slice(&points[start.min(n)..end.min(n)]);
+            outline.extend_from_slice(&points[start.max(n) - n..end.max(n) - n]);
             let (next, corner) = runs_into(k);
             outline.extend(corner);
             k = next;
@@ -1365,13 +1373,17 @@ pub fn polygons(path: &BezPath, unit: f64) -> Vec<Vec<Point>> {
             PathEl::ClosePath => {}
         }
     }
-    for points in &mut out {
-        while points.len() > 1 && points.first() == points.last() {
-            points.pop();
-        }
-    }
+    out.iter_mut().for_each(close);
     out.retain(|points| points.len() > 1);
     out
+}
+
+/// No point twice in a row in the closed line `points`.
+fn close(points: &mut Vec<Point>) {
+    points.dedup();
+    while points.len() > 1 && points.first() == points.last() {
+        points.pop();
+    }
 }
 
 /// AE's coverage counts 16 × 16 cells of a pixel, each one the shape touches
@@ -1382,7 +1394,8 @@ pub fn polygons(path: &BezPath, unit: f64) -> Vec<Vec<Point>> {
 /// a pixel.
 fn touched(points: &[Point], unit: f64, mut edge: impl FnMut(Point, Point)) {
     let n = points.len();
-    let next = |i: usize| points[(i + 1) % n];
+    let after = |i: usize| if i + 1 < n { i + 1 } else { 0 };
+    let next = |i: usize| points[after(i)];
     let area: f64 = (0..n)
         .map(|i| points[i].x * next(i).y - next(i).x * points[i].y)
         .sum();
@@ -1418,7 +1431,8 @@ fn touched(points: &[Point], unit: f64, mut edge: impl FnMut(Point, Point)) {
     let edges: Vec<_> = (0..n).map(moved).collect();
     for i in 0..n {
         let (a, mut b, along) = edges[i];
-        let (mut c, _, then) = edges[(i + 1) % n];
+        let (mut c, _, then) = edges[after(i)];
+        let before = &edges[if i > 0 { i - 1 } else { n - 1 }];
         let mut a = a;
         // Where an edge across and one down meet, they meet in a corner.
         let corner = |flat: &Point, up: &Point| Point::new(up.x, flat.y);
@@ -1427,9 +1441,9 @@ fn touched(points: &[Point], unit: f64, mut edge: impl FnMut(Point, Point)) {
             (Some(false), Some(true)) => (b, c) = (corner(&c, &b), corner(&c, &b)),
             _ => {}
         }
-        match (edges[(i + n - 1) % n].2, along) {
-            (Some(true), Some(false)) => a = corner(&edges[(i + n - 1) % n].1, &a),
-            (Some(false), Some(true)) => a = corner(&a, &edges[(i + n - 1) % n].1),
+        match (before.2, along) {
+            (Some(true), Some(false)) => a = corner(&before.1, &a),
+            (Some(false), Some(true)) => a = corner(&a, &before.1),
             _ => {}
         }
         edge(a, b);
@@ -1574,55 +1588,42 @@ fn make_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (M
     let samples = shapes(m);
     let share = 1.0 / samples.len().max(1) as f32;
     for (k, shape) in samples.into_iter().enumerate() {
-        let contours = if empty {
+        let mut contours = if empty {
             Vec::new()
         } else {
             feather_contours_of(m, shape)
+        };
+        let weight = match contours.is_empty() {
+            true => share,
+            false => share / FEATHER_STEPS as f32,
         };
         if !empty {
             let path = to_bez_path(shape);
             // As finely as AE's raster has them, or a feather's coarser one.
             let fine = unit.max(ps[0].min(ps[1])).max(2e-3);
-            let mut push = |el_path: &BezPath| {
-                let mut edge = |a: Point, b: Point| {
-                    let (p0, p1) = (to_texel(a), to_texel(b));
-                    if p0[1] == p1[1] {
-                        return;
-                    }
-                    // Every edge counts for the right bound (edges right of the raster
-                    // still close the winding of the texels left of them).
-                    xmax = xmax.max(p0[0].max(p1[0]));
-                    let (ylo, yhi) = (p0[1].min(p1[1]), p0[1].max(p1[1]));
-                    if yhi <= 0.0 || ylo >= th as f32 || p0[0].min(p1[0]) >= tw as f32 {
-                        return;
-                    }
-                    edges.push(MaskEdge {
-                        p0,
-                        p1,
-                        weight: if contours.is_empty() {
-                            share
-                        } else {
-                            share / FEATHER_STEPS as f32
-                        },
-                    });
-                };
-                // (Fill closes every sub-path.)
-                for points in polygons(el_path, fine) {
-                    touched(&points, unit, &mut edge);
+            edges.reserve(contours.iter().map(Vec::len).sum());
+            let mut edge = |a: Point, b: Point| {
+                let (p0, p1) = (to_texel(a), to_texel(b));
+                if p0[1] == p1[1] {
+                    return;
                 }
+                // Every edge counts for the right bound (edges right of the raster
+                // still close the winding of the texels left of them).
+                xmax = xmax.max(p0[0].max(p1[0]));
+                let (ylo, yhi) = (p0[1].min(p1[1]), p0[1].max(p1[1]));
+                if yhi <= 0.0 || ylo >= th as f32 || p0[0].min(p1[0]) >= tw as f32 {
+                    return;
+                }
+                edges.push(MaskEdge { p0, p1, weight });
             };
             if contours.is_empty() {
-                push(&path);
+                contours = polygons(&path, fine);
             } else {
-                for c in &contours {
-                    let mut bez = BezPath::new();
-                    bez.move_to(c[0]);
-                    for p in &c[1..] {
-                        bez.line_to(*p);
-                    }
-                    bez.close_path();
-                    push(&bez);
-                }
+                contours.iter_mut().for_each(close);
+            }
+            // (Fill closes every sub-path.)
+            for points in contours.iter().filter(|points| points.len() > 1) {
+                touched(points, unit, &mut edge);
             }
             // The expansion outline: of the frame's path only.
             if m.expansion.abs() > 1e-6 && k == 0 {
