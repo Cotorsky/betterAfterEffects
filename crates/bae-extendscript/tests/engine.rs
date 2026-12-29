@@ -452,6 +452,27 @@ fn objects_arrays_and_for_in() {
     );
 }
 
+/// What ExtendScript lets pass where the standard does not (AE 26.2.1).
+#[test]
+fn what_after_effects_reads_too() {
+    for (src, says) in [
+        ("function f(a, b,) { return f.length } return f()", "2"),
+        (
+            "return (function (a,\n b,\n) { return arguments.length })(1, 2,)",
+            "2",
+        ),
+        (r"return '\u{41}'", "u{41}"),
+        (r"return '\u41 \u00zz \u'", "u41 u00zz u"),
+        (r"return '\x4 \xzz \x41'", "x4 xzz A"),
+        ("return 'a\\\nb' + 'c\\\r\nd'", "a\nbc\nd"),
+    ] {
+        assert_eq!(run(src), says, "{src}");
+    }
+    for src in ["function f(,) {}", "function f(a,, b) {}"] {
+        assert!(error(src).message.contains("Expected: identifier"), "{src}");
+    }
+}
+
 #[test]
 fn strings_numbers_and_math() {
     assert_eq!(

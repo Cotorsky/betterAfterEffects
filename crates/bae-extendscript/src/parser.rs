@@ -535,12 +535,11 @@ impl<'s> Parser<'s> {
     fn function(&mut self, name: Option<Name>, line: u32, start: usize) -> R<Arc<Function>> {
         self.expect("(")?;
         let mut params = Vec::new();
-        if !self.is(")") {
-            loop {
-                params.push(self.ident()?);
-                if !self.eat(",")? {
-                    break;
-                }
+        // (A comma after the last one is allowed, as in calls.)
+        while !self.is(")") {
+            params.push(self.ident()?);
+            if !self.eat(",")? {
+                break;
             }
         }
         self.expect(")")?;

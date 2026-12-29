@@ -297,6 +297,43 @@ fn a_choice_the_script_makes_is_told_to_it() {
     );
 }
 
+/// Which of the classes a layer is of (AE 26.2.1): text and shapes are no AVLayer, though they have
+/// what one has.
+#[test]
+fn layers_are_of_one_class() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 2, 25), all = c.layers, said = [];
+        var layers = [all.addSolid([1, 0, 0], "s", 50, 50, 1), all.addNull(), all.addShape(), all.addText("x"),
+            all.addCamera("cam", [0, 0]), all.addLight("li", [0, 0])];
+        var classes = [AVLayer, ShapeLayer, TextLayer, CameraLayer, LightLayer];
+        for (var i = 0; i < layers.length; i++) {
+            for (var k = 0, is = []; k < classes.length; k++) if (layers[i] instanceof classes[k]) is.push(classes[k].name);
+            said.push(is.join("+") + " " + layers[i].constructor.name + " " + (layers[i].source === null));
+        }
+        // What footage, text and shapes have in common.
+        layers[2].threeDLayer = true; layers[3].blendingMode = BlendingMode.ADD;
+        said.concat([layers[2].threeDLayer, layers[2].hasVideo, layers[3].blendingMode === BlendingMode.ADD, typeof layers[3].openInViewer,
+            typeof layers[2].calculateTransformFromPoints, typeof layers[4].calculateTransformFromPoints])
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            "AVLayer AVLayer false",
+            "AVLayer AVLayer false",
+            "ShapeLayer ShapeLayer true",
+            "TextLayer TextLayer true",
+            "CameraLayer CameraLayer true",
+            "LightLayer LightLayer true",
+            true,
+            true,
+            true,
+            "function",
+            "function",
+            "undefined"
+        ]))
+    );
+}
+
 #[test]
 fn creates_comps_and_layers_like_ae() {
     let mut fx = Fx::new();

@@ -2546,8 +2546,10 @@
   var setMatte = function (layer, type, source) {
     H("invoke", { id: "layer.set_track_matte", params: { layers: [layer._p], matte: matteName(type), source: source } });
   };
-  AVLayer.prototype = derive(Layer.prototype, {
-    constructor: { value: AVLayer },
+  // What footage, text and shapes have in common. Only a layer of footage is an AVLayer to
+  // `instanceof` (AE 26.2.1): scripts tell by it which layers have a source.
+  function MediaLayer() {}
+  MediaLayer.prototype = derive(Layer.prototype, {
     materialOption: { get: function () { return materialGroup(this); } },
     trackMatteType: {
       get: function () { return MATTES[matteOf(this).type || "none"]; },
@@ -2621,22 +2623,25 @@
     height: { get: function () { var s = this.source; return s ? s.height : this.containingComp.height; } },
   });
 
-  function TextLayer(path) { return once(this, path, AVLayer); }
-  TextLayer.prototype = derive(AVLayer.prototype, {
+  AVLayer.prototype = derive(MediaLayer.prototype, { constructor: { value: AVLayer } });
+
+  function TextLayer(path) { return once(this, path, Layer); }
+  TextLayer.prototype = derive(MediaLayer.prototype, {
     constructor: { value: TextLayer },
     text: { get: function () { return textGroup(this); } },
     sourceText: { get: function () { return textGroup(this).sourceText; } },
     threeDPerChar: { get: function () { return this._i().threeDPerChar; }, set: function (v) { layerSetter("threeDPerChar").call(this, !!v); } },
   });
 
-  function ShapeLayer(path) { return once(this, path, AVLayer); }
-  ShapeLayer.prototype = derive(AVLayer.prototype, {
+  function ShapeLayer(path) { return once(this, path, Layer); }
+  ShapeLayer.prototype = derive(MediaLayer.prototype, {
     constructor: { value: ShapeLayer },
     content: { get: function () { return contentsGroup(this); } },
   });
   function CameraLayer(path) { return once(this, path, Layer); }
   CameraLayer.prototype = derive(Layer.prototype, {
     constructor: { value: CameraLayer },
+    source: { get: function () { return null; } },
     cameraOption: { get: function () { return cameraGroup(this); } },
   });
   CAMERA_OPTIONS.forEach(function (d) {
@@ -2663,6 +2668,7 @@
   ];
   LightLayer.prototype = derive(Layer.prototype, {
     constructor: { value: LightLayer },
+    source: { get: function () { return null; } },
     lightOption: { get: function () { return namedProperties(this, "Light Options", "ADBE Light Options Group", LIGHT_OPTIONS); } },
     lightType: {
       get: function () {
@@ -2706,13 +2712,13 @@
     Position: also("position"), Scale: also("scale"), Rotation: also("rotation"), Orientation: also("orientation"),
     Opacity: also("opacity"), Marker: also("marker"),
   });
-  shortcuts(AVLayer, { audioLevels: function () { return this.audio.audioLevels; }, Audio: also("audio") });
+  shortcuts(MediaLayer, { audioLevels: function () { return this.audio.audioLevels; }, Audio: also("audio") });
   shortcuts(TextLayer, { Text: also("text") });
   shortcuts(ShapeLayer, { Contents: also("content") });
   MATERIAL_OPTIONS.forEach(function (d) {
     var material = {};
     material[d[3]] = function () { return materialGroup(this)[d[3]]; };
-    if (d[3] !== "appearsInReflections") shortcuts(AVLayer, material);
+    if (d[3] !== "appearsInReflections") shortcuts(MediaLayer, material);
   });
   // What AE 26.2.1 refuses on a locked layer; a script changes everything
   // else of it: properties, keyframes, effects, masks, text, shapes, markers,
@@ -2740,7 +2746,7 @@
   }
   refuseLocked(Layer.prototype, "name comment startTime inPoint outPoint stretch parent",
     "remove moveToBeginning moveToEnd moveBefore moveAfter setParentWithJump");
-  refuseLocked(AVLayer.prototype, "threeDLayer adjustmentLayer guideLayer blendingMode preserveTransparency " +
+  refuseLocked(MediaLayer.prototype, "threeDLayer adjustmentLayer guideLayer blendingMode preserveTransparency " +
     "effectsActive collapseTransformation environmentLayer timeRemapEnabled trackMatteType", "");
   refuseLocked(TextLayer.prototype, "threeDPerChar", "");
   // Layer.matchName (AE 26.2.1: solids, nulls and pre-comps are AV layers).
