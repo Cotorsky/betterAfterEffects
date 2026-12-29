@@ -146,6 +146,9 @@ EMPTY = """for (var i = app.project.numItems; i > 0; i--) {
 SEEN = """var s = []; for (var i = 1; i <= app.project.numItems; i++) { var it = app.project.item(i);
 s.push("item " + it.name + " in " + it.parentFolder.name);
 if (it.name == "MOUSE") { for (var k = 1; k <= it.numLayers; k++) s.push("order " + k + " " + it.layer(k).name + " parent " + (it.layer(k).parent ? it.layer(k).parent.name : "-"));
+for (var k = 1; k <= it.numLayers; k++) { var m = it.layer(k).property("Masks"); for (var n = 1; m && n <= m.numProperties; n++) {
+  var v = m.property(n).property("ADBE Mask Shape").value.vertices, q = []; for (var j = 0; j < v.length; j++) q.push(v[j][0].toFixed(1) + "," + v[j][1].toFixed(1));
+  s.push("mask of " + it.layer(k).name + " " + q.join(" ")); } }
 s.push("work area " + it.workAreaStart.toFixed(2) + " to " + (it.workAreaStart + it.workAreaDuration).toFixed(2)); s.push("comp markers " + it.markerProperty.numKeys); } }
 "\\n" + s.join("\\n");"""
 
@@ -182,7 +185,8 @@ class Mouse(Desk):
         print("scene:", self.script(EMPTY + SCENE % {"picture": json.dumps(self.picture.replace("\\", "/"))})[:300], flush=True)
 
     def project(self):
-        """All of it as text, and what a person sees of it: folders, the order of the layers, the work area."""
+        """All of it as text, and what a person sees of it: folders, the order of the layers, the work area, where the
+        points of the masks are (the text has only how many)."""
         return self.bae.tool("stage_describe", root="/", detail="full", max_chars=200000) + self.script(SEEN)
 
     def ready(self, select="", at=0.6):
@@ -828,7 +832,7 @@ def _(d):
         d.tool("Selection Tool")
 
 
-@case("viewer", "a point of a mask dragged", "the mask has another shape", "project", select='c.layer("Green").property("Masks").property(1).selected = true')
+@case("viewer", "a point of a mask dragged", "the mask has another shape", "project:mask of Green", select='c.layer("Green").property("Masks").property(1).selected = true')
 def _(d):
     # The mask begins 15 pixels inside of the layer.
     d.hand.drag(d.comp(275, 215), d.comp(268, 208))
