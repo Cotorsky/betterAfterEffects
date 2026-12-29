@@ -232,3 +232,50 @@ fn column_headers_can_be_dragged_to_reorder() {
     let type_i = order.iter().position(|&t| t == "Type").unwrap();
     assert!(fps_i < type_i, "{order:?}");
 }
+
+/// Escape gives the column back that is being dragged: letting go of the button after it moves
+/// nothing. Order and widths are kept together.
+#[test]
+fn escape_gives_a_dragged_column_back() {
+    let h = Harness::new();
+    let mut panel = ProjectPanel::default();
+    drawn(&h, &mut panel, Vec::new());
+    let shapes = drawn(&h, &mut panel, Vec::new());
+    let (from, to) = (
+        texts(&shapes, "Frame Rate")[0].1.center(),
+        texts(&shapes, "Type")[0].1.left_center() - vec2(2.0, 0.0),
+    );
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let escape = Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let drag = |panel: &mut ProjectPanel, escaped: bool| {
+        drawn(&h, panel, vec![Event::PointerMoved(from)]);
+        drawn(&h, panel, vec![button(from, true)]);
+        drawn(&h, panel, vec![Event::PointerMoved(from.lerp(to, 0.5))]);
+        drawn(&h, panel, vec![Event::PointerMoved(to)]);
+        if escaped {
+            drawn(&h, panel, vec![escape.clone()]);
+        }
+        drawn(&h, panel, vec![button(to, false)]);
+        let shapes = drawn(&h, panel, Vec::new());
+        let at = |title| texts(&shapes, title)[0].1.left();
+        (at("Frame Rate"), at("Type"))
+    };
+    let (rate, kind) = drag(&mut panel, true);
+    assert!(kind < rate, "{kind} {rate}");
+    let (rate, kind) = drag(&mut panel, false);
+    assert!(rate < kind, "{kind} {rate}");
+    let saved = panel.save_state().unwrap();
+    assert_eq!(saved["order"][0], "Frame Rate");
+    assert!(saved["widths"].is_object(), "{saved}");
+}

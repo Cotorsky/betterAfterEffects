@@ -1252,6 +1252,12 @@ impl Panel for ProjectPanel {
                 common::context_menu(&resp, &mut |ui| self.columns.header_menu(ui, COLUMNS, col));
             }
         }
+        // Escape gives a column that is dragged back.
+        if self.drag_column.is_some()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.drag_column = None;
+        }
         // Active column reorder drag: draw insertion bar + floating header ghost,
         // and commit the new order on pointer release.
         if let Some((drag_title, grab_dx)) = self.drag_column {
@@ -1296,7 +1302,7 @@ impl Panel for ProjectPanel {
                 overlay.rect_filled(
                     ghost,
                     2.0,
-                    egui::Color32::from_rgba_unmultiplied(0x28, 0x2c, 0x34, 220),
+                    color::PANEL.gamma_multiply(0.86),
                 );
                 overlay.rect_stroke(
                     ghost,
@@ -2222,6 +2228,23 @@ mod search_filter_tests {
         panel.search = "Used".into();
         let used_after = panel.shown_items(&h.stage, None);
         assert!(used_after.contains(&unused_item), "{used_after:?}");
+
+        // Which items are used is worked out again when a layer comes, goes or shows something
+        // else, not on every step of a drag.
+        let used = |panel: &mut ProjectPanel, stage: &Stage| {
+            // (A row that is not there shows whether the rows were made anew.)
+            let mut kept = panel.rows_cache.borrow_mut();
+            kept.as_mut().unwrap().rows.clear();
+            drop(kept);
+            panel.shown_items(stage, None).len()
+        };
+        let layers = bae_motion::query::comp_layers(&h.stage, &comp);
+        let at = json!({"type": "vec3", "value": [1.0, 2.0, 0.0]});
+        let moved = json!({"path": layers[0], "attr": "transform:position", "value": at});
+        h.run("attr.set", moved);
+        assert_eq!(used(&mut panel, &h.stage), 0, "looked at every layer again");
+        h.run("layer.delete", json!({"layers": [layers[0]]}));
+        assert_eq!(used(&mut panel, &h.stage), 1);
     }
 
     #[test]
