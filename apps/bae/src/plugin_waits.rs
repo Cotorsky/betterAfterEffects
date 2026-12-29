@@ -24,8 +24,8 @@ pub const CLOSE: &str = "Close";
 /// The line has so many characters of what is in the window.
 const LONGEST: usize = 80;
 
-/// Waiting plug-in notices the user has dismissed in this session so they do
-/// not reappear on the next poll while the hidden window stays open (#2836).
+/// The notices the user has closed: they do not come again for as long as their
+/// window waits (#2836). The next time the plug-in waits it is said again.
 #[derive(Default)]
 pub struct Dismissed {
     entries: HashSet<(PathBuf, String)>,
@@ -37,8 +37,12 @@ impl Dismissed {
         self.entries.insert((plugin, says));
     }
 
-    /// Returns the first waiting plug-in whose current prompt was not dismissed.
-    pub fn first<'a>(&self, waiting: &'a [Waiting]) -> Option<&'a Waiting> {
+    /// The first that waits whose notice was not closed. Notices of windows that
+    /// are gone are forgotten.
+    pub fn first<'a>(&mut self, waiting: &'a [Waiting]) -> Option<&'a Waiting> {
+        self.entries.retain(|(plugin, says)| {
+            (waiting.iter()).any(|w| w.plugin == *plugin && w.says == *says)
+        });
         waiting
             .iter()
             .find(|w| !self.entries.contains(&(w.plugin.clone(), w.says.clone())))
@@ -142,6 +146,12 @@ mod tests {
             says: "New error".into(),
             ..a
         };
+        assert_eq!(dismissed.first(std::slice::from_ref(&a_new)), Some(&a_new));
+
+        // Its window went away meanwhile: when it asks the same again, it is said again.
+        dismissed.dismiss(a_new.plugin.clone(), a_new.says.clone());
+        assert_eq!(dismissed.first(std::slice::from_ref(&a_new)), None);
+        assert_eq!(dismissed.first(&[]), None);
         assert_eq!(dismissed.first(std::slice::from_ref(&a_new)), Some(&a_new));
     }
 }
