@@ -18,7 +18,7 @@ use bae_aex_host::ipc::{LayerDetail, LayerInfo, LayerKind, LayerStream, Marker, 
 
 use super::dynamic;
 use super::masks::{free_outline, mask, new_outline};
-use super::script::utf16_handle;
+use super::script::{text_handle, utf16_handle};
 use super::{STUB_SLOTS, Stub, bad, by_name, fresh, is_now, layer_seconds, locked, ok, own_effect};
 use crate::host::tree::TreeEntry;
 use crate::host::{FrameCall, When, running};
@@ -1686,8 +1686,9 @@ fn expression(frame: &FrameCall, s: StreamRef) -> Option<&str> {
         .as_deref()
 }
 
-/// AEGP_GetExpression: as a UTF-16 memory handle (empty without one).
-unsafe extern "C" fn get_expression(
+/// AEGP_GetExpression: as a memory handle (empty without one), in UTF-16 (`WIDE`,
+/// AEGP_StreamSuite5 on) or in the system's code page.
+unsafe extern "C" fn get_expression<const WIDE: bool>(
     _: ae::AEGP_PluginID,
     h: ae::AEGP_StreamRefH,
     out: *mut ae::AEGP_MemHandle,
@@ -1710,7 +1711,7 @@ unsafe extern "C" fn get_expression(
             }
         }
     };
-    *out = utf16_handle(&text);
+    *out = text_handle(&text, !WIDE);
     ok()
 }
 
@@ -1865,6 +1866,11 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
             unsafe extern "C" fn(P, S, *const std::ffi::c_void) -> E
         )
     };
+    type Expression = unsafe extern "C" fn(P, S, *mut ae::AEGP_MemHandle) -> E;
+    let expression = match wide {
+        true => slot!(get_expression::<true>, Expression),
+        false => slot!(get_expression::<false>, Expression),
+    };
     let given = [
         (
             "AEGP_IsStreamLegal",
@@ -2017,13 +2023,7 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
                 unsafe extern "C" fn(P, S, ae::A_Boolean) -> E
             ),
         ),
-        (
-            "AEGP_GetExpression",
-            slot!(
-                get_expression,
-                unsafe extern "C" fn(P, S, *mut ae::AEGP_MemHandle) -> E
-            ),
-        ),
+        ("AEGP_GetExpression", expression),
         ("AEGP_SetExpression", set_expression),
         (
             "AEGP_DuplicateStreamRef",

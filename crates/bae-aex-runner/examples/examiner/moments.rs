@@ -1,6 +1,6 @@
 //! What the comp is at other times than the frame's: layers with expressions, a mask, a
 //! text and a camera that move (the scene `moving`, case 3). And the paths of a shape layer
-//! with a mask, of which a parameter of the effect has one (`shaped`, case 4).
+//! with a mask, of which a parameter of the effect has one (`shaped`, case 6).
 
 use std::mem::zeroed;
 
@@ -22,7 +22,7 @@ pub unsafe fn ask(a: &Ask) {
             camera(a);
         }
     }
-    if a.is("SMART_RENDER 4") {
+    if a.is("SMART_RENDER 6") {
         // SAFETY: as the caller says.
         unsafe {
             masks(a);

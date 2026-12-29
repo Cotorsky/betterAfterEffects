@@ -75,6 +75,7 @@ pub unsafe fn ask(a: &Ask) {
         comments(a, &s, made);
         frames(a, &s, made);
         keys(a, &s, made);
+        expressions(a, &s, made);
         markers(a, &s);
     }
 }
@@ -253,14 +254,12 @@ unsafe fn selections(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
             let about = format!("1 AEGP_CollectionPushBack {index}");
             a.note(LIST, &about, e, told(a, s, list, h));
         }
-        for (first, last) in [(1, 2), (0, 0), (0, 9), (2, 1)] {
+        // (Beyond what there is After Effects does not live through it.)
+        for (first, last) in [(1, 2), (0, 0)] {
             let e = call!(list, AEGP_CollectionErase(h, first, last));
             let about = format!("1 AEGP_CollectionErase {first} {last}");
             a.note(LIST, &about, e, told(a, s, list, h));
         }
-        let mut item: ae::AEGP_CollectionItem = zeroed();
-        let e = call!(list, AEGP_GetCollectionItemByIndex(h, 50, &mut item));
-        a.note(LIST, "1 AEGP_GetCollectionItemByIndex 50", e, item.type_);
         macro_rules! selected {
             ($($suite:ident $version:literal)*) => {$(
                 let suite: Option<&ae::$suite> = a.suite(ae::kAEGPCompSuite, $version);
@@ -616,6 +615,51 @@ unsafe fn keys(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
             added!(AEGP_KeyframeSuite2 2 AEGP_KeyframeSuite3 3);
             call!(s.stream, AEGP_DisposeStream(h));
         }
+    }
+}
+
+/// A layer's expression, read and set by every version: some have it in UTF-16.
+unsafe fn expressions(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
+    // SAFETY: as in `layer_of`.
+    unsafe {
+        let which = ae::AEGP_LayerStream_ROTATION as u32;
+        let mut h = std::ptr::null_mut();
+        call!(
+            s.stream,
+            AEGP_GetNewLayerStream(a.id(), nth(s, comp, 0), which as _, &mut h)
+        );
+        if h.is_null() {
+            return;
+        }
+        let text = wide("5 // é");
+        let e = call!(s.stream, AEGP_SetExpression(a.id(), h, text.as_ptr()));
+        a.note(STREAM, "11 AEGP_SetExpression", e, "");
+        macro_rules! read {
+            ($($suite:ident $version:literal)*) => {$(
+                let old: Option<&ae::$suite> = a.suite(ae::kAEGPStreamSuite, $version);
+                if let Some(old) = old {
+                    let mut text = std::ptr::null_mut();
+                    let e = call!(old, AEGP_GetExpression(a.id(), h, &mut text));
+                    let bytes = if text.is_null() { Vec::new() } else { a.bytes(text) };
+                    let said: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
+                    a.note(STREAM, concat!($version, " AEGP_GetExpression"), e, said.join(" "));
+                }
+            )*};
+        }
+        read!(AEGP_StreamSuite1 4 AEGP_StreamSuite2 7 AEGP_StreamSuite3 8 AEGP_StreamSuite4 9 AEGP_StreamSuite5 10 AEGP_StreamSuite6 11);
+        macro_rules! set {
+            ($($suite:ident $version:literal $text:literal)*) => {$(
+                let old: Option<&ae::$suite> = a.suite(ae::kAEGPStreamSuite, $version);
+                if let Some(old) = old {
+                    let e = call!(old, AEGP_SetExpression(a.id(), h, $text.as_ptr()));
+                    let mut text = std::ptr::null_mut();
+                    call!(s.stream, AEGP_GetExpression(a.id(), h, &mut text));
+                    a.note(STREAM, concat!($version, " AEGP_SetExpression"), e, a.text(text));
+                }
+            )*};
+        }
+        set!(AEGP_StreamSuite1 4 c"4 + 0" AEGP_StreamSuite2 7 c"7 + 0" AEGP_StreamSuite3 8 c"8 + 0" AEGP_StreamSuite4 9 c"9 + 0");
+        call!(s.stream, AEGP_DisposeStream(h));
     }
 }
 

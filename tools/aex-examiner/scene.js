@@ -108,8 +108,8 @@ outline.closed = true;
 drawn.property("ADBE Mask Parade").addProperty("ADBE Mask Atom").property("ADBE Mask Shape").setValue(outline);
 var along = drawn.property("ADBE Effect Parade");
 try { along.addProperty("BAE Examiner"); } catch (e) { say(e.message); }
-along.property(1).property(1).setValue(4);
-try { along.property(1).property(3).setValue(1); } catch (e) { say("the path: " + e.message); }
+along.property(1).property(1).setValue(6);
+try { along.property(1).property("Path").setValue(1); } catch (e) { say("the path: " + e.message); }
 
 DRAW("drop", drop, [0.5]);
 first.openInViewer();
