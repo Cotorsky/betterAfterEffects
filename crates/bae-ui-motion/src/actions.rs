@@ -5859,6 +5859,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Delete Without Confirmation", "删除而没有确认"),
     // The undo name of `layer.replace_source`.
     ("Replace Layer Source", "替换图层源"),
+    ("Replace Footage Usage", "替换素材用法"),
     (
         "Switch Between Current and Last Accessed Composition",
         "在当前和上次访问的合成之间切换",
