@@ -209,6 +209,11 @@ fn a_key_closes_what_it_has_listed_and_replaces_the_rest() {
         ("T TT", [TT]),
         ("EE P", ["Position"]),
         ("EE E", [E]),
+        // The text goes with the list, however it goes.
+        ("EE R", [""]),
+        ("EE R R", ["Rotation"]),
+        ("EE E R", ["Rotation"]),
+        ("EE U R", ["Rotation"]),
         // U and UU have it listed: closed, too.
         ("U P", [""]),
         ("U S", ["Scale"]),

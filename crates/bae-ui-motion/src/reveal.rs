@@ -385,6 +385,7 @@ fn show(stage: &Stage, s: &mut Session, targets: &[PrimPath], ask: &str, close: 
     for layer in targets {
         s.hidden_rows.remove(layer);
         let list = wanted(stage, s, layer, ask);
+        close_texts(s, layer);
         if close || is_emptied(&list) {
             s.reveal.remove(layer);
             s.close_groups.push(layer.to_string());
@@ -396,18 +397,17 @@ fn show(stage: &Stage, s: &mut Session, targets: &[PrimPath], ask: &str, close: 
     }
 }
 
-/// What lists expressions opens their text; U, which lists the keyframes, closes
-/// it (AE): it may take the whole Timeline.
+/// A key without Shift closes the text of every expression (AE: EE, then R, and R again
+/// lists Rotation alone).
+fn close_texts(s: &mut Session, layer: &PrimPath) {
+    let inside = format!("{layer}/");
+    (s.open_expressions).retain(|(p, _)| p != layer && !p.as_str().starts_with(&inside));
+}
+
+/// What lists expressions opens their text.
 fn open_texts(stage: &Stage, s: &mut Session, layer: &PrimPath, ask: &str) {
-    match ask {
-        "animated" => {
-            let inside = format!("{layer}/");
-            (s.open_expressions).retain(|(p, _)| p != layer && !p.as_str().starts_with(&inside));
-        }
-        "animation" | "modified" | "expressions" => {
-            s.open_expressions.extend(with_expression(stage, layer));
-        }
-        _ => {}
+    if matches!(ask, "animation" | "modified" | "expressions") {
+        s.open_expressions.extend(with_expression(stage, layer));
     }
 }
 
@@ -469,9 +469,7 @@ fn toggle(stage: &Stage, s: &mut Session, targets: &[PrimPath], ask: &str) {
             let kept = have.iter().filter(|item| !goes(item)).cloned().collect();
             joined(&now, kept, Vec::new(), "")
         } else {
-            if ask != "animated" {
-                open_texts(stage, s, layer, ask);
-            }
+            open_texts(stage, s, layer, ask);
             close_groups(stage, s, layer, ask);
             joined(&now, have, asked, ask)
         };
