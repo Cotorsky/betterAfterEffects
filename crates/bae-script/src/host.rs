@@ -914,6 +914,8 @@ impl RunState<'_, '_, '_> {
     /// evaluated again (rounds: a sampled layer's own expressions may sample
     /// too); without the app, samples read as transparent black.
     fn evaluate(&mut self, path: &PrimPath, attr: &str, t: f64) -> Result<Option<Value>, String> {
+        let shown = self.shown_by(path, attr);
+        let attr = shown.as_deref().unwrap_or(attr);
         self.catch_up();
         let samples = self.image_samples();
         let comp = query::owning_comp(self.stage(), path);
@@ -983,8 +985,29 @@ impl RunState<'_, '_, '_> {
         self.evaluated = self.seen.changes.len();
     }
 
+    /// The attribute whose value a slider shows that has none of its own
+    /// ([`bae_anim::shown_sets::shown_by`]).
+    fn shown_by(&self, path: &PrimPath, attr: &str) -> Option<String> {
+        let id = bae_model::effect::param_id(attr)?;
+        if !bae_anim::shown_sets::GroupSliders::SLIDERS.contains(&id) {
+            return None;
+        }
+        let stage = self.stage();
+        let effect = stage.prim(path)?;
+        let match_name = effect.value("match_name")?.as_str()?;
+        let now = |id| query::sample_attr(stage, path, &param_attr(id), Time::ZERO)?.as_f64();
+        let varies = |id| {
+            let spec = query::attr_spec(stage, path, &param_attr(id));
+            spec.is_some_and(|s| s.is_animated() || s.expression.is_some())
+        };
+        let by = bae_anim::shown_sets::shown_by(match_name, id, &now, &varies);
+        (by != id).then(|| param_attr(by))
+    }
+
     /// The value of `attr` at comp time `t` (keyframes, no expressions).
     fn sample(&self, path: &PrimPath, attr: &str, t: f64) -> Option<Value> {
+        let shown = self.shown_by(path, attr);
+        let attr = shown.as_deref().unwrap_or(attr);
         let kt = self.key_time(path, t);
         query::sample_attr(self.stage(), path, attr, kt).or_else(|| self.effect_default(path, attr))
     }
