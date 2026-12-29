@@ -524,11 +524,7 @@ pub(super) unsafe extern "C" fn current_timestamp(stamp: *mut ae::AEGP_TimeStamp
     let Some(out) = (unsafe { fresh(stamp) }) else {
         return bad();
     };
-    let s = IDLE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|i| i.stamp);
+    let s = idle_stamp().map(|s| s.now);
     // SAFETY: called while the plug-in runs a command or an idle hook.
     let frame = || unsafe { running() }.and_then(|call| call.frame.as_ref());
     let s = s.or_else(|| Some(frame()?.document())).unwrap_or_default();

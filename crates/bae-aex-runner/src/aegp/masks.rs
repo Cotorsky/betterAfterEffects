@@ -376,9 +376,10 @@ unsafe fn fact<T>(
     what: &str,
     drawn: Option<T>,
 ) -> ae::A_Err {
-    // SAFETY: as the caller accepts.
     let known = match draws() {
+        // SAFETY: as the caller accepts.
         true => unsafe { mask(handle) }.and(drawn),
+        // SAFETY: as the caller accepts.
         false => unsafe { now(handle) }.map(|(_, m)| get(&m)),
     };
     // SAFETY: as the caller accepts; called while the plug-in runs a command.
@@ -556,8 +557,8 @@ unsafe extern "C" fn duplicate_mask(
     // SAFETY: the plug-in's handle.
     let made = unsafe { on_mask(m, "return String(p.duplicate().propertyIndex - 1);") };
     let made = made.and_then(|n| n.trim().parse::<u32>().map_err(|_| bad()));
-    // SAFETY: the plug-in's handle and out value.
     let (made, node, out) = match made {
+        // SAFETY: the plug-in's handle and out value.
         Ok(made) => unsafe { (made, node(m), fresh(out)) },
         Err(e) => return e,
     };

@@ -591,8 +591,8 @@ unsafe extern "C" fn duplicate(layer: ae::AEGP_LayerH, out: *mut ae::AEGP_LayerH
     if draws() {
         return locked();
     }
-    // SAFETY: the plug-in's out value.
     let copy = "(function (d) { d.moveAfter(l); return d; })(l.duplicate())";
+    // SAFETY: the plug-in's out value.
     unsafe { give(related(layer, "copying a layer", copy), out) }
 }
 
