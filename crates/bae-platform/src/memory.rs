@@ -85,22 +85,46 @@ pub fn reserve(installed: Option<u64>, requested: u64) -> u64 {
         .max(requested)
 }
 
-/// While another program is in front, that one comes first: BAE gives memory back once less than
-/// the first part of the computer's is free, and until the second is; the least that stands
-/// for the first. (In front it keeps to [`reserve`].)
-const BEHIND: (u64, u64, u64) = (16, 12, 4 << 30);
+/// When BAE makes room for the program in front of it. (In front itself it keeps to [`reserve`].)
+#[derive(Clone, Copy, Debug)]
+pub struct Behind {
+    /// Only after it was behind for so long: who looks something up comes back at once.
+    pub after: std::time::Duration,
+    /// Once less than this part of the computer's memory is free, `least` bytes at least,
+    pub from: u64,
+    pub least: u64,
+    /// until this part is.
+    pub until: u64,
+    /// A computer with less than `small.0` bytes: once less than `small.1` are free, until
+    /// `small.2` are.
+    pub small: (u64, u64, u64),
+    /// Without waiting once less than this part is free.
+    pub at_once: u64,
+}
+
+pub const BEHIND: Behind = Behind {
+    after: std::time::Duration::from_secs(20),
+    from: 16,
+    least: 4 << 30,
+    until: 12,
+    small: (24 << 30, 3 << 30, 4 << 30),
+    at_once: 32,
+};
 
 /// How much BAE may hold behind other programs ([`BEHIND`]), with `held` now and `free` left. It
 /// goes no lower than `floor` for them.
 pub fn room_behind(installed: Option<u64>, free: u64, held: u64, floor: u64) -> u64 {
-    let (first, second, least) = BEHIND;
-    let from = (installed.unwrap_or_default() / first).max(least);
+    let installed = installed.unwrap_or_default();
+    let (from, until) = match BEHIND.small {
+        (small, from, until) if installed < small => (from, until),
+        _ => {
+            let from = (installed / BEHIND.from).max(BEHIND.least);
+            (from, from / BEHIND.until * BEHIND.from)
+        }
+    };
     match free.checked_sub(from) {
         Some(spare) => held.saturating_add(spare),
-        None => {
-            let missing = from / second * first - free;
-            held.saturating_sub(missing).max(floor.min(held))
-        }
+        None => held.saturating_sub(until - free).max(floor.min(held)),
     }
 }
 

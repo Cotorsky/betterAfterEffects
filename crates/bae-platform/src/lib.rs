@@ -40,7 +40,7 @@ pub mod system;
 mod time;
 #[cfg(windows)]
 pub mod unseen;
-pub use awake::KeepAwake;
+pub use awake::{KeepAwake, at_work};
 
 pub use cli::{CliSubcommand, GlobalOptions, Invocation};
 pub use dirs::{AppDirs, OwnFolder, PluginDir, PluginScope};

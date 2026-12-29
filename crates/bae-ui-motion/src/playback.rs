@@ -1187,11 +1187,16 @@ struct Shared {
     /// Tests: the RAM preview's budget instead of the system's (0: that).
     #[cfg(test)]
     test_ram_budget: std::sync::atomic::AtomicU64,
+    /// Tests: BAE is behind another program.
+    #[cfg(test)]
+    test_behind: Mutex<Option<Behind>>,
     /// Tests: the memory the budget follows instead of the system's.
     #[cfg(test)]
     test_memory: Mutex<Option<SimulatedMemory>>,
     /// Each rendered frame's render time, GPU included.
     cost: crate::frame_cost::FrameCost,
+    /// When the comp played last, or the work area was being cached.
+    worked: Mutex<Option<Instant>>,
 }
 
 pub(super) struct PlaybackPreview {
@@ -1299,6 +1304,7 @@ impl PlaybackPreview {
         frame_bytes: u64,
     ) -> Option<crate::session::CacheReport> {
         use crate::session::{CacheEnd, CacheReport};
+        self.shared.works();
         let mut state = self.shared.state.lock().unwrap();
         let scene = state.cache.scene.as_ref()?;
         let ram = &state.cache.ram;
@@ -1533,6 +1539,20 @@ impl PlaybackPreview {
         state.cache.ram.remove(&key);
     }
 
+    /// Another program is in front of BAE since `away`, and `free` bytes of the computer's 16 GiB
+    /// are left; however little is held, all of it may go.
+    #[cfg(test)]
+    pub(crate) fn go_behind(&self, away: Duration, free: u64) {
+        *self.shared.test_behind.lock().unwrap() = Some(Behind {
+            away,
+            critical: false,
+            installed: Some(16 << 30),
+            free,
+            held: self.ram_bytes_of_all(),
+            floor: 0,
+        });
+    }
+
     /// One look at the memory of this computer.
     #[cfg(test)]
     pub(crate) fn ask_the_system(&self) -> u64 {
@@ -1735,6 +1755,9 @@ impl PlaybackPreview {
             .get::<crate::session::SharedSession>()
             .and_then(|session| session.lock().preview_options().fps)
             .unwrap_or_else(|| rate.as_f64());
+        if range.duration() > rate.frame_duration() {
+            self.shared.works();
+        }
         let mut state = self.shared.state.lock().unwrap();
         let (budget_mib, reserved_gb, explicit) = memory_prefs(resources);
         // The cache follows the observed project revision even when the
@@ -2231,6 +2254,17 @@ fn failed(shared: &Shared, epoch: u64, scene: &Scene, time: Time, error: &str) {
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 impl Shared {
+    fn works(&self) {
+        *self.worked.lock().unwrap() = Some(Instant::now());
+    }
+
+    /// Whether the comp plays or the work area is being cached, whoever is in front: what was
+    /// drawn for that stays.
+    fn at_work(&self) -> bool {
+        let worked = *self.worked.lock().unwrap();
+        worked.is_some_and(|at| at.elapsed() < LOOK_AGAIN * 3)
+    }
+
     /// Waits for something to do. Meanwhile the frames in RAM stay within what the system can
     /// spare: with each frame asked for they do anyway, but the interface may rest, or BAE be
     /// behind the program that needs the memory.
@@ -3279,7 +3313,8 @@ fn ram_budget_now(shared: &Shared, reserved_gb: i64, explicit: bool) -> u64 {
             .test_ram_budget
             .load(std::sync::atomic::Ordering::Relaxed);
         if set > 0 {
-            return set;
+            let behind = *shared.test_behind.lock().unwrap();
+            return behind.map_or(set, |behind| behind.allows(set));
         }
         if let Some(sim) = shared.test_memory.lock().unwrap().as_mut() {
             let reserve = preview_reserve(reserved_gb, explicit, Some(sim.installed));
@@ -3326,26 +3361,59 @@ fn ram_budget_now(shared: &Shared, reserved_gb: i64, explicit: bool) -> u64 {
         pressure,
         Instant::now(),
     );
-    // (Tests are never in front.)
-    let in_front = cfg!(test) || bae_platform::process::is_active();
-    behind_or_not(budget, in_front, installed, free, sample.cached)
+    static AWAY: Mutex<Away> = Mutex::new(Away(None));
+    // (Tests are never behind.)
+    let here = cfg!(test)
+        || shared.at_work()
+        || bae_platform::at_work()
+        || bae_platform::process::is_active();
+    let away = AWAY.lock().unwrap().after(here, Instant::now());
+    let behind = away.zip(free).map(|(away, free)| Behind {
+        away,
+        critical: pressure == bae_platform::memory::Pressure::Critical,
+        installed,
+        free,
+        held: sample.cached,
+        floor: preview_floor(installed),
+    });
+    behind.map_or(budget, |behind| behind.allows(budget))
 }
 
-/// `budget` while the user is at BAE; behind another program no more than leaves that one room
-/// ([`bae_platform::memory::room_behind`]).
-fn behind_or_not(
-    budget: u64,
-    in_front: bool,
+/// Since when the user has been at another program.
+struct Away(Option<Instant>);
+
+impl Away {
+    /// How long at `now`; `None`: they are `here`, or BAE works for them.
+    fn after(&mut self, here: bool, now: Instant) -> Option<Duration> {
+        self.0 = if here { None } else { self.0.or(Some(now)) };
+        self.0.map(|since| now.saturating_duration_since(since))
+    }
+}
+
+/// BAE behind another program, and the memory of the computer then.
+#[derive(Clone, Copy)]
+struct Behind {
+    away: Duration,
+    /// The system says that there is next to none left.
+    critical: bool,
     installed: Option<u64>,
-    free: Option<u64>,
+    free: u64,
     held: u64,
-) -> u64 {
-    let Some(free) = free.filter(|_| !in_front) else {
-        return budget;
-    };
-    let floor = preview_floor(installed);
-    let room = bae_platform::memory::room_behind(installed, free, held, floor);
-    budget.min(room / RAM_BLOCK * RAM_BLOCK)
+    floor: u64,
+}
+
+impl Behind {
+    /// `budget`, and once that program needs it no more than leaves it room
+    /// ([`bae_platform::memory::BEHIND`]).
+    fn allows(self, budget: u64) -> u64 {
+        use bae_platform::memory::{BEHIND, room_behind};
+        let least = self.installed.unwrap_or_default() / BEHIND.at_once;
+        if self.away < BEHIND.after && !self.critical && self.free >= least {
+            return budget;
+        }
+        let room = room_behind(self.installed, self.free, self.held, self.floor);
+        budget.min(room.div_ceil(RAM_BLOCK) * RAM_BLOCK)
+    }
 }
 
 /// After it shrank, the RAM preview's budget grows again only this much
@@ -4029,32 +4097,56 @@ mod tests {
     }
 
     /// Behind another program the preview gives memory back once a sixteenth of the computer's
-    /// is all that is free (4 GiB at least), until a twelfth is; in front it does not.
+    /// is all that is free (4 GiB at least), until a twelfth is, or from 3 to 4 GiB on a small
+    /// one; and only after a while, unless there is next to none left.
     #[test]
-    fn the_preview_makes_room_only_behind_other_programs() {
+    fn the_preview_makes_room_for_the_program_in_front_after_a_while() {
         let gib = 1u64 << 30;
-        let budget = |in_front, installed, free, held| {
-            let (free, installed) = (Some(free), Some(installed * gib));
-            super::behind_or_not(30 * gib, in_front, installed, free, held)
+        let (soon, later) = (Duration::from_secs(5), Duration::from_secs(30));
+        let budget = |away, installed, free, held| {
+            let behind = super::Behind {
+                away,
+                critical: false,
+                installed: Some(installed * gib),
+                free,
+                held,
+                floor: super::preview_floor(Some(installed * gib)),
+            };
+            behind.allows(30 * gib)
         };
         // 128 GiB: from 8 on, until 10 2/3 are free.
-        assert_eq!(budget(false, 128, 9 * gib, 20 * gib), 21 * gib);
-        let left = budget(false, 128, 6 * gib, 20 * gib);
+        assert_eq!(budget(later, 128, 9 * gib, 20 * gib), 21 * gib);
+        let left = budget(later, 128, 6 * gib, 20 * gib);
         let free = 6 * gib + 20 * gib - left;
         let enough = 128 * gib / 12;
         assert!(
-            (enough..enough + super::RAM_BLOCK).contains(&free),
+            (enough - super::RAM_BLOCK..=enough).contains(&free),
             "{free}"
         );
         // What was seen last stays: 4 GiB of it here.
-        assert_eq!(budget(false, 128, gib, 5 * gib), 4 * gib);
-        assert_eq!(budget(false, 128, gib, 2 * gib), 2 * gib);
-        // 16 GiB: from 4 on.
-        assert_eq!(budget(false, 16, 5 * gib, 3 * gib), 4 * gib);
-        assert!(budget(false, 16, 3 * gib, 3 * gib) < gib);
-        for (installed, free) in [(128, gib), (16, gib), (16, 0)] {
-            assert_eq!(budget(true, installed, free, 20 * gib), 30 * gib);
-        }
+        assert_eq!(budget(later, 128, gib, 5 * gib), 4 * gib);
+        assert_eq!(budget(later, 128, gib, 2 * gib), 2 * gib);
+        // 16 GiB: from 3 on, until 4.
+        assert_eq!(budget(later, 16, 7 * gib / 2, 3 * gib), 7 * gib / 2);
+        assert_eq!(budget(later, 16, 5 * gib / 2, 3 * gib), 3 * gib / 2);
+        // Who comes back within a few seconds finds all of it, unless there was next to none left.
+        assert_eq!(budget(soon, 128, 6 * gib, 20 * gib), 30 * gib);
+        assert_eq!(budget(soon, 16, gib, 3 * gib), 30 * gib);
+        assert!(budget(soon, 128, 3 * gib, 20 * gib) < 20 * gib);
+        assert!(budget(soon, 16, gib / 4, 3 * gib) < gib);
+    }
+
+    #[test]
+    fn the_user_is_away_from_when_another_program_came_to_the_front() {
+        let mut away = super::Away(None);
+        let start = std::time::Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        assert_eq!(away.after(true, at(0)), None);
+        assert_eq!(away.after(false, at(1)), Some(Duration::ZERO));
+        assert_eq!(away.after(false, at(9)), Some(Duration::from_secs(8)));
+        // They look in, or BAE works for them: from the beginning again.
+        assert_eq!(away.after(true, at(10)), None);
+        assert_eq!(away.after(false, at(12)), Some(Duration::ZERO));
     }
 
     #[test]

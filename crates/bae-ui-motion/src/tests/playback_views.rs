@@ -563,6 +563,30 @@ fn memory_goes_back_while_the_interface_rests() {
     }
 }
 
+/// Who looks something up in another program and comes back after five seconds finds every
+/// frame; after half a minute with little memory left, that program has got it.
+#[test]
+fn a_short_look_at_another_program_costs_no_frame() {
+    let Some(mut v) = Viewer::new() else {
+        return;
+    };
+    let (a, _) = v.comp("A", [1., 0., 0., 1.]);
+    let (b, _) = v.comp("B", [0., 1., 0., 1.]);
+    v.fill((&b, 1));
+    v.fill((&a, 1));
+    let all = v.worker.ram_bytes_of_all();
+    let little = 2 << 30;
+    v.worker.go_behind(Duration::from_secs(5), little);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(v.worker.ram_bytes_of_all(), all);
+    v.worker.go_behind(Duration::from_secs(30), little);
+    let mut patience = super::Patience::new(0);
+    while v.worker.ram_bytes_of_all() > 0 {
+        patience.check(v.worker.ram_bytes_of_all(), "the memory back");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// What a look at the memory costs, once a second for each viewer.
 #[test]
 #[ignore = "timing"]

@@ -140,23 +140,77 @@ pub fn is_in_front() -> bool {
     false
 }
 
-/// Whether the user is at this program: a window of its own is in front (Windows), it is the
-/// active one (macOS). Where the system does not say, they are.
+/// Whether the user is at this program: a window of its own or of a process it started, such as
+/// that of a plug-in, is in front. Where the system does not say, they are.
 pub fn is_active() -> bool {
     #[cfg(windows)]
-    return is_in_front();
+    return in_front().is_some_and(|program| is_ours(&program));
     #[cfg(target_os = "macos")]
-    return objc2::rc::autoreleasepool(|_| {
+    return in_front().is_none_or(|program| is_ours(&program));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    true
+}
+
+/// Those BAE starts lie beside it.
+#[cfg(any(windows, target_os = "macos"))]
+fn is_ours(program: &std::path::Path) -> bool {
+    let own = std::env::current_exe().unwrap_or_default();
+    let folder = |path: &std::path::Path| Some(path.parent()?.to_string_lossy().to_lowercase());
+    folder(&own).is_some() && folder(&own) == folder(program)
+}
+
+/// The program whose window is in front.
+#[cfg(windows)]
+fn in_front() -> Option<std::path::PathBuf> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
+    let mut name = [0_u16; 1024];
+    let mut length = name.len() as u32;
+    // SAFETY: plain questions about a window and a process that may be gone, which then fail; the
+    // handle is closed, and `length` is the room in `name`.
+    let known = unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &raw mut id);
+        if id == std::process::id() {
+            return std::env::current_exe().ok();
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if process.is_null() {
+            return None;
+        }
+        let known = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            name.as_mut_ptr(),
+            &raw mut length,
+        );
+        CloseHandle(process);
+        known
+    };
+    use std::os::windows::ffi::OsStringExt as _;
+    (known != 0).then(|| std::ffi::OsString::from_wide(&name[..length as usize]).into())
+}
+
+/// The program that is active.
+#[cfg(target_os = "macos")]
+fn in_front() -> Option<std::path::PathBuf> {
+    objc2::rc::autoreleasepool(|_| {
         use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
         // SAFETY: plain getters of AppKit's for any thread.
         unsafe {
-            let own = class!(NSRunningApplication);
-            let own: Option<Retained<AnyObject>> = msg_send![own, currentApplication];
-            own.is_none_or(|own| msg_send![&*own, isActive])
+            let all: Option<Retained<AnyObject>> = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let front: Option<Retained<AnyObject>> = msg_send![&*all?, frontmostApplication];
+            let file: Option<Retained<AnyObject>> = msg_send![&*front?, executableURL];
+            let path: Option<Retained<objc2_foundation::NSString>> = msg_send![&*file?, path];
+            Some(path?.to_string().into())
         }
-    });
-    #[cfg(not(any(windows, target_os = "macos")))]
-    true
+    })
 }
 
 /// Puts `window` (an HWND) of the process `pid` before this program's, which has to be the
