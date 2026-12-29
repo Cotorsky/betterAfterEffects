@@ -837,6 +837,9 @@ impl DeclarativeEffect {
         let Some(trials) = &self.trials else {
             return Ok(());
         };
+        if gpu.is_software() && !trials.limits.software {
+            return Ok(());
+        }
         let outcome = known.unwrap_or_else(|| {
             let key = self.key(gpu);
             // (Should nothing come after this, that was the last time.)
@@ -866,7 +869,10 @@ impl DeclarativeEffect {
                 let most = time(true).unwrap_or(0.0).max(usual);
                 Outcome::Takes { usual, most }
             };
-            tracing::info!("effect {}: {outcome:?}", self.def.match_name);
+            tracing::info!(
+                "effect {}: {usual} ns a pixel, {outcome:?}",
+                self.def.match_name
+            );
             if gpu.lost_info().is_none() {
                 trials.write(&key, outcome);
             }
