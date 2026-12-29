@@ -260,6 +260,59 @@ fn a_package_its_author_has_is_found_beside_the_catalog_when_they_are_away() {
     assert_eq!(world.install(), Ok(Done::Installed));
 }
 
+/// BAE comes with a catalog and packages: a market where nobody answers, until somebody has a
+/// newer one.
+#[test]
+fn what_came_with_bae_needs_no_net() {
+    let world = World::new();
+    world.enter("1.0.0", false);
+    world.publish(5, "{}");
+    let app = world.root.path().join("app");
+    fs::create_dir_all(app.join("market/packages")).unwrap();
+    let package = format!("packages/{ID}-1.0.0.baeplugin");
+    for name in ["catalog.signed", package.as_str()] {
+        let served = world.server.files.lock().unwrap()[name].clone();
+        fs::write(app.join("market").join(name), served).unwrap();
+    }
+    let user = |name: &str, address: String| {
+        let mut dirs = AppDirs::under_root(world.root.path().join(name));
+        dirs.bundled_plugins = Some(app.join("Plug-ins"));
+        dirs.create_all().unwrap();
+        let source = Source {
+            name: "test".into(),
+            addresses: vec![address],
+            keys: vec![public_key(SEED)],
+            github: "https://127.0.0.1:9".into(),
+        };
+        Market::new(&dirs, source)
+    };
+    let never = AtomicBool::new(false);
+    let offline = user("offline", "http://127.0.0.1:9/catalog.signed".into());
+    assert!(matches!(offline.look(), Err(Problem::Fetching(_))));
+    let catalog = offline.known().unwrap();
+    assert_eq!(catalog.number, 5);
+    let listing = catalog.get(ID).unwrap();
+    // (Its picture is in the package alone.)
+    let cover = offline.picture(listing.cover.as_ref().unwrap(), &never);
+    assert_eq!(fs::read(cover.unwrap()).unwrap(), b"a picture");
+    let fetch = || offline.fetch(listing, listing.newest().unwrap(), &never, &|_| {});
+    let done = (offline.store).install(fetch().unwrap(), offline.origin(), None);
+    assert_eq!(done, Ok(Done::Installed));
+    // It is no more believed than a server is.
+    let mut other = fs::read(app.join("market").join(&package)).unwrap();
+    *other.last_mut().unwrap() ^= 1;
+    fs::write(app.join("market").join(&package), other).unwrap();
+    assert!(matches!(fetch(), Err(Problem::Fetching(_))));
+
+    // With a connection the newer one counts, whoever has it.
+    let online = user("online", format!("{}/catalog.signed", world.server.url));
+    world.publish(4, "{}");
+    assert_eq!(online.look().unwrap().number, 5);
+    world.publish(6, "{}");
+    assert_eq!(online.look().unwrap().number, 6);
+    assert_eq!(online.known().unwrap().number, 6);
+}
+
 /// The second address is for where the first does not answer or does not have something: nobody
 /// waits for it otherwise, whether it is away, keeps quiet or has other things there.
 #[test]
