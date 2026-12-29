@@ -851,19 +851,66 @@ def _(d):
     d.hand.wheel(d.comp(200, 150), 2)
 
 
-@case("viewer", "Space held and dragged", "moves the view", "picture")
-def _(d):
-    d.hand.drag(d.comp(200, 150), d.comp(230, 190), keys=("Space",))
-    # (While it plays it is not asked: without a graphics card it has no time to answer.)
+def plays(d):
+    """Whether the time in the Timeline goes on. (While it plays BAE is not asked: without a graphics card it
+    has no time to answer.)"""
     from PIL import ImageChops, ImageGrab
 
     clock = tuple(map(int, d.part((0, 760, 95, 792))))
     before = ImageGrab.grab(clock)
-    time.sleep(1.5)
-    if ImageChops.difference(before, ImageGrab.grab(clock)).getbbox():
+    return bool(until(lambda: ImageChops.difference(before, ImageGrab.grab(clock)).getbbox(), 6, None))
+
+
+def pans_with_space(d, playing):
+    """Space held as a keyboard holds it, which sends it again and again, and the picture dragged: it goes
+    along, and the preview is as it was. Then Space alone plays and stops as ever."""
+    if playing:
         press("Space")
-        time.sleep(3)
-        raise AssertionError("it plays")
+        assert plays(d), "Space did not play"
+    d.look()
+    (x, y, scale), hand, space = d.view, d.hand, VK["Space"]
+    start = d.comp(200, 150)
+    hand.go(start)
+    time.sleep(2 * hand.frame)
+    send(space, False)
+    for _ in range(9):
+        send(space, False)
+    time.sleep(3 * hand.frame)
+    hand.press()
+    time.sleep(3 * hand.frame)
+    for step in range(1, 8):
+        hand.put(start[0] - 10 * step, start[1] - 5 * step)
+        send(space, False)
+    time.sleep(3 * hand.frame)
+    hand.release()
+    time.sleep(hand.frame)
+    send(space, True)
+    time.sleep(3)
+    now = plays(d)
+    try:
+        assert now == playing, f"it {'plays' if now else 'stands'} afterwards"
+        for wanted in (not playing, playing):
+            press("Space")
+            time.sleep(3)
+            assert plays(d) == wanted, f"Space alone: it does not {'play' if wanted else 'stop'}"
+    finally:
+        if plays(d):
+            press("Space")
+            time.sleep(3)
+    d.settle(3)
+    d.look()
+    moved = round(d.view[0] - x), round(d.view[1] - y)
+    assert abs(moved[0] + 70) < 4 and abs(moved[1] + 35) < 4, f"the picture moved by {moved}, the hand by (-70, -35)"
+
+
+@case("viewer", "Space held and dragged", "moves the view", "picture")
+def _(d):
+    pans_with_space(d, False)
+
+
+@case("viewer", "Space held and dragged while it plays", "moves the view, and it plays on", "picture")
+def _(d):
+    pans_with_space(d, True)
 
 
 @case("viewer", "the middle button dragged", "moves the view", "picture")
