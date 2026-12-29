@@ -347,7 +347,9 @@ fn what_comes_with_bae_says_where_it_is() {
         .install(staged.unwrap(), bae_market::Origin::File, None)
         .unwrap();
     fs::rename(author.get("org.bae.halftone").unwrap().path, &ours).unwrap();
-    fs::remove_file(app.join("packages/org.bae.halftone-1.0.0.baeplugin")).unwrap();
+    let package = app.join("packages/org.bae.halftone-1.0.0.baeplugin");
+    let packed = fs::read(&package).unwrap();
+    fs::remove_file(&package).unwrap();
 
     until(&mut h, "the catalog", |h| {
         h.query_by_label("Halftone").is_some()
@@ -365,6 +367,14 @@ fn what_comes_with_bae_says_where_it_is() {
         assert!(!matches!(picture, crate::service::Picture::Failed));
         matches!(picture, crate::service::Picture::Ready(..))
     });
+    // (Where BAE was unpacked over an older one, the package that one came with is still there.)
+    fs::write(&package, packed).unwrap();
+    service.check_now();
+    until(&mut h, "another look", |h| {
+        !h.state().service.state().looking
+    });
+    assert_eq!(h.query_all_by_label("Halftone").count(), 1);
+    assert!(h.query_by_label("Install Halftone").is_none());
     click(&mut h, "Effect > Stylize");
     let asked = h.state_mut().asked.pop().unwrap();
     assert_eq!(asked.id, "window.panel");

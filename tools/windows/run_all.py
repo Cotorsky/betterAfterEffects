@@ -36,6 +36,7 @@ TESTS = [
     ("solid_color", "eyes", 8, []),
     ("behind_others", "eyes", 8, []),
     ("plugin_market", "eyes", 15, []),
+    ("market_built_in", "eyes", 25, []),
 ]
 
 
