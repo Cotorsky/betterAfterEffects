@@ -34,7 +34,7 @@ K.EndUpdateResourceW.argtypes = [C.c_void_p, W.BOOL]
 COMMAND, PANEL = "BAE Stays", "Another name"
 # (Without a hand on what is selected.)
 LAYERS = """var o = [], c; for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name == "MOUSE") c = app.project.item(i);
-for (var i = 1; i <= c.numLayers; i++) o.push(c.layer(i).name + " " + (c.layer(i).property("Effects") ? c.layer(i).property("Effects").numProperties : 0)); o.join(", ");"""
+for (var i = 1; i <= c.numLayers; i++) o.push(c.layer(i).name + " " + (c.layer(i).property("Effects") ? c.layer(i).property("Effects").numProperties : 0) + " label " + c.layer(i).label); o.join(", ");"""
 
 
 def says_what_it_is(file):
@@ -137,6 +137,7 @@ def main():
         changed = layers()
         press("Ctrl+Z")
         back = until(lambda: layers() == was, 20, None)
+        d.settle()
         bae.shot(what + " undone")
         add(back, f"{what}: one Ctrl+Z takes it back: {changed!r} to {layers()!r}")
 
