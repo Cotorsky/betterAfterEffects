@@ -2739,8 +2739,9 @@ impl Session {
         // Skip: only every (skip + 1)th frame is shown.
         let step = i64::from(skip) + 1;
         let shown = pb.frame - (pb.frame - pb.start).rem_euclid(step);
-        let (comp, at) = (pb.comp.clone(), pb.rate.frame_to_time(shown.max(first)));
-        self.put_time(&comp, at);
+        let at = pb.rate.frame_to_time(shown.max(first));
+        self.times.insert(pb.comp.clone(), at);
+        self.moments.moved(&pb.comp, at);
         if ended {
             stats.dropped += (previous_ordinal + until_end).saturating_sub(stats.next_source);
             self.stop();

@@ -74,10 +74,7 @@ impl Session {
     /// `comp` is at `at` now: somebody, or a preview, went there.
     pub(super) fn put_time(&mut self, comp: &PrimPath, at: Time) {
         self.times.insert(comp.clone(), at);
-        match self.moments.moved.last_mut() {
-            Some((last, time)) if last == comp => *time = at,
-            _ => self.moments.moved.push((comp.clone(), at)),
-        }
+        self.moments.moved(comp, at);
     }
 
     /// The times the comps have are how a project was left: none follows another.
@@ -154,6 +151,14 @@ impl Session {
 }
 
 impl Moments {
+    /// `comp` went to `at`: the others are to follow.
+    pub(super) fn moved(&mut self, comp: &PrimPath, at: Time) {
+        match self.moved.last_mut() {
+            Some((last, time)) if last == comp => *time = at,
+            _ => self.moved.push((comp.clone(), at)),
+        }
+    }
+
     /// One use for every comp right inside `comp` (`inward`) or right around it: of several
     /// layers of one comp that show the same, the one it was opened through, else the topmost.
     fn next_to(&mut self, stage: &Stage, comp: &PrimPath, inward: bool) -> Vec<Use> {
