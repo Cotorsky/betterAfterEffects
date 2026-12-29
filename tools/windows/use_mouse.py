@@ -852,13 +852,10 @@ def _(d):
 
 
 def plays(d):
-    """Whether the time in the Timeline goes on. (While it plays BAE is not asked: without a graphics card it
-    has no time to answer.)"""
-    from PIL import ImageChops, ImageGrab
-
-    clock = tuple(map(int, d.part((0, 760, 95, 792))))
-    before = ImageGrab.grab(clock)
-    return bool(until(lambda: ImageChops.difference(before, ImageGrab.grab(clock)).getbbox(), 6, None))
+    """Whether the comp's time goes on. (The Timeline's own number stands still in a preview.)"""
+    now = lambda: json.loads(d.selection())["time_seconds"]
+    before = now()
+    return bool(until(lambda: now() != before, 6, None))
 
 
 def pans_with_space(d, playing):
