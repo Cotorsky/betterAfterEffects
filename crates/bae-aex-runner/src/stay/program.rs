@@ -214,24 +214,26 @@ mod system {
             if GetModuleHandleExW(how, code.cast(), &mut file) == 0 {
                 return;
             }
+            let pointers = table(file.cast());
             // (Linked by either name.)
-            let systems = [w!("kernel32.dll"), w!("kernelbase.dll")].map(|library| {
+            for library in [w!("kernel32.dll"), w!("kernelbase.dll")] {
                 let library = GetModuleHandleW(library);
-                let of = |name: *const u8| GetProcAddress(library, name).map(|f| f as usize);
-                [
-                    (of(c"GetModuleFileNameW".as_ptr().cast()), wide as usize),
-                    (of(c"GetModuleFileNameA".as_ptr().cast()), ansi as usize),
-                ]
-            });
-            for at in table(file.cast()) {
-                let new = systems.iter().flatten().find(|(was, _)| *was == Some(*at));
-                let mut before = 0;
-                let (page, size) = (std::ptr::from_mut(at).cast(), size_of::<usize>());
-                if let Some((_, new)) = new
-                    && VirtualProtect(page, size, PAGE_READWRITE, &mut before) != 0
-                {
-                    *at = *new;
-                    VirtualProtect(page, size, before, &mut before);
+                for (name, new) in [
+                    (c"GetModuleFileNameW", wide as *const ()),
+                    (c"GetModuleFileNameA", ansi as *const ()),
+                ] {
+                    let Some(was) = GetProcAddress(library, name.as_ptr().cast()) else {
+                        continue;
+                    };
+                    let was = was as *const () as usize;
+                    for at in pointers.iter_mut().filter(|at| **at == was) {
+                        let page = std::ptr::from_mut(at).cast();
+                        let (size, mut before) = (size_of::<usize>(), 0);
+                        if VirtualProtect(page, size, PAGE_READWRITE, &mut before) != 0 {
+                            *at = new as usize;
+                            VirtualProtect(page, size, before, &mut before);
+                        }
+                    }
                 }
             }
         }
