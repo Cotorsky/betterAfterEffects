@@ -39,7 +39,12 @@ pub struct Axis {
 
 impl Axis {
     pub fn read(value: &Value) -> Option<Self> {
-        let axis: Self = serde_json::from_str(value.as_str()?).ok()?;
+        Self::said(value.as_str()?)
+    }
+
+    /// [`Self::read`] of the value's text.
+    pub fn said(text: &str) -> Option<Self> {
+        let axis: Self = serde_json::from_str(text).ok()?;
         (axis.min <= axis.max).then_some(axis)
     }
 

@@ -3509,7 +3509,7 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                     .filter_map(|(name, _)| {
                         let tag = name.strip_prefix(bae_model::font_axis::PREFIX)?;
                         let of = format!("{}{tag}", bae_model::font_axis::OF_PREFIX);
-                        let axis = bae_model::font_axis::Axis::read(a.get(&of)?)?;
+                        let axis = bae_model::font_axis::Axis::said(a.static_str(&of)?)?;
                         let place = axis.slot.to_string();
                         Some(vec![name.to_string(), place, axis.name, axis.title])
                     })

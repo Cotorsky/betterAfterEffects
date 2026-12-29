@@ -1686,7 +1686,7 @@ mod tests {
             &st,
             &ExportOptions {
                 output_dir: Some(abs("/media/out")),
-                project_dir: None,
+                ..Default::default()
             },
         );
         let comp = find(&doc.prims, "/comps/Main");
@@ -1760,6 +1760,7 @@ mod tests {
                 &ExportOptions {
                     output_dir: Some(tmp.path().join("for_ae")),
                     project_dir: Some(project.clone()),
+                    ..Default::default()
                 },
             );
             let item = find(&doc.prims, "/assets/item");
