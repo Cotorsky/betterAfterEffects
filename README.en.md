@@ -16,18 +16,26 @@
 
 | [Cotorsky edition · `cotorsky`](https://github.com/Cotorsky/betterAfterEffects/tree/cotorsky) | [Upstream BAE · `main`](https://github.com/Cotorsky/betterAfterEffects/tree/main) |
 | --- | --- |
-| Windows rendering changes and CUDA plug-in adapters based on BAE 0.2.6. Build from source. | This branch tracks [FELIXDAD’s original project](https://github.com/FELIXDAD/betterAfterEffects). Prebuilt packages are available for Windows and macOS. |
+| Windows rendering improvements, plug-in compatibility and AE 2027 export scripts based on BAE 0.2.6. Build from source. | This branch tracks [FELIXDAD’s original project](https://github.com/FELIXDAD/betterAfterEffects). Prebuilt packages are available for Windows and macOS. |
 | [What Cotorsky added](#what-cotorsky-added) · [Windows setup](local/windows/README.md) | [Original BAE overview](#original-bae-overview) · [Download upstream builds](https://github.com/FELIXDAD/betterAfterEffects/releases) |
 
 ## What Cotorsky added
 
-This fork lets BAE reuse layer effects across frames and adds GPU acceleration for nine AE effects. With matching adapters installed, existing projects keep their effect names, parameters and keyframes.
+This fork improves frame reuse, mesh warping and video decoding in BAE. It also provides tools for AE 2027.
+
+[Nine CUDA adapters](#nine-effect-adapters-for-ae-2027-and-bae) · [Multi-frame rendering and GPU warm-up](#multi-frame-rendering-and-revision-gpu-warm-up-in-ae-2027) · [Ignite presets](#legacy-ignite-projects-and-presets) · [Script panels and CEP](#script-panel-fixes-and-cep-compatibility)
 
 ### Rendering in BAE
 
 - **Layer caching.** A camera move can change the framing of a background without changing its blur. When inputs, controls and dependencies match, BAE can reuse the blur and apply the new transform. Eligible Bokeh and Glitch layers use this [cache logic](crates/bae-aex/src/effect.rs).
 - **Parallel rendering and nested compositions.** BAE can process two independent Bokeh layers in parallel when the plug-in supports threaded rendering and enough GPU memory is available. During export, BAE matches adjacent frames using the nested composition’s own time. [Layer scheduling](crates/bae-aex/src/effect/parallel.rs) · [Nested timing](crates/bae-render/src/export/nested.rs)
 - **GPU buffers and on-device effects.** The launcher template sets `BAE_AEX_STAGED=1` to transfer plug-in frames through GPU buffers. BAE can generate supported YY_Ramp+ gradients directly in GPU memory, reducing transfers between the CPU and GPU. [Buffer setup](local/windows/gpu/README.md) · [Gradient shader](crates/bae-aex/src/effect/ramp.wgsl)
+
+### Project fidelity and memory use in BAE
+
+- **Retimed footage.** BAE can reuse completed frames for verified Twixtor Pro builds. When VRAM runs low, it reduces lookahead and can keep a few results in system memory. It trims the cache when RAM runs low. [Temporal cache](crates/bae-aex/src/effect/temporal_cache.rs)
+- **Meshes and gradients.** Rectangular meshes use the correct row and column order. YY_Ramp+ preserves full layer bounds in AE. [Mesh Warp](crates/bae-model/src/mesh_warp.rs) · [Gradient bounds](local/windows/plugins/fourfx/src/ramp_bounds.rs)
+- **Video decoding.** The Windows decoder corrects a late first frame in affected MP4 files and avoids applying the offset twice after a seek. [Media Foundation timestamps](crates/bae-media/src/media_foundation/mod.rs)
 
 ### Nine effect adapters for AE 2027 and BAE
 
@@ -43,11 +51,31 @@ This fork lets BAE reuse layer effects across frames and adds GPU acceleration f
 | EFX Chromatic Aberration | Per-channel scaling for color separation |
 | AE Pixel Sorter 2 | Sorting pixel segments within rows in 90° mode |
 
-**Requirements.** The current adapters target Windows x64, CUDA 13.0 and NVIDIA GPUs with compute capability 12.0. Install licensed, matching versions of the original plug-ins separately. This repository excludes vendor binaries. Upstream BAE packages do not include these custom features.
+**Requirements.** These nine adapters target Windows x64, CUDA 13.0 and NVIDIA GPUs with compute capability 12.0. Install licensed, matching versions of the original plug-ins separately. This repository excludes vendor binaries. Upstream BAE packages do not include these custom features.
 
 **Image quality and compatibility.** The adapters accelerate selected 8-bit and 16-bit inputs. The original plug-ins handle 32-bit float and unsupported settings. Some kernels approximate the original effect. Check highlights, transparent edges and gradients before delivery. Verify plug-in paths and file hashes and back up the originals before building.
 
 [Build BAE](docs/BUILDING.md) · [Build and restore Bokeh](local/windows/plugins/bokeh/README.md) · [Coverage and switches for the other eight effects](local/windows/plugins/fourfx/README.md)
+
+### Multi-frame rendering and RE:Vision GPU warm-up in AE 2027
+
+The [RE:Vision adapters](local/windows/plugins/revision/) stagger first-time initialization and limit concurrent render calls when RAM or VRAM runs low. They let calls run in parallel again as memory becomes available. Of the 66 effects covered by the queue scripts, 32 expose a GPU control and use the adapters. The vendor plug-ins still compute the images. The other 34 effects keep their original binaries.
+
+| Task | Run from File → Scripts in AE |
+| --- | --- |
+| Move GPU setup ahead of an export | [RE:Vision GPU Warmup](local/windows/deploy/BAE%20-%20REVision%20GPU%20Warmup.jsx) scans the current composition and renders a temporary frame for each selected effect. Export in the same AE process. |
+| Export a single movie with RE:Vision effects | [RE:Vision MFR](local/windows/deploy/BAE%20-%20REVision%20MFR.jsx) sets concurrency and cache purge intervals before rendering. Multi-Frame Rendering stays enabled. The script keeps existing CPU/GPU settings by default. |
+| Export a single H.264 movie | [H.264 MFR](local/windows/deploy/BAE%20-%20MFR%20H264.jsx) adjusts render settings for this job based on available memory and checks the output for a video track. |
+
+Choose one export script per job or use the standard AE render queue. Warm-up takes time and can increase total time for a short export. Restarting AE or changing settings may trigger initialization again. The memory checks do not enforce a hard VRAM cap. Verify vendor licenses and check representative frames for watermarks and visual differences before delivery.
+
+### Legacy Ignite projects and presets
+
+- The independent [Witness Protection and Dehaze implementations](local/windows/plugins/ignite/) retain effect identifiers and parameter indices. Images can differ from the originals. Compare frames on a project copy first.
+- The [sequence cleanup adapter](local/windows/plugins/ignite-sequence/) handles empty data during teardown after applying an animation preset. It covers 51 legacy effects and leaves rendering to the original plug-ins.
+- The [preset converter](local/windows/plugins/ignite/presets/make_scripts.py) generates a ScriptUI panel and an export script from local parameter data. AE saves the native `.ffx` files. The repository excludes preset content, third-party installers and license files.
+
+[Adapter builds and script usage](local/windows/plugins/README.md) · [Windows setup](local/windows/README.md)
 
 ### Script Panel fixes and CEP compatibility
 

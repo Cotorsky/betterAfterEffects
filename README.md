@@ -17,18 +17,26 @@
 
 | [Cotorsky 定制版 · `cotorsky`](https://github.com/Cotorsky/betterAfterEffects/tree/cotorsky) | [BAE 原版 · `main`](https://github.com/Cotorsky/betterAfterEffects/tree/main) |
 | --- | --- |
-| 基于 BAE 0.2.6，面向 Windows 的渲染优化和 CUDA 插件适配。提供源码与构建脚本。 | 保留 [FELIXDAD 的上游代码](https://github.com/FELIXDAD/betterAfterEffects)。适合直接安装使用，支持 Windows 和 macOS。 |
+| 基于 BAE 0.2.6，提供 Windows 渲染优化和插件适配源码，另附 AE 2027 多帧导出脚本。 | 保留 [FELIXDAD 的上游代码](https://github.com/FELIXDAD/betterAfterEffects)。适合直接安装使用，支持 Windows 和 macOS。 |
 | [查看定制内容](#cotorsky-的开发内容) · [构建与部署说明](local/windows/README.md) | [查看原版介绍](#bae-原版介绍) · [下载原版安装包](https://github.com/FELIXDAD/betterAfterEffects/releases) |
 
 ## Cotorsky 的开发内容
 
-这个分支让 BAE 复用跨帧不变的图层效果，并为旧工程中的 9 款 AE 效果增加 GPU 加速。安装匹配的适配器后，旧工程可以沿用原来的效果名称、参数和关键帧。
+这个分支改进了 BAE 的跨帧缓存、网格变形和视频解码。使用 AE 2027 时，还可以按需选择以下工具。
+
+[9 款 CUDA 适配器](#ae-2027-与-bae-共用的-9-款效果适配器) · [多帧渲染与 GPU 预热](#ae-2027-多帧渲染与-revision-gpu-预热) · [Ignite 预设](#ignite-旧工程与预设) · [脚本和面板](#script-panel-修复与-cep-扩展兼容)
 
 ### BAE 渲染优化
 
 - **静态图层缓存**　例如，镜头在移动，背景图上的散景却没有变化。只要输入、参数和依赖仍然匹配，BAE 就能复用上一帧的散景结果，再计算这一帧的图层变换。支持符合条件的 Bokeh 和 Glitch 图层。[缓存判断](crates/bae-aex/src/effect.rs)
 - **并行渲染与嵌套合成**　当两层 Bokeh 互不依赖、插件支持多线程且显存充足时，BAE 可以并行处理两层。导出嵌套合成时，BAE 根据子合成的实际时间匹配相邻帧，避免直接套用父合成时间。[双层调度](crates/bae-aex/src/effect/parallel.rs) · [嵌套合成](crates/bae-render/src/export/nested.rs)
 - **GPU 缓冲与显存内计算**　启动模板通过 `BAE_AEX_STAGED=1` 启用 GPU 缓冲传输。符合条件的 YY_Ramp+ 渐变可直接在显存中生成，减少图像在 CPU 和 GPU 之间的往返。[GPU 缓冲](local/windows/gpu/README.md) · [渐变着色器](crates/bae-aex/src/effect/ramp.wgsl)
+
+### BAE 工程还原与资源管理
+
+- **变速镜头**　经版本校验的 Twixtor Pro 可复用已算好的帧。显存紧张时，BAE 缩减提前计算的帧数，并可将少量已完成的结果暂存在内存中。系统内存不足时进一步回收缓存。[跨帧缓存](crates/bae-aex/src/effect/temporal_cache.rs)
+- **网格与渐变**　修正非方形网格的行列顺序，保留 YY_Ramp+ 在 AE 中的完整图层边界。[网格变形](crates/bae-model/src/mesh_warp.rs) · [渐变边界](local/windows/plugins/fourfx/src/ramp_bounds.rs)
+- **视频解码**　修正 Windows 读取部分 MP4 时首帧偏晚的问题，避免跳转后重复扣除时间偏移。[Media Foundation 时间戳处理](crates/bae-media/src/media_foundation/mod.rs)
 
 ### AE 2027 与 BAE 共用的 9 款效果适配器
 
@@ -44,11 +52,31 @@
 | EFX Chromatic Aberration | 分通道缩放产生的色差 |
 | AE Pixel Sorter 2 | 90° 模式下的行内分段像素排序 |
 
-**使用条件**　当前适配器面向 Windows x64、CUDA 13.0 和计算能力 12.0 的 NVIDIA 显卡。请自行安装有使用许可且版本匹配的原厂插件。仓库不附带原厂插件，原版 BAE 安装包也不包含这些定制功能。
+**使用条件**　以上 9 款适配器面向 Windows x64、CUDA 13.0 和计算能力 12.0 的 NVIDIA 显卡。请自行安装有使用许可且版本匹配的原厂插件。仓库不附带原厂插件，原版 BAE 安装包也不包含这些定制功能。
 
 **画面与兼容性**　适配器仅加速部分 8 位和 16 位输入。32 位浮点、不支持的参数组合等交给原厂处理。部分算法采用近似计算，交付前请检查高光、透明边缘和渐变纹理。构建前请核对插件路径和文件指纹，备份原件。
 
 [BAE 编译指南](docs/BUILDING.md) · [Bokeh 构建与恢复](local/windows/plugins/bokeh/README.md) · [其余 8 款效果的支持范围与开关](local/windows/plugins/fourfx/README.md)
+
+### AE 2027 多帧渲染与 RE:Vision GPU 预热
+
+队列脚本可识别 66 个 RE:Vision 效果。其中 32 个带 GPU 开关，[调度适配器](local/windows/plugins/revision/)会错开它们的首次初始化，在内存或显存紧张时减少并发请求，余量恢复后再放开并发。其余 34 个保留原插件文件。所有效果仍由原厂插件计算。
+
+| 使用场景 | 在 AE 的「文件 → 脚本」中运行 |
+| --- | --- |
+| 希望提前完成首次 GPU 初始化 | [RE:Vision GPU 预热](local/windows/deploy/BAE%20-%20REVision%20GPU%20Warmup.jsx) 扫描当前合成，按选择渲染临时测试帧。预热后请在同一 AE 进程导出。 |
+| 使用 RE:Vision 效果导出单个视频 | [RE:Vision 多帧导出](local/windows/deploy/BAE%20-%20REVision%20MFR.jsx) 在渲染开始前按可用资源设置并发上限和缓存清理间隔，保留多帧渲染，默认沿用原效果的 CPU/GPU 设置。 |
+| 普通 H.264 队列导出 | [H.264 多帧导出](local/windows/deploy/BAE%20-%20MFR%20H264.jsx) 根据可用资源调整本次任务的渲染设置，并检查输出的视频轨。 |
+
+两个导出脚本任选其一，也可以直接使用 AE 渲染队列。预热会把初始化时间提前，单次短片的总耗时可能增加。重启 AE 或变更参数后可能再次初始化。并发控制无法保证显存占用的硬上限。请核对原厂授权，并在交付前抽查水印和画面。
+
+### Ignite 旧工程与预设
+
+- [Witness Protection 和 Dehaze](local/windows/plugins/ignite/) 提供独立实现，沿用原效果的内部标识和参数编号，画面可能有差异。请先用工程副本对照。
+- [序列清理保护](local/windows/plugins/ignite-sequence/) 处理旧版 Ignite 应用动画预设后释放空数据时的崩溃。覆盖 51 个效果，渲染仍交给原插件。
+- [预设转换工具](local/windows/plugins/ignite/presets/make_scripts.py) 从本地参数数据生成 ScriptUI 面板和导出脚本，再由 AE 保存原生 `.ffx`。仓库不含预设内容、第三方安装包或授权文件。
+
+[适配器构建和脚本用法](local/windows/plugins/README.md) · [Windows 部署说明](local/windows/README.md)
 
 ### Script Panel 修复与 CEP 扩展兼容
 
