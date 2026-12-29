@@ -1924,9 +1924,8 @@ impl TimelinePanel {
         self.empty_places(ui, cx, &session, &info, outline, graph_body);
 
         if !self.graph_mode {
-            // Under the rows, and what is below them.
-            ui.painter()
-                .rect_filled(graph_body, 0.0, color::TIMELINE_BG);
+            let [first, last] = [Time::ZERO, info.duration].map(|t| axis.x(t));
+            no_comp::ground(ui.painter(), graph_body, first, last);
         }
 
         // Row widgets accept other drag types. Capture the project item before a
@@ -2269,7 +2268,7 @@ impl TimelinePanel {
             cti_body.max.y -= crate::graph::BAR_H;
         }
 
-        no_comp::divider(ui.painter(), graph_left, body);
+        no_comp::divider(ui.painter(), full, body, graph_left);
 
         // CTI through the body; others' playheads in this comp as thin lines
         // in their colors.

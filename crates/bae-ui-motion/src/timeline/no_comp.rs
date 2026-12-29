@@ -9,10 +9,25 @@ const RULER: Color32 = Color32::from_rgb(0x21, 0x21, 0x21);
 /// The ruler is in so many equal parts.
 const PARTS: u16 = 15;
 
-/// The line between the layers and the time graph, from the titles to the footer.
-pub(super) fn divider(p: &egui::Painter, graph_left: f32, body: Rect) {
-    let line = Stroke::new(1.0, color::APP_BG);
-    p.vline(graph_left + 0.5, body.y_range(), line);
+/// The line between the halves beside the ruler: a little darker than the panel.
+const RULER_EDGE: Color32 = Color32::from_rgb(0x1a, 0x1a, 0x1a);
+
+/// The line between the layers and the time graph of the panel `full`, over the rows and down
+/// to the footer (`body`), as AE 26.2.1 draws it with layers, without any and without a comp.
+pub(super) fn divider(p: &egui::Painter, full: Rect, body: Rect, graph_left: f32) {
+    let x = graph_left - 1.5;
+    let ruler = full.top() + 1.0..=body.top();
+    p.vline(x, ruler, Stroke::new(1.0, RULER_EDGE));
+    p.vline(x, body.y_range(), Stroke::new(1.0, color::APP_BG));
+}
+
+/// The ground of the time graph `graph`, under the rows and below them: as wide as the comp
+/// lasts, from `first` to `last`. What is beside it is the panel's, or the row's.
+pub(super) fn ground(p: &egui::Painter, graph: Rect, first: f32, last: f32) {
+    let span = Rect::from_x_y_ranges(first..=last, graph.y_range()).intersect(graph);
+    if span.is_positive() {
+        p.rect_filled(span, 0.0, color::TIMELINE_BG);
+    }
 }
 
 impl TimelinePanel {
@@ -70,8 +85,8 @@ impl TimelinePanel {
         }
 
         let graph = Rect::from_x_y_ranges(left..=right, body.y_range());
-        p.rect_filled(graph, 0.0, color::TIMELINE_BG);
-        divider(&p, left, body);
+        ground(&p, graph, whole.left(), whole.right());
+        divider(&p, full, body, left);
         self.footer(ui, foot, None, left, self.switches_x(full, cols), None);
         self.columns.scrollbar(ui, foot, cols);
     }

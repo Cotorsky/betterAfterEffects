@@ -9,6 +9,13 @@ fn divider(h: &H) -> Vec<Rect> {
     dark.map(|(r, _)| *r).collect()
 }
 
+/// From where to where the ground of the time graph is painted, below the ruler.
+fn grounds(h: &H) -> Vec<(f32, f32)> {
+    let fills = h.painted_fills.iter();
+    let ground = fills.filter(|(r, c)| *c == color::TIMELINE_BG && r.top() >= 51.0);
+    ground.map(|(r, _)| (r.left(), r.right())).collect()
+}
+
 /// Everything of the panel is there but numbers and layers.
 #[test]
 fn the_timeline_without_a_comp_has_its_titles_and_ruler() {
@@ -47,6 +54,7 @@ fn the_timeline_without_a_comp_has_its_titles_and_ruler() {
     };
     assert_eq!((line.top(), line.bottom()), (51.0, 781.0));
     assert!(line.left() < ticks[0] && ticks[0] - line.left() < 10.0);
+    assert_eq!(grounds(&h), [(ticks[0], ticks[15])]);
     // There is nothing to zoom, and the buttons of the columns work.
     let zoom = pos2(line.left() + 60.0, 790.5);
     h.click(&mut tl, zoom, Modifiers::NONE);
@@ -57,7 +65,8 @@ fn the_timeline_without_a_comp_has_its_titles_and_ruler() {
     assert_ne!(shown(&tl), before);
 }
 
-/// With one it goes down past the layers, too.
+/// With one it goes down past the layers, too, and the ground of the time graph is as wide as
+/// the comp lasts, under the rows and below them.
 #[test]
 fn a_line_parts_the_layers_from_the_time_graph() {
     let mut h = H::new();
@@ -69,5 +78,8 @@ fn a_line_parts_the_layers_from_the_time_graph() {
         panic!("{:?}", h.painted_lines);
     };
     assert_eq!((line.top(), line.bottom()), (51.0, 781.0));
-    assert_eq!(line.left(), axis.left + 0.5);
+    assert_eq!(line.left(), axis.left - 1.5);
+    let comp = (axis.x(Time::ZERO), axis.x(Time::from_seconds(10.0)));
+    assert!(comp.0 > axis.left && comp.1 < axis.left + axis.width);
+    assert_eq!(grounds(&h), [comp; 2]);
 }

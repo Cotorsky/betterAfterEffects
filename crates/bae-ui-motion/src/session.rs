@@ -423,6 +423,10 @@ pub struct PreviewOptions {
     pub resolution: Option<u32>,
     /// On stop, the current time moves to the last frame played.
     pub move_time: bool,
+    /// Always false, and only written: without it BAE 0.2.8 and older lose all of the preview
+    /// settings. (They could cache from the current time and play from the start.)
+    #[serde(skip_deserializing)]
+    cache_from_current: bool,
 }
 
 impl PreviewOptions {
@@ -455,6 +459,7 @@ impl Default for PreviewOptions {
             skip: 0,
             resolution: None,
             move_time: true,
+            cache_from_current: false,
         }
     }
 }
@@ -2912,17 +2917,34 @@ mod tests {
         assert_eq!(pass(&mut s, &info).first, 15);
     }
 
-    /// A layout of 0.2.8 still has "Cache From Current Time", which AE does not have; one of
-    /// another version may lack something.
+    /// A layout of 0.2.8 may have "Cache From Current Time" on, which AE does not have; one of
+    /// another version may lack something. 0.2.8 itself has to find all it knows.
     #[test]
-    fn preview_options_of_other_versions_are_read() {
+    fn preview_options_go_between_versions() {
         let mut saved = PreviewProfiles::default();
         saved.profiles[1].from_current = true;
         saved.profiles[1].skip = 2;
         let mut state = serde_json::to_value(&saved).unwrap();
         let numpad = state["profiles"][1].as_object_mut().unwrap();
-        assert!(!numpad.contains_key("cache_from_current"));
-        numpad.insert("cache_from_current".into(), true.into());
+        for needed in [
+            "video",
+            "audio",
+            "cache_before",
+            "cache_from_current",
+            "play_cached",
+            "fullscreen",
+            "repeat",
+            "range",
+            "from_current",
+            "fps",
+            "skip",
+            "resolution",
+            "move_time",
+        ] {
+            assert!(numpad.contains_key(needed), "{needed}");
+        }
+        let was = numpad.insert("cache_from_current".into(), true.into());
+        assert_eq!(was, Some(false.into()));
         numpad.remove("fullscreen").unwrap();
         let read: PreviewProfiles = serde_json::from_value(state).unwrap();
         assert_eq!(read.profiles, saved.profiles);
