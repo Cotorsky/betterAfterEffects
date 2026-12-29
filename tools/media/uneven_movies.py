@@ -70,7 +70,12 @@ def make(movie, times, clicks, length):
     wav = movie + ".wav"
     with open(wav, "wb") as file:
         file.write(b"RIFF" + struct.pack("<I", 36 + len(sound)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, SOUND, SOUND * 2, 2, 16) + b"data" + struct.pack("<I", len(sound)) + sound)
-    when = "+".join(f"eq(N,{k})*{t}" for k, t in enumerate(times))
+    # (In pairs of pairs: FFmpeg takes no sum of hundreds one after the other.)
+    def add(terms):
+        half = len(terms) // 2
+        return terms[0] if len(terms) == 1 else f"({add(terms[:half])}+{add(terms[half:])})"
+
+    when = add([f"eq(N,{k})*{t}" for k, t in enumerate(times)])
     command = [ffmpeg(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{WIDTH}x{HEIGHT}", "-r", "30", "-i", "-", "-i", wav,
                "-vf", f"settb=1/{SECOND},setpts='{when}',format=yuv420p", "-fps_mode", "passthrough", "-enc_time_base:v", f"1/{SECOND}", *(["-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hvc1"] if "--h265" in sys.argv else ["-c:v", "libx264"]), "-crf", "14", "-bf", "2", "-g", "60",
                "-c:a", "aac", "-b:a", "128k"]
