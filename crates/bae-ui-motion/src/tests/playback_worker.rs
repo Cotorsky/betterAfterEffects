@@ -1743,6 +1743,38 @@ fn edits_that_are_only_heard_leave_what_is_drawn() {
             assert_eq!(now, first, "{attr} of {path}");
         }
     }
+    // What a switch or a label of the sound does to nothing that is seen: soloed, it is so
+    // among sounds (AE 26.2.1). A picture that is drawn anew is the same, too.
+    let picture = |p: &Playing| {
+        use bae_render::CompEvaluator as _;
+        let rc = bae_render::AnimEvaluator::new(None)
+            .evaluate(&p.h.stage, &p.path, p.rate.frame_to_time(4))
+            .unwrap();
+        let mut renderer = bae_render::Renderer::new(gpu.clone());
+        let request = bae_render::RenderRequest::full();
+        let frame = renderer.render_frame(&rc, &request).unwrap();
+        let alpha = bae_render::OutputAlpha::Straight;
+        renderer.read_rgba8(&frame, alpha).unwrap().data
+    };
+    let before = picture(&p);
+    assert!(before.chunks(4).any(|texel| texel[3] > 0), "nothing shows");
+    for (attr, value) in [
+        ("solo", Value::Bool(true)),
+        ("solo", Value::Bool(false)),
+        ("locked", Value::Bool(true)),
+        ("locked", Value::Bool(false)),
+        ("shy", Value::Bool(true)),
+        ("label", Value::Int(3)),
+        // (An expression may look for a layer of that name: its frames are looked at again.)
+        ("name", Value::String("other".into())),
+    ] {
+        let now = edit(&mut p, &sound, attr, &value);
+        if p.colors.len() == 1 {
+            assert_eq!(now.0, first.0, "{attr} of the sound");
+            assert!(attr == "name" || now == first, "{attr} of the sound");
+        }
+        assert!(picture(&p) == before, "{attr} of the sound");
+    }
     let shown = edit(&mut p, &solid, "transform:opacity", &Value::Float(40.0));
     assert!(shown.0 > first.0, "a picture that is another is drawn");
     let mut effects = bae_app::AppBuilder::new();
