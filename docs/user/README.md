@@ -16,11 +16,34 @@
   用过 AE 的，工程、插件和快捷键都能带过来。
 </p>
 
-<h3 align="center"><a href="in-app-tutorials.md"><ins>做第一条片子 →</ins></a> &nbsp;·&nbsp; <a href="install.md"><ins>下载和安装</ins></a> &nbsp;·&nbsp; <a href="#从-ae-过来"><ins>从 AE 过来</ins></a></h3>
+<h3 align="center"><a href="in-app-tutorials.md"><ins>做第一条片子 →</ins></a> &nbsp;·&nbsp; <a href="online-tutorials.md"><ins>跟着做</ins></a> &nbsp;·&nbsp; <a href="install.md"><ins>下载和安装</ins></a> &nbsp;·&nbsp; <a href="#从-ae-过来"><ins>从 AE 过来</ins></a></h3>
 
 <p align="center">
   <a href="in-app-tutorials.md"><img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/docs-hero-1.webp" alt="BAE 的主界面：练习用的日出短片，画面里太阳升到山顶，标题“山那边，天亮了”，下面是时间轴" width="960"></a>
 </p>
+
+<h2 align="center">跟着做，每篇一条成片</h2>
+
+<table>
+<tr>
+<td width="33%" valign="top">
+<a href="in-app-tutorials.md"><img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-film-1.webp" alt="日出短片：太阳从山后升起，标题一个字一个字出现" width="100%"></a>
+<p align="center"><b><a href="in-app-tutorials.md">十秒的日出</a></b><br>第一次用，从这篇开始</p>
+</td>
+<td width="33%" valign="top">
+<a href="tutorial-logo.md"><img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/logo-film-1.webp" alt="标志动画：圆环画出来，山一层层升起，太阳轻轻呼吸" width="100%"></a>
+<p align="center"><b><a href="tutorial-logo.md">会呼吸的标志</a></b><br>从 Illustrator 粘过来，几下就动</p>
+</td>
+<td width="33%" valign="top">
+<a href="tutorial-opener.md"><img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/opener-film-1.webp" alt="节目片头：照片展开，出现“08 天台的傍晚”，最后主色盖满画面" width="100%"></a>
+<p align="center"><b><a href="tutorial-opener.md">接手别人的 AE 片头</a></b><br>打开 .aep，换字换图，存回去</p>
+</td>
+</tr>
+</table>
+
+<p align="center"><a href="online-tutorials.md">看全部教程 →</a></p>
+
+<h2 align="center">按事情找</h2>
 
 <table>
 <tr>
