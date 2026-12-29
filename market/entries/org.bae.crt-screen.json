@@ -43,10 +43,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.crt-screen-1.0.0.baeplugin",
-        "size": 87964,
-        "sha256": "9206d51aaf22c81a7578a5cf22e646928e3292b5a4ca141c41836b1f2b52a86d"
+        "size": 87975,
+        "sha256": "9a7e3c2f6afb9588b4e14d8ba2ec895cc4f8ad6be86915b1e335b08f75d61874"
       },
-      "fingerprint": "6c8cda94815144c48ff48e44c6815dacb74af41776f643d89aa92e6cff7610af",
+      "fingerprint": "e04acc095ee9e8fbc49914c519f1bccff892cf9896d1e1f2d367675a058f9514",
       "level": "content",
       "changes": {
         "en": "First version.",
