@@ -181,6 +181,31 @@ fn what_it_takes_is_written_down_and_not_asked_again() {
     assert_eq!(new.tried(), [written]);
 }
 
+/// A card that is busy with something else when an effect is tried does not make it a slow one.
+#[test]
+fn what_seems_slow_is_timed_again() {
+    let tried = |times: &[f64]| {
+        let mut drawn = 0;
+        let least = least(|| {
+            drawn += 1;
+            times.get(drawn - 1).copied()
+        });
+        (least, drawn)
+    };
+    assert_eq!(tried(&[12.0]), (Some(12.0), 1));
+    assert_eq!(tried(&[90_000.0, 120_000.0, 12.0]), (Some(12.0), 3));
+    let slow = [90_000.0, 80_000.0, 85_000.0, 81_000.0, 82_000.0, 1.0];
+    assert_eq!(tried(&slow), (Some(80_000.0), 5));
+    // What keeps the card for so long by itself is not drawn once more.
+    let mut drawn = 0;
+    let said = least(|| {
+        drawn += 1;
+        std::thread::sleep(LONGEST_AGAIN + std::time::Duration::from_millis(20));
+        Some(1e9)
+    });
+    assert_eq!((said, drawn), (Some(1e9), 1));
+}
+
 #[test]
 fn one_that_is_too_slow_is_not_drawn_and_its_plug_in_is_switched_off() {
     let Some(gpu) = bae_gpu::testing::shared_context() else {

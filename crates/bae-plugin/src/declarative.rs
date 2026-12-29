@@ -934,11 +934,6 @@ impl DeclarativeEffect {
                 .map(|(t, rect)| make(*rect, texture_format(t.format, program.format)))
                 .collect::<Result<Vec<_>, _>>()
                 .ok()?;
-            let mut work = Timed::new(gpu);
-            let encoded = self.encode(
-                gpu, &mut work, program, &running, values, frame, input, &output, &textures,
-            );
-            encoded.ok()?;
             let passes = program
                 .passes
                 .iter()
@@ -954,7 +949,14 @@ impl DeclarativeEffect {
                     f64::from(w) * f64::from(h)
                 })
                 .collect();
-            let took = work.finish(gpu, &pixels)?;
+            let took = least(|| {
+                let mut work = Timed::new(gpu);
+                let encoded = self.encode(
+                    gpu, &mut work, program, &running, values, frame, input, &output, &textures,
+                );
+                encoded.ok()?;
+                work.finish(gpu, &pixels)
+            })?;
             ns = Some(took);
             let next = sides.get(i + 1).map_or(0.0, |s| f64::from(*s).powi(2));
             if took * next > LONGEST_TRIAL {
@@ -1185,6 +1187,25 @@ const PART_NANOSECONDS: f64 = 40e6;
 
 /// What may be drawn to see how long it takes, by what is known until then.
 const LONGEST_TRIAL: f64 = 300e6;
+/// Nanoseconds a pixel takes that are looked at again ([`least`]), and for how long.
+const SUSPECT: f64 = 1000.0;
+const LONGEST_AGAIN: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// What `draw` takes. If that is long it is drawn a few times more, and the shortest time counts:
+/// somebody else may have had the graphics card in between, and for the few pixels an effect
+/// is tried with first that is all of the time.
+fn least(mut draw: impl FnMut() -> Option<f64>) -> Option<f64> {
+    let began = std::time::Instant::now();
+    let mut least = draw()?;
+    for _ in 0..4 {
+        if least <= SUSPECT || began.elapsed() > LONGEST_AGAIN {
+            break;
+        }
+        least = least.min(draw()?);
+    }
+    Some(least)
+}
+
 /// How large the picture is that effects are tried with.
 const SPECKLED: u32 = 256;
 
