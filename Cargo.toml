@@ -354,9 +354,10 @@ incremental = false
 # the link optimizes all of them together, as the binary's package says. At "s"
 # (0.2.0) no loop of any crate was vectorized: decoding, evaluation, encoding. 2 has
 # all of what 3 gains here and is 1 MiB smaller; crates with "s" below stay small.
-# "z" where nobody waits for the CPU: a click, a script, a file of After Effects, the command line, an
-# agent. On ARM what is written again and again in such functions is moved into one that all of them
-# call. Not what runs in every frame or reads and saves projects: "s", or 3 where it computes.
+# "z" where nobody waits for the CPU: a click, a menu, the command line, an agent. On ARM what is
+# written again and again in such functions is moved into one that all of them call. Not what runs in
+# every frame, reads and saves projects or computes: "s", or 3. (Measured on a Mac at "z", against
+# "s": a large .aep opens 12 % and saves 18 % slower, a long script takes 31 % longer.)
 # `strip = true` again: an override of the binary's own package resets `strip`, and
 # the release bae came out unstripped (+10 MB). (2026-12-20 size cleanup.)
 [profile.release.package.bae]
@@ -379,7 +380,7 @@ opt-level = "s"
 opt-level = 3
 # Scripts: one run per user action, never in the frame path.
 [profile.release.package.bae-script]
-opt-level = "z"
+opt-level = "s"
 # Effects: the CPU side only plans passes and writes uniforms (the GPU runs them).
 [profile.release.package.bae-effects]
 opt-level = "s"
@@ -420,7 +421,7 @@ opt-level = "s"
 # bound, never per frame. (bae-plugin stays at 3: it converts native effects'
 # pixels every frame.)
 [profile.release.package.bae-interop-ae]
-opt-level = "z"
+opt-level = "s"
 [profile.release.package.bae-package]
 opt-level = "z"
 [profile.release.package.bae-sync]
@@ -432,7 +433,7 @@ opt-level = "z"
 # ExtendScript, the language of AE scripts (.jsx / .jsxbin): only bae-script runs it,
 # one script per user action, like bae-script itself. AE expressions do not go through it.
 [profile.release.package.bae-extendscript]
-opt-level = "z"
+opt-level = "s"
 [profile.release.package.rmcp]
 opt-level = "z"
 [profile.release.package.tokio]
