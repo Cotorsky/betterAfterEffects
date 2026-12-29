@@ -102,8 +102,8 @@ impl TimelinePanel {
             Some(Drag::Marker { .. }) => {
                 if released {
                     self.drag = None;
-                    if let Some((m, d)) = self.marker_plan.clone() {
-                        self.commit_marker_drag(cx, &m, d);
+                    if let Some(plan) = self.marker_plan.clone() {
+                        self.commit_marker_drag(cx, &plan);
                     }
                 }
             }

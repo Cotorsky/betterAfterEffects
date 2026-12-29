@@ -238,10 +238,11 @@ enum Drag {
         layer: PrimPath,
         origin: Pos2,
     },
-    /// A comp or layer marker.
+    /// A comp or layer marker, or only its end (`tail`).
     Marker {
         origin: f32,
         marker: PrimPath,
+        tail: bool,
     },
     /// A new comp marker dragged out of the marker bin.
     MarkerFromBin,
@@ -573,7 +574,7 @@ pub struct TimelinePanel {
     /// distance goes to the Info panel (AE).
     alt_clicked_key: Option<Time>,
     /// The marker being dragged and its comp-time offset this frame.
-    marker_plan: Option<(PrimPath, Time)>,
+    marker_plan: Option<markers::MarkerPlan>,
     /// The bar drag's offset this frame.
     bar_plan: Option<layer_bar::BarPlan>,
     /// The layer bars drawn this frame (a time-graph marquee selects them).
@@ -615,6 +616,9 @@ pub struct TimelinePanel {
     /// Where the last frame drew the markers (glyph centres), for tests.
     #[cfg(test)]
     pub(crate) last_markers: Vec<(PrimPath, Pos2)>,
+    /// Where the ends of those with a duration were drawn, for tests.
+    #[cfg(test)]
+    pub(crate) last_marker_tails: Vec<(PrimPath, Pos2)>,
     /// Expression rows: property, Enable switch, pick whip.
     #[cfg(test)]
     pub(crate) last_expr: Vec<(PrimPath, String, Pos2, Pos2)>,
@@ -1910,6 +1914,7 @@ impl TimelinePanel {
             self.last_chains.clear();
             self.last_summary.clear();
             self.last_markers.clear();
+            self.last_marker_tails.clear();
             self.last_expr.clear();
             self.last_arrows.clear();
             self.last_lang.clear();
