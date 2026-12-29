@@ -69,15 +69,24 @@ class Names:
         self.window = window
 
     def find(self, part, whole=False):
-        """The name that has `part` in it, or that is it, and its middle."""
-        root = self.a.ElementFromHandle(self.window)
-        found = root.FindAll(4, self.a.CreateTrueCondition())
+        """The name that has `part` in it, or that is it, and its middle. (What went while it was asked is no
+        answer: the next look tells.)"""
+        from comtypes import COMError
+
+        try:
+            root = self.a.ElementFromHandle(self.window)
+            found = root.FindAll(4, self.a.CreateTrueCondition())
+        except COMError:
+            return None
         for i in range(found.Length):
-            e = found.GetElement(i)
-            name = e.CurrentName or ""
-            if name == part if whole else part in name:
-                r = e.CurrentBoundingRectangle
-                return name, ((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+            try:
+                e = found.GetElement(i)
+                name = e.CurrentName or ""
+                if name == part if whole else part in name:
+                    r = e.CurrentBoundingRectangle
+                    return name, ((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+            except COMError:
+                continue
         return None
 
 
@@ -237,11 +246,12 @@ def asked_later(results, front, bae, names, said, ours, asks):
     # The user changes something of the effect's: what that opens is for them, and there at once.
     press(0x72)  # F3: the effect's controls.
     time.sleep(2)
-    # (F3 closes them, too, where they were open.)
-    box = until(lambda: names.find("Asks", True), 20, None)
+    bae.shot("F3")
+    # (F3 closes them, too, where they were open. Without a graphics card they take their time.)
+    box = until(lambda: names.find("Asks", True), 60, None)
     if not box:
         press(0x72)
-        box = until(lambda: names.find("Asks", True), 20, None)
+        box = until(lambda: names.find("Asks", True), 60, None)
     print("checkbox", box)
     bae.shot("controls")
     if box:
