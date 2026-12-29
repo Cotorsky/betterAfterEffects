@@ -214,9 +214,11 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
         ("shell.window.history", panel("history", "History", 1)),
         (
             "shell.window.plugin_market",
+            // Beside AE's Extensions (the third group, its sixth line): below all the panels
+            // it was off the end of a screen of 1080 lines at 125 %.
             MenuItemSpec::new(&["Window"], "Plug-in Market...", ids::OPEN_PANEL)
                 .params(Invocation::plugin_market().params)
-                .group(10)
+                .group(2)
                 .order(7),
         ),
         (
@@ -1634,8 +1636,13 @@ mod tests {
         assert_eq!(chord("shell.file.save").as_deref(), Some("Cmd+S"));
         assert_eq!(chord("shell.file.save_as").as_deref(), Some("Cmd+Shift+S"));
         let window = titles(menu("Window"));
+        let extensions = window.iter().position(|t| t == "Extensions ▸").unwrap();
         assert_eq!(
-            window[window.len() - 8..],
+            window[extensions - 1..extensions + 3],
+            ["---", "Extensions ▸", "Plug-in Market...", "---"]
+        );
+        assert_eq!(
+            window[window.len() - 7..],
             [
                 "---",
                 "History",
@@ -1643,8 +1650,7 @@ mod tests {
                 "Proposals",
                 "Collaborators",
                 "Version History",
-                "Activity Log",
-                "Plug-in Market..."
+                "Activity Log"
             ]
         );
         let Some(MenuEntry::Submenu { entries, .. }) = menu("Window").first() else {
