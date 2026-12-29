@@ -8207,7 +8207,43 @@ fn a_font_axis_is_after_effects_own() {
     let anew = aep::encode(&now, &ae_defs(&bytes)).unwrap();
     assert_eq!(lies(&anew), lies(&bytes));
     let (again, _) = open(&anew);
-    assert_eq!(axis(&again), (number, said));
+    assert_eq!(axis(&again), (number.clone(), said));
+
+    // A project an older BAE made of that file has only the pairs: they come out as the same axis, as
+    // far as numbers go where the font is not there to say how far it does.
+    let mut older = stage;
+    let mut all = older.traverse().into_iter();
+    let animator = all.find(|p| {
+        let view = older.prim(p);
+        view.is_some_and(|v| v.prim_type() == Some(&bae_model::PrimType::TEXT_ANIMATOR))
+    });
+    let animator = animator.unwrap();
+    let mut pairs = number.clone();
+    for key in pairs.keyframes.values_mut() {
+        let number = key.value.as_f64().unwrap();
+        key.value = Value::Vec2([number, 2_003_265_652.0]);
+        for eases in [&mut key.ease_in, &mut key.ease_out] {
+            eases.extend(eases.first().cloned());
+        }
+    }
+    let attr = |attr: &str, spec: Option<bae_model::AttrSpec>| bae_model::Op::SetAttr {
+        path: animator.clone(),
+        attr: attr.into(),
+        spec,
+    };
+    let kept = "ae:ADBE_Text_Animator_Properties:ADBE_Text_VF_Axis_1";
+    older
+        .transact(&AuthorId::system(), "Older", |tx| {
+            tx.apply(attr("animator:font_axis:wght", None))?;
+            tx.apply(attr("font_axis_of:wght", None))?;
+            tx.apply(attr(kept, Some(pairs)))
+        })
+        .unwrap();
+    let now = export::export(&older, &Default::default());
+    let (again, _) = open(&aep::encode(&now, &ae_defs(&bytes)).unwrap());
+    let (after, said) = axis(&again);
+    assert_eq!(after, number);
+    assert_eq!((said.min, said.max, said.slot), (0.0, 1000.0, 1));
 }
 
 /// A font axis of BAE up to 0.2.8 is an offset from where the text's font is. An `.aep` has it as After

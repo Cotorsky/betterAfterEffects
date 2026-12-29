@@ -541,6 +541,13 @@ fn font_axes_go_to_their_number_as_in_after_effects() {
         .into_iter()
         .collect();
     assert_eq!(weights(regular, std::slice::from_ref(&older)), [500.0; 4]);
+    // What an older BAE only kept of an `.aep` is After Effects' pair: the number and the axis.
+    let name = "ae:ADBE_Text_Animator_Properties:ADBE_Text_VF_Axis_1".to_owned();
+    let mut kept = to(0.0, 50.0);
+    kept.attrs = [(name, Value::Vec2([700.0, 2_003_265_652.0]))]
+        .into_iter()
+        .collect();
+    assert_eq!(weights(regular, &[kept]), [550.0; 4]);
     // (A font without the axis stays.)
     let mut none = to(0.0, 100.0);
     none.attrs = [("animator:font_axis:CASL".to_owned(), 1.0.into())]

@@ -294,7 +294,9 @@ fn axes_of(
         let found = (fonts.iter()).find_map(|font| bae_text::place_on_axis(font, tag));
         let (axis, at) = found.ok_or_else(|| {
             fail(format!(
-                "the text's font has no axis `{tag}`, or is not on this computer"
+                "the text's font has no axis `{tag}`, or is not on this computer: install it first, or give \
+                 the animator the number yourself: attr.set `{}{tag}` on it (a weight: 1 to 1000)",
+                font_axis::PREFIX
             ))
         })?;
         Ok((tag.clone(), axis, at))

@@ -463,6 +463,7 @@ pub(crate) const STAYS: AxisMove = (1.0, 0.0);
 /// Each animated axis and how it moves per source character, by the animators' selection. One
 /// animator after the other, as in After Effects 26.2.1: what is half selected goes half of the way
 /// from where it is by then to the number. An older offset is added, as much of it as is selected.
+/// What an older BAE only kept of an `.aep` moves as what is read of it now.
 fn axis_moves(
     doc: &bae_model::TextDocument,
     groups: &[EvaluatedPrim],
@@ -482,6 +483,9 @@ fn axis_moves(
             .attrs
             .iter()
             .filter_map(|(k, v)| {
+                if let Some((number, tag)) = bae_model::font_axis::kept(k, v) {
+                    return Some((tag.as_bytes().try_into().ok()?, false, number));
+                }
                 let to = axis(k, bae_model::font_axis::PREFIX);
                 let by = to
                     .is_none()

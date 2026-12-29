@@ -24,28 +24,9 @@ pub(super) fn read(
     all: &Chunk<'_>,
     spec: &mut PrimSpec,
 ) {
-    let Some(pair) = spec.attrs.get(key) else {
+    let Some((tag, one)) = spec.attrs.get(key).and_then(alone) else {
         return;
     };
-    let mut values = pair
-        .value
-        .iter()
-        .chain(pair.keyframes.values().map(|k| &k.value));
-    let first = values.next().and_then(two);
-    let Some(tag) = first.and_then(|(_, tag)| font_axis::tag_of(tag)) else {
-        return;
-    };
-    if !values.all(|v| two(v).is_some()) {
-        return;
-    }
-    let mut one = pair.clone();
-    let alone = |v: &mut Value| *v = Value::Float(two(v).map_or(0.0, |(value, _)| value));
-    one.value.as_mut().map(alone);
-    for key in one.keyframes.values_mut() {
-        alone(&mut key.value);
-        key.ease_in.truncate(1);
-        key.ease_out.truncate(1);
-    }
     let number = |id: &[u8; 4]| at.child(id).and_then(|c| Fields(c.data).f64(0));
     let mut after = all.children.iter().skip_while(|c| !std::ptr::eq(*c, at));
     let name = after
@@ -73,6 +54,34 @@ pub(super) fn read(
     }
     spec.attrs
         .insert(format!("{}{tag}", font_axis::PREFIX).into(), one);
+}
+
+/// The font axis an older BAE kept as `name`, and its tag: `pair`, with one number for each two.
+pub(crate) fn kept(name: &str, pair: &AttrSpec) -> Option<(String, AttrSpec)> {
+    name.starts_with(font_axis::KEPT_PREFIX)
+        .then(|| alone(pair))?
+}
+
+/// The axis' tag of the pairs of numbers `pair`, and the first of each alone.
+fn alone(pair: &AttrSpec) -> Option<(String, AttrSpec)> {
+    let keys = pair.keyframes.values().map(|k| &k.value);
+    let mut values = pair.value.iter().chain(keys);
+    let (_, tag) = values.next().and_then(two)?;
+    let tag = font_axis::tag_of(tag)?;
+    if !values.all(|v| two(v).is_some()) {
+        return None;
+    }
+    let mut one = pair.clone();
+    let first = |v: &mut Value| *v = Value::Float(two(v).map_or(0.0, |(value, _)| value));
+    if let Some(value) = &mut one.value {
+        first(value);
+    }
+    for key in one.keyframes.values_mut() {
+        first(&mut key.value);
+        key.ease_in.truncate(1);
+        key.ease_out.truncate(1);
+    }
+    Some((tag, one))
 }
 
 fn two(value: &Value) -> Option<(f64, f64)> {
@@ -129,13 +138,14 @@ pub(super) fn to_write(spec: &PrimSpec) -> Vec<(String, AttrSpec, (f64, f64), St
             Some(axis) if !axis.name.is_empty() => format!("Font Axis {}", axis.name),
             _ => format!("Font Axis {tag}"),
         };
-        // (Without what is said of it: as far as its numbers go.)
+        // (Without what is said of it, on a computer without the font: as far as the axes there are go,
+        // and its numbers.)
         let values = two
             .value
             .iter()
             .chain(two.keyframes.values().map(|k| &k.value));
         let numbers = values.filter_map(self::two).map(|(value, _)| value);
-        let ends = numbers.fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        let ends = numbers.fold((0.0_f64, 1000.0_f64), |(lo, hi), v| (lo.min(v), hi.max(v)));
         let range = axis.map_or(ends, |a| (a.min, a.max));
         out.push((format!("{PROPERTY}{slot}"), two, range, name));
     }

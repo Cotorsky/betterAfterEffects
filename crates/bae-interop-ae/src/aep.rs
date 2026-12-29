@@ -77,6 +77,7 @@ pub use ffx::{
     is_ffx, read_ffx,
 };
 pub use ffx_write::{FfxPart, write_ffx};
+pub(crate) use font_axes::kept as kept_font_axis;
 pub use font_records::{FontRecord, FontRecords, plainly_named_texts, with_font_records};
 pub use found::FoundFootage;
 pub use lumetri::place_luts;

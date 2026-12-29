@@ -14,6 +14,9 @@ use crate::{PrimView, Value};
 pub const PREFIX: &str = "animator:font_axis:";
 /// What is said of it: an [`Axis`].
 pub const OF_PREFIX: &str = "font_axis_of:";
+/// What BAE up to 0.2.8 kept of After Effects' axes when it opened an `.aep`, without a use for it:
+/// the property's match name, and its pairs of the number and the axis ([`kept`]).
+pub const KEPT_PREFIX: &str = "ae:ADBE_Text_Animator_Properties:ADBE_Text_VF_Axis_";
 /// So many a text layer can have (After Effects).
 pub const MOST: usize = 8;
 
@@ -59,6 +62,17 @@ pub fn all(view: &PrimView<'_>) -> Vec<(String, Option<Axis>)> {
     use crate::ColdSort as _;
     all.cold_sort_by_key(|(tag, axis)| (axis.as_ref().map_or(u8::MAX, |a| a.slot), tag.clone()));
     all
+}
+
+/// The number and the axis' tag of a pair of After Effects', as `attr` has it that is kept
+/// ([`KEPT_PREFIX`]).
+pub fn kept(attr: &str, value: &Value) -> Option<(f64, String)> {
+    match value {
+        Value::Vec2([number, tag]) if attr.starts_with(KEPT_PREFIX) => {
+            Some((*number, tag_of(*tag)?))
+        }
+        _ => None,
+    }
 }
 
 /// An axis' tag as After Effects' files have it: its four letters as one number.

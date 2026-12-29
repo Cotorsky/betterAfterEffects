@@ -931,6 +931,22 @@ impl Exporter {
                 offsets.push((name.clone(), spec));
                 continue;
             }
+            // An axis an older BAE only kept of the `.aep`: as what is read of it now.
+            if prim_type == "TextAnimator" && name.starts_with(font_axis::KEPT_PREFIX) {
+                let one = self.property(spec, Conv::Same, &ctx);
+                if let Some((tag, one)) = crate::aep::kept_font_axis(name, &one) {
+                    let place = self.options.place_on_axis;
+                    let mut places = self.text.fonts.iter().map(|font| place?(font, &tag));
+                    if let Some((mut axis, _)) = places.find_map(|found| found) {
+                        let slot = name[font_axis::KEPT_PREFIX.len()..].parse();
+                        axis.slot = slot.unwrap_or_default();
+                        let said = AttrSpec::with_value(axis.value());
+                        attrs.insert(format!("{}{tag}", font_axis::OF_PREFIX).into(), said);
+                    }
+                    attrs.insert(format!("{}{tag}", font_axis::PREFIX).into(), one);
+                    continue;
+                }
+            }
             // A published property's attribute, in AE's words.
             if prim_type == "EssentialProperty" && name == "target_attr" {
                 let target = match static_value(tree, "target") {
