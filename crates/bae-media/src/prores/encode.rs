@@ -408,42 +408,47 @@ fn load(
         448.0 / 65535.0 / (2.0 * (1.0 - kr)),
     );
     let x0 = 16 * x;
-    // With one more to each side, for the chroma between them.
-    let (mut cb, mut cr) = ([0.0_f32; WIDEST + 2], [0.0_f32; WIDEST + 2]);
-    let mut colors = [[0_u16; 4]; WIDEST + 2];
+    // With some more to each side, for the chroma of half the columns.
+    const SIDE: usize = 2;
+    let (mut cb, mut cr) = ([0.0_f32; WIDEST + 2 * SIDE], [0.0_f32; WIDEST + 2 * SIDE]);
+    let mut colors = [[0_u16; 4]; WIDEST + 2 * SIDE];
     for y in 0..16 {
         let line = (16 * row + y).min(movie.height - 1) * movie.width;
         let line = &pixels.as_chunks::<8>().0[line..line + movie.width];
-        for (i, to) in colors[..wide + 2].iter_mut().enumerate() {
-            let p = &line[(x0 + i).saturating_sub(1).min(movie.width - 1)];
+        for (i, to) in colors[..wide + 2 * SIDE].iter_mut().enumerate() {
+            let p = &line[(x0 + i).saturating_sub(SIDE).min(movie.width - 1)];
             *to = [0, 2, 4, 6].map(|c| u16::from_ne_bytes([p[c], p[c + 1]]));
         }
         let luma = &mut scratch.planes[0][y * wide..(y + 1) * wide];
-        let mut whole = [0.0_f32; WIDEST + 2];
+        let mut whole = [0.0_f32; WIDEST + 2 * SIDE];
         for (((p, y), cb), cr) in colors.iter().zip(&mut whole).zip(&mut cb).zip(&mut cr) {
             let [r, g, b] = [p[0], p[1], p[2]].map(f32::from);
             *y = r * kr + g * kg + b * kb;
             *cb = (b - *y) * cb_gain;
             *cr = (r - *y) * cr_gain;
         }
-        for (to, y) in luma.iter_mut().zip(&whole[1..]) {
+        for (to, y) in luma.iter_mut().zip(&whole[SIDE..]) {
             *to = y * (438.0 / 65535.0) - 224.0;
         }
         for (plane, from) in [(1, &cb), (2, &cr)] {
             let plane = &mut scratch.planes[plane];
             if movie.profile.chroma444 {
-                plane[y * wide..(y + 1) * wide].copy_from_slice(&from[1..=wide]);
+                plane[y * wide..(y + 1) * wide].copy_from_slice(&from[SIDE..SIDE + wide]);
             } else {
                 let half = wide / 2;
-                for (i, to) in plane[y * half..(y + 1) * half].iter_mut().enumerate() {
-                    *to = 0.25 * (from[2 * i] + from[2 * i + 2]) + 0.5 * from[2 * i + 1];
+                let to = plane[y * half..(y + 1) * half].iter_mut();
+                // Decoders put the mean of two between them. This comes nearer to what was there
+                // than every other sample, or than the mean of each with its neighbours.
+                for (to, from) in to.zip(from.windows(2 * SIDE + 1).step_by(2)) {
+                    *to = 0.7072 * from[2] + 0.1768 * (from[1] + from[3])
+                        - 0.0304 * (from[0] + from[4]);
                 }
             }
         }
         if movie.alpha {
             for (to, p) in scratch.alpha[y * wide..(y + 1) * wide]
                 .iter_mut()
-                .zip(&colors[1..])
+                .zip(&colors[SIDE..])
             {
                 *to = p[3];
             }
