@@ -5944,17 +5944,24 @@ impl Builder<'_, '_> {
             true => self.adjusted_box(layer, domain, scale),
             false => domain,
         };
+        // What the effects after one need of it for the whole comp, whatever part is drawn now.
+        let mut reach = domain;
         for i in (0..effects.len()).rev() {
             let effect = &effects[i].0;
             if effect.full_surface() {
                 rois[i + 1] = alls[i + 1];
             }
-            let all = if only(i) { asked } else { alls[i] };
-            rois[i] = effect.required_input(&params(i, all), rois[i + 1], all);
             if only(i) {
-                alls[i] = asked;
-            } else if asked != domain {
-                asked = effect.required_input(&params(i, all), asked, domain);
+                alls[i] = match asked == domain {
+                    true => domain.union(&reach.intersect(&alls[i])),
+                    false => asked,
+                };
+            }
+            let params = params(i, alls[i]);
+            rois[i] = effect.required_input(&params, rois[i + 1], alls[i]);
+            reach = effect.required_input(&params, reach, alls[i]);
+            if !only(i) && asked != domain {
+                asked = effect.required_input(&params, asked, alls[i]);
             }
         }
         let sees = (0..effects.len()).map(|i| (alls[i], only(i))).collect();

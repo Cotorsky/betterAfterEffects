@@ -247,24 +247,29 @@ fn what_is_drawn_beyond_the_comp_is_there_for_the_next_effect() {
         let params = vec![(3, Value::Float(percent)), (11, Value::Bool(true))];
         instance("ADBE Geometry2", params)
     };
-    let tiles = instance(
-        "ADBE Tile",
-        vec![
+    let tiles = |mirrored| {
+        let params = vec![
             (4, Value::Float(150.0)),
             (5, Value::Float(150.0)),
-            (6, Value::Bool(true)),
-        ],
-    );
+            (6, Value::Bool(mirrored)),
+        ];
+        instance("ADBE Tile", params)
+    };
+    let params = vec![(1, Value::Float(20.0)), (3, Value::Bool(true))];
+    let soft = instance("ADBE Gaussian Blur 2", params);
     let [blue, red, green] = [[0.1, 0.2, 0.6], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
     let [yellow, cyan, white] = [[1.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0; 3]];
-    let at = [
-        (5, 5),
-        (60, 100),
-        (140, 100),
-        (300, 100),
-        (600, 300),
-        (80, 340),
-    ];
+    let at = |colors: [[f32; 3]; 6]| {
+        let places = [
+            (5, 5),
+            (60, 100),
+            (140, 100),
+            (300, 100),
+            (600, 300),
+            (80, 340),
+        ];
+        places.into_iter().zip(colors).collect::<Vec<_>>()
+    };
     let square = |name: &str, [r, g, b]: [f32; 3], x: f64, y: f64| {
         solid(name, [r, g, b, 1.0], [40, 40], [x - 20.0, y - 20.0])
     };
@@ -272,18 +277,28 @@ fn what_is_drawn_beyond_the_comp_is_there_for_the_next_effect() {
     for (what, effects, ae) in [
         (
             "tiles, moved",
-            vec![tiles, to(420.0, 220.0)],
-            [blue, red, red, blue, blue, blue],
+            vec![tiles(true), to(420.0, 220.0)],
+            at([blue, red, red, blue, blue, blue]),
+        ),
+        (
+            "tiles, blurred and moved",
+            vec![tiles(false), soft, to(420.0, 220.0)],
+            vec![
+                ((60, 100), blue),
+                ((140, 100), red),
+                ((60, 340), yellow),
+                ((220, 10), cyan),
+            ],
         ),
         (
             "moved and back",
             vec![to(420.0, 220.0), to(220.0, 140.0)],
-            [blue, blue, blue, green, yellow, blue],
+            at([blue, blue, blue, green, yellow, blue]),
         ),
         (
             "large and small",
             vec![sized(300.0), sized(40.0)],
-            [blue, blue, blue, green, blue, cyan],
+            at([blue, blue, blue, green, blue, cyan]),
         ),
     ] {
         let mut layer = solid("a", [1.0; 4], [640, 360], [0.0; 2]);
@@ -303,7 +318,7 @@ fn what_is_drawn_beyond_the_comp_is_there_for_the_next_effect() {
             .render_frame(&comp, &RenderRequest::full())
             .unwrap();
         let got = Pixels::download(&gpu, &frame.image);
-        for ((x, y), [r, g, b]) in at.into_iter().zip(ae) {
+        for ((x, y), [r, g, b]) in ae {
             let got = got.get(x, y);
             let near = (got.iter().zip([r, g, b, 1.0])).all(|(got, ae)| (got - ae).abs() < 0.01);
             assert!(near, "{what}: {got:?} at {x}, {y}, AE {r} {g} {b}");
