@@ -335,11 +335,14 @@ impl TimelinePanel {
                     } else {
                         self.drag = None;
                         // How many of the comp's layers are above the place: only those in
-                        // sight have rows, and there may be more below the last one.
+                        // sight have rows, and there may be more below the last one, which
+                        // may be a property's.
                         let number = |l: &PrimPath| comp_layers.iter().position(|x| x == l);
                         let above = match layer_rows.get(target) {
                             Some((_, next)) => number(next),
-                            None => layer_rows.last().and_then(|(_, l)| Some(number(l)? + 1)),
+                            None => (layer_rows.iter().chain(content_rows))
+                                .max_by(|(a, _), (b, _)| a.top().total_cmp(&b.top()))
+                                .and_then(|(_, l)| Some(number(l)? + 1)),
                         }
                         .unwrap_or(comp_layers.len());
                         // Its index among them without the moved ones.
