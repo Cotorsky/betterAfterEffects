@@ -187,7 +187,8 @@ def steps(bae, project, picture, results):
 
     # They are used.
     d.ready(picked("Red"))
-    plain = red(d)
+    # (The picture is behind: the market is still to be seen for a while.)
+    plain = until(lambda: red(d), 60, None) or 0
     d.menu("Effect", "Stylize", "Halftone")
     until(lambda: "Halftone" in has(d, "Red"), 30, None)
     # (In its own inks there is no red.)
@@ -228,9 +229,9 @@ def steps(bae, project, picture, results):
         gone = until(lambda: not installed(bae, plugin), 30, None)
         results.add(bool(gone), f"{name} is removed")
     d.close_market()
-    d.settle()
+    until(lambda: red(d) > plain / 2, 60, None)
     bae.shot("without the effect")
-    results.add(red(d) > plain / 2, f"the layer is drawn without the effect now: red {red(d)}")
+    results.add(bool(until(lambda: red(d) > plain / 2, 60, None)), f"the layer is drawn without the effect now: red {red(d)}")
     results.add("Halftone" in has(d, "Red"), "and still has it, for when it is there again")
 
     # The connection is back. Nobody clicks anything.
