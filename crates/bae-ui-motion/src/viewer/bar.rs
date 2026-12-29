@@ -292,6 +292,33 @@ pub(super) fn bottom_bar(
             .map_or_else(|| tr("Custom"), |n| tr(n))
     };
     let resp = field(ui, shown, 92.0).on_hover_text(tr("Resolution/Down Sample Factor Popup"));
+    if resp.hovered() && !egui::Popup::is_any_open(ui.ctx()) {
+        let dy: f32 = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::MouseWheel { delta, .. } if delta.y != 0.0 => Some(delta.y),
+                    _ => None,
+                })
+                .sum()
+        });
+        if dy != 0.0 {
+            let current = if auto {
+                super::render_factor_auto(mag)
+            } else {
+                factor
+            }
+            .clamp(1, 4);
+            let next = if dy > 0.0 {
+                current.saturating_sub(1).max(1)
+            } else {
+                (current + 1).min(4)
+            };
+            if next != current {
+                super::set_resolution(cx, session, [next; 2], false);
+            }
+        }
+    }
     common::popup_menu(&resp, &mut |ui| {
         for (i, name) in names.iter().enumerate() {
             let step = i as u32 + 1;
