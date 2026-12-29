@@ -167,6 +167,22 @@ pub fn preset_folders(added: &[PathBuf]) -> Vec<(Whose, PresetFolder)> {
     ae.map(|f| (Whose::AfterEffects, f)).chain(added).collect()
 }
 
+/// How many plug-ins are in the folders of the After Effects on this computer.
+pub fn ae_plugin_count() -> usize {
+    let folders = bae_aex_host::scan::ae_folders();
+    folders.iter().map(|f| count_plugins(f)).sum()
+}
+
+/// Where the After Effects on this computer have their scripts, and the user's.
+pub fn ae_script_folders() -> Vec<PathBuf> {
+    bae_aex_host::scan::ae_script_folders()
+}
+
+/// Whether an After Effects is open. Asks for every program that runs: not on the UI thread.
+pub fn ae_is_open() -> bool {
+    bae_aex_host::scan::ae_is_open()
+}
+
 /// The `bae-aex-runner` executable: [`RUNNER_ENV`], or the one next to BAE.
 pub fn runner_exe() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(RUNNER_ENV) {

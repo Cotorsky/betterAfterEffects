@@ -10,6 +10,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use bae_model::ColdSort as _;
+
 use bae_platform::process::without_console;
 
 use crate::{Problem, Version};
@@ -165,9 +167,8 @@ fn first_with(
         silent.retain(|(_, since, _)| since.elapsed() < SILENT_FOR);
         silent.iter().any(|(other, ..)| other == place)
     };
-    let (later, mut turns): (Vec<&String>, Vec<&String>) =
-        places.iter().partition(|place| silent(place));
-    turns.extend(later);
+    let mut turns: Vec<&String> = places.iter().collect();
+    turns.cold_sort_by_cached_key(|place| silent(place));
     let mut why = None;
     let mut answered = false;
     for patient in [false, true] {
