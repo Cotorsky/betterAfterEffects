@@ -1264,9 +1264,9 @@ impl TimelinePanel {
                     }
                 }
                 Some(KeyNav::Toggle) => {
-                    // AE: one of several selected layers answers for all of them.
-                    let peers = common::edit_peers(stage, session, path, attr);
-                    let props = std::iter::once(path).chain(&peers).map(|p| (p, attr));
+                    // AE: one of several selected layers or properties answers for all of them.
+                    let props = common::keyed_together(stage, session, path, attr);
+                    let props = props.iter().map(|(p, a)| (p, a.as_str()));
                     common::set_keys_here(cx, props, !on_key, now);
                 }
                 None => {}
@@ -1283,12 +1283,7 @@ impl TimelinePanel {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sw).id_salt(id.with("sw")));
         // Another Project item in this pre-comp layer only.
         let media = bae_model::essential::media_property(stage, path, attr);
-        // (Nor has an effect's layer one in AE.)
-        let animatable = media.is_none()
-            && (animated || crate::effects::layer_stage(stage, path, attr).is_none())
-            && stage
-                .prim(path)
-                .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr));
+        let animatable = common::has_stopwatch(stage, path, attr);
         #[cfg(test)]
         self.last_swept.push((
             path.clone(),
@@ -1307,9 +1302,9 @@ impl TimelinePanel {
             if ui.input(|i| i.modifiers.alt) {
                 crate::expr::add_or_remove(cx, session, path, attr);
             } else {
-                // AE: one of several selected layers answers for all of them.
-                let peers = common::edit_peers(stage, session, path, attr);
-                let props = std::iter::once(path).chain(&peers).map(|p| (p, attr));
+                // AE: one of several selected layers or properties answers for all of them.
+                let props = common::keyed_together(stage, session, path, attr);
+                let props = props.iter().map(|(p, a)| (p, a.as_str()));
                 common::set_stopwatches(cx, props, !animated, now);
             }
         }

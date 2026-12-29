@@ -363,3 +363,48 @@ fn a_stroke_down_the_diamonds_or_the_stopwatches_sets_each_it_crosses() {
     h.apply(&r);
     assert_eq!(all(&h), [[1; 2]; 2], "all four on");
 }
+
+/// Selected properties of different kinds answer together, and the clicked one says how; the
+/// diamond leaves those without keyframes alone (AE 26.2.1).
+#[test]
+fn selected_properties_of_different_kinds_are_keyed_together() {
+    let (mut h, mut tl, [a, b]) = two_animated();
+    let opacity = "transform:opacity";
+    let still = (b.clone(), "transform:scale".to_owned());
+    h.session().lock().selected_layers = vec![a.clone(), b.clone()];
+    h.session().lock().selected_props = vec![
+        (a.clone(), ROT.to_owned()),
+        (b.clone(), opacity.to_owned()),
+        still.clone(),
+    ];
+    let counts = |h: &H| {
+        [
+            count(h, &a, ROT),
+            count(h, &b, opacity),
+            count(h, &still.0, &still.1),
+            count(h, &a, opacity),
+        ]
+    };
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let place = |tl: &TimelinePanel| {
+        let mut rows = tl.last_swept.iter();
+        let row = rows.find(|r| r.0 == a && r.1 == ROT).unwrap();
+        (row.2.center(), row.3.center())
+    };
+    let r = {
+        let at = place(&tl).0;
+        h.click(&mut tl, at, Modifiers::NONE)
+    };
+    h.apply(&r);
+    assert_eq!(counts(&h), [2, 2, 0, 1], "the diamond");
+    h.undo();
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let r = {
+        let at = place(&tl).1;
+        h.click(&mut tl, at, Modifiers::NONE)
+    };
+    h.apply(&r);
+    assert_eq!(counts(&h), [0, 0, 0, 1], "the stopwatch off");
+    h.undo();
+    assert_eq!(counts(&h), [1, 1, 0, 1], "one step");
+}
