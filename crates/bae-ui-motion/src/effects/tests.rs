@@ -2053,6 +2053,32 @@ fn presets_of_plug_ins_are_listed_in_a_folder_with_their_name() {
     assert_eq!(listed(), [top]);
 }
 
+/// A search leaves the headings away that have nothing below them, as in AE.
+#[test]
+fn a_search_shows_no_empty_folders_of_presets() {
+    use crate::presets::PresetIndex;
+    let mut fx = Fx::new();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Qwxz.baepreset"), "{}").unwrap();
+    let index = PresetIndex::with_plugged(
+        dir.path().to_path_buf(),
+        Box::new(Vec::new),
+        Box::new(Vec::new),
+    );
+    index.scan();
+    fx.resources.insert(std::sync::Arc::new(index));
+    let mut panel = browser::EffectsPanel::default();
+    let mut shown = |search: &str| {
+        panel.search(search);
+        let texts = drawn_texts(&fx, &mut panel);
+        ["* Animation Presets", "User Presets"].map(|t| texts.iter().any(|s| s == bae_ui::tr(t)))
+    };
+    assert_eq!(shown(""), [true, false], "closed at first");
+    assert_eq!(shown("qwxz"), [true, true]);
+    assert_eq!(shown("soft focus entrance"), [true, false]);
+    assert_eq!(shown("gaussian blur"), [false, false]);
+}
+
 /// Somebody with a script tool types into the search field of a narrow panel, letter by letter.
 /// The line that says where the script is was wider than the panel: the dock then scrolls it
 /// sideways, what is in it has other ids, and the field lost the keyboard after one letter.
