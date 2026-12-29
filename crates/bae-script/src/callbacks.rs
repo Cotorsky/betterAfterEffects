@@ -203,6 +203,24 @@ fn a_panel_and_a_window_work_after_their_script_ended() {
     assert!(all.iter().all(|shown| *shown == all[0]));
 }
 
+/// `$.colorPicker()` waits for the application's Color Picker: the color as a number, -1 for Cancel.
+#[test]
+fn a_script_asks_for_a_color() {
+    for (event, says) in [
+        (json!({"color": [1.0, 0.5, 0.0]}), "16744448"),
+        (json!({"close": true}), "-1"),
+    ] {
+        let mut desk = Desk::new(false);
+        let source = "alert(String($.colorPicker(0x3366FF)));";
+        let begun = desk.run(json!({"source": source, "interactive": true}));
+        assert_eq!((begun.error, begun.alerts.len()), (None, 0));
+        let window = desk.windows.windows().remove(0);
+        assert_eq!(window.tree["color"], json!([0.2, 0.4, 1]));
+        let report = desk.run(json!({"window": window.id, "event": event}));
+        assert_eq!(report.alerts, [says]);
+    }
+}
+
 /// A task calls the functions of the script that scheduled it, as in AE, where
 /// all of them are in one engine: with a window or a panel, after it was
 /// closed, and without one.
