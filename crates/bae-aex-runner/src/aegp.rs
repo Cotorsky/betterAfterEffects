@@ -25,7 +25,7 @@ use crate::host::{Call, OtherEffect, When, call, running, unsupported};
 /// Suites AE always has whose functions the runner does not give yet:
 /// plug-ins get them, and every function says which one was called (its
 /// slot in the suite) and fails, so a log shows what to implement next.
-const STUBBED_SUITES: [&[u8]; 40] = [
+const STUBBED_SUITES: [&[u8]; 41] = [
     b"AEGP Stream Suite\0",
     b"AEGP Keyframe Suite\0",
     b"AEGP Dynamic Stream Suite\0",
@@ -66,13 +66,14 @@ const STUBBED_SUITES: [&[u8]; 40] = [
     b"AEGP Render Queue Suite\0",
     b"AEGP Render Queue Item Suite\0",
     b"AEGP Output Module Suite\0",
+    b"AEGP File Import Manager Suite\0",
 ];
 
 /// Function slots of a stubbed suite (more than any of them has).
 pub(crate) const STUB_SLOTS: usize = 64;
 /// Tables for suites AE has that the runner does not: a plug-in gets them as
 /// in AE, and is told when it calls one of their functions.
-const SPARE_TABLES: usize = 11;
+const SPARE_TABLES: usize = 10;
 
 /// A suite function slot. Stubs read the first eight integer arguments
 /// (registers or stack slots of the call; those a caller did not pass are
@@ -408,7 +409,7 @@ macro_rules! stub_table {
 
 /// One table per stubbed suite; a table is laid out as a suite of function
 /// pointers.
-static STUB_TABLES: [[Stub; STUB_SLOTS]; 40 + SPARE_TABLES] = [
+static STUB_TABLES: [[Stub; STUB_SLOTS]; STUBBED_SUITES.len() + SPARE_TABLES] = [
     stub_table!(0; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
     stub_table!(1; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
     stub_table!(2; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
