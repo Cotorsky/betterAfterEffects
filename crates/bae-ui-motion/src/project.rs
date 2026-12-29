@@ -1556,6 +1556,11 @@ impl Panel for ProjectPanel {
             self.focus_search = true;
             return true;
         }
+        // File ▸ Close here is Close Project (AE), which asks first about what is not saved.
+        if action.id == bae_ui::action::ids::CLOSE_PANEL {
+            cx.invoke(bae_ui::action::ids::CLOSE_PROJECT);
+            return true;
+        }
         // Down / Up (with Shift, all up to there): the next / previous row; Right / Left: open
         // / close the selected folders (AE's Project panel).
         if matches!(
