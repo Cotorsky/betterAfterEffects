@@ -10176,13 +10176,15 @@ pub(crate) mod tests {
             .unwrap();
         // The masks leave the two pixels in the middle of the second row of 4 x 2.
         let (mut input, mut out) = ([7u8; 2 * 4], [9u8; 4 * 2 * 4]);
-        let world = |pixels, origin: [i32; 2], [width, height]: [u32; 2]| World {
-            width,
-            height,
-            depth: Depth::Eight,
-            origin,
-            pixels,
-        };
+        fn world(pixels: &mut [u8], origin: [i32; 2], [width, height]: [u32; 2]) -> World<'_> {
+            World {
+                width,
+                height,
+                depth: Depth::Eight,
+                origin,
+                pixels,
+            }
+        }
         let drawn = module.render(
             &mut instance,
             &when,
