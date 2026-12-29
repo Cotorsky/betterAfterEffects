@@ -141,8 +141,14 @@ impl FirstLevel {
             ui.label(RichText::new(found(card, machine)).color(color::TEXT_DIM));
             ui.add_space(8.0);
             // Whom they are for begins where the longest name ends.
-            let names = lines.iter().map(|line| width(ui, &line.0));
-            let column = names.fold(0.0, f32::max) + 48.0;
+            // (One that is for nobody in particular has the line to itself.)
+            let two = || lines.iter().filter(|line| !line.1.is_empty());
+            let column = two().map(|line| width(ui, &line.0)).fold(0.0, f32::max) + 48.0;
+            let right = column + two().map(|line| width(ui, &line.1)).fold(0.0, f32::max);
+            let foot = tr("Exports are the same. You can change it in Preferences.");
+            let start = tr("Start Using BAE");
+            let button = (width(ui, start) + 36.0).max(88.0);
+            let right = right.max(width(ui, foot) + 24.0 + button);
             for (i, (name, whom)) in lines.iter().enumerate() {
                 ui.horizontal(|ui| {
                     let left = ui.cursor().left();
@@ -157,16 +163,14 @@ impl FirstLevel {
                 });
             }
             ui.add_space(10.0);
-            let foot = tr("Exports are the same. You can change it in Preferences.");
             let mut started = false;
             // (The sentence is level with the button, which is the higher of the two.)
             ui.spacing_mut().interact_size.y = dialog::CONTROL_H;
             ui.horizontal(|ui| {
+                let left = ui.cursor().left();
                 ui.label(RichText::new(foot).color(color::TEXT_DIM));
-                ui.add_space(16.0);
-                let start = tr("Start Using BAE");
-                let wide = (width(ui, start) + 36.0).max(88.0);
-                started = dialog::pill_width(ui, start, true, true, wide).clicked();
+                ui.add_space(left + right - button - ui.cursor().left());
+                started = dialog::pill_width(ui, start, true, true, button).clicked();
             });
             let step = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
             if step(Key::ArrowDown) {
