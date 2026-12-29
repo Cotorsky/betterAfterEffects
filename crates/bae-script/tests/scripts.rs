@@ -2671,6 +2671,45 @@ fn empty_text_layers_and_values_of_the_wrong_kind_are_as_in_after_effects() {
     );
 }
 
+/// What exporters read (Bodymovin): the outline a new mask has, how long a frame of a solid is,
+/// and that text and shapes are drawn anew at every size (AE 26.2.1).
+#[test]
+fn new_masks_solids_and_text_are_for_exporters_as_in_after_effects() {
+    let out = Fx::new().ok(
+        r#"
+        var c = app.project.items.addComp("C", 200, 100, 1, 5, 25), i = app.project.items.addComp("I", 80, 30, 1, 5, 25), r = [];
+        var L = [c.layers.addSolid([1, 0, 0], "s", 60, 40, 1), c.layers.addText("ab"), c.layers.addShape(), c.layers.add(i)];
+        for (var n = 0; n < L.length; n++) {
+            var l = L[n], q = l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom").property("ADBE Mask Shape").value, was = l.collapseTransformation, says = "";
+            try { l.collapseTransformation = !was; } catch (e) { says = e.message; }
+            r.push(q.vertices.join(" ") + " " + q.closed, was + "," + l.canSetCollapseTransformation + "," + l.collapseTransformation + says);
+        }
+        r.push(L[0].source.frameDuration, L[0].source.frameRate, i.frameDuration);
+        r"#,
+    );
+    let refused = |name: &str| {
+        format!(
+            "true,false,trueAfter Effects error: Can not set collapseTransformation on Layer “{name}”. Check layer.canSetCollapseTransformation before setting."
+        )
+    };
+    assert_eq!(
+        out,
+        norm(json!([
+            "0,0 0,40 60,40 60,0 true",
+            "false,true,true",
+            "0,0 0,1 1,1 1,0 true",
+            refused("ab"),
+            "0,0 0,1 1,1 1,0 true",
+            refused("Shape Layer 1"),
+            "0,0 0,30 80,30 80,0 true",
+            "false,true,true",
+            1,
+            0,
+            0.04
+        ]))
+    );
+}
+
 /// Text ▸ Path Options and More Options as AE 26.2.1 has them: where they are,
 /// what they start with, what they refuse and with which words.
 #[test]

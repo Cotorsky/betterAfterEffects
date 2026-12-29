@@ -796,7 +796,8 @@
       },
     },
     frameDuration: {
-      get: function () { var r = this._i().frameRate; return r > 0 ? 1 / r : 0; },
+      // (A still's is a second: AE. Exporters know a still by it.)
+      get: function () { var r = this._i().frameRate; return r > 0 ? 1 / r : 1; },
       set: function () { rateOf(this, "frameDuration"); },
     },
     pixelAspect: {
@@ -2095,7 +2096,10 @@
       canAddProperty: function (name) { return name === "ADBE Mask Atom" || name === "Mask"; },
       addProperty: function (name) {
         if (!masks.canAddProperty(name)) throw new Error("unknown mask type " + name);
-        var path = H("invoke", {id: "mask.create", params: {layer: layer._p, kind: "rect"} }).mask;
+        // As large as what the layer shows, 1 × 1 where that has no size of its own (AE 26.2.1).
+        var s = layer.source, w = s ? s.width : 1, h = s ? s.height : 1, none = [[0, 0], [0, 0], [0, 0], [0, 0]];
+        var path = H("invoke", { id: "mask.create", params: { layer: layer._p, kind: "path",
+          path: { vertices: [[0, 0], [0, h], [w, h], [w, 0]], in_tangents: none, out_tangents: none, closed: true } } }).mask;
         return mask(memberAt(rows(), path));
       }
     });
@@ -2837,7 +2841,15 @@
     threeDLayer: { get: function () { return this._i().threeD; }, set: function (v) { layerSetter("threeD").call(this, !!v); } },
     adjustmentLayer: { get: function () { return this._i().adjustment; }, set: function (v) { layerSetter("adjustment").call(this, !!v); } },
     motionBlur: { get: function () { return this._i().motionBlur; }, set: function (v) { layerSetter("motionBlur").call(this, !!v); } },
-    collapseTransformation: { get: function () { return this._i().collapseTransformation; }, set: function (v) { layerSetter("collapseTransformation").call(this, !!v); } },
+    // Text and shapes are always drawn anew at their size (AE), and say so.
+    collapseTransformation: {
+      get: function () { return this instanceof TextLayer || this instanceof ShapeLayer || this._i().collapseTransformation; },
+      set: function (v) {
+        if (!this.canSetCollapseTransformation)
+          throw new Error("After Effects error: Can not set collapseTransformation on Layer \u201c" + this.name + "\u201d. Check layer.canSetCollapseTransformation before setting.");
+        layerSetter("collapseTransformation").call(this, !!v);
+      },
+    },
     audioEnabled: { get: function () { return this._i().audioEnabled; }, set: function (v) { layerSetter("audioEnabled").call(this, !!v); } },
     hasAudio: { get: function () { var s = this.source; return !!s && itemHasAudio(s); } },
     audioActive: { get: function () { return this.audioActiveAtTime(this.time); } },
