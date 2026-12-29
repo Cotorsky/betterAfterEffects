@@ -5960,34 +5960,41 @@ impl Builder<'_, '_> {
         let mut reach = domain;
         for i in (0..effects.len()).rev() {
             let effect = &effects[i].0;
+            let all = alls[i];
+            let wide = all.intersect(&around(1));
+            let of = if effect.goes_by_all() { all } else { wide };
+            let needs = |output| effect.required_input(&params(i, of), output, wide);
+            let for_one = (all != domain).then(|| {
+                let [x, y] = [domain.x0 + wide_by / 2, domain.y0 + high_by / 2];
+                needs(IRect::new(x, y, x + 1, y + 1))
+            });
             // What one draws may depend on how much of it is drawn at once, and the ones after
             // it need another part in each frame of a picture that shakes: it is the same part
-            // in all of them then, a quarter of the comp more on each side.
+            // in all of them then, a quarter of the comp more on each side. So it is with one
+            // that measures the picture: for a single pixel it wants the comp, no more, no less.
             let steady = |all: IRect| domain.union(&around(4).intersect(&all));
-            if effect.full_surface() {
-                if alls[i + 1] != domain {
-                    alls[i + 1] = steady(there[i + 1]);
+            let measures = for_one == Some(domain) && !effect.goes_by_all();
+            if (effect.full_surface() || measures) && alls[i + 1] != domain {
+                alls[i + 1] = steady(there[i + 1]);
+                if !effects[i + 1].0.goes_by_all() {
+                    told[i + 1] = alls[i + 1];
                 }
                 rois[i + 1] = alls[i + 1];
+            } else if effect.full_surface() {
+                rois[i + 1] = alls[i + 1];
             }
-            let all = alls[i];
             if only(i) {
                 alls[i] = match asked == domain {
                     true => domain.union(&reach.intersect(&all)),
                     false => asked,
                 };
             } else if all != domain {
-                let wide = all.intersect(&around(1));
-                let of = if effect.goes_by_all() { all } else { wide };
-                let asked = |output| effect.required_input(&params(i, of), output, wide);
-                let shown = effect.shown_input(&params(i, all), reach).or_else(|| {
-                    let [x, y] = [domain.x0 + wide_by / 2, domain.y0 + high_by / 2];
-                    let all_for_one = asked(IRect::new(x, y, x + 1, y + 1)) == wide;
-                    (!all_for_one).then(|| asked(reach))
-                });
+                let shown = effect
+                    .shown_input(&params(i, all), reach)
+                    .or_else(|| (for_one != Some(wide)).then(|| needs(reach)));
                 // One that wants all there is for a single pixel does not say how far it
                 // reaches.
-                alls[i] = match shown.filter(|_| !effect.full_surface()) {
+                alls[i] = match shown.filter(|_| !effect.full_surface() && !measures) {
                     Some(shown) => domain.union(&shown.intersect(&wide)),
                     None => steady(all),
                 };

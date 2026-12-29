@@ -331,11 +331,21 @@ fn what_is_drawn_beyond_the_comp_is_there_for_the_next_effect() {
 /// What a [`Told`] was told that there is, what it got of that and what it was to draw.
 type Noted = Arc<Mutex<Vec<[IRect; 3]>>>;
 
-/// Notes that. Like a SmartFX plug-in it gets what it needs and is told of all there is, or it
-/// `draws_whole` pictures.
+/// What a [`Told`] is like.
+#[derive(Clone, Copy, PartialEq)]
+enum Like {
+    /// A SmartFX plug-in: it gets what it needs and is told of all there is.
+    PlugIn,
+    /// It draws whole pictures.
+    Whole,
+    /// It measures how all of the layer moves, and what it is to draw with that.
+    Measures,
+}
+
+/// Notes that.
 struct Told {
     def: EffectDef,
-    draws_whole: bool,
+    like: Like,
     noted: Noted,
 }
 
@@ -345,11 +355,18 @@ impl Effect for Told {
     }
 
     fn goes_by_all(&self) -> bool {
-        !self.draws_whole
+        self.like == Like::PlugIn
     }
 
     fn full_surface(&self) -> bool {
-        self.draws_whole
+        self.like == Like::Whole
+    }
+
+    fn required_input(&self, params: &EffectParams<'_>, output: IRect, _: IRect) -> IRect {
+        match self.like {
+            Like::Measures => output.union(&params.layer_bounds),
+            _ => output,
+        }
     }
 
     fn render(
@@ -375,7 +392,11 @@ fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
     let mut definitions = bae_model::EffectRegistry::new();
     bae_effects::register(&mut definitions, renderer.effects_mut());
     let noted = Noted::default();
-    for (name, draws_whole) in [("test.told", false), ("test.whole", true)] {
+    for (name, like) in [
+        ("test.told", Like::PlugIn),
+        ("test.whole", Like::Whole),
+        ("test.measures", Like::Measures),
+    ] {
         let def = EffectDef {
             match_name: name.into(),
             name: name.into(),
@@ -387,7 +408,7 @@ fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
         };
         renderer.effects_mut().register(Arc::new(Told {
             def,
-            draws_whole,
+            like,
             noted: noted.clone(),
         }));
     }
@@ -440,15 +461,18 @@ fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
         // The comp and what comes into it, not ten times that.
         assert!(got.width() < 480 && got.x0 <= -by[0] as i32, "{got:?}");
     }
-    // One that draws whole pictures gets and draws the same part of them, however little of it
-    // comes into the comp. (It is not asked again for a picture that is there.)
-    for by in [[8.0, 4.0], [40.0, 20.0], [-30.0, 10.0]] {
-        draw("test.whole", 1000.0, by);
+    // One that draws whole pictures, or measures them, gets and draws the same part of them,
+    // however little of it comes into the comp. (It is not asked again for a picture that is
+    // there.)
+    for effect in ["test.whole", "test.measures"] {
+        for by in [[8.0, 4.0], [40.0, 20.0], [-30.0, 10.0]] {
+            draw(effect, 1000.0, by);
+        }
+        let whole = std::mem::take(&mut *noted.lock().unwrap());
+        let part = IRect::new(-80, -45, 400, 225);
+        assert!(
+            !whole.is_empty() && whole.iter().all(|w| *w == [part; 3]),
+            "{effect}: {whole:?}"
+        );
     }
-    let whole = std::mem::take(&mut *noted.lock().unwrap());
-    let part = IRect::new(-80, -45, 400, 225);
-    assert!(
-        !whole.is_empty() && whole.iter().all(|w| *w == [part; 3]),
-        "{whole:?}"
-    );
 }
