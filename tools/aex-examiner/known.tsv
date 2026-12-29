@@ -38,6 +38,7 @@ AEGP Layer Suite AEGP_SetLayerFlag 0x2000 	looking at a point of interest: of ca
 AEGP Stream Suite a camera: ADBE Camera Aperture at 	AE's new camera has 25.3093, which it shows as 25.3; BAE's has 25.3
 in_data downsample_[xy] .*RENDER 1 1.000	in AE the plug-in's own half frame (21) runs through it, too; BAE draws that one afterwards
 extra checkout_(output|param|layer_pixels) .*RENDER 1 1.000	the same
+AEGP (Footage|Item|Keyframe|Render Options) Suite .*\[USER_CHANGED_PARAM 2\d\]	what is outside of the frame: not there yet
 extra checkout_layer_pixels of the input .*RENDER [36] 	AE says a pixel aspect of 0/0 for a part of the layer
 PF Path Data Suite PF_PathGetName 	the name as BAE writes it in the project; AE's is in the program's language
 AEGP Render Suite AEGP_IsItemWorthwhileToRender 	AE without a window has no frames to keep, and says error 1
