@@ -500,6 +500,51 @@ unsafe extern "C" fn set_solid_size(
     done(change(item, proxy != 0, &body))
 }
 
+/// AEGP_GetItemSolidColor (AEGP_ItemSuite1 to 3).
+unsafe extern "C" fn item_solid_color(item: Item, out: *mut ae::AEGP_ColorVal) -> E {
+    // SAFETY: the plug-in's out value.
+    unsafe { solid_color(item, 0, out) }
+}
+
+/// AEGP_SetSolidColor (AEGP_ItemSuite1 to 3).
+unsafe extern "C" fn set_item_solid_color(item: Item, to: ae::AEGP_ColorVal) -> E {
+    // SAFETY: a local.
+    unsafe { set_solid_color(item, 0, &to) }
+}
+
+/// AEGP_SetSolidDimensions (AEGP_ItemSuite1 to 3).
+unsafe extern "C" fn set_item_solid_size(item: Item, width: ae::A_short, height: ae::A_short) -> E {
+    // SAFETY: it takes numbers.
+    unsafe { set_solid_size(item, 0, width.into(), height.into()) }
+}
+
+/// What the Item suite had of solids before there was a suite for footage.
+pub(super) fn of_items() -> [(&'static str, Stub); 3] {
+    [
+        (
+            "AEGP_GetItemSolidColor",
+            slot!(
+                item_solid_color,
+                unsafe extern "C" fn(Item, *mut ae::AEGP_ColorVal) -> E
+            ),
+        ),
+        (
+            "AEGP_SetSolidColor",
+            slot!(
+                set_item_solid_color,
+                unsafe extern "C" fn(Item, ae::AEGP_ColorVal) -> E
+            ),
+        ),
+        (
+            "AEGP_SetSolidDimensions",
+            slot!(
+                set_item_solid_size,
+                unsafe extern "C" fn(Item, ae::A_short, ae::A_short) -> E
+            ),
+        ),
+    ]
+}
+
 /// AEGP_NewFootage: a file, whether it is there is found out when it is imported.
 unsafe extern "C" fn new_file(
     _: ae::AEGP_PluginID,
