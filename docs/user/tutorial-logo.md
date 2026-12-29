@@ -59,7 +59,7 @@
 
 现在它们是一起上来的。十层还选着：**动画 ▸ 关键帧辅助 ▸ 序列图层…**，① 勾上“重叠”，② 持续时间写 `525`，就是 5 秒 25 帧，点**确定**。
 
-<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/logo-05-sequence-1.webp" alt="“序列图层”窗口：勾着“重叠”，持续时间写着 525" width="100%">
+<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/logo-05-sequence-1.webp" alt="“序列图层”窗口：勾着“重叠”，持续时间写着 525" width="540">
 
 每一层长 6 秒，和前一层重叠这么多，正好晚 5 帧上来。先有天，再有太阳、山、雾，最后是名字。
 
