@@ -6,6 +6,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use crate::level::Kind;
+
 /// Environment variable: BAE takes the graphics card to have so many MiB of memory, of
 /// which other programs have none (never more than there is). To see how it gets on with
 /// a small one.
@@ -45,17 +47,36 @@ pub fn small_card() -> bool {
 
 /// Before the device is made on `adapter`: what kind of computer that is ([`crate::level`]).
 pub(crate) fn begin(adapter: &wgpu::Adapter, software: bool) {
-    use crate::level::{Kind, Machine, on};
-    let kind = match own_memory(adapter) {
+    use crate::level::{Machine, on};
+    let integrated = adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu;
+    let kind = kind_of(software, integrated, own_memory(adapter));
+    #[cfg(windows)]
+    if is_small(kind) {
+        be_small();
+    }
+    let ram = bae_platform::memory::total_bytes().unwrap_or(0);
+    on(Machine { kind, ram });
+}
+
+/// What BAE draws on, with `own` bytes of what the system calls its own memory. Graphics in
+/// the processor are that whatever they say: AMD's have 512 MB to 4 GB of the computer's
+/// memory set aside, and use as much again and more of the rest.
+fn kind_of(software: bool, integrated: bool, own: u64) -> Kind {
+    match own {
         _ if software => Kind::Software,
         _ if cfg!(target_vendor = "apple") => Kind::Unified,
+        _ if integrated => Kind::Integrated,
         0 if cfg!(windows) => Kind::Integrated,
         // The system does not tell: as if it were a usual card.
         0 => Kind::Card(8 << 30),
         card => Kind::Card(card),
-    };
-    let ram = bae_platform::memory::total_bytes().unwrap_or(0);
-    on(Machine { kind, ram });
+    }
+}
+
+/// Whether that is a [`small_card`].
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_small(kind: Kind) -> bool {
+    matches!(kind, Kind::Card(own) if own < SMALL_CARD)
 }
 
 /// The memory of its own a graphics card has, where the system tells; 0: none.
@@ -64,7 +85,7 @@ fn own_memory(_adapter: &wgpu::Adapter) -> u64 {
     0
 }
 
-/// The memory of its own a graphics card has; 0: none. Whether it is a [`small_card`].
+/// The memory of its own a graphics card has; 0: none.
 #[cfg(windows)]
 fn own_memory(adapter: &wgpu::Adapter) -> u64 {
     /// Less is set aside of the computer's memory for a GPU that has none of its own.
@@ -76,9 +97,6 @@ fn own_memory(adapter: &wgpu::Adapter) -> u64 {
     };
     let card = desc.map_or(0, |desc| desc.DedicatedVideoMemory as u64);
     let card = card.min(pretended_card().unwrap_or(u64::MAX));
-    if (OWN..SMALL_CARD).contains(&card) {
-        be_small();
-    }
     if card < OWN { 0 } else { card }
 }
 
@@ -212,4 +230,33 @@ fn by_label(report: &wgpu::AllocatorReport) -> String {
         );
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::level::{Level, Limits, Machine};
+
+    /// A Ryzen's graphics with 2 GB of the computer's 16 set aside, which says a little less.
+    #[test]
+    #[cfg(not(target_vendor = "apple"))]
+    fn graphics_in_the_processor_are_no_small_card() {
+        let gib = 1_u64 << 30;
+        for own in [0, 512 << 20, 2 * gib, 4 * gib] {
+            let kind = kind_of(false, true, own);
+            assert_eq!(kind, Kind::Integrated);
+            assert!(!is_small(kind));
+        }
+        let machine = |ram| Machine {
+            kind: kind_of(false, true, 2 * gib),
+            ram,
+        };
+        for ram in [16 * gib, 15 * gib + gib / 2] {
+            assert_eq!(Level::of(machine(ram)), Level::Medium);
+            assert!(Limits::of(Level::Medium, machine(ram)).most >= 4 * gib);
+        }
+        // A card of its own with as much is one.
+        assert!(is_small(kind_of(false, false, 2 * gib)));
+        assert!(!is_small(kind_of(false, false, 4 * gib)));
+    }
 }

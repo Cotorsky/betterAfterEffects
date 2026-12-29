@@ -364,6 +364,11 @@ pub struct Shares {
 /// uses the system's memory, or the system does not tell. Goes through all processes: tens
 /// of milliseconds.
 pub fn shares(plugins: &[u32]) -> Option<Shares> {
+    // (What graphics in the processor have set aside is the least of what they use.)
+    let machine = bae_gpu::level::machine();
+    if machine.is_some_and(|machine| machine.kind == bae_gpu::level::Kind::Integrated) {
+        return None;
+    }
     let memory = gpu_memory().filter(|memory| memory.beside.is_none())?;
     let (users, used) = (system::graphics_card_users(), system::graphics_card_used()?);
     let name = bae_platform::process::program_name;

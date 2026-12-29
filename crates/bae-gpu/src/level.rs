@@ -152,7 +152,7 @@ impl Limits {
         let shared = match machine.kind {
             Kind::Card(_) => u64::MAX,
             _ if machine.ram == 0 => 2 * GIB,
-            _ => machine.ram / 8,
+            _ => gb(machine.ram) * GIB / 8,
         };
         match level {
             Level::Low => Limits {
