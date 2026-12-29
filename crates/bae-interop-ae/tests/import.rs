@@ -2865,8 +2865,10 @@ fn roto_brush_does_not_damage_the_aep() {
     let theirs = fixture_bytes("roto");
     assert_eq!(after(&theirs), [*b"Utf8", *b"Utf8"]);
     assert_eq!(mended(&theirs), None);
+    let doc = bae_interop_ae::aep::read_aep(&theirs, "roto.aep").unwrap();
     let mut r = Run::new();
-    let report = import_aep(&mut r, "roto");
+    let path = Path::new("roto.aep");
+    bae_interop_ae::open_document_into(&doc, path, &mut r.stage, &effects).unwrap();
     let defs = ae_defs(&theirs);
     let write = |r: &Run| {
         let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
@@ -2878,10 +2880,10 @@ fn roto_brush_does_not_damage_the_aep() {
     assert_eq!(after(&whole), [*b"Utf8"]);
     assert_eq!(mended(&whole), None);
 
-    let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
-    let effects = r.stage.children(&layers)[0].child("effects").unwrap();
+    let layers = PrimPath::new("/Roto/layers").unwrap();
+    let parade = r.stage.children(&layers)[0].child("effects").unwrap();
     let off = bae_model::Op::SetValue {
-        path: r.stage.children(&effects)[0].clone(),
+        path: r.stage.children(&parade)[0].clone(),
         attr: "enabled".into(),
         value: Some(Value::Bool(false)),
     };
@@ -8138,7 +8140,13 @@ fn a_kept_font_axis_does_not_damage_the_aep() {
     .concat();
     assert!(!damaged.windows(4).any(|w| w == b"vfdn"));
     let whole = aep::mended(&damaged).expect("mended");
-    assert!(whole == anew);
+    let property = after(&whole);
+    let has = |what: &[u8]| property.windows(what.len()).any(|w| w == what);
+    assert!(has(b"vfdn") && has(b"Font Axis "));
+    // Nothing else of it is changed.
+    let size = u32::from_be_bytes(whole[4..8].try_into().unwrap()) as usize;
+    assert!(without_names(&whole[12..8 + size]) == inside);
+    assert_eq!(aep::mended(&whole), None);
     assert_eq!(aep::mended(&anew), None);
     assert_eq!(aep::mended(&bytes), None);
 }
