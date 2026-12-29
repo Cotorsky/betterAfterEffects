@@ -176,7 +176,11 @@ impl bae_model::Command for SetSolidSettings {
         } else {
             (item, users)
         };
-        set(tx, &solid, "name", Value::String(name.clone()))?;
+        if fork {
+            set(tx, &solid, "name", Value::String(name.clone()))?;
+        } else {
+            crate::rename::rename(tx, &solid, &name)?;
+        }
         set(tx, &solid, "width", Value::Int(i64::from(width)))?;
         set(tx, &solid, "height", Value::Int(i64::from(height)))?;
         set(tx, &solid, "pixel_aspect", Value::Float(pixel_aspect))?;
@@ -188,7 +192,7 @@ impl bae_model::Command for SetSolidSettings {
             for l in &affected {
                 let layer_name = tx.stage().prim(l).map(|v| query::display_name(&v));
                 if name != old.name && layer_name.as_deref() == Some(old.name.as_str()) {
-                    set(tx, l, "name", Value::String(name.clone()))?;
+                    crate::rename::rename(tx, l, &name)?;
                 }
             }
             Ok(())

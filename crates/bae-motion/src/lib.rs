@@ -119,6 +119,7 @@ pub mod puppet;
 pub mod query;
 pub mod renumber;
 mod reparent;
+mod rename;
 pub mod replace_source;
 pub mod roto;
 pub mod scene_edit;
@@ -201,9 +202,8 @@ pub use time::{
 
 /// Register every motion command.
 pub fn register_commands(r: &mut CommandRegistry) {
-    // A rename through `attr.set` rewrites the expressions it breaks, as
-    // AE does (bae_anim::fix_expressions).
-    bae_anim::follow_renames();
+    // Every rename takes along what names the old name.
+    rename::follow_renames();
     let results = [
         r.register(CreateComp),
         r.register(items::DuplicateItems),

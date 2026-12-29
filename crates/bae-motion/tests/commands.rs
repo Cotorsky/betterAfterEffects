@@ -3926,7 +3926,7 @@ fn expressions_go_with_a_renamed_layer_in_one_step() {
     };
     set(
         &mut fx,
-        "opacity",
+        "transform:opacity",
         "thisComp.layer(\"Guide\").transform.opacity / 2",
     );
     set(

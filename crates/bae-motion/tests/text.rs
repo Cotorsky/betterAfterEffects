@@ -66,7 +66,8 @@ fn point_and_paragraph_text_in_one_step() {
     );
     let layer = p(&out["path"]);
     // Named after its first line.
-    assert_eq!(query::display_name_of(&fx.stage, &layer), "Hello");
+    // (All of its text in one line: AE 26.2.1.)
+    assert_eq!(query::display_name_of(&fx.stage, &layer), "Hello World");
     let d = fx.doc(&layer);
     assert_eq!(d.text, "Hello\nWorld");
     assert_eq!(d.style.font_size, bae_motion::text::DEFAULT_SIZE);

@@ -9,17 +9,15 @@
 //!   its quotes; a longer name containing it (`"ctrlbox"`) stays;
 //! - expressions on locked layers stay (AE stops there with an error).
 //!
-//! BAE does this in the commands that rename (`attr.set` on `name`,
-//! `layer.set_name`, a text layer's new text), so the rename and the
-//! expressions it fixes are one undo step. A script's `layer.name = …` and
-//! `replaceSource(item, false)` leave the expressions, as in AE.
+//! BAE does this in every command that gives something another name
+//! ([`bae_model::commands::set_rename_follower`], `bae_motion::rename`), so the
+//! rename and the expressions it fixes are one undo step. A script's
+//! `layer.name = …` and `replaceSource(item, false)` leave the expressions, as
+//! in AE.
 
 use std::collections::BTreeSet;
 
-use bae_model::commands::{RenameFollower, set_rename_follower};
-use bae_model::{
-    Change, CommandError, Expression, Op, PrimPath, PrimView, Stage, Time, Transaction,
-};
+use bae_model::{Change, Expression, Op, PrimPath, PrimView, Stage, Time, Transaction};
 
 use crate::Evaluator;
 
@@ -43,32 +41,18 @@ const NAMED: &[&str] = &[
     "TextAnimator",
     "TextSelector",
     "Asset",
+    "EssentialProperty",
 ];
 
-/// Installs AE's rule for the renames `attr.set` makes (process-wide).
-pub fn follow_renames() {
-    set_rename_follower(std::sync::Arc::new(Follow));
-}
-
-struct Follow;
-
-impl RenameFollower for Follow {
-    fn renamed(
-        &self,
-        tx: &mut Transaction<'_>,
-        path: &PrimPath,
-        old: &str,
-        new: &str,
-    ) -> Result<(), CommandError> {
-        let named = tx
-            .stage()
-            .prim(path)
-            .and_then(|v| v.prim_type().cloned())
-            .is_some_and(|t| NAMED.contains(&t.as_str()));
-        if named {
-            fix_expressions(tx, old, new);
-        }
-        Ok(())
+/// The expressions that name `path`, called `old` until now, name it `new`.
+pub fn follow_rename(tx: &mut Transaction<'_>, path: &PrimPath, old: &str, new: &str) {
+    let named = tx
+        .stage()
+        .prim(path)
+        .and_then(|v| v.prim_type().cloned())
+        .is_some_and(|t| NAMED.contains(&t.as_str()));
+    if named {
+        fix_expressions(tx, old, new);
     }
 }
 
