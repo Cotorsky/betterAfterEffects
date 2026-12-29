@@ -334,6 +334,19 @@ fn last_words(outcomes: &[crash::EmergencyOutcome]) -> String {
     }
 }
 
+/// Ends BAE with the lost device and all that uses it still in place: saves as a crash does,
+/// says what happened, and stops the process without taking anything down.
+#[cfg(windows)]
+fn end_as_it_is(reason: &str) -> ! {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    crash::hold_other_crashes();
+    let outcomes = crash::report_fatal(&format!("{}: {reason}", crate::emergency::CARD_GONE));
+    win_stuck::say(&last_words(&outcomes));
+    // SAFETY: this process ends here; no thread of it goes on.
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+    std::process::exit(1)
+}
+
 /// [`last_words`] of a crash.
 #[cfg(windows)]
 fn farewell(outcomes: &[crash::EmergencyOutcome]) {
@@ -4043,6 +4056,16 @@ impl Shell {
         if !view.gpu.is_lost() {
             self.view = Some(view);
             return;
+        }
+        // Windows took the device away, and gives no other while anything in this process
+        // holds it. Taken down under the threads that work with it BAE crashes, before
+        // anything is saved: so nothing is touched, and what is not saved comes first.
+        #[cfg(windows)]
+        if self.smoke.is_none()
+            && let Some(reason) = view.gpu.removed_reason()
+        {
+            self.view = Some(view);
+            end_as_it_is(&reason);
         }
         self.recoveries += 1;
         let info = view.gpu.lost_info();
