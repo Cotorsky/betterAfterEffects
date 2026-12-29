@@ -7336,6 +7336,21 @@ pub(crate) fn chinese_text_in(text: &str, room: usize) -> Option<Vec<u8>> {
     }))
 }
 
+/// The name (`which` 1) or category (2) of the effect `names` for a plug-in that reads AE's
+/// Chinese version. Never with a question mark: a name with a letter that cannot be written is the
+/// match name instead, as a whole; a category, and a match name that cannot be written either, is
+/// what it has of ASCII (the match name would be a category of its own for each effect).
+pub(crate) fn chinese_name(names: &[String; 3], which: usize, room: usize) -> Vec<u8> {
+    let match_name = (which == 1).then_some(&names[0]);
+    let mut whole = std::iter::once(&names[which]).chain(match_name);
+    let written = whole.find_map(|name| chinese_text_in(name, room));
+    written.unwrap_or_else(|| {
+        let ascii = |c: &char| c.is_ascii() && *c != '?';
+        let plain: String = names[which].chars().filter(ascii).collect();
+        text_in(plain.trim(), room, |text| text.as_bytes().to_vec())
+    })
+}
+
 #[cfg(windows)]
 fn chinese(text: &str) -> Option<Vec<u8>> {
     #[link(name = "kernel32")]
@@ -11003,6 +11018,23 @@ pub(crate) mod tests {
         let kept = from_platform_text(&said[..said.len() - 1]);
         assert!(said.len() <= 32 && kept.len() >= 2 * 10, "{kept}");
         assert!(name.starts_with(&kept));
+    }
+
+    /// What a plug-in is told for names that cannot be written in Chinese: something whole.
+    #[test]
+    #[cfg(any(windows, target_os = "macos"))]
+    fn names_that_cannot_be_written_have_no_question_mark() {
+        let names = |of: [&str; 3]| of.map(str::to_owned);
+        let said = |of, which| chinese_name(&names(of), which, 48);
+        let blur = ["ADBE Blur", "\u{6a21}\u{7cca}", "\u{6a21}\u{7cca}"];
+        assert_eq!(said(blur, 1), b"\xc4\xa3\xba\xfd\0");
+        assert_eq!(said(blur, 2), b"\xc4\xa3\xba\xfd\0");
+        let glow = ["MKR Glow", "Gl\u{f6}w\u{2122}", "M\u{f6}ker FX"];
+        assert_eq!(said(glow, 1), b"MKR Glow\0");
+        assert_eq!(said(glow, 2), b"Mker FX\0");
+        let none = ["MKR Gl\u{f6}w", "Gl\u{f6}w 2", ""];
+        assert_eq!(said(none, 1), b"Glw 2\0");
+        assert_eq!(said(none, 2), b"\0");
     }
 
     /// A handle of nothing has no address, and grows and goes like others.
