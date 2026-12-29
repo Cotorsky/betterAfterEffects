@@ -78,18 +78,25 @@ class Market(Mouse):
         assert until(lambda: self.rects("^All Plug-ins$"), 30, None), "no market"
 
     def close_market(self):
+        """With the cross of its window: that is the system's, or BAE draws the window into its own where
+        there is no graphics card."""
         for window in self.floating():
             U.PostMessageW(window, 0x0010, 0, 0)
-        until(lambda: not self.rects("^All Plug-ins$"), 20, None)
+        if self.rects("^All Plug-ins$") and not self.floating():
+            left, top, right, bottom = self.rect("^Plug-in Market.*Close$")
+            self.hand.click(((left + right) / 2, (top + bottom) / 2))
+        gone = until(lambda: not self.rects("^All Plug-ins$"), 20, None)
+        assert gone, f"the market does not close: {sorted(self.names('.'))[:80]}"
         self.bae.front()
 
     def names(self, pattern):
         return {n[0] for n in self.panels.read() if re.search(pattern, n[0])}
 
     def cards(self):
-        r = W.RECT()
-        U.GetWindowRect(self.floating()[0], C.byref(r))
-        return (r.left * 0.4 + r.right * 0.6, (r.top + r.bottom) / 2)
+        """The middle of where the cards are, or what is installed: right of the categories, below the field."""
+        left = self.rect("^All Plug-ins$")
+        right = self.rect(r"^Install from File")
+        return ((left[2] + right[2]) / 2, right[3] + 260)
 
     def push(self, pattern, seconds=40):
         """Clicks what is named so, scrolling to it if it is a card farther down."""
