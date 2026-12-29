@@ -2847,6 +2847,55 @@ fn the_obsolete_texts_round_trip() {
     assert_eq!(of(103), None);
 }
 
+/// After Effects has a text of its own between the name of a Roto Brush and the effect
+/// (roto: an empty one, before a stroke is drawn), and says that data of the file is missing
+/// where there is none (26.2.1). BAE does not know it: it is put back whenever a file is saved,
+/// into a new one, into After Effects' own whose brush was changed, and into one saved before.
+#[test]
+fn roto_brush_does_not_damage_the_aep() {
+    use bae_interop_ae::aep::{encode, mended, patch};
+    // What follows each time the effect's name is said.
+    fn after(bytes: &[u8]) -> Vec<[u8; 4]> {
+        let mut name = b"tdmn\0\0\0\x28ADBE Samurai".to_vec();
+        name.resize(48, 0);
+        let at = (0..bytes.len() - 52).filter(|i| bytes[*i..].starts_with(&name));
+        at.map(|i| bytes[i + 48..i + 52].try_into().unwrap())
+            .collect()
+    }
+    let theirs = fixture_bytes("roto");
+    assert_eq!(after(&theirs), [*b"Utf8", *b"Utf8"]);
+    assert_eq!(mended(&theirs), None);
+    let mut r = Run::new();
+    let report = import_aep(&mut r, "roto");
+    let defs = ae_defs(&theirs);
+    let write = |r: &Run| {
+        let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
+        encode(&doc, &defs).unwrap()
+    };
+    let new = write(&r);
+    assert_eq!(after(&new), [*b"LIST"]);
+    let whole = mended(&new).expect("mended");
+    assert_eq!(after(&whole), [*b"Utf8"]);
+    assert_eq!(mended(&whole), None);
+
+    let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
+    let effects = r.stage.children(&layers)[0].child("effects").unwrap();
+    let off = bae_model::Op::SetValue {
+        path: r.stage.children(&effects)[0].clone(),
+        attr: "enabled".into(),
+        value: Some(Value::Bool(false)),
+    };
+    let author = r.author.clone();
+    r.stage
+        .transact(&author, "test", |tx| tx.apply(off))
+        .unwrap();
+    let changed = patch(&theirs, &new, &write(&r)).unwrap();
+    assert_eq!(after(&changed), [*b"Utf8", *b"LIST"]);
+    let whole = mended(&changed).expect("mended");
+    assert_eq!(after(&whole), [*b"Utf8", *b"Utf8"]);
+    assert_fresh_aep_round_trip("roto");
+}
+
 /// A layer of a 3D model's file (model_layer: a GLB After Effects imported) is one
 /// of a model, and stays one in BAE's own `.aep`: AE shows it as a flat picture where
 /// its record does not say so. What BAE notes of the model is no loss.
@@ -8026,4 +8075,70 @@ fn what_the_controls_of_levels_and_hue_saturation_show_is_in_their_data() {
         let rest = aep::without_unwritable(&after, &defs);
         aep::encode(&rest, &defs).unwrap();
     }
+}
+
+/// A text animator's font axis (AE 26, `tests/aep/build_font_axis.jsx`), which BAE keeps: a project that
+/// is written anew has After Effects' name of the property after it. Without that After Effects 26.2.1
+/// says that the file is damaged, and opens nothing of it.
+#[test]
+fn a_kept_font_axis_does_not_damage_the_aep() {
+    use bae_interop_ae::{aep, export};
+    let bytes = fixture_bytes("font_axis");
+    let doc = aep::read_aep(&bytes, "p.aep").unwrap();
+    let mut stage = Stage::new();
+    bae_interop_ae::open_document_into(&doc, Path::new("p.aep"), &mut stage, &effects).unwrap();
+    let now = export::export(&stage, &Default::default());
+    let anew = aep::encode(&now, &ae_defs(&bytes)).unwrap();
+    // From the property's name to the next one.
+    let after = |bytes: &[u8]| -> Vec<u8> {
+        let name = b"ADBE Text VF Axis 1";
+        let at = bytes.windows(name.len()).position(|w| w == name).unwrap();
+        let rest = &bytes[at..];
+        let end = rest.windows(4).position(|w| w == b"tdmn").unwrap();
+        rest[..end].to_vec()
+    };
+    for (bytes, name) in [(&bytes, "字体轴 Weight"), (&anew, "Font Axis wght")] {
+        let property = after(bytes);
+        let has = |what: &[u8]| property.windows(what.len()).any(|w| w == what);
+        assert!(has(b"vfdn") && has(name.as_bytes()), "{name}");
+        assert!(has(b"value+50"), "with its expression");
+    }
+
+    // A file BAE wrote without the names is whole once saved again.
+    fn without_names(chunks: &[u8]) -> Vec<u8> {
+        let (mut at, mut out) = (0, Vec::new());
+        while at + 8 <= chunks.len() {
+            let size = u32::from_be_bytes(chunks[at + 4..at + 8].try_into().unwrap()) as usize;
+            let (tag, data) = (&chunks[at..at + 4], &chunks[at + 8..at + 8 + size]);
+            at += 8 + size.next_multiple_of(2);
+            let data = match tag {
+                b"vfdn" => continue,
+                b"LIST" if !data.starts_with(b"btdk") => {
+                    [&data[..4], &without_names(&data[4..])].concat()
+                }
+                _ => data.to_vec(),
+            };
+            out.extend(tag);
+            out.extend((data.len() as u32).to_be_bytes());
+            out.extend(&data);
+            out.resize(out.len().next_multiple_of(2), 0);
+        }
+        out
+    }
+    let size = u32::from_be_bytes(anew[4..8].try_into().unwrap()) as usize;
+    let inside = without_names(&anew[12..8 + size]);
+    let length = ((inside.len() + 4) as u32).to_be_bytes();
+    let damaged = [
+        b"RIFX",
+        &length[..],
+        &anew[8..12],
+        &inside,
+        &anew[8 + size..],
+    ]
+    .concat();
+    assert!(!damaged.windows(4).any(|w| w == b"vfdn"));
+    let whole = aep::mended(&damaged).expect("mended");
+    assert!(whole == anew);
+    assert_eq!(aep::mended(&anew), None);
+    assert_eq!(aep::mended(&bytes), None);
 }
