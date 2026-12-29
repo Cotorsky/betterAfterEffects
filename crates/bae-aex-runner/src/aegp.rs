@@ -1330,7 +1330,7 @@ unsafe extern "C" fn layer_masked_bounds(
                     false => its.to_comp(seconds),
                 }
             });
-            let bounds = scene::masks_at(id, then).and_then(|m| masks_bounds(&m));
+            let bounds = masks_bounds(&scene::masks_at(id, then));
             let drawn = matches!(its.kind, LayerKind::Text | LayerKind::Shape);
             let bounds = bounds
                 .or_else(|| then.filter(|_| drawn).and_then(|t| scene::drawn_at(id, t)))
