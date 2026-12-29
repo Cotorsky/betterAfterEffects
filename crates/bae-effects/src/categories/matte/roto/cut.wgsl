@@ -673,10 +673,14 @@ fn changed(i: u32) -> bool { return (wide(state[i]).w > 0.5) != held_label(i); }
 fn differ(@builtin(global_invocation_id) id: vec3u) {
     if any(id.xy >= u.size) { return; }
     let p = vec2i(id.xy);
-    var whole = true;
-    for (var k = 0; k < 9; k++) { whole &= changed(held(p + vec2i(k % 3, k / 3) - 1)); }
+    // (Counted: out of Windows' shader compiler `whole &= changed(..)` came true for every
+    // cell, all of the picture was one piece with the stroke, and nothing was put back.)
+    var others = 0u;
+    for (var k = 0; k < 9; k++) {
+        others += select(0u, 1u, changed(held(p + vec2i(k % 3, k / 3) - 1)));
+    }
     let i = at(p);
-    let on = whole || (marks[i] & KIND) != 0u;
+    let on = others == 9u || (marks[i] & KIND) != 0u;
     state_out[i] = tight(vec4f(0.0, 0.0, 0.0, select(0.0, 1.0, on)));
 }
 @compute @workgroup_size(8, 8)
