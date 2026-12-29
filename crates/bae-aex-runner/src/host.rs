@@ -6376,9 +6376,9 @@ impl Module {
         let (at, scale) = (when.at, when.scale);
         let mut in_data = self.in_data(call);
         // SAFETY: the caller's call has its frame.
-        let (input, all, shutter) = unsafe {
+        let (input, shutter) = unsafe {
             let frame = (*call).frame.as_ref().unwrap();
-            (frame.input, frame.all_of_input(), frame.shutter)
+            (frame.input, frame.shutter)
         };
         layer_in_data(
             &mut in_data,
@@ -6395,13 +6395,13 @@ impl Module {
             let part = |degrees: f64| (degrees / 360.0 * 65536.0).round() as ae::PF_Fixed;
             (in_data.shutter_angle, in_data.shutter_phase) = (part(angle), part(phase));
         }
-        // Where the layer's corner is in an input that effects before made larger.
-        let corner = match self.smart() {
-            true => [all.left, all.top],
-            false => [input.origin_x, input.origin_y],
-        };
-        in_data.pre_effect_source_origin_x = (-corner[0]).max(0);
-        in_data.pre_effect_source_origin_y = (-corner[1]).max(0);
+        // Where the layer's corner is in an input that effects before made larger. SmartFX
+        // have that from the rectangles: AE 26.2.1 says 0, 0 to them after a Motion Tile too,
+        // and one that got both laid its dots out from another place (S_WipeDots).
+        if !self.smart() {
+            in_data.pre_effect_source_origin_x = (-input.origin_x).max(0);
+            in_data.pre_effect_source_origin_y = (-input.origin_y).max(0);
+        }
         in_data
     }
 
@@ -8211,11 +8211,11 @@ pub(crate) mod tests {
             *PART.lock().unwrap()
         };
         let part = [-2, -1, 6, 3];
-        assert_eq!(told(None), (part, part, [2, 1]));
+        assert_eq!(told(None), (part, part, [0, 0]));
         let all = [-18, -9, 22, 11];
-        assert_eq!(told(Some(all)), (part, all, [18, 9]));
+        assert_eq!(told(Some(all)), (part, all, [0, 0]));
         // Never less than what it gets.
-        assert_eq!(told(Some([0, 0, 4, 2])), (part, part, [2, 1]));
+        assert_eq!(told(Some([0, 0, 4, 2])), (part, part, [0, 0]));
         module.forget(instance);
     }
 
