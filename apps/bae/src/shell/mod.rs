@@ -3391,7 +3391,8 @@ impl Shell {
             .clone()
     }
 
-    /// Idle time for AE plug-ins that asked for it (AEGP idle hooks), with
+    /// What the AE plug-ins that stay go by ([`bae_aex::stay`]), and
+    /// idle time for effects that asked for it (AEGP idle hooks), with
     /// the active comp and the project's revision; the scripts they run
     /// (AEGP_ExecuteScript) run in ExtendScript's main engine, as in AE.
     /// A plug-in busy rendering gets it on a later tick.
@@ -3405,12 +3406,30 @@ impl Shell {
         let facts = active
             .as_ref()
             .and_then(|c| bae_render::eval::comp_facts(self.document.stage(), c));
+        if self.smoke.is_none()
+            && let Some(view) = &self.view
+            && let Some(owner) = self.owner_window()
+        {
+            let front = view.window.has_focus()
+                || self.floats.borrow().any_focused()
+                || bae_platform::process::is_in_front();
+            bae_aex::stay::tell(owner, front, facts.as_ref(), stamp);
+        }
         let mut changed = false;
-        bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, source| {
-            let inv = Invocation::with_params(
-                bae_script::RUN_SCRIPT,
-                serde_json::json!({ "session": "main", "source": source, "name": plugin }),
-            );
+        bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, asked| {
+            let mut source = asked.source.clone();
+            if let Some(step) = asked.step.as_ref().filter(|step| !step.name.is_empty()) {
+                // (It names the step the user undoes.)
+                let name = serde_json::json!(step.name);
+                source.insert_str(0, &format!("app.beginUndoGroup({name}); "));
+            }
+            let mut params =
+                serde_json::json!({ "session": "main", "source": source, "name": plugin });
+            if let Some(step) = &asked.step {
+                let group = bae_aex::effect::scripts::undo_group(plugin, step);
+                params[bae_model::UNDO_GROUP] = serde_json::json!(group);
+            }
+            let inv = Invocation::with_params(bae_script::RUN_SCRIPT, params);
             let (outcome, output) = self.document.run_with_output(&inv);
             changed |= matches!(outcome, Outcome::Changed);
             let stamp = self.document.stage().revision();
@@ -4907,7 +4926,7 @@ fn feed_event(
     // Numpad keys are their own keys in AE's shortcuts (#261).
     if let WindowEvent::KeyboardInput { event: key, .. } = event
         && let winit::keyboard::PhysicalKey::Code(code) = key.physical_key
-        && let Some(pad) = numpad::key(code, &key.logical_key)
+        && let Some(pad) = numpad::key(code, &key.logical_key, numpad::insert_is_the_pads(held))
     {
         // egui-winit sends no event for numpad `*`: the modifiers held now.
         numpad::rewrite(
