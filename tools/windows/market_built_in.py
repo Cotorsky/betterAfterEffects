@@ -123,7 +123,7 @@ def new_user(exe, out, results):
         for name in OURS:
             good, found = d.finds(name, f"^{name}$")
             results.add(good, f"nothing was installed, and {name} is found: {found}")
-        for word, name in (("半调", "^半调网点$"), ("halftone", "^半调网点$"), ("升起", "升起"), ("入场和出场", "^入场和出场$")):
+        for word, name in (("半调", "^半调网点$"), ("halftone", "^半调网点$"), ("升起", "升起"), ("rise in", "^升起进入$"), ("入场和出场", "^入场和出场$")):
             good, found = d.finds(word, name)
             results.add(good, f"“{word}” finds it: {found}")
         bae.shot("found")
