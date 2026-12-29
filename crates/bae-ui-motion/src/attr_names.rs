@@ -20,6 +20,12 @@ pub(crate) fn of(prim_type: Option<&PrimType>, attr: &str) -> Option<&'static st
     if prim_type == Some(&PrimType::MOTION_TRACKER) && attr != "name" {
         return Some("Motion Tracker Options");
     }
+    if attr.starts_with("model:") && prim_type == Some(&PrimType::ASSET) {
+        return Some("Model");
+    }
+    if attr.starts_with("pressure:") {
+        return Some("Stroke Options");
+    }
     Some(match attr {
         // A layer's switches and columns.
         "enabled" if prim_type == Some(&PrimType::LAYER) => "Video",
@@ -65,6 +71,7 @@ pub(crate) fn of(prim_type: Option<&PrimType>, attr: &str) -> Option<&'static st
         "solid_color" => "Solid Color",
         // Masks and shapes.
         "mode" if prim_type == Some(&PrimType::MASK) => "Mask Mode",
+        "mesh:shape" => "Shape",
         "inverted" => "Inverted",
         "feather_falloff" => "Feather Falloff",
         "roto_bezier" => "RotoBezier",
@@ -119,6 +126,8 @@ pub(crate) fn of(prim_type: Option<&PrimType>, attr: &str) -> Option<&'static st
         "alpha_mode" | "premultiply_color" | "invert_alpha" => "Alpha Interpretation",
         "color_space" => "Color Space",
         "loop" => "Loop",
+        "linear_light" => "Interpret As Linear Light",
+        "has_audio" | "has_video" => "File",
         // The project.
         "bit_depth" => "Color Depth",
         "working_space" => "Working Space",
@@ -128,7 +137,7 @@ pub(crate) fn of(prim_type: Option<&PrimType>, attr: &str) -> Option<&'static st
         "expression_engine" => "Expressions Engine",
         // Markers, strokes and pins.
         "time" => "Time",
-        "chapter" => "Chapter",
+        "chapter" | "cue_point_name" | "frame_target" | "url" | "segment" => "Marker",
         "protected_region" => "Protected Region",
         "diameter" => "Diameter",
         "hardness" => "Hardness",
@@ -136,7 +145,14 @@ pub(crate) fn of(prim_type: Option<&PrimType>, attr: &str) -> Option<&'static st
         "flow" => "Flow",
         "spacing" => "Spacing",
         "channels" | "channel" => "Channel",
+        "tool" | "erase" | "timing" => "Stroke Options",
         "pin_type" => "Pin Type",
+        "rest" => "Position",
+        "mesh" => "Mesh",
+        "scale" => "Scale",
+        "confidence" => "Confidence",
+        "target" | "target_attr" => "Essential Properties",
+        "match_name" | "plugin:id" | "plugin:version" => "Effect",
         "extent" => "Extent",
         "in_front" => "In Front",
         "attach_point" | "attach_offset" => "Attach Point",
@@ -168,7 +184,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Color Depth", "颜色深度"),
     ("Expressions Engine", "表达式引擎"),
     ("Start Time", "开始时间"),
-    ("Chapter", "章节"),
+    ("Model", "模型"),
+    ("Interpret As Linear Light", "解释为线性光"),
     ("Clone Source", "仿制源"),
     // What has no name anywhere: a parameter of an effect that is not here, a
     // setting only After Effects uses.
