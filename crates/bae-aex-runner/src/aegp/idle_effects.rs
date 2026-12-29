@@ -176,10 +176,13 @@ pub(super) fn apply(layer: ae::AEGP_LayerH, name: &str) -> Result<ae::AEGP_Effec
         true => ON_THE_OTHERS,
         false => "",
     };
+    // (AE calls the step so too, unless the plug-in names it: `Apply Effect`, 应用效果.)
     let body = format!(
         "var g = l.property('ADBE Effect Parade'), n = {}, put = []; \
          if (!g || !g.canAddProperty(n)) throw new Error('the layer does not take ' + n); \
-         g.addProperty(n); put.push(g.numProperties); {others} return put.join(',');",
+         app.beginUndoGroup('Apply Effect'); try {{ \
+         g.addProperty(n); put.push(g.numProperties); {others} }} \
+         finally {{ app.endUndoGroup(); }} return put.join(',');",
         quoted(name)
     );
     let put = idle::change_layer(layer, &body)?;
