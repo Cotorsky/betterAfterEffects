@@ -364,3 +364,48 @@ fn a_person_goes_on_after_an_agent() {
     }
     assert_eq!(fx.seen(), after_agent);
 }
+
+/// On two machines: what the agent of one writes over a property, the other person sees and
+/// edits on, and both see the same after it.
+#[test]
+fn another_person_goes_on_after_an_agent() {
+    let mut a = Fx::new();
+    let layer = a.layer.clone();
+    let mut b = Fx::new();
+    b.stage = Stage::new();
+    let layers = [SublayerId::root(), proposal()];
+    b.stage.create_sublayer(proposal(), 0).unwrap();
+    let send = |from: &Fx, to: &mut Fx| {
+        for id in &layers {
+            let has = to.stage.sublayer(id).unwrap().version();
+            let news = from.stage.sublayer(id).unwrap().export_updates(&has);
+            to.stage.import_updates(id, &news.unwrap()).unwrap();
+        }
+    };
+    send(&a, &mut b);
+    assert_eq!(a.seen(), b.seen());
+    a.agent(
+        "attr.set_expression",
+        expression(&layer, POS, "value + [1, 2]"),
+    );
+    a.agent("key.set", key(&layer, OPACITY, S, 33.0));
+    send(&a, &mut b);
+    assert_eq!(b.at(POS, 0.0), Value::Vec3([41.0, 52.0, 0.0]));
+    // The other one drags the layer and adds a keyframe; the first one a keyframe elsewhere.
+    let value = json!({"type": "vec3", "value": [200.0, 100.0, 0.0]});
+    b.user(
+        "attr.set_at",
+        json!({"path": layer, "attr": POS, "time": 0, "value": value}),
+    );
+    b.user("key.set", key(&layer, OPACITY, S / 2, 44.0));
+    send(&b, &mut a);
+    a.user("key.set", key(&layer, OPACITY, 3 * S, 55.0));
+    send(&a, &mut b);
+    assert_eq!(a.seen(), b.seen());
+    for who in [&a, &b] {
+        assert_eq!(who.at(POS, 0.0), Value::Vec3([201.0, 102.0, 0.0]));
+        let spec = query::attr_spec(&who.stage, &layer, OPACITY).unwrap();
+        let times: Vec<i64> = spec.keyframes.keys().map(|t| t.0).collect();
+        assert_eq!(times, [0, S / 2, S, 2 * S, 3 * S]);
+    }
+}
