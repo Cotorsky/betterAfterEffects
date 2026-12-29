@@ -1853,10 +1853,7 @@ pub(crate) fn set_keyframe_targets(
         })
         .cloned()
         .collect();
-    let has_key = |(p, a): &(PrimPath, String)| {
-        query::attr_spec(stage, p, a)
-            .is_some_and(|s| s.keyframes.contains_key(&query::to_key_time(stage, p, now)))
-    };
+    let has_key = |(p, a): &(PrimPath, String)| common::key_here(stage, p, a, now).is_some();
     if !props.is_empty() && props.iter().all(has_key) {
         return (true, props);
     }
@@ -1948,7 +1945,8 @@ pub(crate) fn jump_to_key_with(
     let now = s.time(&info.path);
     let mut times: Vec<Time> = Vec::new();
     for l in &layers {
-        times.extend(layer_key_times(stage, l));
+        let keys = layer_key_times(stage, l).into_iter();
+        times.extend(keys.map(|t| info.nearest_frame(t)));
         let timing = query::layer_timing(stage, l);
         times.push(timing.in_point);
         times.push(timing.out_point - info.frame_duration());
@@ -3991,7 +3989,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             if remove {
                 let keys: Vec<KeyRef> = targets
                     .iter()
-                    .map(|(p, a)| KeyRef::new(p.clone(), a, query::to_key_time(stage, p, now)))
+                    .filter_map(|(p, a)| {
+                        let time = common::key_here(stage, p, a, now)?;
+                        Some(KeyRef::new(p.clone(), a, time))
+                    })
                     .collect();
                 cx.invoke_with("key.delete", json!({ "keys": keys }));
             } else {
@@ -4951,9 +4952,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             let only = inv.params.get("only").and_then(|v| v.as_bool()) == Some(true);
             // The current time in each one's own, and whether it has a keyframe there.
             let here = targets.iter().map(|(_, path)| {
-                let time = query::to_key_time(stage, path, now);
-                let spec = query::attr_spec(stage, path, attr);
-                (time, spec.is_some_and(|a| a.keyframes.contains_key(&time)))
+                let here = common::key_here(stage, path, attr, now);
+                let time = here.unwrap_or_else(|| query::to_key_time(stage, path, now));
+                (time, here.is_some())
             });
             let here: Vec<(Time, bool)> = here.collect();
             // AE 26.2.1: the layer selected first decides for all of them. With a

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use bae_anim::Evaluator;
 use bae_app::Resources;
 use bae_model::{LayerKind, PrimPath, PrimType, Stage, StageEvent, Time, Value};
+use bae_motion::KeyRef;
 use bae_motion::query::{self, CompInfo};
 use bae_ui::Accessible as _;
 use bae_ui::color_picker::{self, ColorEdit};
@@ -1306,10 +1307,11 @@ pub(crate) fn apply_edit_with(
                 .map(|k| k.time)
                 .collect();
             let mut also_keys = Vec::new();
-            if selected.contains(&kt) {
+            let here = key_here(cx.stage, path, attr, t).unwrap_or(kt);
+            if selected.contains(&here) {
                 let from = query::sample_attr(cx.stage, path, attr, kt);
                 let range = value_range(cx.stage, path, attr);
-                for k in selected.into_iter().filter(|k| *k != kt) {
+                for k in selected.into_iter().filter(|k| *k != here) {
                     let v = match (&from, query::sample_attr(cx.stage, path, attr, k)) {
                         (Some(from), Some(base)) if dragged => offset(&base, from, &value, range),
                         _ => value.clone(),
@@ -1325,6 +1327,7 @@ pub(crate) fn apply_edit_with(
                 })
                 .chain(also_keys)
                 .collect();
+            keep_selected(cx.stage, session, &edits);
             // Timeline ▸ Enable Auto-keyframe keys numbers, vectors and
             // colors; menus, checkboxes and Source Text are not (AE).
             let auto_key = auto_key
@@ -1347,7 +1350,111 @@ pub(crate) fn apply_edit_with(
     }
 }
 
-/// A click on the stopwatch of `attr` for every one of `paths`: on, a first
+/// The keyframe of `attr` of `path` the window takes to be at comp time `now`
+/// ([`query::key_near`]), by its own time.
+pub(crate) fn key_here(stage: &Stage, path: &PrimPath, attr: &str, now: Time) -> Option<Time> {
+    let keys = &query::attr_spec(stage, path, attr)?.keyframes;
+    query::key_near(stage, path, keys, query::to_key_time(stage, path, now))
+}
+
+/// The keyframes beside the frame that `edits` of `attr.set_many` bring to it stay
+/// selected there.
+pub(crate) fn keep_selected(stage: &Stage, session: &SharedSession, edits: &[serde_json::Value]) {
+    let mut s = session.lock();
+    if s.selected_keys.is_empty() {
+        return;
+    }
+    for e in edits {
+        let Ok(e) = serde_json::from_value::<bae_motion::keys::ValueEdit>(e.clone()) else {
+            continue;
+        };
+        let keys = query::attr_spec(stage, &e.path, &e.attr).map(|a| &a.keyframes);
+        let here = keys.and_then(|keys| query::key_near(stage, &e.path, keys, e.time));
+        let moved = |k: &&mut KeyRef| {
+            k.path == e.path && k.attr == e.attr && Some(k.time) == here && k.time != e.time
+        };
+        if let Some(k) = s.selected_keys.iter_mut().find(moved) {
+            k.time = e.time;
+        }
+    }
+}
+
+/// What a drag in the picture ends with, `edits` of `attr.set_many`: with the current
+/// time on one of several selected keyframes of a property, the others go along by as
+/// much, as they do under its number.
+pub(crate) fn with_selected_keys(
+    stage: &Stage,
+    selected: &[KeyRef],
+    mut edits: Vec<serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    if selected.len() < 2 {
+        return edits;
+    }
+    let mut also = Vec::new();
+    for e in &edits {
+        let Ok(e) = serde_json::from_value::<bae_motion::keys::ValueEdit>(e.clone()) else {
+            continue;
+        };
+        let same = |k: &&KeyRef| k.path == e.path && k.attr == e.attr;
+        let mut times: Vec<Time> = selected.iter().filter(same).map(|k| k.time).collect();
+        let Some(spec) = query::attr_spec(stage, &e.path, &e.attr) else {
+            continue;
+        };
+        let here = query::key_near(stage, &e.path, &spec.keyframes, e.time);
+        let Some(at) = times.iter().position(|t| Some(*t) == here) else {
+            continue;
+        };
+        times.remove(at);
+        let value = |t: Time| query::sample_attr(stage, &e.path, &e.attr, t);
+        let (from, range) = (value(e.time), value_range(stage, &e.path, &e.attr));
+        for t in times {
+            if let (Some(from), Some(base)) = (&from, value(t)) {
+                let v = offset(&base, from, &e.value, range);
+                also.push(json!({"path": e.path, "attr": e.attr, "time": t, "value": v}));
+            }
+        }
+    }
+    edits.extend(also);
+    edits
+}
+
+/// The navigator's diamond for every one of `props` that has keyframes: off, the ones
+/// at `now` go; on, those without one there get one with the value they have. One undo
+/// step, called as AE calls it.
+pub(crate) fn set_keys_here<'p>(
+    cx: &mut PanelContext<'_>,
+    props: impl IntoIterator<Item = (&'p PrimPath, &'p str)>,
+    on: bool,
+    now: Time,
+) {
+    let stage = cx.stage;
+    let (mut keys, mut edits) = (Vec::new(), Vec::new());
+    for (path, attr) in props {
+        if !query::attr_spec(stage, path, attr).is_some_and(|s| s.is_animated()) {
+            continue;
+        }
+        let time = query::to_key_time(stage, path, now);
+        match key_here(stage, path, attr, now) {
+            Some(key) if !on => keys.push(KeyRef::new(path.clone(), attr, key)),
+            None if on => {
+                if let Some(v) = query::sample_attr(stage, path, attr, time) {
+                    edits.push(json!({"path": path, "attr": attr, "time": time, "value": v}));
+                }
+            }
+            _ => {}
+        }
+    }
+    cx.one_step_named("Toggle Keyframes", |cx| {
+        if !keys.is_empty() {
+            cx.invoke_with("key.delete", json!({ "keys": keys }));
+        }
+        if !edits.is_empty() {
+            cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+        }
+    });
+}
+
+/// A click on the stopwatch of every one of `props`: on, a first
 /// keyframe now; off, no keyframes. One undo step, called as AE calls it.
 pub(crate) fn set_stopwatches<'p>(
     cx: &mut PanelContext<'_>,
