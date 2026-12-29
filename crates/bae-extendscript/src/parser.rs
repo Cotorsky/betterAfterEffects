@@ -577,6 +577,11 @@ impl<'s> Parser<'s> {
 
     fn assignment_inner(&mut self, no_in: bool) -> R<Expr> {
         let target = self.conditional(no_in)?;
+        self.assigned(target, no_in)
+    }
+
+    /// `target`, or what is assigned to it.
+    fn assigned(&mut self, target: Expr, no_in: bool) -> R<Expr> {
         let op = match &self.cur.tok {
             Tok::Punct("=") => None,
             Tok::Punct(p)
@@ -603,23 +608,28 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// AE reads `a ? b : c ? d : e` as `(a ? b : c) ? d : e`.
     fn conditional(&mut self, no_in: bool) -> R<Expr> {
-        let test = self.binary(0, no_in)?;
-        if !self.eat("?")? {
-            return Ok(test);
+        let mut test = self.binary(0, no_in)?;
+        let mut links = 0;
+        while self.eat("?")? {
+            self.link(&mut links)?;
+            let then = self.assignment(false)?;
+            self.expect(":")?;
+            let otherwise = if self.host {
+                self.assignment(no_in)?
+            } else {
+                let value = self.binary(0, no_in)?;
+                self.assigned(value, no_in)?
+            };
+            test = Expr::Cond(Box::new(test), Box::new(then), Box::new(otherwise));
         }
-        let then = self.assignment(false)?;
-        self.expect(":")?;
-        let otherwise = self.assignment(no_in)?;
-        Ok(Expr::Cond(
-            Box::new(test),
-            Box::new(then),
-            Box::new(otherwise),
-        ))
+        Ok(test)
     }
 
     /// The binary operator at the cursor and its precedence (higher binds
-    /// tighter).
+    /// tighter). In AE `&&` binds no tighter than `||`, and `&` and `^` no
+    /// tighter than `|`: they go from left to right.
     fn binary_op(&self, no_in: bool) -> Option<(u8, &'static str)> {
         let tok: &'static str = match &self.cur.tok {
             Tok::Punct(p) => p,
@@ -628,6 +638,8 @@ impl<'s> Parser<'s> {
             _ => return None,
         };
         let prec = match tok {
+            "||" | "&&" if !self.host => 1,
+            "|" | "^" | "&" if !self.host => 3,
             "||" => 1,
             "&&" => 2,
             "|" => 3,

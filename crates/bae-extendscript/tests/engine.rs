@@ -473,6 +473,56 @@ fn what_after_effects_reads_too() {
     }
 }
 
+/// ExtendScript goes through conditions, through `&&` with `||` and through `&`, `^` with `|` from
+/// left to right (each measured in AE 26.2.1).
+#[test]
+fn conditions_and_logic_go_from_left_to_right() {
+    for (src, says) in [
+        ("true ? 'a' : true ? 'b' : 'c'", "b"),
+        ("true ? '' : true ? 'b' : 'c'", "c"),
+        ("true ? 'a' : (true ? 'b' : 'c')", "a"),
+        ("false ? 1 : false ? 2 : true ? 3 : 4", "3"),
+        ("false ? 1 : true ? 0 : false ? 3 : 4", "4"),
+        ("true ? 'a' : false || true ? 'b' : 'c'", "b"),
+        ("true || false && false", "false"),
+        ("true || 0 && 'x'", "x"),
+        ("'a' || ('b' && 'c')", "a"),
+        ("0 || 1 && 2 || 0 && 5", "5"),
+        ("0 && 1 || 1 && 0 || 7", "7"),
+        ("1 | 2 & 0", "0"),
+        ("8 | 6 & 3", "2"),
+        ("1 ^ 3 & 2", "2"),
+        ("1 | 1 ^ 1 & 0", "0"),
+        ("1 | 1 ^ 1", "0"),
+        // As in the standard.
+        ("5 & 6 == 6", "1"),
+        ("2 == 2 < 2", "false"),
+        ("1 + 1 == 2 && 1", "1"),
+        ("true ? 1 : 2, 9", "9"),
+    ] {
+        assert_eq!(run(&format!("return ({src})")), says, "{src}");
+    }
+    // What is assigned in a branch, and how often each side is asked.
+    for (src, says) in [
+        ("var x = 0; true ? x = 1 : x = 2; return x", "1"),
+        ("var x = 0; false ? x = 1 : x = 2; return x", "2"),
+        ("var x = 0, y = true ? 7 : x = 5; return y + ',' + x", "7,0"),
+        (
+            "var n = 0; function f(v) { n++; return v } true ? f(1) : f(2) ? f(3) : f(4); return n",
+            "2",
+        ),
+        (
+            "var n = 0; function f(v) { n++; return v } f(0) || f(1) && f(0) || f(2); return n",
+            "4",
+        ),
+    ] {
+        assert_eq!(run(src), says, "{src}");
+    }
+    // Eval and Function read alike.
+    assert_eq!(run("return eval(\"1 || 0 && 'x'\")"), "x");
+    assert_eq!(run("return new Function(\"return 1 || 0 && 'x'\")()"), "x");
+}
+
 #[test]
 fn strings_numbers_and_math() {
     assert_eq!(

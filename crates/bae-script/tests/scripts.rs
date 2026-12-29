@@ -1953,6 +1953,25 @@ fn layer_and_path_parameters_are_indices() {
     assert_eq!(out, norm(json!([1, 3, 1, true, true])));
 }
 
+/// The match names, names and order of the properties of shapes, text and layers: what AE 26.2.1
+/// (in English) says to the same script.
+#[test]
+fn properties_are_named_and_ordered_as_in_after_effects() {
+    let out = Fx::new().ok(include_str!("compat/property-tree.jsx"));
+    let ours: Vec<&str> = out.as_str().unwrap().lines().collect();
+    let theirs: Vec<&str> = include_str!("compat/property-tree.txt").lines().collect();
+    for (n, (a, b)) in ours.iter().zip(&theirs).enumerate() {
+        assert_eq!(
+            a,
+            b,
+            "line {}, after {:?}",
+            n + 1,
+            &theirs[n.saturating_sub(3)..n]
+        );
+    }
+    assert_eq!(ours.len(), theirs.len());
+}
+
 /// Text ▸ Path Options and More Options as AE 26.2.1 has them: where they are,
 /// what they start with, what they refuse and with which words.
 #[test]

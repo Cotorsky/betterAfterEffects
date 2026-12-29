@@ -46,13 +46,23 @@ fn precedence_and_associativity() {
             })
         }
     );
+    // AE's scripts go from left to right; BAE's own host code is the standard's.
     assert_eq!(
         expr("x || y && z"),
         Expr::Logical(
-            LogicalOp::Or,
-            name("x"),
-            Box::new(Expr::Logical(LogicalOp::And, name("y"), name("z")))
+            LogicalOp::And,
+            Box::new(Expr::Logical(LogicalOp::Or, name("x"), name("y"))),
+            name("z")
         )
+    );
+    let mut host = parse_host("x || y && z").unwrap();
+    assert!(
+        host.body.remove(0).kind
+            == StmtKind::Expr(Expr::Logical(
+                LogicalOp::Or,
+                name("x"),
+                Box::new(Expr::Logical(LogicalOp::And, name("y"), name("z")))
+            ))
     );
 }
 
