@@ -334,12 +334,14 @@ fn last_words(outcomes: &[crash::EmergencyOutcome]) -> String {
     }
 }
 
-/// Ends BAE with the lost device and all that uses it still in place: saves as a crash does,
-/// says what happened, and stops the process without taking anything down.
+/// The one way out on Windows when the graphics card is gone, with the lost device and all that
+/// uses it still in place: saves as a crash does, says what happened, and stops the process
+/// without taking anything down.
 #[cfg(windows)]
 fn end_as_it_is(reason: &str) -> ! {
     use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
     crash::hold_other_crashes();
+    win_stuck::hold_other_faults();
     let outcomes = crash::report_fatal(&format!("{}: {reason}", crate::emergency::CARD_GONE));
     win_stuck::say(&last_words(&outcomes));
     // SAFETY: this process ends here; no thread of it goes on.
@@ -4128,10 +4130,14 @@ impl Shell {
     /// system's message box says so ([`run`]).
     fn end_without_gpu(&mut self, event_loop: &ActiveEventLoop, error: &anyhow::Error) {
         if self.smoke.is_none() {
-            let outcomes =
-                crash::report_fatal(&format!("{}: {error:#}", crate::emergency::CARD_GONE));
-            self.last_words = Some(last_words(&outcomes));
-            crash::set_farewell(None);
+            #[cfg(windows)]
+            end_as_it_is(&format!("{error:#}"));
+            #[cfg(not(windows))]
+            {
+                let outcomes =
+                    crash::report_fatal(&format!("{}: {error:#}", crate::emergency::CARD_GONE));
+                self.last_words = Some(last_words(&outcomes));
+            }
         }
         self.fail(event_loop, error);
     }
