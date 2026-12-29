@@ -37,6 +37,16 @@ def ready(exe, out, home=None, comp=True):
     return bae, d
 
 
+def head(d):
+    """The panel's name on its tab. (A window of its own is called like it, too.)"""
+    d.rect(HERE)
+    return min(d.rects(HERE), key=lambda r: r[3] - r[1])
+
+
+def middle(box):
+    return (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+
+
 def places(d):
     """Where the panels' names are (the first of each, from the top)."""
     return {name: [round(v) for v in found[0]] for name in PANELS if (found := d.rects(f"^{name}$"))}
@@ -45,7 +55,7 @@ def places(d):
 def list_there(d):
     """Effects & Presets shows its list."""
     if not d.rects(f"^{OPEN}$|^{BELOW[0]}$|Animation Presets"):
-        d.hand.click(d.middle(HERE))
+        d.hand.click(middle(head(d)))
         d.settle()
 
 
@@ -56,7 +66,7 @@ def is_open(d):
 
 def remembered(d):
     """Whether the category is open, and how far below the panel's name (in points) its list is."""
-    bottom, scale = d.rect(HERE)[3], d.bae.scale()
+    bottom, scale = head(d)[3], d.bae.scale()
     found = {name: d.rects(f"^{name}$") for name in (OPEN, *BELOW)}
     # (Of the effects of a category one is called like the next category.)
     return is_open(d), {name: round((rects[-1][1] - bottom) / scale) for name, rects in found.items() if rects}
@@ -69,7 +79,7 @@ def alike(a, b):
 
 
 def panel_menu(d, item):
-    d.hand.click(d.middle(HERE), button="right")
+    d.hand.click(middle(head(d)), button="right")
     d.settle()
     d.hand.click(d.middle(f"^{item}$"))
     d.settle()
@@ -77,8 +87,8 @@ def panel_menu(d, item):
 
 def types(d, results, where):
     """Types a word slowly into the search field, then takes it out again."""
-    left, _, _, bottom = d.rect(HERE)
-    d.hand.click((left + 60, bottom + 14 * d.bae.scale()))
+    left, _, _, bottom = head(d)
+    d.hand.click((left + 60, bottom + 10 * d.bae.scale()))
     for letter in "tint":
         write(letter)
         d.settle(2)
@@ -107,8 +117,8 @@ def moves(exe, out, results):
         print("docked:", before, places(d), flush=True)
         for where, move in (
             ("in its own window", lambda: panel_menu(d, "Undock Panel")),
-            ("docked again", lambda: d.menu("Window", "Workspace", "Reset to Saved Layout")),
-            ("over all others", lambda: (d.hand.go(d.middle(HERE)), press("`"), d.settle())),
+            ("docked again", lambda: d.menu("Window", "Workspace", "Reset “Default” to Saved Layout")),
+            ("over all others", lambda: (d.hand.go(middle(head(d))), press("`"), d.settle())),
             ("and back", lambda: (press("`"), d.settle())),
         ):
             move()
@@ -151,11 +161,13 @@ def from_before(old, exe, out, results):
     try:
         list_there(d)
         # The Project panel wider, a panel closed, another in its own window.
-        edge = d.rect("^Composition$", (321, 80, 1600, 730))
-        y = edge[3] + 200
-        x = next((r[2] for r in d.rects("^Project$") if r[2] > 200), edge[0]) + 1
+        inside = (321, 80, 1600, 730)
+        edge = d.rect("^Composition$", inside)
+        x, y = edge[0] - 2 * bae.scale(), edge[1] + 300
         d.hand.drag((x, y), (x + 80, y))
         d.settle()
+        moved = d.rect("^Composition$", inside)
+        results.add(moved[0] - edge[0] > 60, f"the Project panel is wider: {edge[0]} to {moved[0]}")
         d.hand.click(d.middle("^Align$|^Audio$"), button="right")
         d.settle()
         d.hand.click(d.middle("^Close Panel$"))
