@@ -989,7 +989,8 @@ fn long_dependency_chains_are_followed_by_one_property_too() {
                     &earlier,
                 );
             }
-            // A circle longer than the stack: cut somewhere, and the rest goes on.
+            // A circle longer than the stack: the one that is being worked out is read without
+            // its expression (AE 26.2.1 has 7, 6, 5, 4, 3, 2, 1).
             for i in 0..7 {
                 let l = b.layer(MAIN, &format!("c{i}"), "null");
                 let next = format!("thisComp.layer('c{}').rotation + 1", (i + 1) % 7);
@@ -1027,9 +1028,12 @@ fn long_dependency_chains_are_followed_by_one_property_too() {
                 );
             }
         }
-        let in_a_circle = p(&format!("{MAIN}/layers/c3"));
-        let alone = e.evaluate_attribute(&s, &in_a_circle, "transform:rotation", Time::ZERO);
-        assert!(matches!(alone, Ok(Value::Float(v)) if v.is_finite()));
+        for i in 0..7 {
+            assert_eq!(ec.layers[n + i].transform.rotation.z, 7.0 - i as f64);
+        }
+        let in_the_circle = p(&format!("{MAIN}/layers/c3"));
+        let alone = e.evaluate_attribute(&s, &in_the_circle, "transform:rotation", Time::ZERO);
+        assert_eq!(alone, Ok(Value::Float(7.0)));
     });
 }
 
