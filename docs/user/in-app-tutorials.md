@@ -155,7 +155,7 @@ BAE 还没装的，先看[下载和第一次打开](install.md)。截图是 Wind
 
 - 把“夜色”换成别的颜色，或者让太阳晚一点升。
 - 双击一下就能用的动画：[动画预设](animation-presets.md)。
-- 想要更多效果和预设：[插件市场](plugin-market.md)。
+- 想要更多效果和预设：[插件市场](plugin-market.md)（0.2.7 起）。
 - 让一样东西跟着另一样动：[表达式](expression-reference.md)。
 - 手上有 AE 工程：[直接打开 .aep](ae-interop.md)。
 
