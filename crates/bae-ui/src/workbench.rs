@@ -1266,6 +1266,12 @@ impl Workbench {
         }
     }
 
+    /// The commands asked for since the last frame, which [`Self::ui`] gives after the next one:
+    /// for what cannot wait for it.
+    pub fn take_invocations(&mut self) -> Vec<Invocation> {
+        std::mem::take(&mut self.requests.invocations)
+    }
+
     /// Run `inv` if the focused panel or the workbench handles it. Returns `false`
     /// when the shell should handle it (undo/redo, application, model commands).
     pub fn handle(&mut self, inv: &Invocation, cx: &WorkbenchContext<'_>) -> bool {
@@ -1934,6 +1940,46 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    /// A field, and below it something wider than any panel once something is typed.
+    struct Finds(Arc<std::sync::Mutex<(String, bool)>>);
+    impl Panel for Finds {
+        fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelContext<'_>) {
+            let mut state = self.0.lock().unwrap();
+            let field = ui.text_edit_singleline(&mut state.0);
+            if std::mem::take(&mut state.1) {
+                field.request_focus();
+            }
+            if !state.0.is_empty() {
+                ui.allocate_space(vec2(5000.0, 5000.0));
+            }
+        }
+    }
+
+    /// A panel begins to scroll while somebody types into it: they go on typing.
+    #[test]
+    fn a_field_keeps_the_keyboard_when_its_panel_begins_to_scroll() {
+        let state = Arc::new(std::sync::Mutex::new((String::new(), true)));
+        let (kinds, presets, keymaps, actions) = registries();
+        let shared = state.clone();
+        let kind = PanelKind::new("A", move |_| Box::new(Finds(shared.clone())));
+        let owner = Owner::module("test");
+        kinds.replace(owner, "a", Arc::new(kind)).unwrap();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        let ctx = crate::testing::ctx_with_fonts();
+        for _ in 0..3 {
+            frame_full(&ctx, &mut wb, Modifiers::NONE, None, vec![]);
+        }
+        for letter in ["R", "i", "s", "e"] {
+            let typed = vec![Event::Text(letter.into())];
+            frame_full(&ctx, &mut wb, Modifiers::NONE, None, typed);
+            for _ in 0..2 {
+                frame_full(&ctx, &mut wb, Modifiers::NONE, None, vec![]);
+            }
+        }
+        assert_eq!(state.lock().unwrap().0, "Rise");
     }
 
     /// #222: Cmd/Ctrl+Z in a text field never brings back an input method's
@@ -2609,6 +2655,43 @@ mod tests {
         assert_eq!(*log.lock().unwrap(), ["a", "b"]);
         // Ids nobody claims fall through to the shell.
         assert!(!wb.handle(&Invocation::new("model.command"), &cx));
+    }
+
+    /// What an action asks for can be had without a frame, and is not there again after one.
+    #[test]
+    fn the_commands_of_an_action_need_no_frame() {
+        struct Applies;
+        impl crate::ActionHandler for Applies {
+            fn actions(&self) -> Vec<String> {
+                vec!["mod.apply".into()]
+            }
+            fn handle(&self, _: &Invocation, cx: &mut PanelContext<'_>) -> bool {
+                cx.invoke_with("model.apply", serde_json::json!({ "to": 1 }));
+                true
+            }
+        }
+        let (kinds, presets, keymaps, actions) = registries();
+        let handlers = Arc::new(Registry::<dyn crate::ActionHandler>::new());
+        handlers
+            .register_arc(Owner::module("test"), "mod", Arc::new(Applies))
+            .unwrap();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default())
+                .with_action_handlers(handlers);
+        let (resources, stage) = (Resources::new(), Stage::new());
+        let author = AuthorId::system();
+        let cx = WorkbenchContext {
+            stage: &stage,
+            author: &author,
+            resources: &resources,
+            title: "",
+            dirty: false,
+        };
+        assert!(wb.handle(&Invocation::new("mod.apply"), &cx));
+        let asked = wb.take_invocations();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].id, "model.apply");
+        assert!(frame(&mut wb, Vec::new()).is_empty());
     }
 
     /// A module dialog: open until OK (runs `ask.ok`) or Cancel.
