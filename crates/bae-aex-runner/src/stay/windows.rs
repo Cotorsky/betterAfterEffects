@@ -7,11 +7,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use bae_aex_host::ipc::Reply;
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetActiveWindow, GetAsyncKeyState, GetKeyboardState, IsWindowEnabled, SetKeyboardState,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EnumThreadWindows, GetForegroundWindow, GetMessageW,
-    GetWindowThreadProcessId, IsWindowVisible, KillTimer, MSG, PM_NOREMOVE, PeekMessageW,
-    PostThreadMessageW, SetForegroundWindow, SetTimer, TranslateMessage, WM_NULL,
+    DispatchMessageW, EnumThreadWindows, GWL_EXSTYLE, GetForegroundWindow, GetMessageW,
+    GetWindowLongW, GetWindowThreadProcessId, IsWindowVisible, KillTimer, MSG, PM_NOREMOVE,
+    PeekMessageW, PostThreadMessageW, SetForegroundWindow, SetTimer, TranslateMessage, WM_NULL,
+    WS_EX_NOACTIVATE,
 };
 
 use super::{EVERY, NEW, Next, bae_in_front, tick};
@@ -64,12 +67,39 @@ pub(super) fn in_front() -> bool {
     !front.is_null() && is_own(front)
 }
 
-/// Whether the plug-in has a window that is seen.
+/// `GetKeyState` knows of the keys a thread's own windows are given. In AE these are all
+/// there are; here BAE's windows get them, so what is down is filled in before the plug-in
+/// looks. (Found by GrushTom, #2839: FX Console asks this function for its keys.)
+pub(super) fn keys() {
+    static FILLED: AtomicBool = AtomicBool::new(false);
+    let baes = !in_front();
+    // (Once more when the front is the plug-in's: what was let go on the way there.)
+    if !FILLED.swap(baes, Ordering::Relaxed) && !baes {
+        return;
+    }
+    let mut keys = [0; 256];
+    // SAFETY: a state for each of the 256 keys, read and written.
+    unsafe {
+        if GetKeyboardState(keys.as_mut_ptr()) == 0 {
+            return;
+        }
+        for (key, state) in (0..).zip(&mut keys).skip(1) {
+            // (The lowest bit is whether Caps Lock and the like are on.)
+            let down = u8::from(GetAsyncKeyState(key) < 0) << 7;
+            *state = *state & 0x7f | down;
+        }
+        SetKeyboardState(keys.as_ptr());
+    }
+}
+
+/// Whether the plug-in has a window that is seen and can have the keyboard: an input method's
+/// bar, which lives in the thread it types for, cannot.
 fn has_window() -> bool {
     unsafe extern "system" fn seen(window: HWND, found: LPARAM) -> i32 {
         // SAFETY: a window of this thread, and `found` below.
         unsafe {
-            if IsWindowVisible(window) != 0 {
+            let bar = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE != 0;
+            if IsWindowVisible(window) != 0 && IsWindowEnabled(window) != 0 && !bar {
                 *(found as *mut bool) = true;
                 return 0;
             }

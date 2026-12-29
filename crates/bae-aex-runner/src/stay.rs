@@ -26,6 +26,7 @@ mod app;
 #[cfg(windows)]
 #[path = "stay/windows.rs"]
 mod app;
+pub(crate) mod program;
 
 /// Between two calls of the idle hooks: AE's come 20 to 50 times a second.
 const EVERY: Duration = Duration::from_millis(33);
@@ -160,6 +161,8 @@ fn tick() -> Next {
     };
     drop(quiet);
     if front {
+        #[cfg(windows)]
+        app::keys();
         aegp::hooks();
         app::hand_over();
     }

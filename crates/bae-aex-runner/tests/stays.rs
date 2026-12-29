@@ -112,12 +112,14 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Called over and over while BAE is in front, and not else; its scripts run in BAE; it is
-/// told when BAE ends.
+/// It is told that the program is AE. Called over and over while BAE is in front, and not else;
+/// its scripts run in BAE; it is told when BAE ends.
 #[test]
 fn it_is_called_while_bae_is_in_front() {
     let _alone = alone();
     let trial = Trial::start(0);
+    let program = bae_aex_host::scan::ae_program(2026);
+    trial.waits_for(&format!("program {}", program.display()));
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(trial.calls(), 0);
 

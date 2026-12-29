@@ -50,6 +50,8 @@ pub unsafe extern "C" fn GeneralMain(
     _refcon: *mut ae::AEGP_GlobalRefcon,
 ) -> ae::A_Err {
     BASIC.store(basic, Ordering::Relaxed);
+    let program = std::env::current_exe().expect("a file");
+    say(&format!("program {}", program.display()));
     let none: *mut c_void = std::ptr::null_mut();
     // SAFETY: as above.
     unsafe {
@@ -290,7 +292,7 @@ mod window {
     use after_effects_sys as ae;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, SetFocus, VK_CONTROL, VK_SPACE,
+        GetKeyState, SetFocus, VK_CONTROL, VK_SPACE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, RegisterClassW,
@@ -298,8 +300,9 @@ mod window {
     };
 
     pub fn keys_down() -> bool {
+        // (What the thread was told, as FX Console asks; not `GetAsyncKeyState`.)
         // SAFETY: asks for a key.
-        let down = |key| unsafe { GetAsyncKeyState(i32::from(key)) } < 0;
+        let down = |key| unsafe { GetKeyState(i32::from(key)) } < 0;
         down(VK_CONTROL) && down(VK_SPACE)
     }
 
