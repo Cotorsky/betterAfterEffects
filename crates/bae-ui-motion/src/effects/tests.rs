@@ -3678,3 +3678,248 @@ fn what_is_selected_or_dragged_onto_the_panel_is_saved() {
     let selected = drop_on_panel(&fx, Part::Property(rotation.0, rotation.1));
     assert_eq!((selected.effects.len(), selected.properties.len()), (1, 1));
 }
+
+/// #2806: right-clicking a parameter's value in Effect Controls opens the
+/// property menu and Reset restores that single parameter's default value
+/// (including third-party plug-in definitions and relative-point defaults),
+/// leaving other modified parameters on the same effect untouched.
+#[test]
+fn right_click_effect_value_resets_parameter_to_default() {
+    use bae_model::effect::{
+        EffectDef, EffectParamDef, ParamFlags, ParamKind, PluginRef, param_attr,
+    };
+    use bae_model::{Time, Value};
+
+    let mut fx = Fx::new();
+    // Register a custom plug-in-style effect with a slider and a layer-fraction point.
+    let def = EffectDef {
+        match_name: "TEST_CustomPlugin".into(),
+        name: "Custom Plugin".into(),
+        category: "Test".into(),
+        plugin: Some(PluginRef {
+            id: "test.custom".into(),
+            version: "1.0.0".into(),
+        }),
+        params: vec![
+            EffectParamDef {
+                id: 1,
+                name: "Strength".into(),
+                match_name: None,
+                kind: ParamKind::Slider {
+                    valid_min: 0.0,
+                    valid_max: 200.0,
+                    slider_min: 0.0,
+                    slider_max: 100.0,
+                    precision: 1,
+                    integer: false,
+                    display: String::new(),
+                },
+                default: Some(Value::Float(25.0)),
+                flags: ParamFlags::default(),
+            },
+            EffectParamDef {
+                id: 2,
+                name: "Center".into(),
+                match_name: None,
+                kind: ParamKind::Point,
+                default: Some(Value::Vec2([0.5, 0.5])),
+                flags: ParamFlags {
+                    relative_default: true,
+                    ..Default::default()
+                },
+            },
+            EffectParamDef {
+                id: 3,
+                name: "Other".into(),
+                match_name: None,
+                kind: ParamKind::Slider {
+                    valid_min: 0.0,
+                    valid_max: 100.0,
+                    slider_min: 0.0,
+                    slider_max: 100.0,
+                    precision: 1,
+                    integer: false,
+                    display: String::new(),
+                },
+                default: Some(Value::Float(10.0)),
+                flags: ParamFlags::default(),
+            },
+        ],
+        thread_safe: true,
+        gpu: false,
+    };
+    let regs = registries(&fx.resources).expect("effect registries");
+    regs.defs
+        .register(
+            bae_app::Owner::plugin("test.custom"),
+            bae_render::effect::registry_id("TEST_CustomPlugin"),
+            def,
+        )
+        .unwrap();
+
+    let base_layer = fx.comp_with_layer();
+    let comp = bae_motion::query::owning_comp(&fx.stage, &base_layer).unwrap();
+    let layer = fx
+        .run(
+            "layer.create",
+            json!({"comp": comp, "kind": "solid", "size": [1000, 500]}),
+        )
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(|s| PrimPath::new(s).unwrap())
+        .unwrap();
+    let session = common::session(&fx.resources);
+    session.lock().selected_layers = vec![layer.clone()];
+
+    let effect = fx.apply(&layer, "TEST_CustomPlugin");
+    let attr1 = param_attr(1);
+    let attr2 = param_attr(2);
+    let attr3 = param_attr(3);
+    fx.run(
+        "attr.set_at",
+        json!({"path": effect, "attr": attr1, "time": Time::ZERO, "value": Value::Float(87.5)}),
+    );
+    fx.run(
+        "attr.set_at",
+        json!({"path": effect, "attr": attr2, "time": Time::ZERO, "value": Value::Vec2([123.0, 45.0])}),
+    );
+    fx.run(
+        "attr.set_at",
+        json!({"path": effect, "attr": attr3, "time": Time::ZERO, "value": Value::Float(66.0)}),
+    );
+
+    let mut panel = crate::EffectControlsPanel::default();
+    let id = PanelId::new("effect_controls");
+    let run_panel = |fx: &Fx, panel: &mut crate::EffectControlsPanel, events: Vec<egui::Event>| {
+        let mut requests = PanelRequests::default();
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420.0, 700.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = fx.ctx.run_ui(raw, |ui| {
+            let mut cx = PanelContext::new(
+                &id,
+                "effect_controls",
+                &fx.stage,
+                &fx.author,
+                &fx.resources,
+                &mut requests,
+            );
+            panel.ui(ui, &mut cx);
+        });
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        fn collect(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((
+                    t.galley.text().to_owned(),
+                    Rect::from_min_size(t.pos, t.galley.size()),
+                )),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        for s in &out.shapes {
+            collect(&s.shape, &mut texts);
+        }
+        (requests, texts)
+    };
+
+    let right_click_and_reset = |fx: &mut Fx,
+                                 panel: &mut crate::EffectControlsPanel,
+                                 value_text: &str| {
+        let (_, texts) = run_panel(fx, panel, vec![]);
+        let target = texts
+            .iter()
+            .find(|(t, _)| t == value_text)
+            .unwrap_or_else(|| panic!("value {value_text:?} not found in {texts:?}"))
+            .1
+            .center();
+        let btn = |pos, button, pressed| egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Default::default(),
+        };
+        run_panel(
+            fx,
+            panel,
+            vec![
+                egui::Event::PointerMoved(target),
+                btn(target, egui::PointerButton::Secondary, true),
+            ],
+        );
+        run_panel(
+            fx,
+            panel,
+            vec![
+                egui::Event::PointerMoved(target),
+                btn(target, egui::PointerButton::Secondary, false),
+            ],
+        );
+        let (_, menu_texts) = run_panel(fx, panel, vec![]);
+        assert!(
+            menu_texts
+                .iter()
+                .any(|(t, _)| t == bae_ui::tr("Reveal in Timeline")),
+            "property context menu must open on {value_text:?} at {target:?}; got {menu_texts:?}"
+        );
+        // The popup menu's Reset button appears below the effect header's Reset link.
+        let reset_label = bae_ui::tr("Reset");
+        let resets: Vec<_> = menu_texts
+            .iter()
+            .filter(|(t, _)| t == reset_label)
+            .collect();
+        assert!(
+            resets.len() >= 2,
+            "expected effect header Reset + property menu Reset, got {resets:?}"
+        );
+        let reset_pos = resets
+            .into_iter()
+            .max_by(|(_, a), (_, b)| a.top().total_cmp(&b.top()))
+            .unwrap()
+            .1
+            .center();
+        run_panel(
+            fx,
+            panel,
+            vec![
+                egui::Event::PointerMoved(reset_pos),
+                btn(reset_pos, egui::PointerButton::Primary, true),
+            ],
+        );
+        let (reqs, _) = run_panel(
+            fx,
+            panel,
+            vec![btn(reset_pos, egui::PointerButton::Primary, false)],
+        );
+        assert!(
+            !reqs.invocations.is_empty(),
+            "clicking Reset on {value_text:?} must invoke a command"
+        );
+        for inv in reqs.invocations {
+            fx.run(&inv.id, inv.params);
+        }
+    };
+
+    // Settle layout first, then right-click the slider's value "87.5" -> Reset -> 25.0.
+    run_panel(&fx, &mut panel, vec![]);
+    right_click_and_reset(&mut fx, &mut panel, "87.5");
+    assert_eq!(
+        bae_motion::query::sample_attr(&fx.stage, &effect, &attr1, Time::ZERO),
+        Some(Value::Float(25.0))
+    );
+    assert_eq!(
+        bae_motion::query::sample_attr(&fx.stage, &effect, &attr3, Time::ZERO),
+        Some(Value::Float(66.0)),
+        "other parameters must stay untouched"
+    );
+
+    // Right-click the relative Point X value "123.0" -> Reset -> [500.0, 250.0] (1000x500 layer).
+    right_click_and_reset(&mut fx, &mut panel, "123.0");
+    assert_eq!(
+        bae_motion::query::sample_attr(&fx.stage, &effect, &attr2, Time::ZERO),
+        Some(Value::Vec2([500.0, 250.0]))
+    );
+}
