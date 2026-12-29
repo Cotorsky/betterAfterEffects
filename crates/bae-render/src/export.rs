@@ -2815,15 +2815,21 @@ impl crate::graph::CompFrames for Ahead<'_> {
 
 /// Of `depth` frames under way, how many may be left when the next is drawn: while memory
 /// is tight and nothing else gives way (`bae_media::memory`), so many that there are two;
-/// none while Windows has some of it moved out of the graphics card.
-fn left_under_way(depth: usize) -> usize {
+/// none while Windows has some of it moved out of the graphics card, or BAE itself for want
+/// of room, and none where there is only room for one frame, with `now` under way and `drawn`
+/// done.
+fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
     #[cfg(feature = "media")]
-    if bae_media::memory::moved_away() {
+    if bae_media::memory::moved_away() || bae_media::memory::borrows_much() {
         return 0;
     }
     #[cfg(feature = "media")]
     if bae_media::memory::still_tight() {
         return (depth - 1).min(1);
+    }
+    #[cfg(feature = "media")]
+    if bae_media::memory::frames_with_room(depth, now, drawn as u64) == 1 {
+        return 0;
     }
     depth - 1
 }
@@ -2847,6 +2853,9 @@ pub fn export_frames(
     on_frame: &mut dyn FnMut(&ExportedFrame),
 ) -> Result<ExportReport, RenderError> {
     renderer.set_continuous(true);
+    let _exporting = bae_gpu::level::exporting();
+    #[cfg(feature = "media")]
+    bae_media::memory::fit_rendered();
     let mut export = || export_continuous(renderer, evaluator, job, cancel, on_frame);
     // What macOS' decoders and encoders leave with this thread goes with the
     // export: a render queue makes all of its movies on one (#1787).
@@ -2879,7 +2888,8 @@ fn export_continuous(
             && has_frame_run(&job.settings.path)
             && job.times.first().is_some_and(|(frame, _)| frame.is_some()));
     let float_work = renderer.work_format(job.request) == wgpu::TextureFormat::Rgba32Float;
-    let depth = job.settings.frames_in_flight.clamp(1, READBACK_DEPTH);
+    let most = READBACK_DEPTH.min(bae_gpu::level::now().frames);
+    let depth = job.settings.frames_in_flight.clamp(1, most);
     let mut readback = ExportReadback::new(renderer.gpu().clone(), depth);
     let float_output = job.settings.format == ExportFormat::Exr
         || (job.settings.format == ExportFormat::Tiff && job.settings.bits == Some(32));
@@ -2973,7 +2983,8 @@ fn export_continuous(
             let eval = t0.elapsed();
             // Back-pressure belongs before submitting the next frame. A full
             // staging ring already represents the requested in-flight limit.
-            collect(&mut run, renderer, evaluator, job, left_under_way(depth))?;
+            let left = left_under_way(depth, run.pending.len(), index);
+            collect(&mut run, renderer, evaluator, job, left)?;
             let t1 = Instant::now();
             let submissions = bae_gpu::stopped_submissions();
             let rendered = match render_frame(renderer, evaluator, job, &rc, index, cancel) {

@@ -402,6 +402,34 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
         "temporal_phase" => "Temporal Phase",
         "spatial_phase" => "Spatial Phase",
         "lock_dimensions" => "Lock Dimensions",
+        // Trim Paths, Repeater, Offset Paths, Round Corners, Twist, Pucker & Bloat, Zig Zag.
+        "trim:start" => "Start",
+        "trim:end" => "End",
+        "trim:offset" | "repeater:offset" => "Offset",
+        "trim:mode" => "Trim Multiple Shapes",
+        "repeater:copies" | "offset:copies" => "Copies",
+        "repeater:composite" => "Composite",
+        "repeater:anchor_point" => "Anchor Point",
+        "repeater:position" => "Position",
+        "repeater:rotation" => "Rotation",
+        "repeater:start_opacity" => "Start Opacity",
+        "repeater:end_opacity" => "End Opacity",
+        "offset:amount" | "pucker_bloat:amount" => "Amount",
+        "offset:line_join" => "Line Join",
+        "offset:miter_limit" => "Miter Limit",
+        "offset:copy_offset" => "Copy Offset",
+        "round_corners:radius" => "Radius",
+        "twist:angle" => "Angle",
+        // (“Center” is 居中 elsewhere.)
+        "twist:center" => {
+            return match bae_ui::i18n::lang() {
+                bae_ui::i18n::Lang::Zh => "中心".into(),
+                _ => "Center".into(),
+            };
+        }
+        "zig_zag:size" => "Size",
+        "zig_zag:detail" => "Ridges per segment",
+        "zig_zag:points" => "Points",
         // Wiggle Paths and Wiggle Transform.
         "wiggle_paths:size" => "Size",
         "wiggle_paths:detail" => "Detail",
@@ -415,7 +443,7 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
         "wiggle_transform:position" => "Position",
         "wiggle_transform:rotation" => "Rotation",
         // AE's Chinese UI says 比例 here, not 缩放.
-        "wiggle_transform:scale" => {
+        "wiggle_transform:scale" | "repeater:scale" => {
             return match bae_ui::i18n::lang() {
                 bae_ui::i18n::Lang::Zh => "比例".into(),
                 _ => "Scale".into(),
@@ -603,6 +631,11 @@ fn suffix(attr: &str) -> &'static str {
         | "text:grouping_alignment"
         | "gradient_scale"
         | "wiggle_transform:scale"
+        | "trim:start"
+        | "trim:end"
+        | "repeater:scale"
+        | "repeater:start_opacity"
+        | "repeater:end_opacity"
         | "taper:start_length"
         | "taper:end_length"
         | "taper:start_width"
@@ -619,6 +652,9 @@ fn suffix(attr: &str) -> &'static str {
         | "transform:skew_axis"
         | "gradient_rotation"
         | "wiggle_transform:rotation"
+        | "trim:offset"
+        | "repeater:rotation"
+        | "twist:angle"
         | "wave:phase" => "°",
         LEVELS => "dB",
         // (Of a mask.)

@@ -33,8 +33,7 @@ impl AppModule for MarketUiModule {
     }
 
     fn build(&self, app: &mut AppBuilder) {
-        bae_market::register_words();
-        bae_ui::i18n::register(words::ZH);
+        register_words();
         app.register(
             PANEL,
             PanelKind::new("Plug-in Market", |spawn| {
@@ -45,6 +44,12 @@ impl AppModule for MarketUiModule {
         app.register_arc::<dyn DialogHost>("bae-ui-market", Arc::new(Host))
             .expect("bae-ui-market registers one dialog host");
     }
+}
+
+/// Adds the panel's Chinese to the interface's table.
+pub fn register_words() {
+    bae_market::register_words();
+    bae_ui::i18n::register(words::ZH);
 }
 
 fn is_package(path: &std::path::Path) -> bool {

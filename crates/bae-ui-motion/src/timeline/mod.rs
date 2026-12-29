@@ -2394,15 +2394,17 @@ fn select_layer(session: &SharedSession, stage: &Stage, layer: &PrimPath, mods: 
             s.selected_layers = vec![layer.clone()];
             return;
         };
-        let (lo, hi) = (a.min(b), a.max(b));
-        // The anchor stays first so the next Shift+click extends from it.
-        let mut range = vec![anchor.clone()];
-        range.extend(
-            order[lo..=hi]
-                .iter()
-                .filter(|l| **l != anchor && !query::is_locked(stage, l))
-                .cloned(),
-        );
+        // From the anchor to the layer clicked, as AE has them: what goes by the
+        // order of selection (Sequence Layers) begins with the anchor, and so
+        // does the next range.
+        let mut range: Vec<PrimPath> = order[a.min(b)..=a.max(b)]
+            .iter()
+            .filter(|l| **l == anchor || !query::is_locked(stage, l))
+            .cloned()
+            .collect();
+        if b < a {
+            range.reverse();
+        }
         s.selected_layers = range;
     } else if mods.command {
         if let Some(i) = s.selected_layers.iter().position(|p| p == layer) {
