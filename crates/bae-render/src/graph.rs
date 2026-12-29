@@ -5944,6 +5944,16 @@ impl Builder<'_, '_> {
             true => self.adjusted_box(layer, domain, scale),
             false => domain,
         };
+        // Of what one draws beyond the comp only so much is made as the ones after it can show in
+        // the comp: tiles of ten times its size are not there for a picture that shakes.
+        let [wide_by, high_by] = [domain.width() as i32, domain.height() as i32];
+        let around = |part: i32| {
+            let [x, y] = [wide_by / part, high_by / part];
+            IRect::new(domain.x0 - x, domain.y0 - y, domain.x1 + x, domain.y1 + y)
+        };
+        if let Some(last) = alls.last_mut() {
+            *last = domain;
+        }
         // What the effects after one need of it for the whole comp, whatever part is drawn now.
         let mut reach = domain;
         for i in (0..effects.len()).rev() {
@@ -5951,11 +5961,24 @@ impl Builder<'_, '_> {
             if effect.full_surface() {
                 rois[i + 1] = alls[i + 1];
             }
+            let all = alls[i];
             if only(i) {
                 alls[i] = match asked == domain {
-                    true => domain.union(&reach.intersect(&alls[i])),
+                    true => domain.union(&reach.intersect(&all)),
                     false => asked,
                 };
+            } else if all != domain {
+                let wide = all.intersect(&around(1));
+                let asked = |output| effect.required_input(&params(i, wide), output, wide);
+                let shown = effect.shown_input(&params(i, all), reach).or_else(|| {
+                    let [x, y] = [domain.x0 + wide_by / 2, domain.y0 + high_by / 2];
+                    let all_for_one = asked(IRect::new(x, y, x + 1, y + 1)) == wide;
+                    (!all_for_one).then(|| asked(reach))
+                });
+                // One that wants all there is for a single pixel does not say how far it
+                // reaches: a quarter of the comp more on each side.
+                let room = shown.unwrap_or(around(4));
+                alls[i] = domain.union(&room.intersect(&wide));
             }
             let params = params(i, alls[i]);
             rois[i] = effect.required_input(&params, rois[i + 1], alls[i]);

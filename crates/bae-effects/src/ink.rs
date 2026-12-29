@@ -888,6 +888,10 @@ impl Effect for Told {
         self.effect.required_input(params, output, available)
     }
 
+    fn shown_input(&self, params: &EffectParams<'_>, output: IRect) -> Option<IRect> {
+        self.effect.shown_input(params, output)
+    }
+
     fn uses_scene(&self, p: &EffectParams<'_>) -> bool {
         self.effect.uses_scene(p)
     }

@@ -1267,6 +1267,13 @@ pub trait Effect: Send + Sync {
         self.input_roi(params, output).intersect(&available)
     }
 
+    /// What of its input shows in `output`, for an effect that asks for all of it although it
+    /// could tell: how much has to be there of what an effect before it draws beyond the comp.
+    /// Default: not known.
+    fn shown_input(&self, _params: &EffectParams<'_>, _output: IRect) -> Option<IRect> {
+        None
+    }
+
     /// Requests the composition camera and first light for its internal scene.
     fn uses_scene(&self, _params: &EffectParams<'_>) -> bool {
         false
