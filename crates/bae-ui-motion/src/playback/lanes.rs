@@ -757,10 +757,14 @@ pub(super) fn worker(
                 }
                 // Frames that are drawn while the one before is still on the
                 // GPU hold as many working textures again.
-                state.lanes = if bae_media::memory::under_pressure() && set.is_none() {
+                state.lanes = if set.is_some() {
+                    throttle.lanes()
+                } else if bae_media::memory::under_pressure() {
                     1
                 } else {
-                    throttle.lanes()
+                    let drawn = shared.rendered.load(std::sync::atomic::Ordering::Relaxed);
+                    let (asked, now) = (throttle.lanes(), state.lanes);
+                    bae_media::memory::frames_with_room(asked, now, drawn)
                 };
                 let mailbox = &*state;
                 ahead.retain(|c| {

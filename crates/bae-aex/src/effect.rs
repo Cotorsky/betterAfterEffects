@@ -569,7 +569,8 @@ fn card_has_room() -> bool {
         // So much more that what BAE draws meanwhile does not take it again.
         bae_render::effect::leave_on_card(least_left(total) + (1 << 28));
     }
-    fits
+    // (BAE is over what it may have there: it gives that back first.)
+    fits && (total >= 16 << 30 || !bae_render::effect::card_is_tight())
 }
 
 /// The same for a card of `total` bytes of which so many are `used`: a quarter of it stays

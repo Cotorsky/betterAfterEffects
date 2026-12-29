@@ -47,6 +47,12 @@ impl GpuMemory {
         self.share_now(max_percent())
     }
 
+    /// [`Self::limit`] whatever the performance level says: what the card and others leave.
+    fn limit_of_card(&self) -> u64 {
+        let room = ROOM_ON_CARD.load(Ordering::Relaxed);
+        self.limit_with(max_percent(), room, bae_gpu::small_card())
+    }
+
     /// [`Self::limit`] with another [`max_percent`].
     pub fn share_now(&self, percent: u32) -> u64 {
         let room = ROOM_ON_CARD.load(Ordering::Relaxed);
@@ -205,12 +211,40 @@ pub fn borrows_much() -> bool {
 }
 
 /// Whether graphics memory is asked for in small blocks ([`bae_gpu::small_memory_blocks`]):
-/// where BAE may have a fifth of the card or less, until it may have two fifths again. In
-/// large ones an export of 4K60 held 2.9 GB for the 1.5 it used, and a block Windows had
+/// where BAE may have a fifth of the card or less, until it may have two fifths again, or
+/// less than [`MADE_FOR`], until it is a quarter more. In
+/// large ones an export of 4K60 held 2.9 GB for the 1.5 it used, one with plug-ins 2.7 for
+/// 1.1 on a card of 12 GB others had half of, and a block Windows had
 /// moved out of the card stayed in use there. `now`: they are small already.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn small_blocks(now: bool, room: u64, total: u64) -> bool {
-    room <= (total / 5 * if now { 2 } else { 1 }).max(LEAST_ON_CARD)
+    match now {
+        true => room <= (total / 5 * 2).max(MADE_FOR / 4 * 5),
+        false => room <= (total / 5).max(MADE_FOR),
+    }
+}
+
+/// Of `asked` frames under way at once, how many BAE has room for on a graphics card, with
+/// `now` of them and `drawn` since it started. A frame of a project with plug-ins has half a
+/// GB to work in, and what goes over the limit is only given back seconds later: where
+/// others leave BAE less than [`MADE_FOR`] it begins with one, and the next one comes when
+/// that one is seen to leave half as much again.
+pub fn frames_with_room(asked: usize, now: usize, drawn: u64) -> usize {
+    if asked < 2 || ROOM_ON_CARD.load(Ordering::Relaxed) == 0 {
+        return asked;
+    }
+    let card = lately().filter(|memory| memory.beside.is_none() && memory.budget > 0);
+    card.map_or(asked, |card| {
+        frames_within(asked, now, drawn, card.used, card.limit_of_card())
+    })
+}
+
+fn frames_within(asked: usize, now: usize, drawn: u64, used: u64, limit: u64) -> usize {
+    let fits = match now > 1 {
+        true => used <= limit,
+        false => drawn > 1 && used + used / 2 <= limit,
+    };
+    if limit >= MADE_FOR || fits { asked } else { 1 }
 }
 
 /// Looks what other programs leave of the graphics card: once it is known which one BAE
@@ -263,6 +297,12 @@ pub(crate) fn look_at_the_card() {
             ));
             // (Its blocks are small from the start.)
             return;
+        }
+        // (Others have the most of a larger one: its caches are in proportion, too.)
+        if room > 0
+            && let Some(memory) = gpu_memory()
+        {
+            fit_caches(memory.limit_of_card());
         }
         static SMALL: AtomicBool = AtomicBool::new(false);
         let was = SMALL.load(Ordering::Relaxed);
@@ -1268,6 +1308,27 @@ mod tests {
         assert!(!small(true, 10));
         // A card of 4 GB, however little is left of it.
         assert!(small_blocks(false, LEAST_ON_CARD, 4 * gib));
+        // Of one with 8 or 12 GB, where others have half.
+        assert!(
+            small_blocks(false, 5 * gib / 2, 8 * gib) && small_blocks(false, 4 * gib, 12 * gib)
+        );
+        assert!(!small_blocks(false, 5 * gib, 8 * gib) && small_blocks(true, 5 * gib, 8 * gib));
+        assert!(!small_blocks(true, 6 * gib, 12 * gib));
+    }
+
+    /// Where others leave BAE little, the second frame waits until the first ones showed what
+    /// one takes.
+    #[test]
+    fn frames_begin_one_at_a_time_where_there_is_little_room() {
+        let gib = 1u64 << 30;
+        let frames = |now, drawn, used, limit| frames_within(3, now, drawn, used, limit);
+        assert_eq!(frames(1, 0, gib / 2, 5 * gib), 3, "room for all");
+        assert_eq!(frames(1, 0, gib / 2, 2 * gib), 1, "nothing is drawn yet");
+        assert_eq!(frames(1, 2, gib, 2 * gib), 3);
+        assert_eq!(frames(1, 2, 3 * gib / 2, 2 * gib), 1);
+        // And they stay until the limit is reached.
+        assert_eq!(frames(3, 9, 3 * gib / 2, 2 * gib), 3);
+        assert_eq!(frames(3, 9, 5 * gib / 2, 2 * gib), 1);
     }
 
     /// One test touches the process-wide state.

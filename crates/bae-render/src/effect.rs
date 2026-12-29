@@ -1862,6 +1862,14 @@ pub fn leave_on_card(bytes: u64) {
     let _ = bytes;
 }
 
+/// Whether BAE has more of the graphics card than it may have there now, and gives it back.
+pub fn card_is_tight() -> bool {
+    #[cfg(feature = "media")]
+    return bae_media::memory::tight();
+    #[cfg(not(feature = "media"))]
+    false
+}
+
 /// The id of effect `match_name` in the app registries
 /// (`Registry<bae_model::EffectDef>`, `Registry<dyn Effect>`): registry ids
 /// have no whitespace, AE matchNames do (`ADBE Gaussian Blur 2`), so
