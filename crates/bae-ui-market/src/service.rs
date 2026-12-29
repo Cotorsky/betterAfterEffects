@@ -107,6 +107,8 @@ pub struct State {
     pub failed: HashMap<String, String>,
     /// Something was said that concerns no single plug-in.
     pub notice: Option<String>,
+    /// For the status bar: what was installed just now, and where it is.
+    pub said: Option<String>,
     /// The first one is on the screen.
     pub asked: VecDeque<Asked>,
     /// A file was given: the panel is to show what comes of it.
@@ -537,8 +539,13 @@ impl Service {
         origin: Origin,
         approval: Option<&str>,
     ) -> Result<(), Problem> {
-        self.market.store.install(staged, origin, approval)?;
+        let id = staged.id().to_owned();
+        let done = self.market.store.install(staged, origin, approval)?;
         self.load_again();
+        if done == bae_market::Done::Installed {
+            let mut state = self.state();
+            state.said = state.installed(&id).map(crate::place::said);
+        }
         Ok(())
     }
 

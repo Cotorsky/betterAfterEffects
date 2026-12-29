@@ -13,10 +13,28 @@ use crate::diag::Diagnostic;
 use crate::manifest::{MANIFEST_FILE, PluginManifest};
 use crate::package::PackageSource;
 
+/// The menu all scripts of plug-ins are in, whatever their manifests say: whoever installs one knows
+/// where to look.
+pub const MENU: &str = "Animation/Script Tools";
+
 /// Connects installed command and automation entries to the shell's menus and shortcuts.
 pub trait ScriptBindings: std::fmt::Debug + Send + Sync {
-    /// Publish entries after a successful load. A reload replaces this owner's entries.
-    fn update(&self, id: &str, entries: &[ScriptEntry]);
+    /// Publish entries after a successful load, and the project templates to begin from. A reload
+    /// replaces this owner's entries.
+    fn update(&self, id: &str, entries: &[ScriptEntry], templates: &[TemplateEntry]);
+}
+
+/// A project template of a plug-in, for the menu of new projects.
+#[derive(Debug, Clone)]
+pub struct TemplateEntry {
+    /// Contribution id.
+    pub id: String,
+    /// English name.
+    pub name: String,
+    /// Name from the package's Simplified Chinese locale.
+    pub name_zh: Option<String>,
+    /// The project.
+    pub path: std::path::PathBuf,
 }
 
 /// One callable export and its optional shell bindings.
@@ -25,7 +43,7 @@ pub struct ScriptEntry {
     /// Registry ID, English name and MCP schema.
     pub info: CommandInfo,
     export: String,
-    /// Slash-separated English menu path.
+    /// Slash-separated English menu path ([`MENU`]).
     pub menu: Option<String>,
     /// Name from the package's Simplified Chinese locale.
     pub name_zh: Option<String>,
@@ -77,7 +95,7 @@ impl ScriptPackage {
             entries.push(ScriptEntry {
                 info: info("plugin", &c.id, &c.name, &c.description, schema),
                 export: c.entry.clone().expect("validated script entry"),
-                menu: c.menu.clone(),
+                menu: c.menu.as_ref().map(|_| MENU.to_owned()),
                 name_zh: name_zh("command", &c.id),
                 shortcuts: c.shortcut.clone(),
             });
@@ -92,7 +110,7 @@ impl ScriptPackage {
                     json!({"type":"object","properties":{}}),
                 ),
                 export: a.entry.clone(),
-                menu: Some(a.menu.clone().unwrap_or_else(|| "File/Scripts".into())),
+                menu: Some(MENU.to_owned()),
                 name_zh: name_zh("automation", &a.id),
                 shortcuts: BTreeMap::new(),
             });

@@ -31,10 +31,12 @@ use crate::package::{DirSource, Package, PackageSource};
 use crate::trial::Trials;
 
 /// Where a plugin was found. Ties between equal versions go to the more
-/// specific scope (spec §6.4): project > user > system > bundled.
+/// specific scope (spec §6.4): project > user > system > bundled > built in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scope {
-    /// Shipped with the application.
+    /// BAE's own effects and presets ([`crate::built_in`]).
+    BuiltIn,
+    /// Beside the application, where whoever set it up can put more.
     Bundled,
     /// Installed for all users.
     System,
@@ -492,8 +494,11 @@ impl PluginHost {
         scope: Scope,
         target: &mut dyn EffectRegistrar,
     ) -> Result<&LoadedPlugin, LoadError> {
-        let package = Package::load(source).map_err(LoadError::Invalid)?;
-        self.load_package(package, scope, target)
+        let package = match scope {
+            Scope::BuiltIn => Package::load_builtin(source),
+            _ => Package::load(source),
+        };
+        self.load_package(package.map_err(LoadError::Invalid)?, scope, target)
     }
 
     /// Registers an already loaded package.
@@ -539,13 +544,9 @@ impl PluginHost {
             .map_err(|e| LoadError::Invalid(vec![e]))?;
         self.remove_effects(&id, target);
         if let Some(bindings) = &self.bindings {
-            bindings.update(
-                &id,
-                package
-                    .scripts
-                    .as_ref()
-                    .map_or(&[], |p| p.entries.as_slice()),
-            );
+            let scripts = package.scripts.as_ref();
+            let entries = scripts.map_or(&[][..], |p| p.entries.as_slice());
+            bindings.update(&id, entries, &package.template_entries());
         }
         for effect in &effects {
             target.register(&id, effect.def().clone(), effect.clone() as Arc<dyn Effect>);
@@ -604,7 +605,7 @@ impl PluginHost {
         let report = self.remove_effects(id, target)?;
         self.commands().unregister_owner(&Owner::plugin(id));
         if let Some(bindings) = &self.bindings {
-            bindings.update(id, &[]);
+            bindings.update(id, &[], &[]);
         }
         Some(report)
     }

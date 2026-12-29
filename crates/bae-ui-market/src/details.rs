@@ -8,8 +8,9 @@ use bae_ui::theme::{self, color};
 use bae_ui::{Accessible as _, dialog, tr, widgets};
 use egui::{Align, Layout, Rect, RichText, Sense, Ui, UiBuilder, vec2};
 
-use crate::cards::{Offer, kind_title, offer, offer_button};
+use crate::cards::{Offer, TOO_SLOW, kind_title, offer, offer_button};
 use crate::panel::{MarketPanel, PAD, category_title};
+use crate::place;
 use crate::service::{Service, has_code};
 
 const FACTS_W: f32 = 250.0;
@@ -70,8 +71,7 @@ impl MarketPanel {
                 }
                 let there = service.state().installed(&listing.id).cloned();
                 if let (Some(there), false) = (there, matches!(offer, Offer::Working(_))) {
-                    self.manage_ui(ui, service, &listing.id, name, there.enabled);
-                    self.begin_ui(ui, &there);
+                    self.manage_ui(ui, service, &there, name);
                 }
             });
         });
@@ -81,6 +81,44 @@ impl MarketPanel {
             ui.label(RichText::new(problem).color(color::TRAFFIC_CLOSE));
         }
         let _ = release;
+        ui.add_space(12.0);
+        self.places_ui(ui, service, listing);
+    }
+
+    /// Where everything in it is, each with its button; where it will be before it is installed.
+    fn places_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, listing: &Listing) {
+        let there = service.state().installed(&listing.id).cloned();
+        let Some(there) = there else {
+            let text = tr("Will be in {place}");
+            let text = text.replace("{place}", &place::of_kind(listing.kind));
+            ui.label(RichText::new(text).color(color::TEXT_DIM));
+            return;
+        };
+        if !there.enabled {
+            if there.too_slow {
+                ui.label(RichText::new(tr(TOO_SLOW)).color(color::TRAFFIC_CLOSE));
+            }
+            return;
+        }
+        let places = place::places(&there);
+        ui.spacing_mut().item_spacing.y = 6.0;
+        for place in &places {
+            let row = vec2(ui.available_width(), dialog::CONTROL_H);
+            let (rect, _) = ui.allocate_exact_size(row, Sense::hover());
+            let mut row = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(rect)
+                    .id_salt(("place", &place.name, &place.button.does.id))
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            row.spacing_mut().item_spacing.x = 12.0;
+            self.place_button(&mut row, place);
+            if places.len() > 1 {
+                let name = RichText::new(&place.name).color(color::TEXT_STRONG);
+                row.label(name);
+            }
+            self.place_link(&mut row, &place.at, place.shows.clone());
+        }
     }
 
     /// Remove and Disable of an installed plug-in. (From right to left.)
@@ -88,10 +126,10 @@ impl MarketPanel {
         &mut self,
         ui: &mut Ui,
         service: &Arc<Service>,
-        id: &str,
+        plugin: &bae_market::Installed,
         name: &str,
-        enabled: bool,
     ) {
+        let (id, enabled) = (plugin.id(), plugin.enabled);
         if self.removing.as_deref() == Some(id) {
             // (One more click, in the same place: nothing is lost that cannot be had again.)
             let sure = dialog::pill(ui, tr("Remove"), true, true);
@@ -108,13 +146,16 @@ impl MarketPanel {
             }
             return;
         }
-        let remove = dialog::pill(ui, tr("Remove..."), false, true);
-        let remove = remove.labeled(
-            egui::WidgetType::Button,
-            &format!("{} {name}", tr("Remove...")),
-        );
-        if remove.clicked() {
-            self.removing = Some(id.to_owned());
+        // (What came with BAE is only switched off.)
+        if !plugin.built_in {
+            let remove = dialog::pill(ui, tr("Remove..."), false, true);
+            let remove = remove.labeled(
+                egui::WidgetType::Button,
+                &format!("{} {name}", tr("Remove...")),
+            );
+            if remove.clicked() {
+                self.removing = Some(id.to_owned());
+            }
         }
         let text = if enabled { "Disable" } else { "Enable" };
         let toggle = dialog::pill(ui, tr(text), false, true);
@@ -126,12 +167,12 @@ impl MarketPanel {
 
     /// The button of a plug-in with a template: a new project begins from it.
     pub(crate) fn begin_ui(&mut self, ui: &mut Ui, plugin: &bae_market::Installed) {
-        let Some(template) = plugin.manifest.templates.first() else {
+        if !plugin.enabled || plugin.manifest.templates.is_empty() {
             return;
-        };
-        if plugin.enabled && dialog::pill(ui, tr("New Project from It"), true, true).clicked() {
-            let path = plugin.path.clone();
-            self.begin = Some(template.file.split('/').fold(path, |p, s| p.join(s)));
+        }
+        let new = |place: &&place::Place| place.button.does.id == bae_ui::action::ids::NEW_PROJECT;
+        if let Some(place) = place::places(plugin).iter().find(new) {
+            self.place_button(ui, place);
         }
     }
 
