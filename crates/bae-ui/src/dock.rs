@@ -3332,6 +3332,7 @@ fn panel_contents_clipped(
         node.set_author_id(format!("panel:{}", panel.as_str()));
     });
     let scroll_id = child.id().with("fit-scroll");
+    let id = child.id().with("contents");
     let scrolling = child
         .ctx()
         .data(|d| d.get_temp::<bool>(scroll_id))
@@ -3346,11 +3347,11 @@ fn panel_contents_clipped(
                 ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
                     node.set_role(egui::accesskit::Role::ScrollView);
                 });
-                host.ui(ui, panel)
+                contents(ui, id, panel, host)
             });
         out.content_size.y.ceil()
     } else {
-        host.ui(&mut child, panel);
+        contents(&mut child, id, panel, host);
         (child.min_rect().bottom() - measure.top()).max(0.0).ceil()
     };
     let overflows = used > shown.height() + 0.5;
@@ -3369,6 +3370,13 @@ fn panel_contents_clipped(
         },
     );
     used
+}
+
+/// Draws the panel into `ui`. What is in it has the same ids whether or not it is in something that
+/// scrolls: a panel begins to scroll in the middle of typing, when what was typed finds something
+/// wide, and a field with another id than before has lost the keyboard.
+fn contents(ui: &mut Ui, id: Id, panel: &PanelId, host: &mut impl PanelHost) {
+    ui.scope_builder(UiBuilder::new().id(id), |ui| host.ui(ui, panel));
 }
 
 fn panel_contents(ui: &mut Ui, rect: Rect, panel: &PanelId, host: &mut impl PanelHost) {
@@ -3393,6 +3401,7 @@ fn panel_contents(ui: &mut Ui, rect: Rect, panel: &PanelId, host: &mut impl Pane
         node.set_author_id(format!("panel:{}", panel.as_str()));
     });
     let scroll_id = child.id().with("overflow-scroll");
+    let id = child.id().with("contents");
     // Scrolls along the axes that overflowed (both would give wrapping
     // contents unlimited width: they would fit, stop scrolling and overflow
     // again the next frame).
@@ -3417,11 +3426,11 @@ fn panel_contents(ui: &mut Ui, rect: Rect, panel: &PanelId, host: &mut impl Pane
                 ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
                     node.set_role(egui::accesskit::Role::ScrollView);
                 });
-                host.ui(ui, panel)
+                contents(ui, id, panel, host)
             });
         out.content_size
     } else {
-        host.ui(&mut child, panel);
+        contents(&mut child, id, panel, host);
         child.min_rect().max - rect.min
     };
     let area = PanelArea {
