@@ -7325,8 +7325,9 @@ pub(crate) fn platform_text_in(text: &str, room: usize) -> Vec<u8> {
     text_in(text, room, to_platform_text)
 }
 
-/// [`platform_text_in`] in what AE's Chinese version writes effects' names in: code page 936,
-/// on macOS Apple's own for simplified Chinese (not UTF-8: FX Console reads AE's so).
+/// [`platform_text_in`] in what AE's Chinese version writes effects' names in: GB 2312 (AE
+/// 26.2.1 on macOS, asked with a plug-in of our own: all 358 names that are not ASCII are, few
+/// are UTF-8), which is part of code page 936. All of AE's 299 names can be written in it.
 pub(crate) fn chinese_text_in(text: &str, room: usize) -> Vec<u8> {
     text_in(text, room, chinese)
 }
