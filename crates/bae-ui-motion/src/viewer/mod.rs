@@ -1812,7 +1812,7 @@ impl Panel for CompositionViewer {
             || session.lock().remote_editing()
             || self.nudge.is_some()
             || self.select.drag.is_some()
-            || self.select.path_editing()
+            || self.select.path_dragging()
             || self.pen.path_preview().is_some()
             || self.feather.path_preview().is_some()
             || self.type_tool.edited_layer().is_some();
@@ -2142,13 +2142,17 @@ impl Panel for CompositionViewer {
                 s.expr_errors = comp.errors.clone();
             }
         }
-        if !follow && let Some(drag) = drag {
-            apply_overrides(std::sync::Arc::make_mut(&mut comp), drag);
-        }
-        // A mask or shape path being edited shows in the picture, not only as
-        // its outline (#593), regardless of whether expressions follow the drag.
-        for (prim, path) in &previews {
-            overlay::apply_path_preview(std::sync::Arc::make_mut(&mut comp), prim, path);
+        // (Where expressions follow the drag, all of this is in the evaluation already, with
+        // what they make of it.)
+        if !follow {
+            if let Some(drag) = drag {
+                apply_overrides(std::sync::Arc::make_mut(&mut comp), drag);
+            }
+            // A mask or shape path being edited shows in the picture, not only
+            // as its outline (#593).
+            for (prim, path) in &previews {
+                overlay::apply_path_preview(std::sync::Arc::make_mut(&mut comp), prim, path);
+            }
         }
         // Shape groups being dragged.
         if !self.select.group_drags.is_empty() && (!follow || self.select.group_copy) {
@@ -2957,6 +2961,7 @@ impl Panel for CompositionViewer {
             &view,
             &painter,
         );
+        // Nor its motion path (AE 26.2.1).
         let path = if points_edited {
             self.motion_path.clear();
             motion_path::PathFrame {

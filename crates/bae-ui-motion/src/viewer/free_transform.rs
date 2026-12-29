@@ -53,6 +53,8 @@ pub(crate) struct FreeTransform {
     lo: DVec2,
     hi: DVec2,
     anchor: DVec2,
+    /// It was dragged out of the middle: it stays there until this ends.
+    anchor_moved: bool,
     drag: Option<Drag>,
 }
 
@@ -92,6 +94,7 @@ impl FreeTransform {
             lo,
             hi,
             anchor,
+            anchor_moved: false,
             drag: None,
         })
     }
@@ -124,7 +127,7 @@ impl FreeTransform {
         out
     }
 
-    fn center(&self) -> DVec2 {
+    pub(super) fn center(&self) -> DVec2 {
         self.anchor
     }
 
@@ -203,15 +206,9 @@ impl FreeTransform {
         };
         let c = d.anchor_start;
         if d.grab == Grab::Anchor {
-            let mut dv = p - d.start;
-            if shift {
-                if dv.x.abs() > dv.y.abs() {
-                    dv.y = 0.0;
-                } else {
-                    dv.x = 0.0;
-                }
-            }
-            self.anchor = d.anchor_start + dv;
+            // (Shift holds it to no axis: AE 26.2.1.)
+            self.anchor = d.anchor_start + (p - d.start);
+            self.anchor_moved = true;
             self.now = self.base.clone();
             return;
         }
@@ -292,7 +289,10 @@ impl FreeTransform {
             ]
         };
         let apply_t = |v: [f64; 2]| [m[0] * v[0] + m[1] * v[1], m[2] * v[0] + m[3] * v[1]];
-        self.anchor = c + t;
+        // One dragged out of the middle stays where it is, wherever the box goes (AE 26.2.1).
+        if !self.anchor_moved {
+            self.anchor = c + t;
+        }
         self.now = self.base.clone();
         for &i in &self.indices {
             self.now.vertices[i] = apply_v(self.base.vertices[i]);
@@ -322,6 +322,7 @@ impl FreeTransform {
             let (lo, hi) = bounds(&self.base, &self.indices);
             (self.lo, self.hi) = (lo, hi);
             self.anchor = (lo + hi) / 2.0;
+            self.anchor_moved = false;
         }
         self.to_comp = path.to_comp;
     }
@@ -345,6 +346,7 @@ impl FreeTransform {
             lo: DVec2::ZERO,
             hi: DVec2::ZERO,
             anchor: self.anchor,
+            anchor_moved: self.anchor_moved,
             drag: None,
         };
         let (lo, hi) = match self.drag.as_ref().map(|d| d.grab) {

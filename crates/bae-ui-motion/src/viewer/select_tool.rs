@@ -139,9 +139,16 @@ impl SelectState {
         }
     }
 
-    /// Whether a mask/shape path vertex drag or Free Transform Points box is active.
+    /// Points of a mask or shape path are being dragged, or there is the box of Free Transform
+    /// Points.
     pub(super) fn path_editing(&self) -> bool {
         self.path_drag.is_some() || self.free.is_some()
+    }
+
+    /// The same, but the box only while it is dragged: open, it stops neither playback nor
+    /// what is cached meanwhile.
+    pub(super) fn path_dragging(&self) -> bool {
+        self.path_drag.is_some() || self.free.as_ref().is_some_and(FreeTransform::dragging)
     }
 
     /// The masks or shape paths a vertex drag or free transform is changing,

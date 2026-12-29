@@ -122,6 +122,38 @@ fn free_transform_anchor_moves_and_pivots_scale_and_rotation() {
         "expected scaling around moved anchor: {:?}",
         b.vertices
     );
+    let center_at = |h: &mut H, x: f64, y: f64| {
+        h.frame(Vec::new(), Modifiers::NONE);
+        let center = h.viewer.select.free.as_ref().unwrap().center();
+        let want = bae_anim::glam::DVec2::new(x, y);
+        assert!((center - want).length() < 1e-6, "{center}, not {want}");
+    };
+    // It stays where it is, also when the box is moved or scaled about the opposite corner
+    // (AE 26.2.1; the box is at (-30, 0) to (170, 100) in the layer, (190, 130) to (390, 230)
+    // in the comp).
+    center_at(&mut h, 130.0, 50.0);
+    let r = h.drag((250.0, 200.0), (260.0, 205.0), Modifiers::NONE);
+    h.apply(&r);
+    center_at(&mut h, 130.0, 50.0);
+    let r = h.drag((400.0, 235.0), (420.0, 255.0), Modifiers::NONE);
+    h.apply(&r);
+    assert!(near(h.bezier(&mask).vertices[2], [-20.0, 125.0]));
+    center_at(&mut h, 130.0, 50.0);
+    // Begun again it is in the middle, and goes along until it is moved.
+    h.viewer.select.free = None;
+    h.click(290.0, 135.0, Modifiers::NONE);
+    h.click(290.0, 135.0, Modifiers::NONE);
+    center_at(&mut h, 90.0, 65.0);
+    let r = h.drag((250.0, 215.0), (260.0, 215.0), Modifiers::NONE);
+    h.apply(&r);
+    center_at(&mut h, 100.0, 65.0);
+    let r = h.drag((430.0, 255.0), (450.0, 275.0), Modifiers::NONE);
+    h.apply(&r);
+    center_at(&mut h, 110.0, 75.0);
+    // Shift holds it to no axis.
+    let r = h.drag((330.0, 205.0), (350.0, 215.0), Modifiers::SHIFT);
+    assert!(r.invocations.is_empty());
+    center_at(&mut h, 130.0, 85.0);
 }
 
 #[test]
@@ -172,10 +204,13 @@ fn free_transform_uses_rotate_icon_cursor_and_live_mask_preview() {
         h.viewer.motion_path.last.keys.is_empty() && h.viewer.motion_path.last.dots.is_empty(),
         "motion path should hide while editing free transform"
     );
+    // The open box alone is no edit in progress, which would stop playback.
+    assert!(h.viewer.select.path_editing() && !h.viewer.select.path_dragging());
 
     // Drag inside the box without releasing: last_comp must already hold the
     // previewed mask vertices live before mouse-up.
     h.drag_to((340.0, 190.0), (360.0, 200.0), Modifiers::NONE);
+    assert!(h.viewer.select.path_dragging());
     let comp = h.viewer.last_comp.as_ref().expect("evaluated comp");
     let live_mask = &comp.layer(&a).unwrap().masks[0].shape;
     assert!(
@@ -185,4 +220,65 @@ fn free_transform_uses_rotate_icon_cursor_and_live_mask_preview() {
     );
     let r = h.release((360.0, 200.0), Modifiers::NONE);
     one(&r, "path.set_vertices");
+}
+
+/// While the box is dragged the picture is the one there will be: for a path another layer's
+/// expression reads, and for one with an expression of its own.
+#[test]
+fn what_expressions_make_of_the_dragged_path_is_in_the_picture() {
+    for own in [false, true] {
+        let mut h = H::new();
+        let layers = [0, 1].map(|_| h.solid([200.0, 100.0], [320.0, 180.0]));
+        let mut masks = Vec::new();
+        for layer in &layers {
+            h.run(
+                "mask.create",
+                json!({"layer": layer, "kind": "rect", "position": [100.0, 50.0], "size": [100.0, 50.0]}),
+            );
+            masks.push(h.children(&layer.child("masks").unwrap())[0].clone());
+        }
+        let mut sources = vec![(&masks[1], "thisComp.layer(2).mask(1).maskPath")];
+        if own {
+            let path = "createPath([[10, 10], [60, 10], [60, 40], [10, 40]], [], [], true)";
+            sources.push((&masks[0], path));
+        }
+        for (mask, source) in sources {
+            h.run(
+                "attr.set_expression",
+                json!({"path": mask, "attr": "path", "source": source}),
+            );
+        }
+        h.select(&[&layers[0]]);
+        h.tools().lock().set(Tool::Selection);
+        h.tools().lock().free_transform_request = true;
+        h.frame(Vec::new(), Modifiers::NONE);
+        h.frame(Vec::new(), Modifiers::NONE);
+        let center = h.viewer.select.free.as_ref().expect("the box").center();
+        let from = (center.x + 220.0 + 12.0, center.y + 130.0 + 8.0);
+        let to = (from.0 + 20.0, from.1 + 10.0);
+        let before = h.bezier(&masks[0]).vertices;
+        h.drag_to(from, to, Modifiers::NONE);
+        h.frame(Vec::new(), Modifiers::NONE);
+        let shapes = |h: &H| {
+            let comp = h.viewer.last_comp.clone().expect("evaluated comp");
+            [0, 1].map(|i| {
+                comp.layer(&layers[i]).unwrap().masks[0]
+                    .shape
+                    .vertices
+                    .clone()
+            })
+        };
+        let during = shapes(&h);
+        let r = h.release(to, Modifiers::NONE);
+        h.apply(&r);
+        h.frame(Vec::new(), Modifiers::NONE);
+        let after = shapes(&h);
+        assert_ne!(h.bezier(&masks[0]).vertices, before, "nothing was dragged");
+        for (now, then) in during.iter().zip(&after) {
+            assert_eq!(now.len(), then.len());
+            let same = now.iter().zip(then).all(|(a, b)| near(*a, *b));
+            assert!(same, "own expression {own}: {during:?}, let go {after:?}");
+        }
+        assert!(near(during[0][0], during[1][0]), "the other follows");
+    }
 }
