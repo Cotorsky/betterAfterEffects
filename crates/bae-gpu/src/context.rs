@@ -761,11 +761,15 @@ impl GpuContext {
     /// Windows' software adapter it shows, in Apple's GPUs it does not; those
     /// of others filter too, which is faster, until one is seen to need it.
     pub fn loads_edge_texels(&self) -> bool {
-        self.descriptor.load_edge_texels.unwrap_or_else(|| {
-            self.info.device_type == wgpu::DeviceType::Cpu
-                || self.info.name.contains("Microsoft Basic Render Driver")
-                || self.info.name.contains("WARP")
-        })
+        (self.descriptor.load_edge_texels).unwrap_or_else(|| self.is_software())
+    }
+
+    /// Whether the processor draws: there is no graphics card, or none that can be used. (Windows'
+    /// own does not always say so.)
+    pub fn is_software(&self) -> bool {
+        self.info.device_type == wgpu::DeviceType::Cpu
+            || self.info.name.contains("Microsoft Basic Render Driver")
+            || self.info.name.contains("WARP")
     }
 
     /// The descriptor the context was created with.

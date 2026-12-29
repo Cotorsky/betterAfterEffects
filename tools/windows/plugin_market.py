@@ -20,12 +20,13 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 from ctypes import wintypes as W
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bae_window import Bae, Results, U, until  # noqa: E402
-from presets import has  # noqa: E402
+from presets import ask, has  # noqa: E402
 from use_mouse import FIND, RIGHT, VIEWER, Mouse, picked  # noqa: E402
 
 RULE = "BAE test: curl has no net"
@@ -36,7 +37,7 @@ with open(os.path.join(HERE, "..", "..", "crates", "bae-platform", "src", "links
 CATALOG = f"https://raw.githubusercontent.com/{REPOSITORY}/market-catalog/catalog.signed"
 AWAY = r"^GitHub cannot be reached now\. This is the list of \d{4}-\d\d-\d\d\.$"
 STARTS = FIND.split("\n")[0] + """
-["Red", "Green", "Blue"].map(function (n) { return c.layer(n).startTime.toFixed(3); }).join()"""
+var s = []; for (var i = 1; i <= c.numLayers; i++) s.push(c.layer(i).name + " " + c.layer(i).startTime.toFixed(2)); s.join();"""
 
 
 def connection(on):
@@ -138,9 +139,12 @@ def viewer(d):
     return ImageGrab.grab().crop([int(v) for v in d.part(VIEWER)])
 
 
-def steps(bae, project, picture, results):
-    from PIL import ImageChops
+def red(d):
+    """How many pixels of the composition are the red of the solid."""
+    return sum(1 for p in viewer(d).convert("RGB").getdata() if p[0] > 230 and p[1] < 30 and p[2] < 30)
 
+
+def steps(bae, project, picture, results):
     until(bae.endpoint, 60, "endpoint")
     bae.prepared()
     bae.front()
@@ -183,13 +187,14 @@ def steps(bae, project, picture, results):
 
     # They are used.
     d.ready(picked("Red"))
-    before = viewer(d)
+    plain = red(d)
     d.menu("Effect", "Stylize", "Halftone")
     until(lambda: "Halftone" in has(d, "Red"), 30, None)
-    changed = until(lambda: ImageChops.difference(viewer(d), before).getbbox(), 60, None)
+    # (In its own inks there is no red.)
+    until(lambda: red(d) < plain / 10, 60, None)
     d.settle()
     bae.shot("halftone")
-    results.add("Halftone" in has(d, "Red") and bool(changed), f"the effect is in the menu, and it draws: {has(d, 'Red')}, changed {changed}")
+    results.add("Halftone" in has(d, "Red") and red(d) < plain / 10, f"the effect is in the menu, and it draws: red {plain} to {red(d)}, {has(d, 'Red')}")
     d.ready(picked("Green"))
     empty = has(d, "Green")
     d.find_effect("Rise In")
@@ -198,15 +203,14 @@ def steps(bae, project, picture, results):
     bae.shot("a preset")
     results.add(has(d, "Green") != empty, f"a preset is found, and a layer has it: {empty} to {has(d, 'Green')}")
     d.ready("; ".join(picked(n) for n in ("Red", "Green", "Blue")))
-    before = d.script(STARTS)
+    before = ask(d, STARTS)
     d.menu("Animation", "BAE Tools", "Stagger Down by One Frame")
-    moved = until(lambda: d.script(STARTS) != before, 30, None)
+    moved = until(lambda: ask(d, STARTS) != before, 30, None)
     bae.shot("staggered")
-    results.add(bool(moved), "the script is in the menu, and moves the layers")
+    results.add(bool(moved), f"the script is in the menu, and moves the layers: {before} to {ask(d, STARTS)}")
 
     # Switched off, and removed.
     d.ready(picked("Red"))
-    with_it = viewer(d)
     d.open_market()
     d.push("^Installed$")
     d.push("^Enabled Halftone$")
@@ -226,7 +230,7 @@ def steps(bae, project, picture, results):
     d.close_market()
     d.settle()
     bae.shot("without the effect")
-    results.add(bool(ImageChops.difference(viewer(d), with_it).getbbox()), "the layer is drawn without the effect now")
+    results.add(red(d) > plain / 2, f"the layer is drawn without the effect now: red {red(d)}")
     results.add("Halftone" in has(d, "Red"), "and still has it, for when it is there again")
 
     # The connection is back. Nobody clicks anything.
@@ -236,6 +240,8 @@ def steps(bae, project, picture, results):
     results.add(not kept(), "nothing came from the net until now")
     results.add(connection(True), "the firewall lets curl through again")
     gone = until(lambda: kept() and not d.names(AWAY), 150, None)
+    # (Without a graphics card the picture is seconds behind what the window says of itself.)
+    time.sleep(10)
     d.settle()
     bae.shot("with a connection")
     results.add(bool(gone), "by itself the line goes: the catalog of the net is there")
