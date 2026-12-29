@@ -46,7 +46,13 @@ class Front(threading.Thread):
     def run(self):
         U.GetForegroundWindow.restype = W.HWND
         while True:
-            now = about(U.GetForegroundWindow())
+            window = U.GetForegroundWindow()
+            now = about(window)
+            # (The console of GitHub's own service comes to the front after a while: out of the way, and not a window of a plug-in's.)
+            if now[1].endswith("hosted-compute-agent"):
+                U.ShowWindow(W.HWND(window), 6)
+                time.sleep(0.002)
+                continue
             if not self.seen or self.seen[-1][1:] != now:
                 self.seen.append((round(time.time() - self.began, 1), *now))
             time.sleep(0.002)
