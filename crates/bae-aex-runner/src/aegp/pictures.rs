@@ -59,7 +59,14 @@ unsafe extern "C" fn new_from_item(
     let (Some(out), Some((id, _))) = (unsafe { fresh(out) }, script::item_of(item)) else {
         return bad();
     };
-    let step = idle::comp(id).map_or([1, 30], |c| [c.frame_rate[1], c.frame_rate[0]]);
+    // (A solid or a still has no frames: AE says 0/1.)
+    let footage = || {
+        let rate = idle::run(&format!("String({}.frameRate)", idle::comp_expr(id)));
+        let rate = rate.ok().and_then(|r| r.trim().parse::<f64>().ok());
+        let rate = rate.filter(|r| *r > 0.0).map(idle::ratio);
+        rate.map_or([0, 1], |[second, frame]| [frame, second])
+    };
+    let step = idle::comp(id).map_or_else(footage, |c| [c.frame_rate[1], c.frame_rate[0]]);
     give(
         Asked {
             item: id,
@@ -248,7 +255,8 @@ impl Drawn {
             [from, to.clamp(from, size)]
         };
         let [left, right] = ends(part.left, part.right, width);
-        let [top, bottom] = ends(part.top, part.bottom, height);
+        // (Its rows are whole pairs of the frame's.)
+        let [top, bottom] = ends(part.top & !1, part.bottom.saturating_add(1) & !1, height);
         if left == right || top == bottom {
             return self;
         }
@@ -506,9 +514,11 @@ mod tests {
             bottom,
         };
         let first = |of: &Drawn| u32::from_le_bytes(of.bytes[..4].try_into().unwrap());
-        let cut = whole().cut(&part(40, 20, 200, 120), 2);
-        assert_eq!((cut.size, cut.corner), ([80, 50], [40.0, 20.0]));
-        assert_eq!((first(&cut), cut.bytes.len()), (10 * 160 + 20, 80 * 50 * 4));
+        let cut = whole().cut(&part(41, 20, 100, 61), 1);
+        assert_eq!((cut.size, cut.corner), ([59, 42], [41.0, 20.0]));
+        let cut = whole().cut(&part(41, 20, 200, 121), 2);
+        assert_eq!((cut.size, cut.corner), ([80, 51], [40.0, 20.0]));
+        assert_eq!((first(&cut), cut.bytes.len()), (10 * 160 + 20, 80 * 51 * 4));
         assert_eq!(whole().cut(&part(300, 170, 400, 200), 2).size, [10, 5]);
         assert_eq!(whole().cut(&part(0, 0, 0, 0), 2).size, [160, 90]);
     }
