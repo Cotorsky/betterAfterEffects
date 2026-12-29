@@ -445,7 +445,12 @@ impl Command for SetVertices {
             .and_then(|v| v.as_str().map(str::to_owned))
             .as_deref()
             == Some("none");
-        let closes = is_mask && was_open && p.shape.closed && mode_none;
+        // (Not the one a text goes along: it would be cut by it.)
+        let closes = is_mask
+            && was_open
+            && p.shape.closed
+            && mode_none
+            && !crate::text_path::is_path(tx.stage(), &p.path);
         let path = p.path.clone();
         // A RotoBezier path's tangents follow its vertices.
         let shape = if is_roto_bezier(tx.stage(), &path) {

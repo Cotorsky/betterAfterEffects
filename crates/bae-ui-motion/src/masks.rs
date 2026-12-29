@@ -206,11 +206,7 @@ pub(crate) fn feather_falloff(stage: &Stage, mask: &PrimPath) -> String {
 
 /// The mode of `mask` (`add` by default).
 pub(crate) fn mode(stage: &Stage, mask: &PrimPath) -> String {
-    stage
-        .prim(mask)
-        .and_then(|v| query::static_value(&v, "mode"))
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_else(|| "add".to_owned())
+    bae_motion::text_path::mask_mode(stage, mask)
 }
 
 pub(crate) fn inverted(stage: &Stage, mask: &PrimPath) -> bool {
