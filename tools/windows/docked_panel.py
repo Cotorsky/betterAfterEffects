@@ -187,9 +187,12 @@ def one(results, mouse, bae, pages, side, window, table):
         row[page] = "untouched" if count == 0 else f"{100 * count / whole:.0f} % covered" + ("" if is_whole else ", MORE than what is over it")
     closes()
     still()
-    # (The keys may still be the page's, which was clicked last: then nothing closes it.)
-    if changed(before, grab(), (0, 0, *before.size))[1] > 0.3 * changed(before, now, (0, 0, *before.size))[1]:
+    # (The keys may still be the page's, which was clicked last: then nothing closes it. Without a graphics card
+    # BAE's picture can be behind: it gets ten seconds.)
+    most = 0.3 * changed(before, now, (0, 0, *before.size))[1]
+    if not until(lambda: changed(before, grab(), (0, 0, *before.size))[1] <= most, 10, None):
         row["closes"], good = "NOT by the keyboard", False
+        bae.shot(f"{side} {name} not closed")
         button = mouse.rects("^Cancel$") or mouse.rects("^Close Window$")
         if button:
             mouse.hand.click(((button[0][0] + button[0][2]) / 2, (button[0][1] + button[0][3]) / 2))
@@ -245,6 +248,7 @@ def main():
     a.add_argument("--scale", type=int)
     a.add_argument("--restored", action="store_true")
     a.add_argument("--only", default="")
+    a.add_argument("--times", type=int, default=1)
     a = a.parse_args()
     results, out = Results(), os.path.abspath(a.out)
     kept = os.path.join(out, "home")
@@ -284,7 +288,7 @@ def main():
                 pages.find(page)
             print(side, pages.at, flush=True)
             bae.shot(side)
-            for window in openers(mouse, bae):
+            for window in openers(mouse, bae) * a.times:
                 if re.search(a.only, window[0]):
                     one(results, mouse, bae, pages, side, window, table)
     finally:
