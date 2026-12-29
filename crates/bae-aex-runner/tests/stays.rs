@@ -120,6 +120,9 @@ fn it_is_called_while_bae_is_in_front() {
     let trial = Trial::start(0);
     let program = bae_aex_host::scan::ae_program(2026);
     trial.waits_for(&format!("program {}", program.display()));
+    if cfg!(windows) {
+        trial.waits_for("pixels of its own true");
+    }
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(trial.calls(), 0);
 

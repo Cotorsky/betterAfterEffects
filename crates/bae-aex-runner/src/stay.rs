@@ -83,6 +83,7 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
         std::thread::sleep(ENDS_WITHIN);
         end(1);
     });
+    aegp::answers_for_several(true);
     let started = general::stay(plugin);
     let reply = match started {
         Ok(()) => Reply::Stays(Stays {

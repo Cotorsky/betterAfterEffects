@@ -1722,7 +1722,11 @@ unsafe fn change(s: Option<StreamRef>, body: &str) -> ae::A_Err {
     if unsafe { frame() }.is_some() {
         return no_change();
     }
-    match s.map(|s| on_stream(s, body)) {
+    let changed = s.map(|s| match s {
+        StreamRef::Of { effect, param } => super::idle_effects::change_param(effect, param, body),
+        _ => on_stream(s, body),
+    });
+    match changed {
         Some(Ok(_)) => ok(),
         Some(Err(e)) => e,
         None => bad(),
