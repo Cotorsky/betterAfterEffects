@@ -163,9 +163,9 @@
 1	ADBE Index of Refraction	Index of Refraction	0	5	0x3		1	0xffff	48	0x3 1 5	1
 0	ADBE Audio Group	Audio	1	-	0x3		-	-
 1	ADBE Audio Levels	Audio Levels	0	4	0x1	dB	1	0xffff	5	0x3 -192 24	0 0
-0	ADBE Data Group	数据	2	-	0x403		-	-
+0	ADBE Data Group	Data	2	-	0x403		-	-
 0	ADBE Layer Overrides	Essential Properties	2	-	0x3		-	-
-0	ADBE Layer Sets	集	2	-	0x23		-	-
+0	ADBE Layer Sets	Sets	2	-	0x23		-	-
 0	ADBE Source Options Group	Replace Source	1	-	0x1003		-	-
 1	ADBE Layer Source Alternate	Item Cache Entry	0	0	0x1003		1	0x4				changed
 [text]
@@ -193,7 +193,7 @@
 = ADBE Extrsn Options Group
 = ADBE Material Options Group
 = ADBE Audio Group
-0	ADBE Layer Sets	集	2	-	0x23		-	-
+0	ADBE Layer Sets	Sets	2	-	0x23		-	-
 [shape]
 0	ADBE Marker	Marker	0	8	0x1		1	0x4	6
 0	ADBE Root Vectors Group	Contents	2	-	0x401		-	-
@@ -204,7 +204,7 @@
 = ADBE Extrsn Options Group
 = ADBE Material Options Group
 = ADBE Audio Group
-0	ADBE Layer Sets	集	2	-	0x23		-	-
+0	ADBE Layer Sets	Sets	2	-	0x23		-	-
 [camera]
 0	ADBE Marker	Marker	0	8	0x1		1	0x4	6
 0	ADBE Transform Group	Transform	1	-	0x10001		-	-

@@ -276,12 +276,11 @@ impl Made<'_> {
             return TreeEntry {
                 match_name: (&sent.match_name).into(),
                 name: (&sent.name).into(),
-                english: (if sent.english.is_empty() {
-                    &sent.name
-                } else {
-                    &sent.english
-                })
-                .into(),
+                english: match (sent.match_name.as_str(), sent.english.is_empty()) {
+                    ("ADBE Mask Atom", _) => "Mask".into(),
+                    (_, true) => (&sent.name).into(),
+                    _ => (&sent.english).into(),
+                },
                 group: sent.group,
                 kind: sent.kind,
                 value: sent.value,
