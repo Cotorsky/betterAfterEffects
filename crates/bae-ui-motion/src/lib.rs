@@ -92,6 +92,7 @@ mod props;
 mod remote_drag;
 mod render;
 pub mod render_queue;
+mod reveal;
 pub mod scopes;
 pub mod script_services;
 pub mod scripts;

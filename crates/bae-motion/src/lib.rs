@@ -95,6 +95,7 @@ pub mod essential_media;
 pub mod expressions;
 pub mod fill;
 pub mod import;
+pub mod insert_time;
 pub mod interpret;
 pub mod items;
 pub mod keys;
@@ -337,6 +338,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(shape::ConvertToPath),
         r.register(BakeExpression),
         r.register(work_area::LiftWorkArea),
+        r.register(insert_time::InsertTime),
         r.register(AnimateText),
         r.register(AddTextSelector),
         r.register(RemoveTextAnimators),

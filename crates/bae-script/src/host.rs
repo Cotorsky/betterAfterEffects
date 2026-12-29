@@ -531,8 +531,12 @@ fn marker(stage: &Stage, owner: &PrimPath, path: &PrimPath, time: Time) -> Json 
     let event = v.value(bae_motion::markers::EVENT_CUE_POINT);
     value["eventCuePoint"] = json!(event.and_then(Value::as_bool) == Some(true));
     value["parameters"] = marker_parameters(&v);
-    let time = secs(query::to_comp_time(stage, owner, time));
-    json!({"path": path, "time": time, "value": value})
+    let at = |t: Time| query::to_comp_time(stage, owner, t);
+    // (In comp time as well, however the layer is stretched: AE.)
+    if let Some(long) = v.value("duration").and_then(Value::as_time) {
+        value["duration"] = json!(secs(Time((at(time + long) - at(time)).0.abs())));
+    }
+    json!({"path": path, "time": secs(at(time)), "value": value})
 }
 
 /// AE's matchName of a shape item, text animator or selector.
@@ -2509,13 +2513,15 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
         }
         "setMarker" => {
             let owner = path(args, "path")?;
-            let t = s.key_time(&owner, seconds(args, "time").ok_or("expected marker time")?);
+            let at = seconds(args, "time").ok_or("expected marker time")?;
+            let t = s.key_time(&owner, at);
             let value = arg(args, "value")?;
             let mut params = json!({"time": t});
             for (js, attr) in MARKER_FIELDS {
                 if let Some(field) = value.get(js) {
                     params[attr] = if attr == "duration" {
-                        json!(flicks(field.as_f64().ok_or("expected marker duration")?))
+                        let long = field.as_f64().ok_or("expected marker duration")?;
+                        json!(Time((s.key_time(&owner, at + long) - t).0.abs()))
                     } else { field.clone() };
                 }
             }
