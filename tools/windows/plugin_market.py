@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 from ctypes import wintypes as W
 
@@ -239,6 +240,8 @@ def steps(bae, project, picture, results):
     results.add(not kept(), "nothing came from the net until now")
     results.add(connection(True), "the firewall lets curl through again")
     gone = until(lambda: kept() and not d.names(AWAY), 150, None)
+    # (Without a graphics card the picture is seconds behind what the window says of itself.)
+    time.sleep(10)
     d.settle()
     bae.shot("with a connection")
     results.add(bool(gone), "by itself the line goes: the catalog of the net is there")
