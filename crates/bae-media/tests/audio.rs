@@ -539,6 +539,8 @@ fn what_is_found_by_chance_is_not_played() {
         ("other.dv", &pieces, false),
         ("other.mka", &pieces, false),
         ("junk-in-front.mp3", &front, true),
+        ("damaged.mp3", &pieces, true),
+        ("damaged.MP2", &pieces, true),
         ("really-mp3.dts", &mp3, true),
         ("really-mp3.m4a", &mp3, true),
     ] {

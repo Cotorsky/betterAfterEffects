@@ -11,11 +11,17 @@ const SEARCH: usize = 1 << 20;
 /// How much is looked at from there on.
 const LOOK: usize = 128 << 10;
 
+/// Files that are nothing else: these are believed, a damaged one, too.
+const NAMES: [&str; 6] = ["mp1", "mp2", "mp3", "aac", "adts", "flac"];
+
 /// Whether the file is such a stream of `kind` (Symphonia's name; `true` for all others, which
-/// it knows by their containers), whatever its name says: behind its tags, and what else may be
-/// in front, hardly anything but frames.
+/// it knows by their containers): one by its extension, or one by another name that is hardly
+/// anything but frames, behind its tags and what else may be in front.
 pub(super) fn is_what_it_seems(path: &Path, kind: &str) -> bool {
-    if !matches!(kind, "aac" | "mp1" | "mp2" | "mp3" | "flac") {
+    let ext = path.extension().unwrap_or_default();
+    if !matches!(kind, "aac" | "mp1" | "mp2" | "mp3" | "flac")
+        || NAMES.iter().any(|name| ext.eq_ignore_ascii_case(name))
+    {
         return true;
     }
     let file = std::fs::File::open(path).and_then(super::PastTags::open);
@@ -178,5 +184,14 @@ mod tests {
         assert!(!seems(&[0x7f, 0xfe, 0x80, 0x01].repeat(5000), "mp3"));
         assert!(!seems(b"", "mp3") && !seems(b"OggS and fLaC", "flac"));
         assert!(seems(b"fLaC", "flac") && seems(b"RIFF", "wave"));
+        // A cover of 3 MB in the tag is skipped, not searched.
+        let size = 3_u32 << 20;
+        let sevens = [21, 14, 7, 0].map(|at| (size >> at) as u8 & 127);
+        let tag = [&b"ID3\x03\0\0"[..], &sevens, &vec![0xff; size as usize]].concat();
+        assert!(seems(&[tag, mp3()].concat(), "mp3"));
+        // What is called a sound is believed.
+        let damaged = dir.path().join("sound.MP3");
+        std::fs::write(&damaged, packed(&mp3(), &[1, 2, 3])).unwrap();
+        assert!(is_what_it_seems(&damaged, "mp3"));
     }
 }
