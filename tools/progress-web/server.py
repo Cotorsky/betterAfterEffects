@@ -21,8 +21,8 @@ CONF = Path(os.getenv("BAE_BOARD_CONFIG", Path.home() / ".config/bae-board"))
 DB = Path(os.getenv("BAE_BOARD_DB", CONF / "board.sqlite3"))
 CHANGE = threading.Condition()
 VERSION = 0
-# As it is in addresses: people and older texts still write what it was called until 0.2.6.
-PROJECT = r"FELIXDAD/(?:BetterEffects|betterAfterEffects)"
+# In addresses: texts of before 0.2.7 have the name it had then, which ends the same way.
+PROJECT = r"FELIXDAD/[\w-]*Effects"
 
 
 def now():

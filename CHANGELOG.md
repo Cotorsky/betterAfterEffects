@@ -1254,7 +1254,7 @@
 
 ### 2026-12-04 更新安装包
 
-0.1.1 的下载包在 2026-12-04 换成了重新构建的版本，版本号仍是 0.1.1。新包用 2026-12-03 的开发版构建（`main` 提交 `54c6ac5a1`），另外修复了 Windows 上的冻结、H.264 精确裁片和软件解码回退（#880）。所以 12 月 4 日以后下载的 0.1.1 已经包含上面 0.2.0 一节里 12 月 3 日以前合入的改动。[发布页](https://github.com/FELIXDAD/betterAfterEffects/releases/tag/v0.1.1)
+0.1.1 的下载包在 2026-12-04 换成了重新构建的版本，版本号仍是 0.1.1。新包用 2026-12-03 的开发版构建（`main` 提交 `54c6ac5a1`），另外修复了 Windows 上的冻结、H.264 精确裁片和软件解码回退（#880）。所以 12 月 4 日以后下载的 0.1.1 已经包含上面 0.2.0 一节里 12 月 3 日以前合入的改动。[发布页](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.1.1)
 
 ## [0.1.0] - 2026-11-27
 
@@ -1304,8 +1304,8 @@
 - 中文 Windows 上 Alt+Shift+P 会被输入法切换热键截走；可以点秒表或关键帧导航器来打关键帧。
 - 详见发布说明的"已知限制"一节。
 
-[0.2.1]: https://github.com/FELIXDAD/betterAfterEffects/releases/tag/v0.2.1
-[0.2.0]: https://github.com/FELIXDAD/betterAfterEffects/releases/tag/v0.2.0
-[0.1.1]: https://github.com/FELIXDAD/betterAfterEffects/releases/tag/v0.1.1
-[0.1.0]: https://github.com/FELIXDAD/betterAfterEffects/releases/tag/v0.1.0
-[0.0.1]: https://github.com/FELIXDAD/betterAfterEffects/releases/tag/v0.0.1
+[0.2.1]: https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.1
+[0.2.0]: https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.0
+[0.1.1]: https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.1.1
+[0.1.0]: https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.1.0
+[0.0.1]: https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.0.1
