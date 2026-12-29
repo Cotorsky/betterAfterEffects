@@ -1372,9 +1372,9 @@ unsafe extern "C" fn layer_masked_bounds(
         }
         (Some(when), Some(out)) => {
             // SAFETY: called while the plug-in runs a command or an idle hook.
-            let frame = unsafe { running() }.and_then(|c| c.frame.as_ref());
+            let frame = unsafe { running() }.and_then(|c| c.frame.as_mut());
             let own = frame.filter(|f| f.when.layer.id == when.layer.id);
-            let masked = own.and_then(|f| masks_bounds(&f.masks));
+            let masked = own.and_then(|f| masks_bounds(&masks::of_layer(f)));
             let [left, top, right, bottom] = masked.unwrap_or(when.layer.bounds);
             *out = ae::A_FloatRect {
                 left,
