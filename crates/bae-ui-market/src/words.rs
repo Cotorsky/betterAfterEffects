@@ -68,6 +68,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "由 {owner} 发布，没有经过我们检查。",
     ),
     ("Update from There", "从那里更新"),
+    (
+        "GitHub cannot be reached now. This is the list of {date}.",
+        "现在连不上 GitHub，显示的是 {date} 的目录。",
+    ),
     ("Check Now", "现在检查"),
     ("Checking...", "正在检查..."),
     ("Go Back to {version}", "退回 {version}"),
