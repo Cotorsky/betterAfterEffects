@@ -258,13 +258,7 @@ impl TimelinePanel {
                     pos2(l + cols.right(Column::Av) + 7.0, cy),
                     vec2(12.0, 12.0),
                 );
-                let folded = self.is_folded(layer, &session.lock());
-                // U on a layer without keyframes: closed (AE).
-                let empty = self.shows_nothing(layer);
-                let open = !folded
-                    && !empty
-                    && (self.expanded.contains(layer.as_str())
-                        || session.lock().reveal.contains_key(layer));
+                let open = self.is_open(layer, &session.lock());
                 icons::paint(
                     ui.painter(),
                     tw,
@@ -292,21 +286,8 @@ impl TimelinePanel {
                     )
                     .clicked()
                 {
-                    session.lock().hidden_rows.remove(layer);
-                    // A folded layer opens showing all its properties.
-                    if folded || empty {
-                        session.lock().reveal.remove(layer);
-                        self.folded.remove(layer);
-                        self.expanded.insert(layer.to_string());
-                    } else if ui.input(|i| i.modifiers.command) {
-                        // AE: Cmd/Ctrl-click twirls the layer and all of it.
-                        session.lock().reveal.remove(layer);
-                        self.toggle_all(stage, layer, layer.as_str());
-                    } else if session.lock().reveal.remove(layer).is_some() {
-                        self.expanded.remove(layer.as_str());
-                    } else {
-                        self.toggle(layer.as_str());
-                    }
+                    let deep = ui.input(|i| i.modifiers.command);
+                    self.twirl(stage, session, layer, !open, deep);
                 }
                 // AE 26: the layer's type before its name (T, a star, the
                 // solid's color …).

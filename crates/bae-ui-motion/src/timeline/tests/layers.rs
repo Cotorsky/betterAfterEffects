@@ -1795,3 +1795,55 @@ fn a_guide_layer_has_its_mark_before_the_name() {
     assert_eq!(name_at(&mut h, &mut tl) - plain, 16.0);
     assert!(heard(&mut h, &mut tl));
 }
+
+/// The middle of the row of the layer at `row` from the top, `x` points right of where `column`
+/// begins.
+fn at_row(tl: &TimelinePanel, row: f32, column: crate::timeline::Column, x: f32) -> Pos2 {
+    let (cols, top) = tl.last_cols.clone().unwrap();
+    pos2(
+        top.x + cols.x(column) + x,
+        top.y + (row + 0.5) * crate::timeline::ROW_H,
+    )
+}
+
+/// The arrow of one of several selected layers opens or closes them all, as the clicked one goes;
+/// with Cmd/Ctrl every group in them; one that is not selected is alone (AE 26.2.1).
+#[test]
+fn the_arrow_of_one_of_several_selected_layers_answers_for_all() {
+    let mut h = H::new();
+    let mut add = || path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
+    let (b, c, d) = (add(), add(), add());
+    let a = h.layer.clone();
+    let mut tl = TimelinePanel::default();
+    h.session().lock().graph_editor = false;
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    // From the top: d, c, b, a.
+    let click = |h: &mut H, tl: &mut TimelinePanel, layer: &PrimPath, mods| {
+        h.frame(tl, Vec::new(), Modifiers::NONE);
+        let bar = tl.last_bars.iter().find(|(l, _)| l == layer).unwrap().1;
+        let (cols, top) = tl.last_cols.clone().unwrap();
+        let at = pos2(
+            top.x + cols.right(crate::timeline::Column::Av) + 7.0,
+            bar.center().y,
+        );
+        h.click(tl, at, mods);
+    };
+    let open = |tl: &TimelinePanel| [&a, &b, &c, &d].map(|l| tl.expanded.contains(l.as_str()));
+    click(&mut h, &mut tl, &a, Modifiers::NONE);
+    assert_eq!(open(&tl), [true, false, false, false]);
+    h.session().lock().selected_layers = vec![a.clone(), b.clone(), c.clone()];
+    click(&mut h, &mut tl, &a, Modifiers::NONE);
+    assert_eq!(open(&tl), [false; 4], "a was open: all close");
+    click(&mut h, &mut tl, &b, Modifiers::NONE);
+    assert_eq!(open(&tl), [true, true, true, false]);
+    let groups = |tl: &TimelinePanel, l: &PrimPath| tl.expanded.contains(&format!("{l}#transform"));
+    click(&mut h, &mut tl, &b, Modifiers::NONE);
+    click(&mut h, &mut tl, &b, cmd());
+    assert_eq!(open(&tl), [true, true, true, false]);
+    assert!([&a, &b, &c].iter().all(|l| groups(&tl, l)), "every group");
+    click(&mut h, &mut tl, &c, cmd());
+    assert!(tl.expanded.is_empty(), "{:?}", tl.expanded);
+    click(&mut h, &mut tl, &d, Modifiers::NONE);
+    assert_eq!(open(&tl), [false, false, false, true], "alone");
+    assert_eq!(h.session().lock().selected_layers.len(), 3);
+}
