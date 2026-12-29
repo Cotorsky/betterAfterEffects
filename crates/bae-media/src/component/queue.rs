@@ -93,11 +93,34 @@ impl Decoder {
     }
     /// The picture at frame `index`, and whether one was decoded for it.
     fn advance(&mut self, index: i64) -> Result<(Image, bool), MediaError> {
-        let frame_seconds = self.rate.den as f64 / self.rate.num as f64;
-        if self.next.take() != Some(index) {
-            (self.last, self.ahead, self.ended) = (None, None, false);
-            self.reader.seek(index as f64 * frame_seconds)?;
+        let decoded = match self.next.take() == Some(index) {
+            true => self.read_on(index)?,
+            false => self.jump(index)?,
+        };
+        self.next = index.checked_add(1);
+        match self.last.as_ref().or(self.ahead.as_ref()) {
+            Some((_, image)) => Ok((image.again()?, decoded)),
+            None => Err(MediaError::decode(&self.reader.path, "end of video")),
         }
+    }
+    /// Reads to `index` from the keyframe before it. The files are searched by the times at which
+    /// pictures are decoded: the one that is found can be shown later than `index`, and then it is
+    /// looked for farther back.
+    fn jump(&mut self, index: i64) -> Result<bool, MediaError> {
+        let mut back = 0;
+        loop {
+            let from = (index - back).max(0);
+            (self.last, self.ahead, self.ended) = (None, None, false);
+            self.reader.seek(from as f64 * self.frame_seconds())?;
+            let decoded = self.read_on(index)?;
+            if self.last.is_some() || from == 0 {
+                return Ok(decoded);
+            }
+            back = (back * 4).max(8);
+        }
+    }
+    /// Reads until `last` is what frame `index` shows; whether a picture was decoded for it.
+    fn read_on(&mut self, index: i64) -> Result<bool, MediaError> {
         if let Some((frame, image)) = self.ahead.take_if(|(frame, _)| *frame <= index) {
             self.last = Some((frame, image));
         }
@@ -110,24 +133,23 @@ impl Decoder {
             }
             decoded = true;
             let frame = match self.reader.seconds() {
-                Some(at) => (at / frame_seconds).round() as i64,
+                Some(at) => (at / self.frame_seconds()).round() as i64,
                 // (A stream without times: one after the other.)
                 None => self.last.as_ref().map_or(index, |(before, _)| before + 1),
             };
             let image = self.reader.take_image()?;
             if frame > index {
-                // (A movie whose header does not tell.)
-                self.uneven = true;
+                // (A movie whose header does not tell. After a jump it can be the keyframe alone.)
+                self.uneven |= self.last.is_some();
                 self.ahead = Some((frame, image));
             } else {
                 self.last = Some((frame, image));
             }
         }
-        self.next = index.checked_add(1);
-        match self.last.as_ref().or(self.ahead.as_ref()) {
-            Some((_, image)) => Ok((image.again()?, decoded)),
-            None => Err(MediaError::decode(&self.reader.path, "end of video")),
-        }
+        Ok(decoded)
+    }
+    fn frame_seconds(&self) -> f64 {
+        self.rate.den as f64 / self.rate.num as f64
     }
     /// Frame `index` by a new reader that does without the graphics card.
     fn in_software(&mut self, index: i64) -> Result<Image, MediaError> {
