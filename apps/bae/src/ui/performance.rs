@@ -71,6 +71,8 @@ fn found(card: &str, machine: Machine) -> String {
 pub struct FirstLevel {
     keys: Vec<&'static str>,
     chosen: usize,
+    /// The app's window as it was: at the start it still gets its size.
+    room: Option<egui::Rect>,
 }
 
 impl FirstLevel {
@@ -87,7 +89,11 @@ impl FirstLevel {
             all.push("custom");
         }
         let chosen = all.iter().position(|key| *key == now).unwrap_or(0);
-        Some(FirstLevel { keys: all, chosen })
+        Some(FirstLevel {
+            keys: all,
+            chosen,
+            room: None,
+        })
     }
 
     /// What was chosen, and that it need not be asked again.
@@ -117,6 +123,10 @@ impl FirstLevel {
     pub fn show(&mut self, ctx: &egui::Context, card: &str, machine: Machine) -> bool {
         let id = egui::Id::new("bae.first-performance-level");
         let lines = self.lines(machine);
+        let room = ctx.content_rect();
+        if self.room.replace(room).is_some_and(|before| before != room) {
+            dialog::center_again(ctx, id);
+        }
         let shown = dialog::window(ctx, id, bae_platform::APP_NAME, |ui| {
             let width = |ui: &Ui, text: &str| {
                 let font = theme::body();
@@ -149,12 +159,14 @@ impl FirstLevel {
             ui.add_space(10.0);
             let foot = tr("Exports are the same. You can change it in Preferences.");
             let mut started = false;
+            // (The sentence is level with the button, which is the higher of the two.)
+            ui.spacing_mut().interact_size.y = dialog::CONTROL_H;
             ui.horizontal(|ui| {
                 ui.label(RichText::new(foot).color(color::TEXT_DIM));
                 ui.add_space(16.0);
-                let text = RichText::new(tr("Start Using BAE")).color(color::TEXT_STRONG);
-                let button = egui::Button::new(text).min_size(vec2(88.0, dialog::CONTROL_H));
-                started = ui.add(button.fill(color::ACCENT_DIM)).clicked();
+                let start = tr("Start Using BAE");
+                let wide = (width(ui, start) + 36.0).max(88.0);
+                started = dialog::pill_width(ui, start, true, true, wide).clicked();
             });
             let step = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
             if step(Key::ArrowDown) {
