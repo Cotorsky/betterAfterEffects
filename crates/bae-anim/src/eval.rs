@@ -699,6 +699,8 @@ pub(crate) struct CompiledEffect {
     pub(crate) children: Vec<Arc<CompiledPrim>>,
     /// [`bae_model::effect::MASK_ATTR`].
     pub(crate) mask: Option<PrimPath>,
+    /// [`bae_model::effect::OPACITY_ATTR`], if it has one.
+    pub(crate) opacity: Option<Prop>,
     /// What the tokens among `params` stand for stays in memory with them.
     pub(crate) _recorded: Option<Arc<crate::camera_points::Recorded>>,
 }
@@ -1742,6 +1744,8 @@ fn compile_layer(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
             mask: setting_ref(&ev, bae_model::effect::MASK_ATTR),
+            opacity: spec_of(&ev, bae_model::effect::OPACITY_ATTR)
+                .and_then(|spec| Prop::from_spec(&spec, &ev, bae_model::effect::OPACITY_ATTR)),
             params,
             children: stage
                 .children(&ep)
@@ -3042,6 +3046,7 @@ fn sample_effect(e: &CompiledEffect, cx: &Cx<'_, '_>) -> EvaluatedEffect {
         params,
         children: e.children.iter().map(|c| sample_generic(c, cx)).collect(),
         mask: e.mask.clone(),
+        opacity: (e.opacity.as_ref()).map_or(1.0, |p| (p.f64(cx) / 100.0).clamp(0.0, 1.0)),
     }
 }
 
@@ -4496,6 +4501,9 @@ impl CompiledLayer {
             .chain(&self.layer_styles)
             .find(|e| e.path.as_str() == prim)
         {
+            if attr == bae_model::effect::OPACITY_ATTR {
+                return e.opacity.as_ref();
+            }
             let id = attr.strip_prefix(fx::PARAM_PREFIX)?;
             return e.params.iter().find(|(i, _)| i == id).map(|(_, p)| p);
         }
@@ -4570,6 +4578,7 @@ impl CompiledLayer {
         }
         for e in self.effects.iter().chain(&self.layer_styles) {
             e.params.iter().for_each(|(_, p)| visit(p));
+            e.opacity.iter().for_each(&mut *visit);
         }
         let below = self.contents.iter().chain(&self.text_animators);
         // Paint strokes and Puppet pins are below their effect.
