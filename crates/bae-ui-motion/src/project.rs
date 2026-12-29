@@ -92,6 +92,36 @@ impl ItemDrag {
     }
 }
 
+/// AE's Overlay Edit, and with `room` (how long the item is) its Ripple Insert Edit: `item` is
+/// the top layer of `comp` from its current time on, and for the latter what is there makes room.
+/// The comp comes to the front with the new layer selected (AE 26.2.1).
+pub(crate) fn edit_into(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    comp: &PrimPath,
+    item: &PrimPath,
+    room: Option<Time>,
+    title: &str,
+) {
+    let now = session.lock().time(comp);
+    let prefs = crate::prefs::current(cx.resources);
+    let above = prefs.bool(bae_prefs::keys::SPLIT_LAYERS_ABOVE);
+    let layer = cx.one_step_named(title, |cx| {
+        if let Some(duration) = room {
+            let params = json!({"comp": comp, "time": now, "duration": duration, "above": above});
+            cx.invoke_with("comp.insert_time", params);
+        }
+        let start = Some(now);
+        let placement = DropPlacement::Timeline { index: 0, start };
+        add_item_layer(cx, session, comp, item, 0, placement)
+    });
+    let mut s = session.lock();
+    s.expect(Pending::Comp(comp.clone()));
+    if let Some(layer) = layer {
+        s.expect(Pending::Layer(layer));
+    }
+}
+
 /// Add one project item to `comp` as a layer: the `k`th of those that are added, the first of
 /// which is on top.
 fn add_item_layer(
@@ -101,7 +131,7 @@ fn add_item_layer(
     item: &PrimPath,
     k: usize,
     placement: DropPlacement,
-) {
+) -> Option<PrimPath> {
     let stage = cx.stage;
     let kind = if query::comp_info(stage, item).is_some() {
         LayerKind::PreComp
@@ -137,7 +167,7 @@ fn add_item_layer(
         }
         DropPlacement::Selected => common::above_selected(stage, session, comp) + k,
     };
-    common::new_layer_in(cx, session, comp.clone(), index, kind, extra);
+    common::new_layer_in(cx, session, comp.clone(), index, kind, extra)
 }
 
 /// The size (pixels) of a project item that has one: a comp, footage, a solid.

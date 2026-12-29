@@ -17,6 +17,7 @@ mod artwork_ahead;
 mod effects_in_use;
 mod followed_frames;
 mod footage_loops;
+mod footage_points;
 mod frame_rates;
 mod layer_cache;
 mod layer_panel;
@@ -7832,8 +7833,11 @@ fn frame_file_name_environment_layer_and_five_frame_preview() {
         "environment_layer"
     ));
 
-    let range =
-        crate::session::PreviewRange::Before(5).bounds(&info, info.frame_rate.frame_to_time(12));
+    let before = crate::session::PreviewOptions {
+        range: crate::session::PreviewRange::Before(5),
+        ..Default::default()
+    };
+    let range = before.range_of(&info, info.frame_rate.frame_to_time(12));
     assert_eq!(
         (
             info.frame_rate.time_to_frame(range.start),
@@ -7841,7 +7845,7 @@ fn frame_file_name_environment_layer_and_five_frame_preview() {
         ),
         (8, 13)
     );
-    let range = crate::session::PreviewRange::Before(5).bounds(&info, Time::ZERO);
+    let range = before.range_of(&info, Time::ZERO);
     assert_eq!(
         (range.start, info.frame_rate.time_to_frame(range.end)),
         (Time::ZERO, 1)
