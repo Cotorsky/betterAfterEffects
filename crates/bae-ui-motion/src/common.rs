@@ -613,7 +613,18 @@ fn suffix(attr: &str) -> &'static str {
         | "wiggle_transform:rotation"
         | "wave:phase" => "°",
         LEVELS => "dB",
+        // (Of a mask.)
+        "feather" | "expansion" => tr(" pixels"),
         _ => "",
+    }
+}
+
+/// How much a value changes a point it is dragged (AE 26.2.1).
+fn speed(attr: &str) -> f64 {
+    match attr {
+        LEVELS | "opacity" | "points" | "rotation" => 1.0,
+        _ if attr.starts_with("transform:") => 1.0,
+        _ => 0.5,
     }
 }
 
@@ -707,12 +718,17 @@ pub(crate) fn number(
     let display = |x: f64| {
         if mixed {
             "–".to_owned()
-        } else if style.plus {
-            format!("{x:+.places$}")
-        } else if style.trim {
-            crate::ae_panels::character::trimmed(x, places)
         } else {
-            format!("{x:.places$}")
+            let text = if style.trim {
+                crate::ae_panels::character::trimmed(x, places)
+            } else {
+                format!("{x:.places$}")
+            };
+            if style.plus && !text.starts_with('-') {
+                format!("+{text}")
+            } else {
+                text
+            }
         }
     };
     let levels = attr == LEVELS;
@@ -722,14 +738,10 @@ pub(crate) fn number(
             let mut hot = HotNumber::new(&mut v)
                 .tint(tint)
                 .decimals(places)
-                .speed(if levels || attr.ends_with("opacity") {
-                    1.0
-                } else {
-                    0.5
-                })
+                .speed(speed(attr))
                 .suffix(suffix)
                 .label(name);
-            if style.trim || mixed || levels {
+            if style.trim || style.plus || mixed || levels {
                 hot = hot.text(&display, &parse);
             }
             if let Some((min, max)) = style.range {
@@ -762,6 +774,15 @@ pub(crate) fn number(
         return Num::Typing;
     }
     Num::None
+}
+
+/// Between two numbers of one value: AE leaves no space there.
+fn comma(ui: &mut Ui) {
+    let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 0.0);
+    ui.add_space(-gap - 1.0);
+    ui.label(",");
+    ui.add_space(-1.0);
+    ui.spacing_mut().item_spacing.x = gap;
 }
 
 /// `style` for component `i` of a vector: its own mixed bit.
@@ -854,9 +875,10 @@ pub(crate) fn value_editor_styled(
                 || attr.ends_with("rotation_y")
                 || attr.ends_with("skew_axis") =>
         {
-            // AE shows rotation as revolutions + degrees: 1x+30.0°.
-            let revs = (v / 360.0).trunc();
-            let deg = v - revs * 360.0;
+            // AE shows rotation as revolutions and degrees: 1x+30.0°, 0x-30.0°. (Without the
+            // minus of a zero: −30° is not −0 revolutions.)
+            let revs = (v / 360.0).trunc() + 0.0;
+            let deg = v - revs * 360.0 + 0.0;
             // In fields: "0x+0°" over one underline (AE's Properties panel).
             let plain = NumStyle {
                 field: None,
@@ -864,24 +886,20 @@ pub(crate) fn value_editor_styled(
                 ..style
             };
             let x0 = ui.cursor().left();
-            if fields {
-                ui.spacing_mut().item_spacing.x = 0.0;
-            }
+            ui.spacing_mut().item_spacing.x = 0.0;
             let n = number(
                 ui,
                 id.with(0),
                 revs,
                 "points",
-                "x+",
+                "x",
                 &bae_ui::a11y::context(&[name, tr("Revolutions")]),
                 tint,
                 plain,
             );
             apply(n, &|r| Value::Float(r.trunc() * 360.0 + deg));
-            if fields {
-                // The numbers' insets would read as a space: "0x+0°" (AE).
-                ui.add_space(-3.0);
-            }
+            // The numbers' insets would read as a space: "0x+0°" (AE).
+            ui.add_space(-3.0);
             let n = number(
                 ui,
                 id.with(1),
@@ -890,7 +908,10 @@ pub(crate) fn value_editor_styled(
                 "°",
                 &bae_ui::a11y::context(&[name, tr("Degrees")]),
                 tint,
-                plain,
+                NumStyle {
+                    plus: true,
+                    ..plain
+                },
             );
             apply(n, &|d| Value::Float(revs * 360.0 + d));
             if let Some((width, _)) = style.field {
@@ -946,7 +967,7 @@ pub(crate) fn value_editor_styled(
                     Value::Vec2(w)
                 });
                 if i == 0 && apart && !fields {
-                    ui.label(",");
+                    comma(ui);
                 }
             }
             if out != Edit::None {
@@ -998,7 +1019,7 @@ pub(crate) fn value_editor_styled(
                     }
                 });
                 if i == 0 && !fields {
-                    ui.label(",");
+                    comma(ui);
                 }
             }
         }
@@ -1033,7 +1054,7 @@ pub(crate) fn value_editor_styled(
                     Value::Vec3(w)
                 });
                 if i < 2 && !fields {
-                    ui.label(",");
+                    comma(ui);
                 }
             }
         }
