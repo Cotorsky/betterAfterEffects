@@ -42,10 +42,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.stagger-1.0.0.baeplugin",
-        "size": 14458,
-        "sha256": "60d7e57cffa8bb3790fb407336d4331833d254e9f4c8c06999709311c6870f36"
+        "size": 14455,
+        "sha256": "2fb94dd13cd1b1e45f0eee46f4184b6308d6f6efc6cf6f07b65b81a269fab1ae"
       },
-      "fingerprint": "c77b8ce3bf764a4563f13ae230256cc0f0953a1ef1387971443140fca082002c",
+      "fingerprint": "81ae6e57b711d809a6de342a6271aac06e5acfa0e9ec473260286f923e491c7f",
       "level": "script",
       "permissions": [
         "project:write"
