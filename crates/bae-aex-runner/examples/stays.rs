@@ -52,6 +52,8 @@ pub unsafe extern "C" fn GeneralMain(
     BASIC.store(basic, Ordering::Relaxed);
     let program = std::env::current_exe().expect("a file");
     say(&format!("program {}", program.display()));
+    #[cfg(windows)]
+    say(&format!("pixels of its own {}", window::own_pixels()));
     let none: *mut c_void = std::ptr::null_mut();
     // SAFETY: as above.
     unsafe {
@@ -304,6 +306,17 @@ mod window {
         // SAFETY: asks for a key.
         let down = |key| unsafe { GetKeyState(i32::from(key)) } < 0;
         down(VK_CONTROL) && down(VK_SPACE)
+    }
+
+    /// Whether it reckons in the pixels of each screen, as in AE.
+    pub fn own_pixels() -> bool {
+        use windows_sys::Win32::UI::HiDpi as dpi;
+        // SAFETY: asks about this thread.
+        unsafe {
+            let own = dpi::GetThreadDpiAwarenessContext();
+            let aes = dpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2;
+            dpi::AreDpiAwarenessContextsEqual(own, aes) != 0
+        }
     }
 
     pub fn ae_in_front() -> bool {

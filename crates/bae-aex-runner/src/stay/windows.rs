@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use bae_aex_host::ipc::Reply;
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetActiveWindow, GetAsyncKeyState, GetKeyboardState, IsWindowEnabled, SetKeyboardState,
 };
@@ -29,6 +32,11 @@ static TOOK: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn begin(owner: usize) {
     dialog::OWNER.store(owner, Ordering::Relaxed);
+    // As AE's process (26.2.1): the plug-in reckons in the pixels of the screen its window is on.
+    // In one that does not, Windows scales what it says once more (FX Console's window was half
+    // as wide again as what is in it, at 150 %).
+    // SAFETY: before the plug-in is there.
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let mut message = MSG::default();
     // SAFETY: looks for a message, which makes the thread's queue: what others post it from
     // now on is there.
