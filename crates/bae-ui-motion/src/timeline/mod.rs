@@ -521,6 +521,7 @@ pub struct TimelinePanel {
     pan_rows: Option<f32>,
     drag: Option<Drag>,
     switch_drag: Option<switches::SwitchDrag>,
+    key_sweep: Option<switches::Sweep>,
     around: switches::Around,
     rename: Option<(PrimPath, String)>,
     /// The outline group being renamed (an effect, mask, shape item or text
@@ -590,6 +591,9 @@ pub struct TimelinePanel {
     /// Each layer row's In and Out cells, for tests.
     #[cfg(test)]
     pub(crate) last_in_out: Vec<(PrimPath, Rect, Rect)>,
+    /// Properties' rows: the navigator's diamond and the stopwatch.
+    #[cfg(test)]
+    pub(crate) last_swept: Vec<(PrimPath, String, Rect, Rect)>,
     /// Each layer row's label swatch, for tests.
     #[cfg(test)]
     pub(crate) last_label: Vec<(PrimPath, Rect)>,
@@ -1816,6 +1820,7 @@ impl TimelinePanel {
             self.last_keys.clear();
             self.last_modes.clear();
             self.last_in_out.clear();
+            self.last_swept.clear();
             self.last_label.clear();
             self.last_chains.clear();
             self.last_summary.clear();
@@ -2150,6 +2155,7 @@ impl TimelinePanel {
         }
 
         self.finish_switch_drag(switch_input, cx);
+        self.finish_sweep(switch_input, cx, now);
 
         // Drags that span rows.
         let bars = std::mem::take(&mut self.bars);
