@@ -824,6 +824,10 @@ impl TimelinePanel {
                             self.closed.insert(id.clone(), reveal);
                         } else {
                             self.closed.remove(id);
+                            let mut s = session.lock();
+                            let inner = crate::reveal::open_group(stage, &mut s, layer, id);
+                            let inner = inner.into_iter().map(|id| (id, reveal.clone()));
+                            self.closed.extend(inner);
                         }
                     // AE: Cmd/Ctrl-click twirls the group and all inside it.
                     } else if ui.input(|i| i.modifiers.command) {

@@ -148,6 +148,7 @@ struct RowsCache {
     /// The selected layers while searching (only they are searched).
     searched: Vec<PrimPath>,
     hidden: HashMap<PrimPath, HashSet<String>>,
+    besides: HashMap<PrimPath, (Reveal, Vec<(PrimPath, String)>)>,
     /// Shared with each frame that shows them (thousands of rows with every
     /// layer's effects revealed were copied each frame).
     rows: Arc<[Row]>,
@@ -1111,6 +1112,7 @@ impl TimelinePanel {
                 && c.search == self.search
                 && c.searched == searched
                 && c.hidden == s.hidden_rows
+                && c.besides == s.besides
         });
         if !fresh {
             let (rows, found) = self.build_rows(stage, layers, s);
@@ -1125,6 +1127,7 @@ impl TimelinePanel {
                 search: self.search.clone(),
                 searched,
                 hidden: s.hidden_rows.clone(),
+                besides: s.besides.clone(),
                 rows: rows.into(),
                 found,
             });
@@ -1193,7 +1196,7 @@ impl TimelinePanel {
             let reveal = s.reveal.get(layer);
             match reveal {
                 Some(r) => {
-                    let (nodes, twirled) = crate::reveal::listed(stage, layer, r);
+                    let (nodes, twirled) = crate::reveal::listed(stage, layer, r, s);
                     outline.tree(&nodes, 1, &|id| match twirled.contains(id) {
                         true => expanded(id),
                         false => self.closed.get(id) != Some(r),

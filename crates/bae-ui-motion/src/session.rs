@@ -631,6 +631,9 @@ pub struct Session {
     /// [`hidden_prop_key`] for properties) or, in a layer twirled open, with
     /// Shift+P …, until the layer is twirled or a reveal key is pressed.
     pub(crate) hidden_rows: HashMap<PrimPath, HashSet<String>>,
+    /// What a layer's list has besides what the keys asked for, and the list it is with: the
+    /// rest of the groups in it that were closed and opened with their arrow (AE).
+    pub(crate) besides: HashMap<PrimPath, (Reveal, Vec<(PrimPath, String)>)>,
     /// The Essential Graphics panel's primary comp (none chosen: the active
     /// comp).
     pub essential_comp: Option<PrimPath>,
@@ -953,6 +956,7 @@ impl Session {
             selected_keys: _,
             selected_props: _,
             hidden_rows: _,
+            besides: _,
             essential_comp: _,
             vertex_path: _,
             viewer_pins: _,

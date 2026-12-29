@@ -27,6 +27,8 @@ struct Lister<'a> {
     stage: &'a Stage,
     layer: &'a PrimPath,
     reveal: &'a Reveal,
+    /// Listed as well ([`Session::besides`]).
+    besides: &'a [Item],
     kind: String,
     three_d: bool,
     masks: String,
@@ -34,12 +36,13 @@ struct Lister<'a> {
 }
 
 impl<'a> Lister<'a> {
-    fn new(stage: &'a Stage, layer: &'a PrimPath, reveal: &'a Reveal) -> Self {
+    fn new(stage: &'a Stage, layer: &'a PrimPath, reveal: &'a Reveal, besides: &'a [Item]) -> Self {
         let kind = query::layer_kind(stage, layer).unwrap_or_default();
         Self {
             stage,
             layer,
             reveal,
+            besides,
             three_d: matches!(kind.as_str(), "camera" | "light") || common::is_3d(stage, layer),
             kind,
             masks: format!("{layer}/masks/"),
@@ -61,6 +64,9 @@ impl<'a> Lister<'a> {
     }
 
     fn property(&self, path: &PrimPath, attr: &str) -> bool {
+        if self.besides.iter().any(|(p, a)| p == path && a == attr) {
+            return true;
+        }
         let spec = || query::attr_spec(self.stage, path, attr);
         match self.reveal {
             Reveal::Keyframed => spec().is_some_and(|s| s.is_animated()),
@@ -251,15 +257,16 @@ pub(crate) fn group_ids(nodes: &[Node], out: &mut HashSet<String>) {
     }
 }
 
-/// What `reveal` lists of `layer`, for the Timeline's rows, and the groups in it
-/// that are open or closed as they were twirled; the others are open.
+/// What `reveal` lists of `layer`, and what is listed besides, for the Timeline's rows, and
+/// the groups in it that are open or closed as they were twirled; the others are open.
 pub(crate) fn listed(
     stage: &Stage,
     layer: &PrimPath,
     reveal: &Reveal,
+    s: &Session,
 ) -> (Vec<Node>, HashSet<String>) {
     let (mut nodes, mut twirled) = (Vec::new(), HashSet::new());
-    let lister = Lister::new(stage, layer, reveal);
+    let lister = Lister::new(stage, layer, reveal, besides(s, layer));
     lister.list(props::layer_tree(stage, layer), &mut twirled, &mut nodes);
     (nodes, twirled)
 }
@@ -267,7 +274,7 @@ pub(crate) fn listed(
 /// The same as items, of the property tree of `layer`: what is compared.
 fn items_in(stage: &Stage, layer: &PrimPath, tree: &[Node], reveal: &Reveal) -> Vec<Item> {
     let mut out = Vec::new();
-    Lister::new(stage, layer, reveal).items(tree, &mut out);
+    Lister::new(stage, layer, reveal, &[]).items(tree, &mut out);
     out
 }
 
@@ -275,6 +282,79 @@ fn items_in(stage: &Stage, layer: &PrimPath, tree: &[Node], reveal: &Reveal) -> 
 #[cfg(test)]
 pub(crate) fn items(stage: &Stage, layer: &PrimPath, reveal: &Reveal) -> Vec<Item> {
     items_in(stage, layer, &props::layer_tree(stage, layer), reveal)
+}
+
+/// What is listed besides what the keys asked for. That does not count as listed by them (AE).
+fn besides<'a>(s: &'a Session, layer: &PrimPath) -> &'a [Item] {
+    match s.besides.get(layer) {
+        Some((with, items)) if s.reveal.get(layer) == Some(with) => items,
+        _ => &[],
+    }
+}
+
+/// A group of the list of `layer` is opened with its arrow: all that is in it is listed from
+/// then on, not only what the key asked for (AE: M, then Mask 1 closed and opened). The groups
+/// inside that nothing was listed of before: they are closed.
+pub(crate) fn open_group(
+    stage: &Stage,
+    s: &mut Session,
+    layer: &PrimPath,
+    id: &str,
+) -> Vec<String> {
+    let mut closed = Vec::new();
+    let tree = props::layer_tree(stage, layer);
+    let (Some(now), Some(nodes)) = (s.reveal.get(layer), find_group(&tree, id)) else {
+        return closed;
+    };
+    let mut all = besides(s, layer).to_vec();
+    let mut shown = items_in(stage, layer, &tree, now);
+    shown.extend(all.iter().cloned());
+    add_group(nodes, &shown, &mut all, &mut closed);
+    let now = now.clone();
+    s.besides.insert(layer.clone(), (now, all));
+    closed
+}
+
+/// What is in the group `id`.
+fn find_group<'a>(nodes: &'a [Node], id: &str) -> Option<&'a [Node]> {
+    nodes.iter().find_map(|node| match node {
+        Node::Group {
+            id: this, children, ..
+        } if this == id => Some(&children[..]),
+        Node::Group { children, .. } => find_group(children, id),
+        Node::Prop { .. } => None,
+    })
+}
+
+/// The properties in `nodes` into `all`, and the groups with none of `shown` in them into
+/// `closed`. Whether there was one of those.
+fn add_group(
+    nodes: &[Node],
+    shown: &[Item],
+    all: &mut Vec<Item>,
+    closed: &mut Vec<String>,
+) -> bool {
+    let mut any = false;
+    for node in nodes {
+        any |= match node {
+            Node::Group { id, children, .. } => {
+                let inside = add_group(children, shown, all, closed);
+                if !inside {
+                    closed.push(id.clone());
+                }
+                inside
+            }
+            Node::Prop { path, attr, .. } => {
+                let item = (path.clone(), attr.clone());
+                let was = shown.contains(&item);
+                if !all.contains(&item) {
+                    all.push(item);
+                }
+                was
+            }
+        };
+    }
+    any
 }
 
 /// The properties of `layer` that have an expression.
@@ -386,6 +466,7 @@ fn show(stage: &Stage, s: &mut Session, targets: &[PrimPath], ask: &str, close: 
         s.hidden_rows.remove(layer);
         let list = wanted(stage, s, layer, ask);
         close_texts(s, layer);
+        s.besides.remove(layer);
         if close || is_emptied(&list) {
             s.reveal.remove(layer);
             s.close_groups.push(layer.to_string());
@@ -459,6 +540,11 @@ fn toggle(stage: &Stage, s: &mut Session, targets: &[PrimPath], ask: &str) {
             }
             continue;
         };
+        // What is listed besides goes on with it, but for what is taken out.
+        let mut others = besides(s, layer).to_vec();
+        if take_out {
+            others.retain(|item| !asked.iter().any(|gone| covers(gone, item)));
+        }
         let next = if take_out {
             // An effect listed as a whole goes alone: what else had listed something
             // in it still does (EE, then Shift+E twice).
@@ -479,8 +565,17 @@ fn toggle(stage: &Stage, s: &mut Session, targets: &[PrimPath], ask: &str) {
         if (drawn(&now) || ask == WAVEFORM && !take_out) && !drawn(&next) {
             s.open_groups.push(format!("{layer}#waveform"));
         }
-        s.reveal.insert(layer.clone(), next);
+        relist(s, layer, next, others);
     }
+}
+
+/// `layer` lists `next` from now on, and `others` besides.
+fn relist(s: &mut Session, layer: &PrimPath, next: Reveal, others: Vec<Item>) {
+    s.besides.remove(layer);
+    if !others.is_empty() {
+        s.besides.insert(layer.clone(), (next.clone(), others));
+    }
+    s.reveal.insert(layer.clone(), next);
 }
 
 /// `now`, which lists `list`, with `new`, what `ask` asks for.

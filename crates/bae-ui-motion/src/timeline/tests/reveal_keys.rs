@@ -48,7 +48,8 @@ impl H {
 }
 
 /// Presses `keys` with `layers` selected: `P` and `P`, long after each other;
-/// `UU` at once; `` ` `` is Ctrl+`; `@0+1` selects these of `all`.
+/// `UU` at once; `` ` `` is Ctrl+`; `@0+1` selects these of `all`; `^Mask_1` clicks the arrow
+/// of the first group called so.
 fn press_keys(h: &mut H, tl: &mut TimelinePanel, all: &[PrimPath], keys: &str) {
     let bound = crate::actions::bindings().bindings;
     let session = h.session();
@@ -56,6 +57,21 @@ fn press_keys(h: &mut H, tl: &mut TimelinePanel, all: &[PrimPath], keys: &str) {
         if let Some(which) = key.strip_prefix('@') {
             let chosen = which.split('+').filter_map(|i| i.parse::<usize>().ok());
             session.lock().selected_layers = chosen.map(|i| all[i].clone()).collect();
+            continue;
+        }
+        if let Some(label) = key.strip_prefix('^') {
+            h.frame(tl, Vec::new(), Modifiers::NONE);
+            let label = label.replace('_', " ");
+            let layers = tl.layer_list(&h.stage, &h.comp);
+            let rows = tl.rows(&h.stage, &layers, &session.lock());
+            let called = rows.iter().find_map(|row| match &row.kind {
+                RowKind::Group { id, label: l, .. } if *l == label => Some(id.clone()),
+                _ => None,
+            });
+            let called = called.unwrap_or_else(|| panic!("{keys}: no group {label}"));
+            let arrow = tl.last_groups.iter().find(|g| g.0 == called).unwrap().1;
+            h.click(tl, arrow, Modifiers::NONE);
+            h.frame(tl, Vec::new(), Modifiers::NONE);
             continue;
         }
         session.lock().last_reveal = None;
@@ -115,6 +131,7 @@ fn check<const N: usize>(h: &mut H, layers: &[PrimPath; N], cases: &[(&str, [&st
             s.selected_layers = vec![layers[0].clone()];
             s.reveal.clear();
             s.hidden_rows.clear();
+            s.besides.clear();
             s.open_expressions.clear();
             s.twirled = Default::default();
         }
@@ -318,6 +335,39 @@ fn shift_adds_to_an_open_layer_and_takes_away() {
         ("` Shift+P Shift+P", [OPEN]),
         ("` Shift+P P", ["Position"]),
         ("Shift+P `", [OPEN]),
+    ];
+    check(&mut h, &[layer], &cases);
+}
+
+/// A group of a list closed and opened again with its arrow lists all that is in it, whatever
+/// the key asked for. That does not count as listed by a key: F after it lists the feathers.
+/// (In AE the Compositing Options of an effect, closed, are there too.)
+#[test]
+fn a_listed_group_opened_with_its_arrow_lists_all_that_is_in_it() {
+    let (mut h, layer) = solid();
+    const REST: &str = "Mask Feather|Mask Opacity|Mask Expansion";
+    const BLUR: &str = "Blur Dimensions|Repeat Edge Pixels";
+    let opened = format!("Mask 1/|Mask Path|{REST}|Mask 2/|Mask Path");
+    let without_path = format!("Mask 1/|{REST}");
+    let blur = format!("Gaussian Blur/|Blurriness|{BLUR}|Position");
+    let without_keys = format!("Gaussian Blur/|{BLUR}");
+    let masks = format!("Masks/|{MM}|Effects/|*");
+    let cases = [
+        ("M ^Mask_1", ["Mask 1>|Mask 2/|Mask Path"]),
+        ("M ^Mask_1 ^Mask_1", [&opened[..]]),
+        ("M ^Mask_1 ^Mask_1 F", [F]),
+        ("M ^Mask_1 ^Mask_1 Shift+M", [&without_path[..]]),
+        ("M ^Mask_1 ^Mask_1 M", [""]),
+        ("M ^Mask_1 ^Mask_1 M M", [M]),
+        ("U ^Gaussian_Blur", ["Gaussian Blur>|Position"]),
+        ("U ^Gaussian_Blur ^Gaussian_Blur", [&blur[..]]),
+        ("U ^Gaussian_Blur ^Gaussian_Blur E", [E]),
+        (
+            "U ^Gaussian_Blur ^Gaussian_Blur Shift+U",
+            [&without_keys[..]],
+        ),
+        ("UU ^Masks ^Masks", [&masks[..]]),
+        ("EE ^Fill ^Fill", ["Fill/|Color|=|*|Rotation|="]),
     ];
     check(&mut h, &[layer], &cases);
 }
