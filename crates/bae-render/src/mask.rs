@@ -34,10 +34,13 @@
 //! effect.
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 
 use bae_model::{BezierPath, PrimPath};
 use kurbo::{BezPath, PathEl, Point};
+use parking_lot::Mutex;
+use rustc_hash::FxHasher;
 
 use crate::blend::MaskMode;
 use crate::geom::{IRect, Rect};
@@ -1472,6 +1475,54 @@ pub fn to_bez_path(path: &BezierPath) -> BezPath {
 /// The raster of `m` covering `region`, and whether it had to be reduced to
 /// fit [`MAX_TEXELS`].
 fn plan_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (MaskRaster, bool) {
+    if m.shape.feather.is_empty() {
+        return make_raster(m, region, pixel_scale, unit);
+    }
+    let mut h = FxHasher::default();
+    m.hash_shape_into(&mut h);
+    region.hash(&mut h);
+    [pixel_scale, unit].map(f64::to_bits).hash(&mut h);
+    let key = h.finish();
+    let kept = LAST_RASTERS.lock().get(key);
+    let (mut raster, resized) = kept.unwrap_or_else(|| {
+        let made = make_raster(m, region, pixel_scale, unit);
+        LAST_RASTERS.lock().keep(key, &made);
+        made
+    });
+    (raster.mode, raster.value) = (m.mode, mask_value(m));
+    (raster, resized)
+}
+
+/// The last rasters of masks with feather points: their outlines take a while, and mostly they
+/// are the same in the next frame.
+static LAST_RASTERS: Mutex<LastRasters> = Mutex::new(LastRasters(VecDeque::new()));
+
+/// By what they are made of, the one used last at the end.
+struct LastRasters(VecDeque<(u64, (MaskRaster, bool))>);
+
+impl LastRasters {
+    /// So many of them at most, with so many edges (20 bytes each).
+    const MOST: (usize, usize) = (64, 1 << 20);
+
+    fn get(&mut self, key: u64) -> Option<(MaskRaster, bool)> {
+        let i = self.0.iter().position(|(k, _)| *k == key)?;
+        let found = self.0.remove(i)?;
+        let raster = found.1.clone();
+        self.0.push_back(found);
+        Some(raster)
+    }
+
+    fn keep(&mut self, key: u64, made: &(MaskRaster, bool)) {
+        self.0.push_back((key, made.clone()));
+        let edges = |kept: &(u64, (MaskRaster, bool))| kept.1.0.edges.len();
+        let mut all: usize = self.0.iter().map(edges).sum();
+        while self.0.len() > Self::MOST.0 || all > Self::MOST.1 {
+            all -= self.0.pop_front().as_ref().map_or(0, edges);
+        }
+    }
+}
+
+fn make_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (MaskRaster, bool) {
     let sigma = sigma_px(m, unit);
     // Reduce each axis so its sigma keeps 3–6 texels: the blur costs at most
     // 37 taps per pass whatever the feather, on a buffer a fraction of the size.
@@ -1788,8 +1839,6 @@ mod tests {
         near(&four, &ae, 1.0);
     }
 
-    /// The outlines of a feather band end where they meet at a corner inside, and go around it
-    /// outside (AE 26.2.1); where the band is wider than the shape there is none.
     /// A closed path of `n` vertices around the middle of a picture of `size`, with a feather
     /// point on each `every`th side; `seed` says how it goes, `rough` (up to 1) how far in and out.
     fn some_path(
@@ -1924,6 +1973,11 @@ mod tests {
             let one = middle(&|| drop(std::hint::black_box(outlines_beside(&beside, 0.3))));
             eprintln!("PERF   as wide everywhere: ready {ready:.3} ms, one outline {one:.3} ms");
             let alone = middle(&|| drop(std::hint::black_box(path_samples(&path))));
+            let m = mask(MaskMode::Add, path.clone());
+            let region = IRect::new(-2, -2, 3842, 2162);
+            let whole = middle(&|| drop(std::hint::black_box(make_raster(&m, region, 1.0, 1.0))));
+            let again = middle(&|| drop(std::hint::black_box(plan_raster(&m, region, 1.0, 1.0))));
+            eprintln!("PERF   all of a frame {whole:.3} ms, the path unchanged {again:.3} ms");
             eprintln!(
                 "PERF {name} at 4K: {:.3} ms, {} points, {} samples, those alone {alone:.3} ms",
                 rounds[20].0,
@@ -1933,6 +1987,8 @@ mod tests {
         }
     }
 
+    /// The outlines of a feather band end where they meet at a corner inside, and go around it
+    /// outside (AE 26.2.1); where the band is wider than the shape there is none.
     #[test]
     fn feather_outlines_are_clean_at_corners() {
         let band = |radius: f64, f: f64| {
@@ -1977,6 +2033,60 @@ mod tests {
             300.0 * 160.0 + 920.0 * 40.0 + std::f64::consts::PI * 1600.0,
         );
         assert_eq!(band(-100.0, 0.0).0, 0);
+    }
+
+    /// The raster kept from the last frame is the one that would be made, whatever changed.
+    #[test]
+    fn a_kept_feather_raster_follows_its_mask() {
+        let region = IRect::new(-2, -2, 302, 202);
+        let mut m = mask(MaskMode::Add, some_path(5, [300.0, 200.0], 1, 30.0, 0.5, 3));
+        let same = |m: &RenderMask, region: IRect, pixel_scale: f64| {
+            for _ in 0..2 {
+                let (kept, resized) = plan_raster(m, region, pixel_scale, 1.0);
+                let (made, too) = make_raster(m, region, pixel_scale, 1.0);
+                assert_eq!(resized, too);
+                assert_eq!(format!("{kept:?}"), format!("{made:?}"));
+            }
+        };
+        same(&m, region, 1.0);
+        same(&m, region, 0.5);
+        same(&m, IRect::new(20, 10, 150, 120), 1.0);
+        (m.opacity, m.inverted, m.mode) = (0.4, true, MaskMode::Subtract);
+        same(&m, region, 1.0);
+        m.feather = [6.0, 2.0];
+        same(&m, region, 1.0);
+        m.expansion = -3.0;
+        same(&m, region, 1.0);
+        m.linear_falloff = true;
+        same(&m, region, 1.0);
+        m.shape.feather[1].radius += 1.0;
+        same(&m, region, 1.0);
+        m.shape.vertices[2][0] += 0.25;
+        same(&m, region, 1.0);
+        m.motion = vec![
+            m.shape.clone(),
+            some_path(5, [300.0, 200.0], 1, 30.0, 0.5, 4),
+        ];
+        same(&m, region, 1.0);
+    }
+
+    /// Only so many are kept, the ones used last.
+    #[test]
+    fn only_the_last_feather_rasters_are_kept() {
+        let m = mask(MaskMode::Add, rect_path(0.0, 0.0, 100.0, 100.0));
+        let made = make_raster(&m, IRect::new(0, 0, 120, 120), 1.0, 1.0);
+        let mut last = LastRasters(VecDeque::new());
+        for key in 0..100 {
+            last.keep(key, &made);
+            assert!(last.get(0).is_some(), "{key}");
+        }
+        assert_eq!(last.0.len(), LastRasters::MOST.0);
+        assert!(last.get(1).is_none() && last.get(99).is_some());
+        let mut large = made.clone();
+        large.0.edges = vec![made.0.edges[0]; LastRasters::MOST.1 / 2 + 1];
+        last.keep(200, &large);
+        last.keep(201, &large);
+        assert!(last.get(200).is_none() && last.get(201).is_some());
     }
 
     #[test]
