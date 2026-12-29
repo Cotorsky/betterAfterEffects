@@ -312,7 +312,12 @@ impl PluginHost {
                 )),
             }
         }
-        Self::select(&fit).into_iter().cloned().collect()
+        let best: BTreeSet<PathBuf> = (Self::select(&fit).into_iter())
+            .map(|c| c.path.clone())
+            .collect();
+        fit.retain(|c| best.contains(&c.path));
+        fit.cold_sort_by(|a, b| a.manifest.plugin.id.cmp(&b.manifest.plugin.id));
+        fit
     }
 
     /// Package roots under `dir`: `dir` itself if it holds a manifest, its

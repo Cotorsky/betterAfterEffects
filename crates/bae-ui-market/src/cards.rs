@@ -316,18 +316,31 @@ fn offline_ui(ui: &mut Ui, service: &Arc<Service>, problem: &str, date: Option<&
         let old = tr("This is the list of {date}.").replace("{date}", date);
         text = format!("{text} {old}");
     }
+    if strip_with_button(ui, &text, false, tr("Try Again")) {
+        service.look();
+    }
+}
+
+/// `text` with a button to its right, above what the page shows; in several lines if it `wraps`.
+/// Whether the button was clicked.
+pub(crate) fn strip_with_button(ui: &mut Ui, text: &str, wraps: bool, button: &str) -> bool {
+    let mut clicked = false;
     strip(ui, |ui| {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if dialog::pill(ui, tr("Try Again"), false, true).clicked() {
-                    service.look();
-                }
+                clicked = dialog::pill(ui, button, false, true).clicked();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(text).truncate());
+                    let label = egui::Label::new(text);
+                    ui.add(if wraps {
+                        label.wrap()
+                    } else {
+                        label.truncate()
+                    });
                 });
             });
         });
     });
+    clicked
 }
 
 /// Something above the cards, as wide as they are.

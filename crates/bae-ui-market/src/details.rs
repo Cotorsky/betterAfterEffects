@@ -303,9 +303,8 @@ fn facts_ui(ui: &mut Ui, listing: &Listing, release: &Release) {
 /// Where a plug-in is reported: the page of a new issue with its id. Nothing of the user or
 /// the computer is in it.
 fn report(id: &str) -> String {
-    format!(
-        "https://github.com/FELIXDAD/betterAfterEffects/issues/new?labels=market&title=Plug-in%20market%3A%20{id}"
-    )
+    let project = bae_platform::links::REPOSITORY;
+    format!("{project}/issues/new?labels=market&title=Plug-in%20market%3A%20{id}")
 }
 
 pub(crate) fn size_text(bytes: u64) -> String {

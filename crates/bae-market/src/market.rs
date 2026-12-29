@@ -5,23 +5,27 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use bae_platform::AppDirs;
+use bae_platform::links::REPOSITORY;
 use bae_platform::settings::write_atomic;
 use bae_update::signature::{from_hex, measure};
 use bae_update::{Problem as Fetching, fetch};
 
 use crate::catalog::{Catalog, Listing, Release, Remote, Withdrawn, Words};
 use crate::github::Found;
-use crate::{Done, Installed, Origin, Problem, Staged, Store};
+use crate::{Done, Installed, Level, Origin, Problem, Staged, Store};
 
-/// Where the catalog is. The next one is asked when one does not answer; all of them serve the
-/// same signed file. One more is one more line.
-pub const CATALOGS: &[&str] = &[
-    // (A branch of its own: nobody but the machines that publish write there. It cannot be called
-    // `market` while there are branches `market/…`.)
-    "https://raw.githubusercontent.com/FELIXDAD/betterAfterEffects/market-catalog/catalog.signed",
-    // For where GitHub does not answer. It has the packages of others, too.
-    "https://rimlight.studio/bae/market/catalog.signed",
-];
+/// Where the catalog is. The next one is asked only when one does not answer or does not have it;
+/// all of them serve the same signed file. One more is one more line.
+fn catalogs() -> Vec<String> {
+    let repository = REPOSITORY.trim_start_matches("https://github.com/");
+    vec![
+        // (A branch of its own: nobody but the machines that publish write there. It cannot be
+        // called `market` while there are branches `market/…`.)
+        format!("https://raw.githubusercontent.com/{repository}/market-catalog/catalog.signed"),
+        // For where GitHub does not answer. It has the packages of others, too.
+        "https://rimlight.studio/bae/market/catalog.signed".to_owned(),
+    ]
+}
 
 /// Whose catalogs count. The private half is with whoever publishes (`cargo xtask market`); it
 /// is another key than that of BAE's releases.
@@ -47,16 +51,14 @@ impl Source {
         // (Another only in a program that was compiled to try it, as in `bae_update`.)
         const ADDRESS: Option<&str> = option_env!("BAE_MARKET_CATALOG");
         const KEY: Option<&str> = option_env!("BAE_MARKET_KEY");
-        let (addresses, keys) = match (&ADDRESS, &KEY) {
-            (Some(address), Some(key)) => {
-                (std::slice::from_ref(address), std::slice::from_ref(key))
-            }
-            _ => (CATALOGS, KEYS),
+        let (addresses, keys) = match (ADDRESS, KEY) {
+            (Some(address), Some(key)) => (vec![address.to_owned()], vec![key]),
+            _ => (catalogs(), KEYS.to_vec()),
         };
         let key = |key: &&str| from_hex(key)?.try_into().ok();
         Self {
             name: "bae".into(),
-            addresses: addresses.iter().map(|a| (*a).to_owned()).collect(),
+            addresses,
             keys: keys.iter().filter_map(key).collect(),
             github: "https://github.com".into(),
         }
@@ -82,7 +84,32 @@ pub struct Update {
     pub from: UpdateFrom,
 }
 
+/// Whether new versions out of repositories, which nobody at BAE has looked at, are installed
+/// without a question, too. Only once an effect is tried small before it is drawn: its first
+/// drawing could hang the graphics card.
+const REPOSITORIES_BY_THEMSELVES: bool = false;
+
 impl Update {
+    /// Whether it may look otherwise than the installed one: its author says so with another
+    /// first number (`1.9` to `2.0`, or `0.2` to `0.3`).
+    pub fn is_major(&self) -> bool {
+        !same_major(&self.installed.record.version, &self.version)
+    }
+
+    /// Whether it is installed without a question: it draws what the old one did, has no code
+    /// as far as anybody says, is not one the user went back from, and somebody looked at it.
+    pub fn comes_by_itself(&self) -> bool {
+        let level = match &self.from {
+            UpdateFrom::Market(from) => Some(from.1.level),
+            UpdateFrom::GitHub(found) => found.note.as_ref().map(|n| n.release.level),
+        };
+        let looked_at = REPOSITORIES_BY_THEMSELVES || matches!(self.from, UpdateFrom::Market(_));
+        looked_at
+            && !self.is_major()
+            && level.is_none_or(|l| l == Level::Content)
+            && self.installed.record.unwanted.as_ref() != Some(&self.version)
+    }
+
     /// How large the download is, if somebody says.
     pub fn size(&self) -> Option<u64> {
         match &self.from {
@@ -90,6 +117,15 @@ impl Update {
             UpdateFrom::GitHub(found) => found.size(),
         }
     }
+}
+
+/// Whether `new` draws what `old` did, by their numbers.
+fn same_major(old: &semver::Version, new: &semver::Version) -> bool {
+    let first = |v: &semver::Version| match v.major {
+        0 => (0, v.minor),
+        major => (major, 0),
+    };
+    first(old) == first(new)
 }
 
 /// Where a newer version comes from: the place the installed one is from, no other.
@@ -293,8 +329,12 @@ impl Market {
                 origin => *origin == ours,
             };
             let listing = catalog.get(installed.id()).filter(|_| from_here)?;
-            let release = listing.newest()?;
-            (release.version > installed.record.version).then(|| Update {
+            let now = &installed.record.version;
+            // (The newest that draws the same, and only after that one that may not.)
+            let release = (listing.versions.iter())
+                .filter(|r| r.fits() && r.version > *now)
+                .max_by_key(|r| (same_major(now, &r.version), r.version.clone()))?;
+            Some(Update {
                 version: release.version.clone(),
                 changes: release.changes.clone(),
                 from: UpdateFrom::Market(Box::new((listing.clone(), release.clone()))),

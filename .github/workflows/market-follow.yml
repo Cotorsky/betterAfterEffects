@@ -17,7 +17,8 @@ permissions:
 
 jobs:
   look:
-    if: github.repository == 'FELIXDAD/betterAfterEffects'
+    # (Not in anybody's fork.)
+    if: github.repository_owner == 'FELIXDAD'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
