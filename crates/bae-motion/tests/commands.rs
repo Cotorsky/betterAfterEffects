@@ -3991,6 +3991,51 @@ fn import_replace_usage_swaps_every_user_in_one_step() {
     );
 }
 
+/// Alt/Option-drag of a project item onto another one (AE 26.2.1): every layer of that shows the
+/// dragged one, in every comp and locked ones too; a layer named after its source takes the new
+/// name; both items stay. One undo step.
+#[test]
+fn replace_usage_shows_the_other_item_in_every_layer() {
+    let mut fx = Fx::new();
+    let (b, c) = (fx.comp(), fx.comp());
+    let plate = |fx: &mut Fx, name: &str| {
+        let solid = json!({"kind": "solid", "name": name, "width": 8, "height": 8});
+        p(fx.run("item.new", solid)["item"].as_str().unwrap())
+    };
+    let (old, new) = (plate(&mut fx, "Old"), plate(&mut fx, "New"));
+    let named = fx.layer(&b, "solid", json!({"source": old, "name": "Mine"}));
+    let plain = fx.layer(&c, "solid", json!({"source": old}));
+    let lock = json!({"path": plain, "attr": "locked", "value": {"type": "bool", "value": true}});
+    fx.run("attr.set", lock);
+    let source = |fx: &Fx, l: &PrimPath| {
+        let value = fx.value(l, "source");
+        value.as_ref().and_then(Value::as_prim_ref).cloned()
+    };
+    let out = fx.run("item.replace_usage", json!({"item": old, "source": new}));
+    assert_eq!(out["paths"].as_array().unwrap().len(), 2);
+    for l in [&named, &plain] {
+        assert_eq!(source(&fx, l), Some(new.clone()));
+    }
+    let name = |fx: &Fx, l: &PrimPath| query::display_name_of(&fx.stage, l);
+    assert_eq!([name(&fx, &named), name(&fx, &plain)], ["Mine", "New"]);
+    assert!(fx.stage.has_prim(&old) && fx.stage.has_prim(&new));
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(source(&fx, &named), Some(old.clone()));
+    assert_eq!([name(&fx, &named), name(&fx, &plain)], ["Mine", "Old"]);
+    // A comp takes the place of footage, footage not that of a comp.
+    let a = fx.comp();
+    fx.run("item.replace_usage", json!({"item": old, "source": a}));
+    assert_eq!(source(&fx, &named), Some(a.clone()));
+    assert_eq!(
+        query::layer_kind(&fx.stage, &named).as_deref(),
+        Some("pre_comp")
+    );
+    assert!(
+        fx.try_run("item.replace_usage", json!({"item": a, "source": old}))
+            .is_err()
+    );
+}
+
 /// Enter in the Timeline: the expressions that name the layer get its new name in the same step,
 /// so one undo takes both back (AE 26.2.1). So they do when a text layer's text is another.
 #[test]

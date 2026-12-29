@@ -213,6 +213,9 @@ pub struct ProjectPanel {
     /// Where the comps were drawn (tests drop items on them).
     #[cfg(test)]
     pub(crate) comp_rows: Vec<(Rect, PrimPath)>,
+    /// The same of footage and solids.
+    #[cfg(test)]
+    pub(crate) footage_rows: Vec<(Rect, PrimPath)>,
     /// The last rows and what they were built from: the panel draws every
     /// frame, and walking every item (a heavy project has hundreds) took a
     /// tenth of the UI thread while scrubbing.
@@ -1248,6 +1251,7 @@ impl Panel for ProjectPanel {
         // Folder rows, for files dropped from Finder / Explorer.
         let mut folder_rows: Vec<(Rect, PrimPath)> = Vec::new();
         let mut comp_rows: Vec<(Rect, PrimPath)> = Vec::new();
+        let mut footage_rows: Vec<(Rect, PrimPath)> = Vec::new();
         let scroll = egui::ScrollArea::horizontal().id_salt("project_columns").auto_shrink([false, true]).show(ui, |ui| {
         // The header touches the list (AE).
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -1456,7 +1460,9 @@ impl Panel for ProjectPanel {
                     match row.kind {
                         ItemKind::Folder => folder_rows.push((rect, row.path.clone())),
                         ItemKind::Comp => comp_rows.push((rect, row.path.clone())),
-                        _ => {}
+                        ItemKind::Footage | ItemKind::Solid => {
+                            footage_rows.push((rect, row.path.clone()));
+                        }
                     }
                     let selected = session.lock().selected_items.contains(&row.path);
                     let resp =
@@ -1876,12 +1882,15 @@ impl Panel for ProjectPanel {
         }
         #[cfg(test)]
         self.comp_rows.clone_from(&comp_rows);
+        let alt = ui.input(|i| i.modifiers.alt);
         // Onto a comp: they become its layers (AE). A comp does not go into itself, nor into
         // one that is in it.
         let onto_comp = pointer
             .filter(|p| panel_rect.contains(*p) && !on_new_comp)
             .and_then(|p| comp_rows.iter().find(|(r, _)| r.contains(p)));
+        // (Nothing happens there with Alt/Option.)
         if let Some((row, comp)) = onto_comp
+            && !alt
             && let Some(drag) = egui::DragAndDrop::payload::<ItemDrag>(ui.ctx())
             && !drag.layer_items(stage, comp).is_empty()
         {
@@ -1896,11 +1905,40 @@ impl Panel for ProjectPanel {
                 drag.add_to(cx, &session, comp, DropPlacement::Item);
             }
         }
+        // One item with Alt/Option on footage or a solid: every layer of that shows the dragged
+        // one instead, which is selected then; both stay in the project (AE 26.2.1).
+        #[cfg(test)]
+        self.footage_rows.clone_from(&footage_rows);
+        let onto_footage = pointer
+            .filter(|p| alt && panel_rect.contains(*p) && !on_new_comp)
+            .and_then(|p| footage_rows.iter().find(|(r, _)| r.contains(p)));
+        if let Some((row, old)) = onto_footage
+            && let Some(drag) = egui::DragAndDrop::payload::<ItemDrag>(ui.ctx())
+            && let [new] = &drag.0[..]
+            && new != old
+            && bae_motion::replace_source::kind_for_item(stage, new).is_some()
+        {
+            crate::drag_feedback::accept(ui.ctx());
+            ui.painter().rect_stroke(
+                row.shrink(1.0),
+                2.0,
+                egui::Stroke::new(2.0, color::ACCENT),
+                egui::StrokeKind::Inside,
+            );
+            if ui.input(|i| i.pointer.primary_released()) {
+                cx.invoke_with("item.replace_usage", json!({"item": old, "source": new}));
+                session.lock().selected_items = vec![new.clone()];
+            }
+        }
         // Project items dragged onto a folder go into it (the folder lights
         // up); onto the rest of the panel, to the top of the project (AE).
         if let Some(drag) = egui::DragAndDrop::payload::<ItemDrag>(ui.ctx())
-            && let Some(p) =
-                pointer.filter(|p| panel_rect.contains(*p) && !on_new_comp && onto_comp.is_none())
+            && let Some(p) = pointer.filter(|p| {
+                panel_rect.contains(*p)
+                    && !on_new_comp
+                    && onto_comp.is_none()
+                    && onto_footage.is_none()
+            })
         {
             let target = folder_at(p);
             let folder = target.map(|(_, f)| f.clone());
