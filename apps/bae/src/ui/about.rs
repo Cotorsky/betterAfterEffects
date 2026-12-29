@@ -36,6 +36,8 @@ pub const ZH: &[(&str, &str)] = &[
         INDEPENDENT,
         "兼容 After Effects 工程。BAE 是独立的软件，与 Adobe 没有关系；After Effects 是 Adobe 的商标。",
     ),
+    // (The command's name too: the shell's menu says it before that table is in.)
+    ("Report a Problem...", "报告问题..."),
     ("Click to copy", "点一下复制"),
     ("Copied", "已复制"),
     ("What's New", "更新了什么"),
