@@ -346,6 +346,10 @@ const ZH: &[(&str, &str)] = &[
         "The last action failed: {reason}",
         "上一个操作失败：{reason}",
     ),
+    (
+        crate::ui::step_notice::MORE_LEFT,
+        "{first}另外还有 {count} 个没有改。",
+    ),
     // Plug-ins and scripts where BAE does not look for them
     (
         crate::misplaced::BESIDE_PLUG_INS,
@@ -563,8 +567,16 @@ const ZH: &[(&str, &str)] = &[
     ),
     ("{plugin} says: {detail}", "{plugin} 说：{detail}"),
     (
+        "{plugin} stopped while it drew the motion blur it makes itself. It is drawn without that blur until BAE is started again; how the layer moves is blurred as before.",
+        "{plugin} 画自己的运动模糊时出错停了。这次运行里不画这层模糊，图层移动的模糊照旧。",
+    ),
+    (
         "{plugin} took {detail} of memory and was stopped before the computer ran out: try smaller settings.",
         "{plugin} 占了 {detail} 内存，为了不拖垮电脑已被结束。请把参数改小再试。",
+    ),
+    (
+        "“{detail}” takes too long on this graphics card and could hang the computer. Its plug-in was switched off: Window > Plug-in Market > Installed.",
+        "“{detail}”在这块显卡上太慢，可能卡住电脑，它的插件已停用。在“窗口 > 插件市场 > 已安装”里能看到。",
     ),
     (
         "GPU-first motion graphics and compositing.",
@@ -676,6 +688,7 @@ mod tests {
                 "Untitled Project",
                 "Layer “{name}” is locked. Unlock it first.",
                 "The last action failed: {reason}",
+                crate::ui::step_notice::MORE_LEFT,
                 crate::autosave::FAILED,
                 crate::autosave::FAILED_AGAIN,
                 crate::autosave::WORKS_AGAIN,
@@ -722,7 +735,9 @@ mod tests {
                 bae_plugin::NoticeKind::Crashed,
                 bae_plugin::NoticeKind::Disabled,
                 bae_plugin::NoticeKind::TooMuchMemory,
+                bae_plugin::NoticeKind::TooSlow,
                 bae_plugin::NoticeKind::Says,
+                bae_plugin::NoticeKind::NoOwnBlur,
             ]
             .map(|kind| crate::ui::plugin_notice_template(kind).to_owned()),
         );

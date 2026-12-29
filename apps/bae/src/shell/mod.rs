@@ -747,6 +747,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         agent_pointers: crate::collab::AgentPointers::default(),
         editing_told: crate::collab::EditingTold::default(),
         editing_notice_at: None,
+        step_notice: Default::default(),
         plugin_failures: Default::default(),
         misplaced: None,
         unlike_illustrator: Default::default(),
@@ -761,7 +762,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         cep_sessions: Default::default(),
     };
     shell.pending.extend(startup_ae.flatten());
-    shell.workspace.updates = updates;
+    shell.workspace.updates = updates.map(|mut updates| {
+        updates.plug_ins = shell.app.resource::<Arc<bae_ui_market::Service>>().cloned();
+        updates
+    });
     if let Some(discovery) = shell.app.resource::<Arc<crate::cep::Discovery>>() {
         discovery.log();
     }
@@ -955,6 +959,8 @@ struct Shell {
     /// When the notice became “… is editing …”: a change right after it
     /// (the drag that started it ending) does not clear it.
     editing_notice_at: Option<Instant>,
+    /// What of the last thing the user did could not be done.
+    step_notice: ui::step_notice::StepNotice,
     /// Plug-ins that could not be loaded and the user has not looked at.
     plugin_failures: crate::plugin_failures::PluginFailures,
     /// Plug-ins and scripts in the wrong place that the user was not told of yet.
@@ -1537,6 +1543,7 @@ impl Shell {
                         taken.record(&notes);
                     }
                     let text = crate::ui::edit_notice(self.document.stage(), &notes);
+                    let text = self.step_notice.after(&inv, None).unwrap_or(text);
                     // The drag that started “… is editing …” ending does not
                     // clear it.
                     let editing_notice = self
@@ -1565,7 +1572,9 @@ impl Shell {
                 ),
                 Outcome::Failed(error) => {
                     tracing::warn!("command `{}` failed: {error}", inv.id);
-                    self.set_notice(ui::failure_notice(&error));
+                    let failure = Some(ui::failure_notice(&error));
+                    let text = self.step_notice.after(&inv, failure);
+                    self.set_notice(text.unwrap_or_default());
                 }
             },
         }
@@ -3017,6 +3026,13 @@ impl Shell {
             return;
         };
         let mut notices = runtime.take_notices();
+        // (It is off now: the market shows that, and it is not loaded any more.)
+        let off = |n: &bae_plugin::Notice| n.kind == bae_plugin::NoticeKind::TooSlow;
+        if notices.iter().any(off)
+            && let Some(market) = self.app.resource::<Arc<bae_ui_market::Service>>()
+        {
+            market.read_again();
+        }
         if self.plugin_failures.collect(&mut notices) {
             let (text, action) = self.plugin_failures.notice();
             self.set_notice(text);

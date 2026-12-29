@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::binary::{made_by_adobe, read_plugin, registers_itself};
 use crate::pipl::{CodeArch, PluginDescriptor, PluginKind};
+use bae_model::ColdSort;
 
 /// The architecture BAE runs on.
 pub const ARCH: CodeArch = if cfg!(windows) {
@@ -114,7 +115,7 @@ fn scripts_by_version(settings: &Path) -> Vec<PathBuf> {
             Some((version.collect::<Option<_>>()?, e.path().join("Scripts")))
         })
         .collect();
-    found.sort();
+    found.cold_sort();
     found.into_iter().rev().map(|(_, path)| path).collect()
 }
 
@@ -211,7 +212,7 @@ fn installed_ae() -> Vec<AfterEffects> {
             found.push(AfterEffects::at(app));
         }
     }
-    found.sort();
+    found.cold_sort();
     found.dedup();
     found
 }
@@ -254,7 +255,7 @@ fn ae_in(apps: &Path) -> Vec<AfterEffects> {
             Some(AfterEffects::at(app))
         })
         .collect();
-    found.sort();
+    found.cold_sort();
     found
 }
 
@@ -273,6 +274,7 @@ fn year_in(name: &str) -> Option<u32> {
 mod registry {
     use std::path::PathBuf;
 
+    use bae_model::ColdSort;
     use bae_platform::registry;
 
     use super::{AfterEffects, year_of};
@@ -291,7 +293,7 @@ mod registry {
         let mut found: Vec<_> = keys
             .filter_map(|key| Some((key.split('.').next()?.parse().ok()?, key)))
             .collect();
-        found.sort();
+        found.cold_sort();
         found
     }
 
@@ -479,7 +481,7 @@ fn walk(dir: &Path, depth: usize, out: &mut Walked) {
         }
     };
     let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    entries.sort();
+    entries.cold_sort();
     for path in entries {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if switched_off(name) {
