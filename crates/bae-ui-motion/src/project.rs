@@ -25,14 +25,18 @@ use crate::session::{Pending, SharedSession};
 #[derive(Clone, Debug)]
 pub(crate) struct ItemDrag(pub Vec<PrimPath>);
 
+#[derive(Clone, Copy)]
 pub(crate) enum DropPlacement {
-    Viewer(Option<DVec2>),
+    /// In the picture, there.
+    Viewer(DVec2),
     Timeline {
         index: usize,
         start: Option<Time>,
     },
-    /// On the comp in the Project panel; which of the items it is.
-    Item(usize),
+    /// On the comp in the Project panel.
+    Item,
+    /// By no drop (File ▸ Add Footage to Comp): above the selected layers.
+    Selected,
 }
 
 impl ItemDrag {
@@ -78,15 +82,7 @@ impl ItemDrag {
         let before = query::comp_layers(cx.stage, comp);
         cx.one_step(|cx| {
             for (k, item) in items.iter().enumerate() {
-                let placement = match &placement {
-                    DropPlacement::Item(_) => DropPlacement::Item(k),
-                    DropPlacement::Viewer(p) => DropPlacement::Viewer(*p),
-                    DropPlacement::Timeline { index, start } => DropPlacement::Timeline {
-                        index: index + k,
-                        start: *start,
-                    },
-                };
-                add_item_layer(cx, session, comp, item, placement);
+                add_item_layer(cx, session, comp, item, k, placement);
             }
         });
         let comp = comp.clone();
@@ -96,12 +92,14 @@ impl ItemDrag {
     }
 }
 
-/// Add one project item to `comp` as a layer.
+/// Add one project item to `comp` as a layer: the `k`th of those that are added, the first of
+/// which is on top.
 fn add_item_layer(
     cx: &mut PanelContext<'_>,
     session: &SharedSession,
     comp: &PrimPath,
     item: &PrimPath,
+    k: usize,
     placement: DropPlacement,
 ) {
     let stage = cx.stage;
@@ -123,20 +121,22 @@ fn add_item_layer(
             _ => LayerKind::Footage,
         }
     };
-    let mut index = common::above_selected(stage, session, comp);
     let mut extra = json!({"source": item, "name": query::display_name_of(stage, item)});
-    match placement {
-        DropPlacement::Viewer(Some(p)) => extra["position"] = json!([p.x, p.y]),
-        DropPlacement::Viewer(None) => {}
-        // On top of all, whatever is selected (AE 26.2.1).
-        DropPlacement::Item(k) => index = k,
+    // Dropped, it is on top of all, whatever is selected (AE 26.2.1).
+    let index = match placement {
+        DropPlacement::Viewer(p) => {
+            extra["position"] = json!([p.x, p.y]);
+            k
+        }
+        DropPlacement::Item => k,
         DropPlacement::Timeline { index, start } => {
-            extra["index"] = json!(index);
             if let Some(start) = start {
                 extra["start"] = json!(start);
             }
+            index + k
         }
-    }
+        DropPlacement::Selected => common::above_selected(stage, session, comp) + k,
+    };
     common::new_layer_in(cx, session, comp.clone(), index, kind, extra);
 }
 
@@ -1862,7 +1862,7 @@ impl Panel for ProjectPanel {
                 egui::StrokeKind::Inside,
             );
             if ui.input(|i| i.pointer.primary_released()) {
-                drag.add_to(cx, &session, comp, DropPlacement::Item(0));
+                drag.add_to(cx, &session, comp, DropPlacement::Item);
             }
         }
         // Project items dragged onto a folder go into it (the folder lights
