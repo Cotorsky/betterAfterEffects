@@ -1458,14 +1458,13 @@ pub(crate) fn set_keys_here<'p>(
 /// keyframe now; off, no keyframes. One undo step, called as AE calls it.
 pub(crate) fn set_stopwatches<'p>(
     cx: &mut PanelContext<'_>,
-    paths: impl IntoIterator<Item = &'p PrimPath>,
-    attr: &str,
+    props: impl IntoIterator<Item = (&'p PrimPath, &'p str)>,
     on: bool,
     now: Time,
 ) {
     let stage = cx.stage;
     cx.one_step_named(stopwatch_step(on), |cx| {
-        for p in paths {
+        for (p, attr) in props {
             let time = query::to_key_time(stage, p, now);
             cx.invoke_with(
                 "attr.set_animated",

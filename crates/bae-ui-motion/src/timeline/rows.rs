@@ -3,7 +3,7 @@
 
 use super::*;
 use bae_anim::FrameBlending;
-use switches::SwitchValue;
+use switches::{Swept, SwitchValue};
 
 /// Where names have to end: the values under them start with the switches.
 fn values_x(cols: &Cols) -> f32 {
@@ -1185,6 +1185,7 @@ impl TimelinePanel {
             .unwrap_or_default();
         let animated = spec.is_animated();
         let key_now = query::to_key_time(stage, path, now);
+        let locked = query::locked_layer_of(stage, path).is_some();
         let id = ui.id().with(("prop", path.as_str(), attr));
         // What screen readers call this property: layer, shape group (when the
         // property is not on the layer itself), property (issue #128).
@@ -1195,52 +1196,44 @@ impl TimelinePanel {
         };
         let prop_name = bae_ui::a11y::context(&[layer_ctx, &group, tr(label)]);
         // Keyframe navigator (A/V columns).
+        let nav_column = match cols.visible(Column::Keys) {
+            true => Column::Keys,
+            false => Column::Av,
+        };
         if animated && (cols.visible(Column::Keys) || cols.visible(Column::Av)) {
             let nav = Rect::from_min_size(
-                pos2(
-                    l + cols.x(if cols.visible(Column::Keys) {
-                        Column::Keys
-                    } else {
-                        Column::Av
-                    }),
-                    rect.top() + 1.0,
-                ),
+                pos2(l + cols.x(nav_column), rect.top() + 1.0),
                 vec2(3.0 * 13.0, ROW_H - 2.0),
             );
-            let has_prev = spec.keyframes.range(..key_now).next_back().is_some();
-            let has_next = spec.keyframes.range(key_now + Time(1)..).next().is_some();
-            let on_key = spec.keyframes.contains_key(&key_now);
+            // (One less than half a frame away is this frame's, the arrows go past it.)
+            let here = query::key_near(stage, path, &spec.keyframes, key_now);
+            let (from, to) = (
+                key_now.min(here.unwrap_or(key_now)),
+                key_now.max(here.unwrap_or(key_now)),
+            );
+            let prev = spec.keyframes.range(..from).next_back().map(|(t, _)| *t);
+            let next = spec.keyframes.range(to + Time(1)..).next().map(|(t, _)| *t);
+            let (has_prev, on_key, has_next) = (prev.is_some(), here.is_some(), next.is_some());
+            let diamond = nav.min.x + 13.0..=nav.min.x + 26.0;
+            let diamond = Rect::from_x_y_ranges(diamond, rect.y_range());
+            let on_key = match locked {
+                true => on_key,
+                false => self.sweep(ui, diamond, Swept::Key, path, attr, on_key),
+            };
             let mut child =
                 ui.new_child(egui::UiBuilder::new().max_rect(nav).id_salt(id.with("nav")));
             match widgets::keyframe_nav_for(&mut child, has_prev, on_key, has_next, &prop_name) {
-                Some(KeyNav::Prev) => {
-                    if let Some((t, _)) = spec.keyframes.range(..key_now).next_back() {
-                        session
-                            .lock()
-                            .set_time(info, query::to_comp_time(stage, path, *t));
-                    }
-                }
-                Some(KeyNav::Next) => {
-                    if let Some((t, _)) = spec.keyframes.range(key_now + Time(1)..).next() {
-                        session
-                            .lock()
-                            .set_time(info, query::to_comp_time(stage, path, *t));
+                Some(to @ (KeyNav::Prev | KeyNav::Next)) => {
+                    if let Some(t) = if to == KeyNav::Prev { prev } else { next } {
+                        let at = query::to_comp_time(stage, path, t);
+                        session.lock().set_time(info, info.nearest_frame(at));
                     }
                 }
                 Some(KeyNav::Toggle) => {
-                    if on_key {
-                        cx.invoke_with(
-                            "key.delete",
-                            json!({"keys": [KeyRef::new(path.clone(), attr, key_now)]}),
-                        );
-                    } else if let Some(v) =
-                        common::value_to_key(self.eval.get(cx.stage), stage, path, attr, now)
-                    {
-                        cx.invoke_with(
-                            "attr.set_at",
-                            json!({"path": path, "attr": attr, "time": key_now, "value": v}),
-                        );
-                    }
+                    // AE: one of several selected layers answers for all of them.
+                    let peers = common::edit_peers(stage, session, path, attr);
+                    let props = std::iter::once(path).chain(&peers).map(|p| (p, attr));
+                    common::set_keys_here(cx, props, !on_key, now);
                 }
                 None => {}
             }
@@ -1253,7 +1246,6 @@ impl TimelinePanel {
         }
         let x = l + x;
         let sw = Rect::from_center_size(pos2(x + 6.0, cy), vec2(16.0, 16.0));
-        let mut on = animated;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sw).id_salt(id.with("sw")));
         // Another Project item in this pre-comp layer only.
         let media = bae_model::essential::media_property(stage, path, attr);
@@ -1263,6 +1255,20 @@ impl TimelinePanel {
             && stage
                 .prim(path)
                 .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr));
+        #[cfg(test)]
+        self.last_swept.push((
+            path.clone(),
+            attr.to_owned(),
+            Rect::from_center_size(
+                pos2(l + cols.x(nav_column) + 19.5, cy),
+                vec2(13.0, rect.height()),
+            ),
+            sw,
+        ));
+        let mut on = animated;
+        if animatable && !locked && !ui.input(|i| i.modifiers.alt) {
+            on = self.sweep(ui, sw, Swept::Stopwatch, path, attr, animated);
+        }
         if animatable && widgets::stopwatch_for(&mut child, &mut on, &prop_name).clicked() {
             if ui.input(|i| i.modifiers.alt) {
                 // Alt+click: add (or remove) an expression.
@@ -1281,8 +1287,8 @@ impl TimelinePanel {
             } else {
                 // AE: one of several selected layers answers for all of them.
                 let peers = common::edit_peers(stage, session, path, attr);
-                let paths = std::iter::once(path).chain(&peers);
-                common::set_stopwatches(cx, paths, attr, !animated, now);
+                let props = std::iter::once(path).chain(&peers).map(|p| (p, attr));
+                common::set_stopwatches(cx, props, !animated, now);
             }
         }
         let name_color = if spec.expression.is_some() {
