@@ -48,8 +48,8 @@ def puts_back(found):
 
 def taken_from_the_list(me, row, before, seconds=60):
     """Whether the plug-in goes from the page: what a screen reader hears, and the picture where its `row` was.
-    (What is heard has gaps while the window is slow: the page has to be there without the plug-in.) What changes
-    is written down with its time."""
+    (Without a graphics card the picture is seconds behind what is heard.) What changes is written down with
+    its time."""
     from PIL import ImageChops, ImageGrab
 
     began, last, seen = time.time(), None, 0
