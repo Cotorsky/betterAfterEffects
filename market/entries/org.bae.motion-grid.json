@@ -43,10 +43,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.motion-grid-1.0.0.baeplugin",
-        "size": 59672,
-        "sha256": "ab840927289f1c7cbe51fe84bacacd949d95c88aa37e64f7b6674bed7c5cfbb8"
+        "size": 59669,
+        "sha256": "f77df03554b9509cd8137559437b176cd2456f84fdcb3fc87ed654cf6880898e"
       },
-      "fingerprint": "3f15684ef080135f3a206f02cb0d3a9528a2e72ea957f5d15fcbb667c79f80e8",
+      "fingerprint": "7bf1d585dfaecc77ce4ef77a06f0aa843aab5348231f76b0777a1e70d45192ed",
       "level": "content",
       "changes": {
         "en": "First version.",
