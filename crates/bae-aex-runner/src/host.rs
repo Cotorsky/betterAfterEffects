@@ -7327,18 +7327,59 @@ pub(crate) fn platform_text_in(text: &str, room: usize) -> Vec<u8> {
 
 /// [`platform_text_in`] in what AE's Chinese version writes effects' names in: GB 2312 (AE
 /// 26.2.1 on macOS, asked with a plug-in of our own: all 358 names that are not ASCII are, few
-/// are UTF-8), which is part of code page 936. All of AE's 299 names can be written in it.
-pub(crate) fn chinese_text_in(text: &str, room: usize) -> Vec<u8> {
-    text_in(text, room, chinese)
+/// are UTF-8), which is part of code page 936. All of AE's 299 names can be written in it;
+/// `None` for a text that cannot (a plug-in's with a trade mark, say).
+pub(crate) fn chinese_text_in(text: &str, room: usize) -> Option<Vec<u8>> {
+    chinese(text)?;
+    Some(text_in(text, room, |text| {
+        chinese(text).unwrap_or_default()
+    }))
 }
 
-#[cfg(not(target_os = "macos"))]
-fn chinese(text: &str) -> Vec<u8> {
-    encoded(text, 936)
+#[cfg(windows)]
+fn chinese(text: &str) -> Option<Vec<u8>> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn WideCharToMultiByte(
+            code_page: u32,
+            flags: u32,
+            wide: *const u16,
+            wide_len: i32,
+            text: *mut u8,
+            len: i32,
+            default: *const u8,
+            used_default: *mut i32,
+        ) -> i32;
+    }
+    const SIMPLIFIED: u32 = 936;
+    /// No letter that only looks alike.
+    const NO_BEST_FIT: u32 = 0x400;
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let (mut out, mut lost) = (vec![0u8; wide.len() * 2], 0);
+    // SAFETY: as many units and bytes as is said; no default letter, and an out value.
+    let used = unsafe {
+        WideCharToMultiByte(
+            SIMPLIFIED,
+            NO_BEST_FIT,
+            wide.as_ptr(),
+            wide.len() as i32,
+            out.as_mut_ptr(),
+            out.len() as i32,
+            std::ptr::null(),
+            &mut lost,
+        )
+    };
+    out.truncate(usize::try_from(used).ok()?);
+    (lost == 0 && (used > 0 || text.is_empty())).then_some(out)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn chinese(text: &str) -> Option<Vec<u8>> {
+    text.is_ascii().then(|| text.as_bytes().to_vec())
 }
 
 #[cfg(target_os = "macos")]
-fn chinese(text: &str) -> Vec<u8> {
+fn chinese(text: &str) -> Option<Vec<u8>> {
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         fn CFStringCreateWithBytes(
@@ -7362,30 +7403,25 @@ fn chinese(text: &str) -> Vec<u8> {
         fn CFRelease(what: *const c_void);
     }
     const UTF8: u32 = 0x0800_0100;
+    /// Apple's own: GB 2312 and a few letters. FX Console reads the names as this.
     const SIMPLIFIED: u32 = 25;
     let (mut out, mut used) = (vec![0; text.len() * 2], 0);
-    // SAFETY: a string of these bytes, asked for as many as `out` has room for, let go.
-    unsafe {
+    // SAFETY: a string of these bytes, asked for as many as `out` has room for, let go. With no
+    // letter to put instead it stops at the first that cannot be written.
+    let whole = unsafe {
         let length = text.len() as isize;
         let made = CFStringCreateWithBytes(std::ptr::null(), text.as_ptr(), length, UTF8, 0);
         if made.is_null() {
-            return Vec::new();
+            return None;
         }
-        let (all, room) = ([0, CFStringGetLength(made)], out.len() as isize);
-        CFStringGetBytes(
-            made,
-            all,
-            SIMPLIFIED,
-            b'?',
-            0,
-            out.as_mut_ptr(),
-            room,
-            &mut used,
-        );
+        let (length, room) = (CFStringGetLength(made), out.len() as isize);
+        let at = out.as_mut_ptr();
+        let written = CFStringGetBytes(made, [0, length], SIMPLIFIED, 0, 0, at, room, &mut used);
         CFRelease(made);
-    }
-    out.truncate(used.max(0) as usize);
-    out
+        written == length
+    };
+    out.truncate(usize::try_from(used).ok()?);
+    whole.then_some(out)
 }
 
 fn text_in(text: &str, room: usize, encode: fn(&str) -> Vec<u8>) -> Vec<u8> {
@@ -10954,11 +10990,14 @@ pub(crate) mod tests {
         assert_eq!(platform_text_in("Glow", 5), b"Glow\0");
         assert_eq!(platform_text_in("Glow", 4), b"Glo\0");
         // (模糊 as AE's Chinese version has it.)
-        assert_eq!(
-            chinese_text_in("CC \u{6a21}\u{7cca}", 48),
-            b"CC \xc4\xa3\xba\xfd\0"
-        );
-        assert_eq!(chinese_text_in("\u{6a21}\u{7cca}", 4), b"\xc4\xa3\0");
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            let said = |text, room| chinese_text_in(text, room).unwrap();
+            assert_eq!(said("CC \u{6a21}\u{7cca}", 48), b"CC \xc4\xa3\xba\xfd\0");
+            assert_eq!(said("\u{6a21}\u{7cca}", 4), b"\xc4\xa3\0");
+            // (Never with a question mark.)
+            assert_eq!(chinese_text_in("Gl\u{f6}w", 48), None);
+        }
         let name = "é".repeat(20);
         let said = platform_text_in(&name, 32);
         let kept = from_platform_text(&said[..said.len() - 1]);

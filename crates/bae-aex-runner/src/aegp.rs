@@ -1660,8 +1660,14 @@ unsafe extern "C" fn installed_name<const WHICH: usize>(
     let bytes = match WHICH {
         // (A match name is UTF-8, the others the system's text.)
         0 => names[0].clone().into_bytes(),
-        _ if is_chinese() => crate::host::chinese_text_in(&names[WHICH], most),
-        _ => crate::host::platform_text_in(&names[WHICH], most),
+        // (A name that cannot be written in it: the match name instead, which is in English.)
+        _ => is_chinese()
+            .then(|| {
+                let text = |of: &str| crate::host::chinese_text_in(of, most);
+                text(&names[WHICH]).or_else(|| text(&names[0]))
+            })
+            .flatten()
+            .unwrap_or_else(|| crate::host::platform_text_in(&names[WHICH], most)),
     };
     let n = bytes.len().min(most - 1);
     // SAFETY: the plug-in's buffer of that size.
