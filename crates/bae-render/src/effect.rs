@@ -1443,6 +1443,13 @@ pub trait Effect: Send + Sync {
         false
     }
 
+    /// It goes by how large all of its input is, not by the part of that it gets:
+    /// [`EffectParams::input_all`] says so on an adjustment layer too, where the part may be
+    /// another one in each frame.
+    fn goes_by_all(&self) -> bool {
+        false
+    }
+
     /// How much more than the comp shows of its layer the effect is asked to
     /// draw, on each side, as a part of the comp's size: for an effect whose
     /// picture depends on what of the layer it is asked for.

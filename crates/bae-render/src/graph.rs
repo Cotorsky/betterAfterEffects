@@ -5844,8 +5844,8 @@ impl Builder<'_, '_> {
 
     /// What each effect of adjustment layer `layer` has to cover for the pixels
     /// of `canvas`: `[i]` is the input of effect `i`, the last one `canvas`. And all there is
-    /// for effect `i`, with whether it sees no more than what is drawn of it
-    /// ([`Effect::sees_only_what_it_draws`]).
+    /// for effect `i`, how much that is as it is told ([`Effect::goes_by_all`]), and whether
+    /// it sees no more than what is drawn of it ([`Effect::sees_only_what_it_draws`]).
     fn adjustment_regions(
         &mut self,
         comp: &RenderComp,
@@ -5853,7 +5853,7 @@ impl Builder<'_, '_> {
         effects: &[(Arc<dyn Effect>, RenderEffect)],
         canvas: IRect,
         scale: f64,
-    ) -> (EffectFrame, Vec<IRect>, Vec<(IRect, bool)>) {
+    ) -> (EffectFrame, Vec<IRect>, Vec<(IRect, IRect, bool)>) {
         let comp_px = comp.rect();
         let domain = units(&comp_px, scale);
         let frame = EffectFrame {
@@ -5954,11 +5954,19 @@ impl Builder<'_, '_> {
         if let Some(last) = alls.last_mut() {
             *last = domain;
         }
+        let mut told = alls.clone();
         // What the effects after one need of it for the whole comp, whatever part is drawn now.
         let mut reach = domain;
         for i in (0..effects.len()).rev() {
             let effect = &effects[i].0;
+            // What one draws may depend on how much of it is drawn at once, and the ones after
+            // it need another part in each frame of a picture that shakes: it is the same part
+            // in all of them then, a quarter of the comp more on each side.
+            let steady = |all: IRect| domain.union(&around(4).intersect(&all));
             if effect.full_surface() {
+                if alls[i + 1] != domain {
+                    alls[i + 1] = steady(told[i + 1]);
+                }
                 rois[i + 1] = alls[i + 1];
             }
             let all = alls[i];
@@ -5969,25 +5977,33 @@ impl Builder<'_, '_> {
                 };
             } else if all != domain {
                 let wide = all.intersect(&around(1));
-                let asked = |output| effect.required_input(&params(i, wide), output, wide);
+                let of = if effect.goes_by_all() { all } else { wide };
+                let asked = |output| effect.required_input(&params(i, of), output, wide);
                 let shown = effect.shown_input(&params(i, all), reach).or_else(|| {
                     let [x, y] = [domain.x0 + wide_by / 2, domain.y0 + high_by / 2];
                     let all_for_one = asked(IRect::new(x, y, x + 1, y + 1)) == wide;
                     (!all_for_one).then(|| asked(reach))
                 });
                 // One that wants all there is for a single pixel does not say how far it
-                // reaches: a quarter of the comp more on each side.
-                let room = shown.unwrap_or(around(4));
-                alls[i] = domain.union(&room.intersect(&wide));
+                // reaches.
+                alls[i] = match shown.filter(|_| !effect.full_surface()) {
+                    Some(shown) => domain.union(&shown.intersect(&wide)),
+                    None => steady(all),
+                };
             }
-            let params = params(i, alls[i]);
+            if !effect.goes_by_all() {
+                told[i] = alls[i];
+            }
+            let params = params(i, told[i]);
             rois[i] = effect.required_input(&params, rois[i + 1], alls[i]);
             reach = effect.required_input(&params, reach, alls[i]);
             if !only(i) && asked != domain {
                 asked = effect.required_input(&params, asked, alls[i]);
             }
         }
-        let sees = (0..effects.len()).map(|i| (alls[i], only(i))).collect();
+        let sees = (0..effects.len())
+            .map(|i| (alls[i], told[i], only(i)))
+            .collect();
         (frame, rois, sees)
     }
 
@@ -6070,7 +6086,7 @@ impl Builder<'_, '_> {
                 let drawn = drawn.inflate(1).intersect(&domain);
                 let less = !self.entire && !self.measured && !drawn.is_empty();
                 let ink = less.then_some(drawn);
-                let inputs: Vec<IRect> = sees.iter().map(|(all, _)| *all).collect();
+                let inputs: Vec<IRect> = sees.iter().map(|(all, ..)| *all).collect();
                 let inputs = [&inputs[..]; 2];
                 let (ink, _) = self.cut_effects(
                     comp, layer, &effects, &frame, inputs, needed, ink, &mut rois,
@@ -6128,14 +6144,14 @@ impl Builder<'_, '_> {
             layer.effect_masks.iter().any(|(on, _)| on == e)
         });
         for (i, (effect, instance)) in effects.into_iter().enumerate() {
-            let (all, only) = sees[i];
+            let (all, told, only) = sees[i];
             if only {
                 over = self.cut_out(layer, over, all, scale);
                 opaque = opaque && all == domain;
             }
             let frame = EffectFrame {
                 input_opaque: opaque,
-                input_all: Some(all),
+                input_all: Some(told),
                 ..frames[i]
             };
             opaque = opaque && self.still_opaque(&*effect, &instance, &frame, over);

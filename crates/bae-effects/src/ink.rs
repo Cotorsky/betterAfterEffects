@@ -922,6 +922,10 @@ impl Effect for Told {
         self.effect.full_surface()
     }
 
+    fn goes_by_all(&self) -> bool {
+        self.effect.goes_by_all()
+    }
+
     fn varies_with_time(&self, params: &EffectParams<'_>) -> bool {
         !self.is_still(params) && self.effect.varies_with_time(params)
     }
