@@ -182,43 +182,106 @@ unsafe extern "C" fn get_region(h: Options, out: *mut ae::A_LRect) -> E {
     }
 }
 
-/// The frame as BAE drew it: how large, and its pixels as BAE wrote them.
-fn drawn(asked: &Asked, bits: u32) -> Result<([i32; 2], Vec<u8>), E> {
+/// A picture BAE drew.
+pub(super) struct Drawn {
+    size: [i32; 2],
+    /// Where a layer's begins, in the layer's pixels at full size.
+    corner: [f64; 2],
+    /// Straight RGBA: 8 bits each, or numbers of 32.
+    bytes: Vec<u8>,
+}
+
+/// Has BAE draw `of` (an ExtendScript expression of a comp, of footage, or of a layer, which
+/// is drawn in its own space with its masks and its first `effects` effects) at `time`: every
+/// `every`th pixel, for a world of `format`.
+pub(super) fn drawn(
+    of: &str,
+    time: f64,
+    every: ae::A_short,
+    format: u32,
+    effects: Option<u32>,
+) -> Result<Drawn, E> {
     static NUMBER: AtomicU32 = AtomicU32::new(0);
     let refused = || crate::gaps::refused(ae::A_Err_GENERIC as E);
-    let (value, scale) = (
-        f64::from(asked.time.value),
-        f64::from(asked.time.scale.max(1)),
-    );
+    let bits = if format == ARGB32 { 8 } else { 32 };
     let file: PathBuf = std::env::temp_dir().join(format!(
         "bae-frame-{}-{}",
         std::process::id(),
         NUMBER.fetch_add(1, Ordering::Relaxed)
     ));
+    let effects = effects.map_or(String::new(), |n| format!(", {n}"));
     let source = format!(
-        "(function () {{ var c = {}; if (!(c instanceof CompItem)) return ''; \
-         return c.__frame({}, {}, {bits}, {}).join(' '); }})()",
-        idle::comp_expr(asked.item),
-        value / scale,
-        asked.down[0].max(asked.down[1]),
+        "(function () {{ var o = {of}; if (!o || !o.__frame) return ''; \
+         return o.__frame({time}, {}, {bits}, {}{effects}).join(' '); }})()",
+        every.max(1),
         idle::quoted(&file.to_string_lossy())
     );
     let said = idle::run(&source);
     let bytes = std::fs::read(&file);
     let _ = std::fs::remove_file(&file);
-    let said = said?;
-    if said.is_empty() {
-        crate::gaps::not_yet("frames of footage");
+    let numbers: Vec<f64> = said?.split(' ').filter_map(|n| n.parse().ok()).collect();
+    let [width, height, x, y] = numbers[..] else {
         return Err(refused());
-    }
-    let mut size = said.split(' ').map(|n| n.parse().unwrap_or(0));
-    let size = [size.next().unwrap_or(0), size.next().unwrap_or(0)];
+    };
+    let size = [width as i32, height as i32];
     let each = if bits == 8 { 4 } else { 16 };
     let bytes = bytes.map_err(|_| refused())?;
     if size.contains(&0) || bytes.len() != size[0] as usize * size[1] as usize * each {
         return Err(refused());
     }
-    Ok((size, bytes))
+    Ok(Drawn {
+        size,
+        corner: [x, y],
+        bytes,
+    })
+}
+
+impl Drawn {
+    /// A receipt with it in a world of `format`, its colours straight or multiplied with its
+    /// alpha, their order turned round or not.
+    pub(super) fn receipt(
+        &self,
+        format: u32,
+        every: ae::A_short,
+        straight: bool,
+        turned: bool,
+    ) -> ae::AEGP_FrameReceiptH {
+        let [width, height] = self.size;
+        // SAFETY: all-zero is a valid PF_EffectWorld.
+        let mut world = Box::new(unsafe { std::mem::zeroed::<ae::PF_EffectWorld>() });
+        make_world(width, height, format, &mut world);
+        let each = self.bytes.len() / (width * height * 4) as usize;
+        let mut channels = self.bytes.chunks_exact(each);
+        let mut next = || {
+            let bytes = channels.next().unwrap_or_default();
+            match bytes.try_into() {
+                Ok(four) => f32::from_le_bytes(four),
+                Err(_) => f32::from(bytes.first().copied().unwrap_or(0)) / 255.0,
+            }
+        };
+        for y in 0..height {
+            for x in 0..width {
+                let [r, g, b, a] = [next(), next(), next(), next()];
+                let by = if straight { 1.0 } else { a };
+                let mut v = [a, r * by, g * by, b * by];
+                if turned {
+                    v.reverse();
+                }
+                // SAFETY: (x, y) is inside the world.
+                unsafe { store_pixel(&world, x, y, v) };
+            }
+        }
+        let [left, top] = self
+            .corner
+            .map(|at| (at / f64::from(every.max(1))).floor() as ae::A_long);
+        let at = ae::A_LRect {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        };
+        Receipt::give(Box::into_raw(world).cast(), at)
+    }
 }
 
 /// AEGP_RenderAndCheckoutFrame.
@@ -238,43 +301,15 @@ unsafe extern "C" fn render(
     let Some(format) = format_of(asked.world) else {
         return bad();
     };
-    let bits = if format == ARGB32 { 8 } else { 32 };
-    let ([width, height], bytes) = match drawn(asked, bits) {
-        Ok(drawn) => drawn,
+    let time = f64::from(asked.time.value) / f64::from(asked.time.scale.max(1));
+    let every = asked.down[0].max(asked.down[1]);
+    let picture = match drawn(&idle::comp_expr(asked.item), time, every, format, None) {
+        Ok(picture) => picture,
         Err(e) => return e,
     };
-    // SAFETY: all-zero is a valid PF_EffectWorld.
-    let mut world = Box::new(unsafe { std::mem::zeroed::<ae::PF_EffectWorld>() });
-    make_world(width, height, format, &mut world);
     let straight = asked.matte as u32 == ae::AEGP_MatteMode_STRAIGHT as u32;
     let turned = asked.order as u32 == ae::AEGP_ChannelOrder_BGRA as u32;
-    let mut channels = bytes.chunks_exact(bytes.len() / (width * height * 4) as usize);
-    let mut next = || {
-        let bytes = channels.next().unwrap_or_default();
-        match bytes.try_into() {
-            Ok(four) => f32::from_le_bytes(four),
-            Err(_) => f32::from(bytes.first().copied().unwrap_or(0)) / 255.0,
-        }
-    };
-    for y in 0..height {
-        for x in 0..width {
-            let [r, g, b, a] = [next(), next(), next(), next()];
-            let by = if straight { 1.0 } else { a };
-            let mut v = [a, r * by, g * by, b * by];
-            if turned {
-                v.reverse();
-            }
-            // SAFETY: (x, y) is inside the world.
-            unsafe { store_pixel(&world, x, y, v) };
-        }
-    }
-    let all = ae::A_LRect {
-        left: 0,
-        top: 0,
-        right: width as ae::A_long,
-        bottom: height as ae::A_long,
-    };
-    *out = Receipt::give(Box::into_raw(world).cast(), all);
+    *out = picture.receipt(format, every, straight, turned);
     ok()
 }
 

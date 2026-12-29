@@ -77,6 +77,13 @@ pub(super) fn number(handle: ae::AEGP_EffectRefH) -> Option<u32> {
     at.map(|i| i as u32)
 }
 
+/// The layer of effect `number`, and its place there from 1.
+pub(super) fn placed(number: u32) -> Option<(u32, u32)> {
+    let all = all();
+    let e = all.get(number as usize)?;
+    (e.place > 0).then_some((e.layer, e.place))
+}
+
 fn refused() -> ae::A_Err {
     crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err)
 }

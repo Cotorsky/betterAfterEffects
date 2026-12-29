@@ -20,6 +20,9 @@ use crate::host::{
 #[derive(Clone, Copy)]
 struct Options {
     upstream: bool,
+    /// Asked for while no frame is drawn: BAE draws the layer when it is wanted, with all its
+    /// effects if `effects` is [`ALL`].
+    alone: bool,
     layer: u32,
     effects: u32,
     time: ae::A_Time,
@@ -28,6 +31,8 @@ struct Options {
     downsample: [ae::A_short; 2],
     matte: ae::AEGP_MatteMode,
 }
+
+const ALL: u32 = u32::MAX;
 
 /// A checked-out layer render: its world (none while only the bounds are
 /// asked) and where it is in the layer's pixels.
@@ -67,6 +72,7 @@ fn options(when: &When, input: &ae::PF_EffectWorld, layer: u32, effects: u32) ->
     let factor = (1.0 / when.scale).round() as ae::A_short;
     Options {
         upstream: false,
+        alone: false,
         layer,
         effects,
         time: when.time(when.comp_seconds()),
@@ -91,22 +97,44 @@ unsafe fn options_mut<'a>(handle: ae::AEGP_LayerRenderOptionsH) -> Option<&'a mu
     unsafe { handle.cast::<Options>().as_mut() }
 }
 
+/// Options for layer `layer` with its first `effects` effects while no frame is drawn: at the
+/// time its comp is at (`when`), all of its pixels.
+fn alone(when: &When, layer: u32, effects: u32) -> Options {
+    Options {
+        upstream: false,
+        alone: true,
+        layer,
+        effects,
+        time: when.time(when.comp_seconds()),
+        step: ae::A_Time {
+            value: when.comp_step(),
+            scale: when.at.scale,
+        },
+        world: ae::AEGP_WorldType_8 as ae::AEGP_WorldType,
+        downsample: [1, 1],
+        matte: ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode,
+    }
+}
+
 /// AEGP_NewFromLayer: the layer with its masks and effects.
 unsafe extern "C" fn new_from_layer(
     _: ae::AEGP_PluginID,
     layer: ae::AEGP_LayerH,
     out: *mut ae::AEGP_LayerRenderOptionsH,
 ) -> ae::A_Err {
-    // SAFETY: called while the plug-in runs a command; layer handles are
-    // `When`s; `out` is the plug-in's out value.
-    let (Some(call), Some(when), Some(out)) = (
-        unsafe { running() },
-        unsafe { layer.cast::<When>().as_ref() },
-        unsafe { fresh(out) },
-    ) else {
+    // SAFETY: layer handles are `When`s; `out` is the plug-in's out value.
+    let (Some(when), Some(out)) = (unsafe { (layer.cast::<When>().as_ref(), fresh(out)) }) else {
         return bad();
     };
     let id = when.layer.id;
+    if !super::draws() && super::idle::expr_of(layer).is_some() {
+        new_options(alone(when, id, ALL), out);
+        return ok();
+    }
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let Some(call) = (unsafe { running() }) else {
+        return bad();
+    };
     let made = call.frame.as_ref().map(|f| {
         f.layer_effects(id)
             .map(|e| options(&f.when, &f.input, id, e.len() as u32))
@@ -128,9 +156,19 @@ unsafe extern "C" fn new_from_effect<const DOWN: bool>(
     effect: ae::AEGP_EffectRefH,
     out: *mut ae::AEGP_LayerRenderOptionsH,
 ) -> ae::A_Err {
-    // SAFETY: called while the plug-in runs a command; `out` is the
-    // plug-in's out value.
-    let (Some(call), Some(out)) = (unsafe { running() }, unsafe { fresh(out) }) else {
+    // SAFETY: the plug-in's out value.
+    let Some(out) = (unsafe { fresh(out) }) else {
+        return bad();
+    };
+    if let Some((layer, place)) =
+        super::idle_effects::number(effect).and_then(super::idle_effects::placed)
+        && let Some(when) = super::idle::when_of(layer)
+    {
+        new_options(alone(&when, layer, place - u32::from(!DOWN)), out);
+        return ok();
+    }
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let Some(call) = (unsafe { running() }) else {
         return bad();
     };
     if !DOWN
@@ -142,6 +180,21 @@ unsafe extern "C" fn new_from_effect<const DOWN: bool>(
         upstream.upstream = true;
         new_options(upstream, out);
         return ok();
+    }
+    // (The user works with it, and no frame is drawn.)
+    if call.dialog.is_some()
+        && let Some(f) = call.frame.as_ref()
+    {
+        let own = std::ptr::eq(call, crate::host::resolve(effect.cast()));
+        let mut all = call.other_effects.iter();
+        let place = all.find(|e| match own {
+            true => super::is_own(call, e),
+            false => std::ptr::eq(&***e, effect.cast::<OtherEffect>()),
+        });
+        if let Some(e) = place {
+            new_options(alone(&f.when, e.layer, e.index + u32::from(DOWN)), out);
+            return ok();
+        }
     }
     let made = call.frame.as_ref().map(|f| {
         call.other_effects
@@ -301,16 +354,32 @@ unsafe extern "C" fn render_layer(
     _: ae::AEGP_CancelRefcon,
     receipt: *mut ae::AEGP_FrameReceiptH,
 ) -> ae::A_Err {
-    // SAFETY: called while the plug-in runs a command; an options handle;
-    // `receipt` is the plug-in's out value.
-    let (Some(call), Some(o), Some(out)) = (
-        unsafe { running() },
-        unsafe { options_mut(options) },
-        unsafe { fresh(receipt) },
-    ) else {
+    // SAFETY: an options handle; `receipt` is the plug-in's out value.
+    let (Some(o), Some(out)) = (unsafe { (options_mut(options), fresh(receipt)) }) else {
         return bad();
     };
     let Some(format) = format_of(o.world) else {
+        return bad();
+    };
+    if o.alone {
+        if super::draws() {
+            return super::locked();
+        }
+        let of = format!("app.project.layerByID({})", o.layer);
+        let time = f64::from(o.time.value) / f64::from(o.time.scale.max(1));
+        let every = o.downsample[0].max(o.downsample[1]);
+        let effects = (o.effects != ALL).then_some(o.effects);
+        return match super::pictures::drawn(&of, time, every, format, effects) {
+            Ok(picture) => {
+                let straight = o.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
+                *out = picture.receipt(format, every, straight, false);
+                ok()
+            }
+            Err(e) => e,
+        };
+    }
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let Some(call) = (unsafe { running() }) else {
         return bad();
     };
     if o.upstream {
