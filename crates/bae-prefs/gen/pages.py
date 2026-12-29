@@ -38,6 +38,65 @@ BAE_ITEMS = {
         '"system", Style::Dropdown))',
         {"Language / 语言": "语言 / Language", "Follow System": "跟随系统", "简体中文": "简体中文", "English": "English"},
     ),
+    # How much of the computer BAE takes (`bae_gpu::level`), and who has the graphics card's
+    # memory. One line each; what needs more words says them under the pointer.
+    "memory_cpu": (
+        'Item::Group("Performance", &['
+        'Item::Row(&[Item::P(choice("memory_cpu.performance_level", "Performance Level:", '
+        '&[Opt::new("auto", "Automatic"), Opt::new("low", "Low"), Opt::new("medium", "Medium"), '
+        'Opt::new("high", "High"), Opt::new("very_high", "Very High"), Opt::new("ultra", "Ultra"), '
+        'Opt::new("custom", "Custom")], "auto", Style::Dropdown)), '
+        'Item::Info("Previews and speed only", "")]), '
+        'Item::Row(&[Item::P(graphics_card("memory_cpu.graphics_card", "Graphics Card:")), '
+        'Item::Info("After a restart", "")]), '
+        'Item::Preview("graphics_memory"), '
+        'Item::Fold("Details", &['
+        'Item::P(int("memory_cpu.max_gpu_memory_percent", "Maximum GPU Memory:", 80, 20, 95).unit("%")'
+        '.hint("How much of the graphics card\'s memory previews may take")), '
+        'Item::P(int("memory_cpu.preview_cache_mib", "GPU Preview Cache:", 512, 0, 32768).unit("MB")'
+        '.hint("Graphics memory kept for layers that are drawn already")), '
+        'Item::P(choice("memory_cpu.play_size", "Size While Playing:", '
+        '&[Opt::new("full", "As in the Viewer"), Opt::new("hd", "Up to 1920 × 1080"), Opt::new("half_hd", "Up to 960 × 540")], '
+        '"full", Style::Dropdown).hint("Larger comps are drawn smaller while they play")), '
+        'Item::P(int("memory_cpu.frames_at_once", "Frames at Once:", 3, 1, 3)'
+        '.hint("Frames of an export that are drawn at the same time")), '
+        'Item::P(int("memory_cpu.plug_in_processes", "Plug-in Processes:", 8, 1, 8)'
+        '.hint("Processes one plug-in may draw in at the same time")), '
+        'Item::P(int("memory_cpu.movie_decoders", "Movie Decoders:", 6, 1, 6)'
+        '.hint("Places in one movie that are read at the same time"))])])',
+        {
+            "Performance": "性能",
+            "Performance Level:": "性能档位:",
+            "Automatic": "自动",
+            "Low": "低",
+            "Medium": "中",
+            "High": "高",
+            "Very High": "超高",
+            "Ultra": "极致",
+            "Custom": "自定义",
+            "now: {level}": "现在是：{level}",
+            "Previews and speed only": "只影响预览和速度，导出都一样",
+            "Graphics Card:": "显卡:",
+            "After a restart": "重启生效",
+            "GPU Memory:": "显存:",
+            "Details": "细项",
+            "Maximum GPU Memory:": "最大显存占用:",
+            "How much of the graphics card's memory previews may take": "预览最多用多少显存，不影响成片",
+            "GPU Preview Cache:": "显存预览缓存:",
+            "Graphics memory kept for layers that are drawn already": "显存里至少留多少给画好的图层",
+            "Size While Playing:": "播放时画面:",
+            "As in the Viewer": "和查看器一样",
+            "Up to 1920 × 1080": "最大 1920 × 1080",
+            "Up to 960 × 540": "最大 960 × 540",
+            "Larger comps are drawn smaller while they play": "更大的合成，播放时缩小了画",
+            "Frames at Once:": "同时画几帧:",
+            "Frames of an export that are drawn at the same time": "导出时一起画的帧数",
+            "Plug-in Processes:": "插件进程:",
+            "Processes one plug-in may draw in at the same time": "一个插件最多开几个进程一起画",
+            "Movie Decoders:": "影片解码器:",
+            "Places in one movie that are read at the same time": "一个影片最多同时读几处",
+        },
+    ),
 }
 
 # BAE's own page (AE has none), the last: id, title in English and Chinese, items, strings.
@@ -168,23 +227,6 @@ BAE_GROUPS = {
             "Draw Slow LaForge Effects with BAE's Algorithms (Faster)": "LaForge 里慢的效果用 BAE 的算法（更快）",
             "For previews and exports: Crates Long Shadow. The project keeps the plug-in's effect.":
                 "预览和导出都用它，现在有 Crates Long Shadow。工程里存的还是插件的效果。",
-        },
-    ),
-    "memory_cpu": (
-        'Item::Group("GPU Memory", &['
-        'Item::P(int("memory_cpu.max_gpu_memory_percent", "Maximum GPU Memory Usage:", 80, 20, 95)'
-        '.unit("%")), '
-        'Item::Info("GPU Memory Available for BAE:", "<GpuMemoryForBAE> GB"), '
-        'Item::Info("GPU Memory on This Graphics Card:", "<GpuMemoryTotal> GB"), '
-        'Item::Info("When BAE nears this limit, cached frames are dropped and idle movie '
-        'decoders are closed.", "")])',
-        {
-            "GPU Memory": "显存",
-            "Maximum GPU Memory Usage:": "最大显存占用:",
-            "GPU Memory Available for BAE:": "BAE 可用的显存:",
-            "GPU Memory on This Graphics Card:": "此显卡的显存:",
-            "When BAE nears this limit, cached frames are dropped and idle movie decoders are closed.":
-                "BAE 接近此上限时，会丢弃缓存的帧并关闭闲置的影片解码器。",
         },
     ),
     "startup_repair": (
@@ -492,10 +534,6 @@ def main():
         for g in p["groups"]:
             tr(g["titleEn"], g["titleZh"])
             inner = group_items(pid, g)
-            if pid == "memory_cpu" and g["titleEn"] == "Memory":
-                label = "GPU Preview Cache (MB)"
-                tr(label, "显存预览缓存（MB）")
-                inner.append(f'Item::P(int("memory_cpu.preview_cache_mib", {s(label)}, 512, 0, 32768))')
             sub = [c for c in g["controls"] if c.get("subgroupEn")]
             for c in sub:
                 tr(c["subgroupEn"], c.get("subgroupZh", ""))

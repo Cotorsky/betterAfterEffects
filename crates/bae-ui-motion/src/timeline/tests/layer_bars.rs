@@ -182,7 +182,8 @@ fn time_remap_row_scrubs_and_the_bar_runs_past_the_source() {
     let trim_to_4s = |h: &mut H, tl: &mut TimelinePanel| {
         let b = bar_rect(tl, &pre);
         let edge = pos2(b.right() - 1.0, b.center().y);
-        let r = h.drag(tl, edge, pos2(x_of(tl, 4.0), edge.y), Modifiers::NONE);
+        let to = pos2(x_of(tl, 4.0), edge.y);
+        let r = h.drag(tl, edge, to, Modifiers::NONE);
         h.apply(&r);
         h.frame(tl, Vec::new(), Modifiers::NONE);
     };

@@ -1300,7 +1300,7 @@ impl Panel for CompositionViewer {
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
-        session.lock().sync(cx.stage);
+        common::sync_session(cx, &session);
         if let Some((safe, grid)) = self.restore.take() {
             let mut s = session.lock();
             s.view_options.safe = safe;
@@ -1580,6 +1580,19 @@ impl Panel for CompositionViewer {
                 None => [render_factor_auto(mag); 2],
             }
         };
+        // The performance level plays a large comp smaller, unless Preview ▸ Resolution says
+        // how large it is.
+        let mut reduced = None;
+        let (plays, by_level) = {
+            let s = session.lock();
+            (s.is_playing(), s.preview_options().resolution.is_none())
+        };
+        let smaller = bae_gpu::level::now().play_factor(info.width, info.height);
+        let plays_smaller = by_level && smaller > resolution[0].min(resolution[1]);
+        if plays && plays_smaller {
+            resolution = resolution.map(|r| r.max(smaller));
+            reduced = Some((smaller, "While Playing"));
+        }
         // Fast Previews while something is dragged.
         let interacting = resp.dragged() || self.select.busy() || session.lock().scrub.is_some();
         if let Some(g) = self.gpu.as_ref() {
@@ -1587,7 +1600,6 @@ impl Panel for CompositionViewer {
         }
         // Adaptive Resolution: the finest factor that keeps up while the
         // pointer moves; the viewer's own once it rests.
-        let mut reduced = None;
         if interacting && self.display.fast == display::Fast::Adaptive {
             let now = std::time::Instant::now();
             if self.moved.is_none() || ui.input(|i| !i.events.is_empty()) {
@@ -1601,7 +1613,7 @@ impl Panel for CompositionViewer {
                 let n = self.adaptive.factor(base, self.prefs.adaptive_limit);
                 if n > base {
                     resolution = resolution.map(|r| r.max(n));
-                    reduced = Some(n);
+                    reduced = Some((n, "Adaptive Resolution"));
                     // Redraw at the viewer's resolution once the pointer rests.
                     ui.ctx().request_repaint_after(adaptive::REST - still);
                 }
@@ -1896,7 +1908,9 @@ impl Panel for CompositionViewer {
                 let source_focused = cx
                     .focused_panel
                     .is_some_and(|id| matches!(id.kind(), "footage" | "layer"));
+                // (Frames of the viewer's own size would not be played.)
                 if playback.is_none()
+                    && !plays_smaller
                     && !source_focused
                     && prefs.bool(bae_prefs::keys::CACHE_FRAMES_WHEN_IDLE)
                     && !crate::render_queue::rendering(cx.resources)
@@ -1997,6 +2011,9 @@ impl Panel for CompositionViewer {
                         "   {result}  {} / {}",
                         report.retained, report.requested
                     ));
+                }
+                if let Some((n, why)) = reduced {
+                    label.insert_str(0, &format!("{}: 1/{n}   ", tr(why)));
                 }
                 label
             };
@@ -2465,11 +2482,11 @@ impl Panel for CompositionViewer {
             );
         }
         // AE names the reduced resolution in the viewer's corner.
-        if let Some(n) = reduced {
+        if let Some((n, why)) = reduced {
             painter.text(
                 area.right_top() + vec2(-8.0, 8.0),
                 Align2::RIGHT_TOP,
-                format!("{} (1/{n})", tr("Adaptive Resolution")),
+                format!("{}: 1/{n}", tr(why)),
                 theme::small(),
                 color::TEXT,
             );
@@ -2730,7 +2747,6 @@ impl Panel for CompositionViewer {
                 &layer,
                 ui.input(|i| i.modifiers.alt),
                 effective,
-                &mut self.eval,
             );
         }
         if hand && resp.drag_started_by(egui::PointerButton::Primary) {
@@ -2908,7 +2924,11 @@ impl Panel for CompositionViewer {
             &info,
             &comp,
             &view,
-            effective,
+            if puppet.owns {
+                Tool::PuppetPosition
+            } else {
+                effective
+            },
             &painter,
             &self.prefs,
         );
@@ -2921,7 +2941,7 @@ impl Panel for CompositionViewer {
             area,
             rulers,
             &opts,
-            effective == Tool::Selection && !path.owns && !points.owns && !tracks,
+            effective == Tool::Selection && !puppet.owns && !path.owns && !points.owns && !tracks,
         );
         let select_cursor = if puppet.owns {
             puppet.cursor
@@ -2932,19 +2952,22 @@ impl Panel for CompositionViewer {
         } else if path.owns || sketching || guide_busy {
             path.cursor
         } else {
-            points.cursor.or(path.cursor).or(select_tool::frame(
-                &mut self.select,
-                ui,
-                &resp,
-                cx,
-                &session,
-                &info,
-                &comp,
-                &view,
-                effective,
-                &painter,
-                &mut self.eval,
-            ))
+            puppet
+                .cursor
+                .or(points.cursor)
+                .or(path.cursor)
+                .or(select_tool::frame(
+                    &mut self.select,
+                    ui,
+                    &resp,
+                    cx,
+                    &session,
+                    &info,
+                    &comp,
+                    &view,
+                    effective,
+                    &painter,
+                ))
         };
         // `BAE_LOG=bae::viewer::input=debug`: what a press or release in the
         // viewer reached (clicks that select nothing on some systems).
