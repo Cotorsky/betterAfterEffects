@@ -2300,7 +2300,9 @@ impl CompiledComp {
 
         // Expressions: memoise them first so long chains stay shallow (see
         // warm_up). Fast-path ones read only their own property: no chains.
-        if js.is_some() && self.has_js_expressions {
+        if let Some(ctx) = js
+            && self.has_js_expressions
+        {
             let mut props: Vec<(usize, &ExprProp)> = Vec::new();
             for (i, l) in self.layers.iter().enumerate() {
                 l.for_each_expr(|e| {
@@ -2317,10 +2319,11 @@ impl CompiledComp {
                 js,
             };
             expr::warm_up(
+                ctx,
                 props.len(),
                 |k| {
                     let (i, e) = props[k];
-                    expr::evaluate(js.expect("js"), &cx_of(i), e);
+                    expr::evaluate(ctx, &cx_of(i), e);
                 },
                 |k| {
                     let (i, e) = props[k];
@@ -4276,13 +4279,14 @@ impl Evaluator {
                 let prop = index
                     .and_then(|i| compiled.layers[i].find_prop(prim.as_str(), attr))
                     .unwrap_or(fallback);
-                prop.sample(&Cx {
+                let cx = Cx {
                     comp: id,
                     layer: li,
                     ct: time,
                     lt,
                     js: Some(ctx),
-                })
+                };
+                expr::from_the_far_end(ctx, || prop.sample(&cx)).unwrap_or_else(|| prop.sample(&cx))
             })
         });
         (v, result)
