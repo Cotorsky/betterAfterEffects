@@ -65,6 +65,8 @@ def reaches_past(before, now, page):
     sides = [(max(left - beside, 0), top, left, bottom), (right, top, min(right + beside, before.width), bottom),
              (left, max(top - beside, 0), right, top), (left, bottom, right, min(bottom + 4 * beside, before.height))]
     for n, side in enumerate(sides):
+        if min(side[2] - side[0], side[3] - side[1]) < 8:
+            continue  # The page is at the edge of the screen: nothing can be beside it there.
         at = changed(before, now, side)[0]
         along = 1 if n < 2 else 0
         if at is None or at[along + 2] - at[along] < 0.8 * (side[along + 2] - side[along]):
