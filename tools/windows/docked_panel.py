@@ -104,8 +104,16 @@ def openers(mouse, bae):
         mouse.hand.click(bae.at((0.25, 0.94)), button="right")
 
     def tab_menu():
-        tab = min(mouse.rects("^Cover green$"), key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
-        mouse.hand.click(((tab[0] + tab[2]) / 2, (tab[1] + tab[3]) / 2), button="right")
+        mouse.hand.click(tab(mouse, "green"), button="right")
+
+    def preferences():
+        try:
+            menu("Edit", "Preferences", "Appearance")
+        except AssertionError:
+            # (By its key: of a menu in a menu the check loses its way at 150 %.)
+            press("Esc Esc Esc")
+            click(*bae.at((0.25, 0.94)))
+            press("Ctrl+Alt+;")
 
     def panel_menu():
         mouse.hand.click(mouse.middle(r"^Cover green · Panel Menu$"))
@@ -130,7 +138,7 @@ def openers(mouse, bae):
             mouse.hand.click(((close[0][0] + close[0][2]) / 2, (close[0][1] + close[0][3]) / 2))
 
     return [
-        ("Preferences", lambda: menu("Edit", "Preferences", "Appearance"), esc),
+        ("Preferences", preferences, esc),
         ("About", lambda: menu("Help", "About BAE"), esc),
         ("Composition Settings", lambda: menu("Composition", "New Composition"), esc),
         ("Plug-in Market", lambda: menu("Window", "Plug-in Market"), market_closes),
@@ -173,7 +181,8 @@ def one(results, mouse, bae, pages, side, window, table):
         at, count, whole = changed(before, now, pages.at[page])
         hole = (at[2] - at[0]) * (at[3] - at[1]) if at else 0
         # A window is a rectangle: the page misses all of one, or nothing.
-        is_whole = count == 0 or count >= hole * 0.9 and count < whole * 0.98
+        # (The system's window is as large as it likes.)
+        is_whole = count == 0 or count >= hole * 0.9 and (count < whole * 0.98 or "system" in name)
         good &= is_whole
         row[page] = "untouched" if count == 0 else f"{100 * count / whole:.0f} % covered" + ("" if is_whole else ", MORE than what is over it")
     closes()
@@ -209,12 +218,22 @@ def one(results, mouse, bae, pages, side, window, table):
     results.add(good, f"{side}, {name}: " + ", ".join(f"{k} {v}" for k, v in row.items() if k not in ("side", "window")))
 
 
+def tab(mouse, page):
+    """The middle of a panel's tab: the smallest thing that has its name."""
+    found = mouse.rects(f"^Cover {page}$")
+    assert found, f"the {page} panel has no tab"
+    left, top, right, bottom = min(found, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+    return (left + right) / 2, (top + bottom) / 2
+
+
 def dock(mouse, bae, page, where):
     """Drags the panel by its tab into the middle of another one."""
-    left, top, _, _ = cover.Screen().of(page)[0]
-    mouse.hand.drag((left + 30 * bae.scale(), top - 14 * bae.scale()), bae.at(where), hold=1.0)
+    was = cover.Screen().of(page)[0]
+    mouse.hand.drag(tab(mouse, page), bae.at(where), hold=1.0)
     still(6, 30, 1.5)
     bae.shot(f"{page} docked")
+    now = cover.Screen().of(page)[0]
+    assert now and now != was, f"the {page} panel did not move: {was}, {now}"
 
 
 def main():
