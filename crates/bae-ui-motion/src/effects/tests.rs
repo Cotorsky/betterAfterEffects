@@ -3834,3 +3834,94 @@ fn effect_controls_reorder_drag_collapses_temporarily_previews_gap_and_auto_scro
     );
     egui::DragAndDrop::clear_payload(&fx.ctx);
 }
+
+#[test]
+fn disclosure_toggles_all_selected_effects_together() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let blur = fx.apply(&layer, "ADBE Gaussian Blur 2");
+    let tint = fx.apply(&layer, "ADBE Tint");
+    let fill = fx.apply(&layer, "ADBE Fill");
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    session
+        .lock()
+        .select_effects(vec![blur.clone(), tint.clone()]);
+
+    let mut panel = crate::panels::EffectControlsPanel::default();
+    let click_at = |fx: &Fx, panel: &mut crate::panels::EffectControlsPanel, pos: Pos2| {
+        let down = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let up = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        };
+        fx.frame_with_input(
+            "effect_controls",
+            panel,
+            vec![egui::Event::PointerMoved(pos)],
+        );
+        fx.frame_with_input(
+            "effect_controls",
+            panel,
+            vec![egui::Event::PointerMoved(pos), down],
+        );
+        fx.frame_with_input(
+            "effect_controls",
+            panel,
+            vec![egui::Event::PointerMoved(pos), up],
+        );
+    };
+
+    // Initial render: all three effects are expanded.
+    let (_, out) = fx.frame_with_input("effect_controls", &mut panel, Vec::new());
+    let _ = out;
+    assert!(panel.controls.is_open(&blur));
+    assert!(panel.controls.is_open(&tint));
+    assert!(panel.controls.is_open(&fill));
+
+    // Click the disclosure triangle of the first selected effect (Gaussian Blur):
+    // both selected effects collapse together, while unselected Fill stays open.
+    // Layer header is ~20pt tall; the first effect's disclosure sits at x≈9, y≈28.
+    let first_disclosure = pos2(9.0, 28.0);
+    click_at(&fx, &mut panel, first_disclosure);
+    assert!(!panel.controls.is_open(&blur), "blur should collapse");
+    assert!(
+        !panel.controls.is_open(&tint),
+        "selected tint should collapse with blur"
+    );
+    assert!(
+        panel.controls.is_open(&fill),
+        "unselected fill must stay open"
+    );
+
+    // Clicking the disclosure again expands both selected effects together.
+    click_at(&fx, &mut panel, first_disclosure);
+    assert!(panel.controls.is_open(&blur));
+    assert!(panel.controls.is_open(&tint));
+    assert!(panel.controls.is_open(&fill));
+
+    // Clicking the disclosure of an unselected effect (Fill, collapsed row after
+    // collapsing blur+tint first so its y is deterministic) only affects Fill.
+    click_at(&fx, &mut panel, first_disclosure);
+    assert!(!panel.controls.is_open(&blur) && !panel.controls.is_open(&tint));
+    // Now blur is 18pt (y≈20..38), tint is 18pt (y≈38..56), fill starts at y≈56 (center≈64).
+    let fill_disclosure = pos2(9.0, 64.0);
+    click_at(&fx, &mut panel, fill_disclosure);
+    assert!(
+        !panel.controls.is_open(&fill),
+        "fill itself should collapse"
+    );
+    assert!(!panel.controls.is_open(&blur) && !panel.controls.is_open(&tint));
+    click_at(&fx, &mut panel, fill_disclosure);
+    assert!(
+        panel.controls.is_open(&fill),
+        "clicking unselected fill only expands fill"
+    );
+    assert!(!panel.controls.is_open(&blur) && !panel.controls.is_open(&tint));
+}
