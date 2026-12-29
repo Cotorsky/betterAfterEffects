@@ -13,7 +13,7 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 
 要 `pip install pillow` 才有截图；`press_keys.py` 和 `use_mouse.py` 还要 `comtypes`（用系统的辅助功能接口读面板上显示了什么）。每个测试的输出、BAE 的日志和截图在 `out/<名字>/`。有一项不对，退出码是 1。
 
-发布包（`ci.yml` 的 `packages_only` 和版本标签）出来以后，CI 自动拿包里的 `bae.exe` 跑一遍，每个测试一台机器，同时跑，约 10 分钟。加了测试，也要加进 `ci.yml` 里 `window` 的 `matrix`。
+发布包（`ci.yml` 的 `packages_only` 和版本标签）出来以后，CI 自动拿包里的 `bae.exe` 跑一遍，每个测试一台机器，同时跑，约 10 分钟。其中 `shaders`、`shader_scenes`、`shader_variants_1`～`4` 不开窗口，拿正式包的着色器画所有效果和场景，和测试用的比（`shipped_shaders.py`、`effect_variants.py`）：只有打好的包里才有优化过的着色器，编译时跑的测试看不到它画错。加了测试，也要加进 `ci.yml` 里 `window` 的 `matrix`。
 
 | 文件 | 测什么 |
 | --- | --- |
@@ -53,7 +53,7 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 
 1. 新文件 `tools/windows/<名字>.py`，参数是 `bae.exe 输出文件夹 工程.aep`。
 2. 从 `bae_window` 引用：`start` 开 BAE，`open_project` 打开工程，`press`、`click`、`write` 操作，`Clipboard` 放剪贴板，`bae.tool(...)` 问工程，`bae.shot(...)` 截图，`Results` 记结果。
-3. 在 `run_all.py` 的 `TESTS` 里加一行。
+3. 在 `run_all.py` 的 `TESTS` 里加一行。不开窗口、只画图的加进 `PICTURES`：脚本参数是 `bae.exe 输出文件夹`，后面跟着写在那一行里的参数。
 
 写的时候注意：
 
