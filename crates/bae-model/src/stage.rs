@@ -115,6 +115,8 @@ pub struct Stage {
     /// What the step under way changed of that.
     pub(crate) step: Vec<Change>,
     pub(crate) kept: std::sync::Mutex<Kept>,
+    /// The revision at which nothing was left to complete ([`Stage::has_parts`]).
+    pub(crate) whole_at: AtomicU64,
     /// New layers get their numbers from a look at the whole project, to compare with.
     #[cfg(test)]
     pub(crate) looks_anew: bool,
@@ -290,6 +292,7 @@ impl Stage {
             settled: 0,
             step: Vec::new(),
             kept: Default::default(),
+            whole_at: AtomicU64::new(0),
             #[cfg(test)]
             looks_anew: false,
         })
@@ -971,13 +974,14 @@ impl Stage {
     /// another name closed the project before they could join them (see
     /// [`Stage::join_left_twins`]).
     pub fn has_twins(&self) -> bool {
-        self.sublayers.values().any(Sublayer::has_twins)
+        self.sublayers.values().any(Sublayer::has_twins) || self.has_parts()
     }
 
     /// Joins folders, and opinions on a prim, that there are twice in a
     /// sublayer: until then what is in one of them is in no comp and on no
     /// layer. Their makers' computers do that when they get the other's; this
     /// is for a while later, by anybody who may edit. Several may do it at once.
+    /// Likewise what an older version of BAE left half said ([`Stage::made_whole`]).
     pub fn join_left_twins(&mut self) -> Option<StageEvent> {
         self.end_preview();
         let (mut changes, mut sublayers) = (Vec::new(), Vec::new());
@@ -989,6 +993,7 @@ impl Stage {
                 changes.extend(joined);
             }
         }
+        changes.extend(self.fill_parts(&mut sublayers));
         (!changes.is_empty()).then(|| {
             self.publish(StageEvent {
                 origin: EventOrigin::Remote,
@@ -1445,10 +1450,10 @@ impl Transaction<'_> {
         let below = below.find_map(|id| self.says(id, path, attr));
         let begin = match self.says(target, path, attr) {
             Some(own) if own.is_nothing() => Some(None),
-            Some(_) => None,
-            None => below.filter(|b| !b.is_nothing()).map(Some),
+            Some(_) => self.stage.made_whole(target, path, attr).map(Some),
+            None => below.filter(|b| !b.is_nothing()).cloned().map(Some),
         };
-        let (below, begin) = (below.is_some(), begin.map(|spec| spec.cloned()));
+        let below = below.is_some();
         if let Some(spec) = begin {
             self.ensure_spec_in(target, path)?;
             let (path, attr) = (path.clone(), attr.to_owned());
@@ -1556,6 +1561,7 @@ impl Transaction<'_> {
             .and_then(|spec| spec.attrs.get(attr))
             .filter(|spec| !spec.is_nothing())
             .cloned();
+        let spec = self.stage.made_whole(&strongest, path, attr).or(spec);
         self.ensure_spec_in(target, path)?;
         self.apply_to(
             target,
