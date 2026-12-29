@@ -240,6 +240,7 @@ impl AppModule for MotionUiModule {
         bae_ui::i18n::register(tools::ZH);
         bae_ui::i18n::register(attr_names::ZH);
         bae_ui::names::set_property_names(attr_name_of);
+        bae_ui::names::set_effect_names(effects::named);
         bae_ui::i18n::register(catalog::menu_zh());
         bae_ui::i18n::register(ae_panels::ZH);
         bae_ui::i18n::register(ae_shells::ZH);

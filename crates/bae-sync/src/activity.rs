@@ -12,7 +12,7 @@ use bae_model::ColdSort as _;
 use std::collections::BTreeMap;
 
 use bae_model::loro::{
-    Counter, ID, IdSpan, Lamport, LoroDoc, LoroValue, PeerID, TreeID, TreeParentId,
+    Counter, ID, IdSpan, Lamport, LoroDoc, LoroMap, LoroValue, PeerID, TreeID, TreeParentId,
     ValueOrContainer, VersionVector,
 };
 use bae_model::{AuthorId, PrimPath, Stage, SublayerId};
@@ -389,16 +389,34 @@ fn is_scope(doc: &LoroDoc, node: TreeID) -> bool {
     let Ok(meta) = tree.get_meta(node) else {
         return false;
     };
-    let text = |key: &str| match meta.get(key) {
-        Some(ValueOrContainer::Value(LoroValue::String(s))) => Some(s),
+    let text = |meta: &LoroMap, key: &str| match meta.get(key) {
+        Some(ValueOrContainer::Value(LoroValue::String(s))) => Some(s.to_string()),
         _ => None,
     };
-    match text("type") {
-        None => true,
-        Some(kind) if kind.as_str() == "Folder" => {
-            matches!(tree.parent(node), Some(TreeParentId::Root))
-                && text("name").is_some_and(|n| matches!(n.as_str(), "comps" | "assets"))
-        }
+    let name = text(&meta, "name").unwrap_or_default();
+    match text(&meta, "type").as_deref() {
+        // (The project's settings: written down with the first that is changed.)
+        None | Some("Project") => true,
+        // Folders people make are in the project, or in one another; those of a layer, a comp or
+        // a group hold its effects, masks, markers.
+        Some("Folder") => match tree.parent(node) {
+            Some(TreeParentId::Node(parent)) => {
+                let above = tree.get_meta(parent).ok();
+                match above.as_ref().and_then(|m| text(m, "type")).as_deref() {
+                    Some("Folder") => {
+                        name == "solids"
+                            && above.and_then(|m| text(&m, "name")).as_deref() == Some("assets")
+                    }
+                    Some(_) => true,
+                    // (Only the way to another's prim: it does not say what it is.)
+                    None => matches!(
+                        name.as_str(),
+                        "effects" | "masks" | "markers" | "contents" | "animators" | "solids"
+                    ),
+                }
+            }
+            _ => matches!(name.as_str(), "comps" | "assets"),
+        },
         Some(_) => false,
     }
 }

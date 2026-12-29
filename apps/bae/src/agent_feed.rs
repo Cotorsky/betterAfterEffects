@@ -69,7 +69,8 @@ fn place(stage: &Stage, path: &PrimPath) -> String {
 /// What `attrs` of `path` are called, each name once.
 fn names_of(stage: &Stage, path: &PrimPath, attrs: &[String]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    for attr in attrs {
+    // (The number scripts know it by is the model's own.)
+    for attr in attrs.iter().filter(|a| *a != bae_model::AE_ID) {
         let name = bae_ui_motion::attr_display_name(stage, path, attr);
         if !names.contains(&name) {
             names.push(name);

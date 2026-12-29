@@ -20,7 +20,8 @@ use crate::panel::{by_layer, change_row, owner, owner_name};
 
 /// What a prim is called by what it is stored with.
 pub(crate) fn stored_name(i: &NodeInfo) -> String {
-    bae_ui::names::called(i.title.as_deref(), i.kind.as_deref(), &i.name)
+    let effect = i.match_name.as_deref();
+    bae_ui::names::called(i.title.as_deref(), i.kind.as_deref(), effect, &i.name)
 }
 
 /// What a prim is called that may be gone: then by what it was stored with.

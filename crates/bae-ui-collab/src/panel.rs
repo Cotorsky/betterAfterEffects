@@ -702,11 +702,11 @@ pub(crate) fn change_row(
     };
     let mut line = change.to_owned();
     if d.path != *owner {
-        let name = (bae_ui::names::prim(stage, &d.path)).or_else(|| d.name.clone());
-        line.push_str(&format!(
-            "  {}",
-            name.unwrap_or_else(|| d.path.name().to_owned())
-        ));
+        let name = bae_ui::names::prim(stage, &d.path).unwrap_or_else(|| {
+            let (title, effect) = (d.name.as_deref(), d.match_name.as_deref());
+            bae_ui::names::called(title, None, effect, d.path.name())
+        });
+        line.push_str(&format!("  {name}"));
     }
     // (All that is new of something new says nothing.)
     if matches!(d.change, PrimChange::Modified | PrimChange::Moved { .. }) {

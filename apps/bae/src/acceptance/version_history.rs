@@ -207,7 +207,7 @@ fn one_layer_is_restored_through_the_ui() {
     settle(&mut h);
     assert!(h.state().stage().prim(&bottom).is_none());
     select_version(&mut h, "Cut 1");
-    let button = restore_layer_button(&h, bottom.name()).expect("the deleted layer's button");
+    let button = restore_layer_button(&h, &bottom_was).expect("the deleted layer's button");
     click_at(&mut h, button.center());
     settle(&mut h);
     assert!(
@@ -239,6 +239,7 @@ fn the_offline_merge_summary_shows_and_closes() {
             sublayer: bae_model::SublayerId::new("root").unwrap(),
             path: comp,
             name: None,
+            match_name: None,
             change: bae_sync::PrimChange::Modified,
             attrs: vec!["name".into()],
             fields: Vec::new(),
@@ -300,6 +301,7 @@ fn others_show_by_the_name_they_go_by() {
             sublayer: bae_model::SublayerId::new("root").unwrap(),
             path: comp,
             name: None,
+            match_name: None,
             change: bae_sync::PrimChange::Modified,
             attrs: vec!["name".into()],
             fields: Vec::new(),

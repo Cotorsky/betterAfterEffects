@@ -34,8 +34,8 @@ const EDITS: &[&str] = &[
     "mask().maskMode = MaskMode.SUBTRACT",
     "c.markerProperty.setValueAtTime(1, new MarkerValue('M1'))",
     "c.layer('S1').property('Marker').setValueAtTime(1, new MarkerValue('M2'))",
-    "c.layer('S1').enabled = false",
     "c.layer('S1').solo = true",
+    "c.layer('S1').enabled = false",
     "c.layer('S1').shy = true",
     "c.layer('S1').motionBlur = true",
     "c.layer('S1').blendingMode = BlendingMode.ADD",
@@ -73,7 +73,7 @@ const EDITS: &[&str] = &[
     "animator().property('ADBE Text Selectors').addProperty('ADBE Text Selector')",
     "animator().property('ADBE Text Animator Properties').addProperty('ADBE Text Opacity').setValue(3)",
     "c.layer('N1').duplicate()",
-    "c.layer('T1').moveToEnd()",
+    "c.layer('T1').moveToBeginning()",
     "c.layers.precompose([c.layer('K1').index, c.layer('L1').index], 'Q1', true)",
     "c.motionGraphicsTemplateName = 'E1'",
     "c.layer('S1').property('ADBE Effect Parade').property(1).remove()",
@@ -122,7 +122,8 @@ fn raw(text: &str, zh: bool) -> Option<String> {
     if let Some(c) = text.chars().find(|c| odd.contains(c)) {
         return Some(format!("“{c}”"));
     }
-    let known = ["RotoBezier", "Alpha", "bpc", "Agent", "Feather"];
+    // (The script names its animators itself: the Timeline has the same.)
+    let known = ["RotoBezier", "Alpha", "bpc", "Agent", "Feather", "Animator"];
     let word = |w: &&str| {
         let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
         w.len() > 2 && w.chars().all(|c| c.is_ascii_alphabetic()) && !known.contains(&w)

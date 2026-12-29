@@ -20,6 +20,18 @@ pub fn set_property_names(name: PropertyName) {
     let _ = PROPERTY.set(name);
 }
 
+/// The name of an applied effect as Effect Controls shows it, by its match name and the
+/// name it is stored with.
+pub type EffectName = fn(&str, &str) -> String;
+
+static EFFECT: OnceLock<EffectName> = OnceLock::new();
+
+/// Effects are called what `name` says: in the UI's language, while they have the name they
+/// were applied with.
+pub fn set_effect_names(name: EffectName) {
+    let _ = EFFECT.set(name);
+}
+
 /// What attribute `attr` is called on a prim of type `kind`, which may be gone
 /// (`match_name`: an effect's).
 pub fn property_of(kind: Option<&str>, match_name: Option<&str>, attr: &str) -> String {
@@ -48,11 +60,32 @@ pub fn property(stage: &Stage, path: &PrimPath, attr: &str) -> String {
 
 /// What a prim is called: `title`, the name given to it; else what it is, for
 /// what has no name of its own; else the last part of its path, as the
-/// Timeline does.
-pub fn called(title: Option<&str>, kind: Option<&str>, name: &str) -> String {
+/// Timeline does. `match_name`: an effect's.
+pub fn called(
+    title: Option<&str>,
+    kind: Option<&str>,
+    match_name: Option<&str>,
+    name: &str,
+) -> String {
     if let Some(title) = title.filter(|t| !t.is_empty()) {
-        return title.to_owned();
+        return match (match_name, EFFECT.get()) {
+            (Some(effect), Some(shown)) => shown(effect, title),
+            _ => title.to_owned(),
+        };
     }
+    // `range_2`: Range Selector 2.
+    if kind == Some("TextSelector")
+        && let Some((which, n)) = name.rsplit_once('_')
+    {
+        let what = match which {
+            "wiggly" => "Wiggly Selector",
+            "expression" => "Expression Selector",
+            _ => "Range Selector",
+        };
+        return format!("{} {n}", tr(what));
+    }
+    // (What holds a layer's effects is a folder without a name.)
+    let kind = kind.filter(|k| *k != "Folder");
     let what = match (kind, name) {
         (Some("Marker"), _) => "Marker",
         (Some("Project"), _) => "Project",
@@ -75,7 +108,8 @@ pub fn prim(stage: &Stage, path: &PrimPath) -> Option<String> {
         _ => None,
     };
     let kind = view.prim_type().map(PrimType::as_str);
-    Some(called(title, kind, path.name()))
+    let effect = view.value("match_name").and_then(|v| v.as_str());
+    Some(called(title, kind, effect, path.name()))
 }
 
 /// Where the prim at `path` is: `Comp ▸ Layer ▸ Effect`; `None`: there is none.
