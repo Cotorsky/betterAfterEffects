@@ -1025,8 +1025,8 @@ impl Workbench {
         let typing = focus == KeyFocus::Text;
         // An open menu or popup closes on Esc before Esc is a shortcut; so
         // does a field or widget that had the focus (egui let go of it as this
-        // frame began).
-        let popup = egui::Popup::is_any_open(ctx);
+        // frame began). And what is being dragged goes back where it was.
+        let busy = egui::Popup::is_any_open(ctx) || ctx.input(|i| i.pointer.any_down());
         let esc_focus = self.focus_before;
         let hosts = self.dialog_hosts.snapshot();
         let esc_taken = || hosts.iter().any(|h| h.item().takes_escape(resources));
@@ -1113,7 +1113,7 @@ impl Workbench {
                     let esc = *key == Key::Escape && modifiers.is_none();
                     if (focus.reserves(&binding.chord, has_text) && !own(binding))
                         || (esc
-                            && (popup || esc_focus.reserves(&binding.chord, false) || esc_taken()))
+                            && (busy || esc_focus.reserves(&binding.chord, false) || esc_taken()))
                     {
                         return true;
                     }
@@ -2592,6 +2592,39 @@ mod tests {
         // Unregistering (plugin unload) removes the shortcut.
         extensions.unregister("motion.timeline");
         assert!(frame(&mut wb, vec![key(Key::J, Modifiers::NONE)]).is_empty());
+    }
+
+    /// Esc is a shortcut (AE: to the last 3D view), but not while something is dragged: the panel
+    /// it is dragged in gets it, and puts back what it was.
+    #[test]
+    fn esc_is_no_shortcut_while_something_is_dragged() {
+        let (kinds, presets, keymaps, actions) = registries();
+        let extensions = Arc::new(Registry::<KeymapBindings>::new());
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default())
+                .with_keymap_extensions(extensions.clone());
+        extensions
+            .register(
+                Owner::module("motion"),
+                "motion.view",
+                KeymapBindings::new("km", vec![Binding::new("Esc", "view.last")]),
+            )
+            .unwrap();
+        let ctx = crate::testing::ctx_with_fonts();
+        let button = |pressed| Event::PointerButton {
+            pos: egui::pos2(300.0, 300.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let esc = || vec![key(Key::Escape, Modifiers::NONE)];
+        frame_in(&ctx, &mut wb, vec![]);
+        let last = vec![Invocation::new("view.last")];
+        assert_eq!(frame_in(&ctx, &mut wb, esc()), last);
+        frame_in(&ctx, &mut wb, vec![button(true)]);
+        assert!(frame_in(&ctx, &mut wb, esc()).is_empty());
+        frame_in(&ctx, &mut wb, vec![button(false)]);
+        assert_eq!(frame_in(&ctx, &mut wb, esc()), last);
     }
 
     struct Claim {
