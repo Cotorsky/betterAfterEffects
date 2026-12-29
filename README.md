@@ -13,18 +13,49 @@
 
 <p align="center"><sub>中文 · <a href="README.en.md">English</a></sub></p>
 
-## 选择版本
+## BetterEffects 0.2.7 · Cotorsky Windows 定制版
 
-| [Cotorsky 定制版 · `cotorsky`](local/windows/README.md) | [BAE 原版 · `main`](https://github.com/FELIXDAD/BetterEffects/tree/main) |
+本分支面向在 Windows 上使用 AE 工程、第三方效果和脚本面板的用户。它在官方 0.2.7 的基础上增加了跨帧缓存、嵌套合成预计算和可选的 GPU 效果适配器。定制功能以源码发布。
+
+| 我想做什么 | 从这里开始 |
 | --- | --- |
-| 基于 BetterEffects 0.2.7，提供 Windows 渲染优化和插件适配源码，另附 AE 2027 多帧导出脚本。 | 保留 [FELIXDAD 的上游代码](https://github.com/FELIXDAD/BetterEffects)。适合直接安装使用，支持 Windows 和 macOS。 |
-| [查看定制内容](#cotorsky-的开发内容) · [构建与部署说明](local/windows/README.md) | [查看原版介绍](#bae-原版介绍) · [下载原版安装包](https://github.com/FELIXDAD/BetterEffects/releases) |
+| 使用 Windows 定制功能 | 选择 `cotorsky` 分支，按下方步骤编译主程序和插件进程 |
+| 直接安装官方版 | `main` 跟踪[上游项目](https://github.com/FELIXDAD/BetterEffects)。[官方下载](https://github.com/FELIXDAD/BetterEffects/releases)提供 Windows 和 macOS 安装包 |
+| 从旧定制版升级 | [查看合并说明](local/windows/README.md) · [官方 0.2.7 变更](docs/releases/0.2.7.md) |
+| 在 AE 2027 中使用独立插件和脚本 | [查看适配器、预热与还原步骤](local/windows/plugins/README.md) |
+
+### 从源码启动
+
+在 Windows x64 上按[编译指南](docs/BUILDING.md)准备 Rust、MSVC 和 Windows SDK。在仓库根目录打开 PowerShell，执行以下命令。`BAE_AEX_STAGED` 只对当前终端及其子进程生效。
+
+~~~powershell
+cargo build --release --locked -p bae -p bae-aex-runner
+$env:BAE_AEX_STAGED = '1'
+.\target\release\bae.exe --version
+.\target\release\bae.exe gpu-info
+.\target\release\bae.exe
+~~~
+
+主程序和 `bae-aex-runner.exe` 需要使用同一版本并放在同一目录。以上命令构建 BAE 并启用插件帧的 GPU 缓冲传输。CUDA 效果适配器需要[另行构建和部署](#ae-2027-与-bae-共用的-9-款效果适配器)。如需内置的 SM 120 散景内核，请参阅 [Windows 构建说明](local/windows/README.md#windows-构建)。
+
+### 试渲染一个镜头
+
+将示例中的工程、合成名称和输出路径换成自己的。下面从第 0 帧渲染到第 11 帧，包含两个端点，使用合成原始分辨率。选择尚不存在的输出文件。
+
+~~~powershell
+.\target\release\bae.exe render ".\project.aep" --comp "Main" --frames 0-11 --resolution full --format h264 --bitrate 15 --out ".\preview.mp4"
+~~~
+
+确认素材、字体、插件和画面后，可将 `--frames 0-11` 换成 `--frames all`。终端中的 `eval` 表示合成求值时间，`render` 表示单帧渲染时间。排查缺失效果或离线素材时可加 `--json` 查看结构化报告。
+
+### 从 0.2.6 迁移
+
+- **交给上游处理**　调整图层混合、预合成时长边界、不可见预合成剔除和预渲染请求复用由 0.2.7 统一处理。旧版专用补丁已移除。
+- **面板**　CEP 直接使用内置主机接口。旧版手动注入过脚本的用户，请先备份 BAE 的扩展副本，再恢复其原始入口页面。textevo2 可以直接加载原始脚本。[其他面板说明](#script-panel-修复与-cep-扩展兼容)
+- **保留的兼容处理**　若两个伪效果同名但参数编号不同，优先按当前实例的定义读取。矩形网格和特定 MP4 的时间戳仍有独立修正。
+- **导出前复核**　旧工程的调整图层、遮罩、时间重映射和透明边缘可能因宿主升级发生变化。先用工程副本核对代表帧，再决定是否替换工作环境。
 
 ## Cotorsky 的开发内容
-
-[0.2.7 合并说明](local/windows/README.md)　调整图层混合、预合成时长、不可见预合成剔除和插件预渲染去重沿用官方实现。
-
-这个分支改进了 BAE 的跨帧缓存、网格变形和视频解码。使用 AE 2027 时，还可以按需选择以下工具。
 
 [9 款 CUDA 适配器](#ae-2027-与-bae-共用的-9-款效果适配器) · [多帧渲染与 GPU 预热](#ae-2027-多帧渲染与-revision-gpu-预热) · [Ignite 预设](#ignite-旧工程与预设) · [脚本和面板](#script-panel-修复与-cep-扩展兼容)
 

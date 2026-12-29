@@ -12,16 +12,49 @@
 
 <p align="center"><sub><a href="README.md">中文</a> · English</sub></p>
 
-## Choose a version
+## BetterEffects 0.2.7 · Cotorsky edition for Windows
 
-| [Cotorsky edition · `cotorsky`](local/windows/README.md) | [Upstream BAE · `main`](https://github.com/FELIXDAD/BetterEffects/tree/main) |
+This branch adds cross-frame caching, nested composition lookahead and optional GPU effect adapters to BetterEffects 0.2.7. It is distributed as source for Windows users working with AE projects, plug-ins and script panels.
+
+| Goal | Where to start |
 | --- | --- |
-| Windows rendering improvements, plug-in compatibility and AE 2027 export scripts based on BetterEffects 0.2.7. Build from source. | This branch tracks [FELIXDAD’s original project](https://github.com/FELIXDAD/BetterEffects). Prebuilt packages are available for Windows and macOS. |
-| [What Cotorsky added](#what-cotorsky-added) · [Windows setup](local/windows/README.md) | [Original BAE overview](#original-bae-overview) · [Download upstream builds](https://github.com/FELIXDAD/BetterEffects/releases) |
+| Use the Windows customizations | Select `cotorsky` and build the app and plug-in runner together using the steps below |
+| Install a prebuilt release | `main` tracks [upstream BetterEffects](https://github.com/FELIXDAD/BetterEffects). [Official releases](https://github.com/FELIXDAD/BetterEffects/releases) include Windows and macOS packages |
+| Upgrade an earlier custom build | [Integration notes](local/windows/README.md) · [Upstream 0.2.7 changes](docs/releases/0.2.7.md) |
+| Use the separate AE 2027 tools | [Adapters, warm-up and restoration](local/windows/plugins/README.md) |
+
+### Build and launch on Windows
+
+Follow the [build guide](docs/BUILDING.md) to install Rust, MSVC and the Windows SDK on Windows x64. Run the following in PowerShell from the repository root. `BAE_AEX_STAGED` applies to that shell and its child processes.
+
+~~~powershell
+cargo build --release --locked -p bae -p bae-aex-runner
+$env:BAE_AEX_STAGED = '1'
+.\target\release\bae.exe --version
+.\target\release\bae.exe gpu-info
+.\target\release\bae.exe
+~~~
+
+Keep `bae.exe` and `bae-aex-runner.exe` from the same build together. The commands enable GPU buffer transfers for plug-in frames. [CUDA effect adapters](#nine-effect-adapters-for-ae-2027-and-bae) require a separate build and installation. For the optional built-in SM 120 bokeh kernel, see the [Windows instructions](local/windows/README.md#windows-构建).
+
+### Render a test shot
+
+Replace the sample project, composition and output path with your own. This example renders frames 0 through 11 inclusive at the composition’s full resolution. Choose an unused output filename.
+
+~~~powershell
+.\target\release\bae.exe render ".\project.aep" --comp "Main" --frames 0-11 --resolution full --format h264 --bitrate 15 --out ".\preview.mp4"
+~~~
+
+After checking media, fonts, effects and the rendered frames, replace `--frames 0-11` with `--frames all` for a full export. In the console, `eval` measures composition evaluation and `render` measures per-frame rendering. Add `--json` to inspect structured diagnostics for missing effects or footage.
+
+### Upgrading from 0.2.6
+
+- **Upstream support.** Version 0.2.7 handles adjustment-layer blending, source duration limits, hidden precomposition culling and reuse of plug-in pre-render responses. The corresponding custom patches have been removed.
+- **Panels.** CEP now uses the built-in host interfaces. If you injected scripts into earlier BAE extension copies, back up those copies and restore their original entry pages. Load the original textevo2 script directly. [Other panel changes](#script-panel-fixes-and-cep-compatibility)
+- **Compatibility retained.** When two pseudo effects share a name but use different parameter IDs, the instance definition takes precedence. The rectangular mesh and Windows MP4 timing corrections remain in place.
+- **Check before exporting.** The host update can change how older projects render adjustment layers, masks, time remapping and transparent edges. Compare representative frames from a copy before replacing your working setup.
 
 ## What Cotorsky added
-
-This fork improves frame reuse, mesh warping and video decoding in BAE. It also provides tools for AE 2027.
 
 [Nine CUDA adapters](#nine-effect-adapters-for-ae-2027-and-bae) · [Multi-frame rendering and GPU warm-up](#multi-frame-rendering-and-revision-gpu-warm-up-in-ae-2027) · [Ignite presets](#legacy-ignite-projects-and-presets) · [Script panels and CEP](#script-panel-fixes-and-cep-compatibility)
 
@@ -30,8 +63,6 @@ This fork improves frame reuse, mesh warping and video decoding in BAE. It also 
 - **Layer caching.** A camera move can change the framing of a background without changing its blur. When inputs, controls and dependencies match, BAE can reuse the blur and apply the new transform. Eligible Bokeh and Glitch layers use this [cache logic](crates/bae-aex/src/effect.rs).
 - **Parallel rendering and nested compositions.** BAE can process two independent Bokeh layers in parallel when the plug-in supports threaded rendering and enough GPU memory is available. During export, BAE matches adjacent frames using the nested composition’s own time. [Layer scheduling](crates/bae-aex/src/effect/parallel.rs) · [Nested timing](crates/bae-render/src/export/nested.rs)
 - **GPU buffers and on-device effects.** The launcher template sets `BAE_AEX_STAGED=1` to transfer plug-in frames through GPU buffers. BAE can generate supported YY_Ramp+ gradients directly in GPU memory, reducing transfers between the CPU and GPU. [Buffer setup](local/windows/gpu/README.md) · [Gradient shader](crates/bae-aex/src/effect/ramp.wgsl)
-
-[Integration notes](local/windows/README.md) · 0.2.7 supplies adjustment-layer blending, source duration limits, hidden precomposition culling and plug-in pre-render deduplication.
 
 ### Project fidelity and memory use in BAE
 
