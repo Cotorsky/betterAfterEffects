@@ -256,16 +256,20 @@ def asked_later(results, front, bae, names, said, ours, asks):
         results.add(bool(until(ours, 15, None)), f"{what}: BAE is in front again: {about(U.GetForegroundWindow())}")
 
     # The user changes something of the effect's: what that opens is for them, and there at once.
+    # (Beside its name, "Asks", is the box with "On", as in After Effects.)
+    def checkbox():
+        return names.find("Asks · ") and names.find("On", True)
+
     press(0x72)  # F3: the effect's controls.
     time.sleep(2)
     bae.shot("F3")
     # (F3 closes them, too, where they were open. Without a graphics card they take their time.)
-    box = until(lambda: names.find("Asks", True), 60, None)
+    box = until(checkbox, 60, None)
     if not box:
         bae.shot("no_checkbox")
         print("what has a name there:", names.all()[:120])
         press(0x72)
-        box = until(lambda: names.find("Asks", True), 60, None)
+        box = until(checkbox, 60, None)
     print("checkbox", box)
     bae.shot("controls")
     if box:
