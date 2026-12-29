@@ -29,7 +29,11 @@ from presets import has  # noqa: E402
 from use_mouse import FIND, RIGHT, VIEWER, Mouse, picked  # noqa: E402
 
 RULE = "BAE test: curl has no net"
-CATALOG = "https://raw.githubusercontent.com/FELIXDAD/BetterEffects/market-catalog/catalog.signed"
+HERE = os.path.dirname(os.path.abspath(__file__))
+# As the program makes it, from what the repository is called.
+with open(os.path.join(HERE, "..", "..", "crates", "bae-platform", "src", "links.rs"), encoding="utf-8") as links:
+    REPOSITORY = re.search(r'REPOSITORY: &str = "https://github\.com/([^"]+)"', links.read())[1]
+CATALOG = f"https://raw.githubusercontent.com/{REPOSITORY}/market-catalog/catalog.signed"
 AWAY = r"^GitHub cannot be reached now\. This is the list of \d{4}-\d\d-\d\d\.$"
 STARTS = FIND.split("\n")[0] + """
 ["Red", "Green", "Blue"].map(function (n) { return c.layer(n).startTime.toFixed(3); }).join()"""
@@ -98,18 +102,28 @@ class Market(Mouse):
         right = self.rect(r"^Install from File")
         return ((left[2] + right[2]) / 2, right[3] + 260)
 
-    def push(self, pattern, seconds=40):
+    def shown(self, pattern):
+        """The first thing named so that can be clicked: of the cards some are above or below what is seen."""
+        left, right = self.rect("^All Plug-ins$"), self.rect("^Install from File")
+        for box in self.rects(pattern):
+            card = box[0] > left[2] and box[1] > right[3]
+            # (The market is 720 points high.)
+            if not card or box[1] > right[3] + 50 and box[3] < left[1] + 690:
+                return box
+        return None
+
+    def push(self, pattern):
         """Clicks what is named so, scrolling to it if it is a card farther down."""
-        for turn in range(14):
-            there = self.rects(pattern)
-            if there:
-                left, top, right, bottom = there[0]
+        for turn in range(24):
+            box = self.shown(pattern)
+            if box:
+                left, top, right, bottom = box
                 self.hand.click(((left + right) / 2, (top + bottom) / 2))
                 self.settle()
                 return True
-            self.hand.wheel(self.cards(), 40 if turn == 0 else -3)
+            self.hand.wheel(self.cards(), 40 if turn == 0 else -2)
             self.settle(3)
-        print("the market names:", sorted(self.names("."))[:60], flush=True)
+        print("the market names:", sorted(self.names("^(Install|Allow|Remove|Enabled)")), flush=True)
         self.bae.shot("without " + re.sub(r"\W+", " ", pattern).strip())
         return False
 
