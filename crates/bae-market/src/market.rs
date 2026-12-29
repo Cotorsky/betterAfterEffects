@@ -9,14 +9,18 @@ use bae_platform::settings::write_atomic;
 use bae_update::signature::{from_hex, measure};
 use bae_update::{Problem as Fetching, fetch};
 
-use crate::catalog::{Catalog, Listing, Release, Remote, Withdrawn};
+use crate::catalog::{Catalog, Listing, Release, Remote, Withdrawn, Words};
+use crate::github::Found;
 use crate::{Done, Installed, Origin, Problem, Staged, Store};
 
 /// Where the catalog is. The next one is asked when one does not answer; all of them serve the
 /// same signed file. One more is one more line.
 pub const CATALOGS: &[&str] = &[
-    "https://raw.githubusercontent.com/FELIXDAD/betterAfterEffects/dev/market/catalog.signed",
-    // For where GitHub does not answer: to be added.
+    // (A branch of its own: nobody but the machines that publish write there. It cannot be called
+    // `market` while there are branches `market/…`.)
+    "https://raw.githubusercontent.com/FELIXDAD/betterAfterEffects/market-catalog/catalog.signed",
+    // For where GitHub does not answer. It has the packages of others, too.
+    "https://rimlight.studio/bae/market/catalog.signed",
 ];
 
 /// Whose catalogs count. The private half is with whoever publishes (`cargo xtask market`); it
@@ -29,8 +33,12 @@ const LARGEST_PICTURE: u64 = 2 << 20;
 /// Where a catalog comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
+    /// What is installed from here is updated from here, wherever that is by then.
+    pub name: String,
     pub addresses: Vec<String>,
     pub keys: Vec<[u8; 32]>,
+    /// Where repositories are: only tests have another.
+    pub github: String,
 }
 
 impl Source {
@@ -47,8 +55,10 @@ impl Source {
         };
         let key = |key: &&str| from_hex(key)?.try_into().ok();
         Self {
+            name: "bae".into(),
             addresses: addresses.iter().map(|a| (*a).to_owned()).collect(),
             keys: keys.iter().filter_map(key).collect(),
+            github: "https://github.com".into(),
         }
     }
 }
@@ -57,17 +67,36 @@ impl Source {
 #[derive(Clone, Debug)]
 pub struct Market {
     pub store: Store,
-    source: Source,
+    pub(crate) source: Source,
     /// What was fetched: the catalog, pictures, packages on their way.
-    folder: PathBuf,
+    pub(crate) folder: PathBuf,
 }
 
 /// A newer version of something that is installed.
 #[derive(Clone, Debug)]
 pub struct Update {
     pub installed: Installed,
-    pub listing: Listing,
-    pub release: Release,
+    pub version: semver::Version,
+    /// What is new, as far as its author wrote it down.
+    pub changes: Words,
+    pub from: UpdateFrom,
+}
+
+impl Update {
+    /// How large the download is, if somebody says.
+    pub fn size(&self) -> Option<u64> {
+        match &self.from {
+            UpdateFrom::Market(from) => Some(from.1.package.size),
+            UpdateFrom::GitHub(found) => found.size(),
+        }
+    }
+}
+
+/// Where a newer version comes from: the place the installed one is from, no other.
+#[derive(Clone, Debug)]
+pub enum UpdateFrom {
+    Market(Box<(Listing, Release)>),
+    GitHub(Box<Found>),
 }
 
 impl Market {
@@ -89,47 +118,54 @@ impl Market {
         Catalog::read(&text, &self.source.keys).ok()
     }
 
-    /// The catalog as it is now, from the first address that has it.
+    /// The catalog as it is now, from the first address that has it ([`fetch::first`]: one that
+    /// does not answer is passed over within seconds).
     pub fn look(&self) -> Result<Catalog, Problem> {
         let known = self.known();
-        let (mut problem, mut old) = (None, false);
-        for address in &self.source.addresses {
-            let read = fetch::text(address, LARGEST_CATALOG).map_err(|error| match error {
-                Fetching::NoPackage => Problem::NoCatalog,
-                error => Problem::Fetching(error),
-            });
-            let read = read.and_then(|text| {
-                let catalog = Catalog::read(&text, &self.source.keys)?;
-                Ok((catalog, text))
-            });
-            match read {
-                // (A server that has not heard of the newest one yet, or keeps it back.)
-                Ok((catalog, _)) if known.as_ref().is_some_and(|k| k.number > catalog.number) => {
-                    old = true;
-                }
-                Ok((catalog, text)) => {
-                    if let Err(error) = write_atomic(&self.kept(), text.as_bytes()) {
-                        tracing::warn!("the catalog is not kept: {error}");
-                    }
-                    return Ok(catalog);
-                }
-                Err(error) => {
-                    tracing::info!("{address}: {error:?}");
-                    problem.get_or_insert(error);
-                }
+        let (mut old, mut wrong) = (false, None);
+        let read = fetch::first(&self.beside(), |folder| {
+            // (The folder is what is remembered of one that does not answer: the pictures are there, too.)
+            let is = |a: &&String| a.rsplit_once('/').is_some_and(|(f, _)| f == folder);
+            let address = self.source.addresses.iter().find(is);
+            let text = fetch::text(address.map_or(folder, String::as_str), LARGEST_CATALOG)?;
+            let catalog = Catalog::read(&text, &self.source.keys).map_err(|problem| {
+                wrong.get_or_insert(problem);
+                Fetching::NotSigned
+            })?;
+            // (A server that has not heard of the newest one yet, or keeps it back.)
+            if known.as_ref().is_some_and(|k| k.number > catalog.number) {
+                old = true;
+                return Err(Fetching::NoRelease);
             }
-        }
-        match (known, problem) {
-            (Some(known), _) if old => Ok(known),
-            (_, Some(problem)) => Err(problem),
-            (_, None) => Err(Problem::Fetching(Fetching::NoRelease)),
+            Ok((catalog, text))
+        });
+        match (read, known) {
+            (Ok((catalog, text)), _) => {
+                if let Err(error) = write_atomic(&self.kept(), text.as_bytes()) {
+                    tracing::warn!("the catalog is not kept: {error}");
+                }
+                Ok(catalog)
+            }
+            (Err(_), Some(known)) if old => Ok(known),
+            (Err(Fetching::NoPackage), _) => Err(Problem::NoCatalog),
+            (Err(Fetching::NotSigned), _) => Err(wrong.unwrap_or(Problem::NotSigned)),
+            (Err(problem), _) => Err(Problem::Fetching(problem)),
         }
     }
 
-    /// A file of the catalog's as `to`, whole and the right one.
+    /// The folders of the catalogs: what is beside them has a relative address.
+    fn beside(&self) -> Vec<String> {
+        let folder = |a: &String| Some(a.rsplit_once('/')?.0.to_owned());
+        self.source.addresses.iter().filter_map(folder).collect()
+    }
+
+    /// A file as `to`, whole and the right one: from where it says, and from the folders `beside`,
+    /// where one that is somewhere else has the name `named`.
     fn get(
         &self,
         file: &Remote,
+        beside: &[String],
+        named: Option<&str>,
         to: &Path,
         stop: &AtomicBool,
         at: &dyn Fn(u64),
@@ -144,30 +180,31 @@ impl Market {
             fs::create_dir_all(folder)?;
         }
         let part = to.with_extension("part");
-        let mut problem = Problem::Fetching(Fetching::NoConnection(String::new()));
-        // Beside each of the catalogs, unless it says where.
-        let places: Vec<String> = match file.url.starts_with("https://") {
-            true => vec![file.url.clone()],
-            false => (self.source.addresses.iter())
-                .filter_map(|a| Some(format!("{}/{}", a.rsplit_once('/')?.0, file.url)))
-                .collect(),
+        let own = file.url.starts_with("https://").then(|| file.url.clone());
+        let name = if own.is_some() {
+            named
+        } else {
+            Some(file.url.as_str())
         };
-        for url in places {
-            match fetch::file(&url, &part, file.size, stop, at) {
-                Err(Fetching::Stopped) => return Err(Problem::Fetching(Fetching::Stopped)),
-                Err(error) => problem = Problem::Fetching(error),
-                Ok(()) if right(&part) => {
-                    fs::rename(&part, to)?;
-                    return Ok(());
-                }
-                Ok(()) => {
-                    // Somebody else's file: nothing of it stays.
-                    let _ = fs::remove_file(&part);
-                    problem = Problem::Fetching(Fetching::Damaged);
-                }
+        let beside = name.map_or(&[][..], |_| beside).iter().cloned();
+        let places: Vec<String> = own.clone().into_iter().chain(beside).collect();
+        // (What the first one said is what is told: it is where the file belongs.)
+        fetch::first(&places, |place| {
+            let url = match (own.as_deref() == Some(place), name) {
+                (false, Some(name)) => format!("{place}/{name}"),
+                _ => place.to_owned(),
+            };
+            fetch::file(&url, &part, file.size, stop, at)?;
+            if right(&part) {
+                return Ok(());
             }
-        }
-        Err(problem)
+            // Somebody else's file: nothing of it stays.
+            let _ = fs::remove_file(&part);
+            Err(Fetching::Damaged)
+        })
+        .map_err(Problem::Fetching)?;
+        fs::rename(&part, to)?;
+        Ok(())
     }
 
     /// Where a picture is once it was fetched.
@@ -185,7 +222,7 @@ impl Market {
             return Err(Problem::TooLarge);
         }
         let to = self.picture_path(picture);
-        self.get(picture, &to, stop, &|_| {})?;
+        self.get(picture, &self.beside(), None, &to, stop, &|_| {})?;
         Ok(to)
     }
 
@@ -198,20 +235,33 @@ impl Market {
         stop: &AtomicBool,
         at: &dyn Fn(u64),
     ) -> Result<Staged, Problem> {
+        self.bring(&listing.id, release, &self.beside(), stop, at)
+    }
+
+    /// The same with a package that is in one of the folders `beside`.
+    pub(crate) fn bring(
+        &self,
+        id: &str,
+        release: &Release,
+        beside: &[String],
+        stop: &AtomicBool,
+        at: &dyn Fn(u64),
+    ) -> Result<Staged, Problem> {
         if release.package.size > crate::files::MOST_BYTES {
             return Err(Problem::TooLarge);
         }
-        let package = self.folder.join("packages").join(format!(
-            "{}-{}.{}",
-            listing.id,
-            release.version,
-            crate::pack::EXTENSION
-        ));
-        self.get(&release.package, &package, stop, at)?;
+        // (It becomes the name of a file.)
+        if bae_plugin::id::check_plugin_id(id).is_err() {
+            return Err(Problem::Fetching(Fetching::Damaged));
+        }
+        let name = format!("{id}-{}.{}", release.version, crate::pack::EXTENSION);
+        let package = self.folder.join("packages").join(&name);
+        let named = format!("packages/{name}");
+        self.get(&release.package, beside, Some(&named), &package, stop, at)?;
         let staged = self.store.stage(&package);
         let _ = fs::remove_file(&package);
         let staged = staged?;
-        let same = staged.id() == listing.id
+        let same = staged.id() == id
             && *staged.package.version() == release.version
             && staged.fingerprint == release.fingerprint
             && staged.level() == release.level;
@@ -221,31 +271,61 @@ impl Market {
         }
     }
 
-    /// Installs what [`Self::fetch`] brought.
-    pub fn install(&self, staged: Staged, approval: Option<&str>) -> Result<Done, Problem> {
-        let address = self.source.addresses.first().cloned().unwrap_or_default();
-        self.store
-            .install(staged, Origin::Catalog(address), approval)
+    /// Where what [`Self::fetch`] brings is from.
+    pub fn origin(&self) -> Origin {
+        Origin::Catalog(self.source.name.clone())
     }
 
-    /// What there is a newer version of, among what came from this catalog.
+    /// Installs what [`Self::fetch`] brought.
+    pub fn install(&self, staged: Staged, approval: Option<&str>) -> Result<Done, Problem> {
+        self.store.install(staged, self.origin(), approval)
+    }
+
+    /// What there is a newer version of, among what came from this catalog. For what came from a
+    /// repository see [`Self::follow`].
     pub fn updates(&self, catalog: &Catalog) -> Vec<Update> {
-        let address = self.source.addresses.first().cloned().unwrap_or_default();
-        let ours = Origin::Catalog(address);
+        let ours = self.origin();
         let installed = self.store.all().into_iter();
         let newer = installed.filter_map(|installed| {
-            if installed.record.origin != ours {
-                return None;
-            }
-            let listing = catalog.get(installed.id())?;
+            let from_here = match &installed.record.origin {
+                // (It came from its repository before that was in the market.)
+                Origin::GitHub { repository, .. } => catalog.has_from(installed.id(), repository),
+                origin => *origin == ours,
+            };
+            let listing = catalog.get(installed.id()).filter(|_| from_here)?;
             let release = listing.newest()?;
             (release.version > installed.record.version).then(|| Update {
-                listing: listing.clone(),
-                release: release.clone(),
+                version: release.version.clone(),
+                changes: release.changes.clone(),
+                from: UpdateFrom::Market(Box::new((listing.clone(), release.clone()))),
                 installed,
             })
         });
         newer.collect()
+    }
+
+    /// Fetches a newer version, to be installed with the origin that comes with it.
+    pub fn fetch_update(
+        &self,
+        update: &Update,
+        catalog: Option<&Catalog>,
+        stop: &AtomicBool,
+        at: &dyn Fn(u64),
+    ) -> Result<(Staged, Origin), Problem> {
+        match &update.from {
+            UpdateFrom::Market(from) => {
+                let staged = self.fetch(&from.0, &from.1, stop, at)?;
+                Ok((staged, self.origin()))
+            }
+            UpdateFrom::GitHub(found) => {
+                let staged = self.fetch_found(found, catalog, stop, at)?;
+                // (Somebody else's plug-in took its place there.)
+                match staged.id() == update.installed.id() {
+                    true => Ok((staged, found.origin())),
+                    false => Err(Problem::NotAsNoted),
+                }
+            }
+        }
     }
 
     /// Stops what the catalog says does harm from being loaded, wherever it came from. Which
@@ -253,8 +333,9 @@ impl Market {
     pub fn withdraw(&self, catalog: &Catalog) -> Result<Vec<(Installed, Withdrawn)>, Problem> {
         let mut stopped = Vec::new();
         for installed in self.store.all() {
-            if let Some(why) = catalog.withdrawn.get(installed.id())
-                && why.is(&installed.record.version)
+            let repository = installed.record.origin.repository();
+            let version = &installed.record.version;
+            if let Some(why) = catalog.stopped(installed.id(), version, repository)
                 && self.store.enable(installed.id(), false)?
             {
                 stopped.push((installed, why.clone()));

@@ -14,7 +14,7 @@ const WIDTH: f32 = 440.0;
 const WARNING: Color32 = Color32::from_rgb(0xf2, 0x8c, 0x1a);
 
 pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
-    let (name, id, version, grants) = {
+    let (name, id, version, grants, whose, draws) = {
         let state = service.state();
         let Some(asked) = &state.asked else { return };
         let plugin = &asked.staged.manifest().plugin;
@@ -26,6 +26,8 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
             plugin.id.clone(),
             plugin.version.to_string(),
             asked.ask.grants.clone(),
+            asked.staged.repository().map(ToString::to_string),
+            !asked.staged.manifest().effects.is_empty(),
         )
     };
     let window = egui::Id::new("market ask");
@@ -38,16 +40,26 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
         let question = question.replace("{version}", &version);
         ui.label(RichText::new(question).color(color::TEXT_STRONG));
         ui.add_space(2.0);
-        for grant in &grants {
+        let line = |ui: &mut egui::Ui, serious: bool, text: &str| {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                let (icon, ink) = match grant.serious {
+                let (icon, ink) = match serious {
                     true => (Icon::Alert, WARNING),
                     false => (Icon::Info, color::ICON),
                 };
                 icons::paint(ui.painter(), rect, icon, ink);
-                ui.add(egui::Label::new(grant.sentence()).wrap());
+                ui.add(egui::Label::new(text).wrap());
             });
+        };
+        for grant in &grants {
+            line(ui, grant.serious, &grant.sentence());
+        }
+        if let Some(whose) = &whose {
+            let text = tr("It is {repository}'s, from GitHub. Nobody at BAE has looked at it.");
+            line(ui, true, &text.replace("{repository}", whose));
+            if draws {
+                line(ui, true, tr(bae_market::github::MAY_HANG));
+            }
         }
         ui.add_space(2.0);
         let hint = tr("BAE lets it do nothing else. Another version that wants more asks again.");

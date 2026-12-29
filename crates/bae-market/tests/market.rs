@@ -1,73 +1,20 @@
 //! From an author's folder to a user's BAE: listed, signed, found, fetched, updated, withdrawn.
 //! The server is one on this computer, curl is the system's.
 
-use std::collections::HashMap;
+mod server;
+
 use std::fs;
-use std::io::{BufRead as _, BufReader, Write as _};
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 
 use bae_market::catalog::sign;
 use bae_market::{Done, Level, Market, Origin, Problem, Source, Store, enter, pack};
 use bae_platform::AppDirs;
 use bae_update::signature::public_key;
+use server::Server;
 
 const SEED: [u8; 32] = [7; 32];
 const ID: &str = "org.test.dots";
-
-#[derive(Clone)]
-struct Server {
-    url: String,
-    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-}
-
-impl Server {
-    fn new() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let this = Server {
-            url: format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port()),
-            files: Arc::default(),
-        };
-        let files = this.files.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let mut first = String::new();
-                let mut lines = BufReader::new(&stream);
-                let _ = lines.read_line(&mut first);
-                let mut line = String::new();
-                while lines.read_line(&mut line).is_ok_and(|n| n > 2) {
-                    line.clear();
-                }
-                let name = first
-                    .split(' ')
-                    .nth(1)
-                    .unwrap_or("/")
-                    .trim_start_matches('/');
-                let file = files.lock().unwrap().get(name).cloned();
-                let (code, body) = match file {
-                    Some(body) => ("200 OK", body),
-                    None => ("404 Not Found", Vec::new()),
-                };
-                let head = format!(
-                    "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = (&stream).write_all(head.as_bytes());
-                let _ = (&stream).write_all(&body);
-            }
-        });
-        this
-    }
-
-    fn put(&self, name: &str, body: impl Into<Vec<u8>>) {
-        self.files
-            .lock()
-            .unwrap()
-            .insert(name.to_owned(), body.into());
-    }
-}
 
 /// An author, the folder `market` of the repository, a server with it, and a user.
 struct World {
@@ -84,12 +31,14 @@ impl World {
         dirs.bundled_plugins = None;
         dirs.create_all().unwrap();
         let source = Source {
+            name: "test".into(),
             // (Nobody is at the first address: the next one is asked.)
             addresses: vec![
                 "http://127.0.0.1:9/catalog.signed".into(),
                 format!("{}/catalog.signed", server.url),
             ],
             keys: vec![public_key(SEED)],
+            github: "http://127.0.0.1:9".into(),
         };
         Self {
             market: Market::new(&dirs, source),
@@ -134,7 +83,15 @@ impl World {
         let staged = author.stage(&plugin).unwrap();
         let packed = pack(&staged, &plugin.with_extension("baeplugin")).unwrap();
         let staged = author.stage(&packed.file).unwrap();
-        enter(&staged, &packed.file, None, &self.folder(), "2026-12-28").unwrap();
+        enter(
+            &staged,
+            &packed.file,
+            None,
+            true,
+            &self.folder(),
+            "2026-12-28",
+        )
+        .unwrap();
     }
 
     /// What `cargo xtask market` does, and the push.
@@ -200,7 +157,7 @@ fn a_plug_in_is_listed_found_installed_and_updated() {
     let versions = &catalog.get(ID).unwrap().versions;
     assert_eq!(versions.len(), 2, "the older one stays listed");
     let updates = world.market.updates(&catalog);
-    assert_eq!(updates[0].release.changes.en, "New in 1.1.0.");
+    assert_eq!(updates[0].changes.en, "New in 1.1.0.");
     assert_eq!(
         world.install(),
         Ok(Done::Instead(semver::Version::new(1, 0, 0)))
@@ -211,8 +168,35 @@ fn a_plug_in_is_listed_found_installed_and_updated() {
     world.publish(1, "{}");
     assert_eq!(world.market.look().unwrap().number, 2);
     world.server.files.lock().unwrap().clear();
-    assert!(matches!(world.market.look(), Err(Problem::Fetching(_))));
+    let away = world.market.look();
+    assert!(matches!(
+        away,
+        Err(Problem::Fetching(_) | Problem::NoCatalog)
+    ));
     assert_eq!(world.market.known().unwrap().number, 2);
+}
+
+#[test]
+fn a_package_its_author_has_is_found_beside_the_catalog_when_they_are_away() {
+    let world = World::new();
+    world.enter("1.0.0", false);
+    let entry = world.folder().join(format!("entries/{ID}.json"));
+    let text = fs::read_to_string(&entry).unwrap();
+    let here = format!("\"packages/{ID}-1.0.0.baeplugin\"");
+    // (Nobody is at that address.)
+    let away = "\"https://127.0.0.1:9/a/b/releases/download/v1.0.0/x.baeplugin\"";
+    assert!(text.contains(&here));
+    fs::write(&entry, text.replace(&here, away)).unwrap();
+    world.publish(1, "{}");
+    // Whoever keeps it there cannot give another one away, of the same size, either.
+    let name = format!("packages/{ID}-1.0.0.baeplugin");
+    let right = fs::read(world.folder().join(&name)).unwrap();
+    let mut other = right.clone();
+    *other.last_mut().unwrap() ^= 1;
+    world.server.put(&name, other);
+    assert!(world.install().is_err() && world.market.store.all().is_empty());
+    world.server.put(&name, right);
+    assert_eq!(world.install(), Ok(Done::Installed));
 }
 
 #[test]
@@ -221,11 +205,11 @@ fn what_is_not_what_was_listed_is_not_installed() {
     world.enter("1.0.0", false);
     world.publish(1, "{}");
     let name = format!("packages/{ID}-1.0.0.baeplugin");
-    let mut other = world.server.files.lock().unwrap()[&name].clone();
+    let file = world.folder().join(&name);
+    let mut other = fs::read(file).unwrap();
     *other.last_mut().unwrap() ^= 1;
     world.server.put(&name, other);
-    let damaged = Problem::Fetching(bae_update::Problem::Damaged);
-    assert_eq!(world.install(), Err(damaged));
+    assert!(matches!(world.install(), Err(Problem::Fetching(_))));
     assert!(world.market.store.all().is_empty());
     // A catalog somebody else signed.
     world
