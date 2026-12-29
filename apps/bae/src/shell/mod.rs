@@ -325,7 +325,6 @@ pub(crate) fn media_folders(
     )
 }
 
-/// Quit, then start again in Safe Mode (installed plugins off).
 /// What BAE says when it ends for want of a graphics card, by what became of the project.
 fn last_words(outcomes: &[crash::EmergencyOutcome]) -> String {
     match crate::emergency::of_the_project(outcomes) {
@@ -341,6 +340,7 @@ fn farewell(outcomes: &[crash::EmergencyOutcome]) {
     win_stuck::say(&last_words(outcomes));
 }
 
+/// Quit, then start again in Safe Mode (installed plugins off).
 fn restart_in_safe_mode() -> Invocation {
     Invocation::with_params(ids::QUIT, serde_json::json!({ "restart_safe": true }))
 }
