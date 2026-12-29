@@ -42,10 +42,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.honeycomb-1.0.0.baeplugin",
-        "size": 93076,
-        "sha256": "ba75b74d620c24816213a4ab2f960864345db6bf68625ae7074667e74c0aa820"
+        "size": 93072,
+        "sha256": "dc950958bdf56400ce1fefbfdd1a37c0d76947043b235212f7a26ba4c134489c"
       },
-      "fingerprint": "6ec5d689ee842d11462bfe03aab9d2a17097685890905a0c444e68f26b5d54a6",
+      "fingerprint": "1fdf788d69d7b925173c291236f3ad555cf5de770a89e5d7975dbdf180dc6d26",
       "level": "content",
       "changes": {
         "en": "First version.",

@@ -42,10 +42,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.quick-fade-1.0.0.baeplugin",
-        "size": 11795,
-        "sha256": "05160b0096f6c43ee785cabd5da7dbdf11c12c276d153a5f4cefb209849e14a0"
+        "size": 11792,
+        "sha256": "65002a8d65be8a6ac32313b0d3ca6bdbf7f932aabec6ef60b9990c3e8127c8e8"
       },
-      "fingerprint": "490a99e2079ebd85a751880385c6504793f5b668c17341f67ef3f6d24e4ce55e",
+      "fingerprint": "a8690e7ed80a727fb1f03335120f8991ed938c68392b74deae70daa43edf25af",
       "level": "script",
       "permissions": [
         "project:write"

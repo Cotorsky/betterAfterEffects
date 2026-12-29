@@ -43,10 +43,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.entrances-1.0.0.baeplugin",
-        "size": 51712,
-        "sha256": "0aef606c60d623e75c48ee2741730cf87c832d811e46e3facf1cff8c760ffa1a"
+        "size": 51710,
+        "sha256": "33a0aa17781d4538be77722c75c514ec6809136c1dc1a5093d04d5d37d3f995e"
       },
-      "fingerprint": "442456b6bd1af27a3baf965a81b519f73251ffdb6f26d78bab5ed6e3b673464a",
+      "fingerprint": "a2da1f43c0bd4f9a85330d40d2534efb9154e3dc9b85255758aae133eb7e4eac",
       "level": "content",
       "changes": {
         "en": "First version.",
