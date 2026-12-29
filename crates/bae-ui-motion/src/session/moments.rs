@@ -12,6 +12,7 @@ use bae_model::{FrameRate, PrimPath, Stage, Time};
 use bae_motion::query::{self, CompInfo};
 
 use super::Session;
+use crate::common::EvalCache;
 
 #[derive(Debug, Default)]
 pub(super) struct Moments {
@@ -24,6 +25,18 @@ pub(super) struct Moments {
     through: HashMap<(PrimPath, PrimPath), PrimPath>,
     /// Which comp shows which, as of this revision of the stage.
     uses: Option<(u64, Vec<Use>)>,
+    eval: Remaps,
+}
+
+/// Works out time remappings with an expression. It keeps the comps they are in compiled: a drag
+/// of the time asks for every one of them at every frame it passes.
+#[derive(Default)]
+struct Remaps(EvalCache);
+
+impl std::fmt::Debug for Remaps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Remaps")
+    }
 }
 
 /// `layer`, in `outer`, shows `inner`.
@@ -41,12 +54,12 @@ fn nearest(rate: FrameRate, t: Time) -> Time {
 
 /// The time in the comp pre-comp layer `layer` shows while its own comp is at `at`, also before
 /// the layer's in point, past its out point and beyond the comp's ends.
-fn inside(stage: &Stage, layer: &PrimPath, at: Time) -> Time {
+fn inside(eval: &mut Remaps, stage: &Stage, layer: &PrimPath, at: Time) -> Time {
     const REMAP: &str = "time_remap";
     let remapped = || {
         let spec = query::attr_spec(stage, layer, REMAP);
         let value = if spec.is_some_and(|s| s.expression.as_ref().is_some_and(|e| e.enabled)) {
-            let mut eval = bae_anim::Evaluator::new();
+            let eval = eval.0.get(stage);
             eval.evaluate_attribute(stage, layer, REMAP, at).ok()
         } else {
             query::sample_attr(stage, layer, REMAP, query::to_key_time(stage, layer, at))
@@ -106,7 +119,10 @@ impl Session {
             return;
         };
         let now = self.time(&outer);
-        let at = nearest(inner.frame_rate, inside(stage, layer, now));
+        let at = nearest(
+            inner.frame_rate,
+            inside(&mut self.moments.eval, stage, layer, now),
+        );
         self.times
             .insert(inner.path.clone(), inner.playhead_time(at));
         let ends = (outer, inner.path.clone());
@@ -132,7 +148,7 @@ impl Session {
             } in self.moments.next_to(stage, &from, inward)
             {
                 let (to, time) = if inward {
-                    (inner, inside(stage, &layer, at))
+                    (inner, inside(&mut self.moments.eval, stage, &layer, at))
                 } else {
                     (outer, outside(stage, &layer, at))
                 };

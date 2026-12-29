@@ -237,6 +237,85 @@ fn the_times_a_project_was_left_with_stay() {
     assert_eq!((s.time(&outer), s.time(&inner)), (Time(6 * ONE), Time(ONE)));
 }
 
+/// Ten pre-comp layers whose time remapping loops by an expression, in a comp of 300 layers.
+fn looping() -> (Nest, PrimPath, Vec<PrimPath>) {
+    let mut n = Nest::new();
+    let outer = n.comp(25);
+    let mut layers = Vec::new();
+    for _ in 0..10 {
+        let inner = n.comp(25);
+        let layer = n.show(&outer, &inner, 0);
+        n.set(&layer, "time_remap_enabled", Value::Bool(true));
+        for (at, shows) in [(0, 0), (2, 1)] {
+            let value = json!({"type": "time", "value": shows * ONE});
+            let key =
+                json!({"path": layer, "attr": "time_remap", "time": at * ONE, "value": value});
+            if at == 0 {
+                let on = json!({"path": layer, "attr": "time_remap", "animated": true, "time": 0});
+                n.h.run("attr.set_animated", on);
+            }
+            n.h.run("attr.set_at", key);
+        }
+        n.h.run(
+            "attr.set_expression",
+            json!({"path": layer, "attr": "time_remap", "source": "loopOut()"}),
+        );
+        layers.push(layer);
+    }
+    for _ in 0..290 {
+        n.h.run("layer.create", json!({"comp": outer, "kind": "solid"}));
+    }
+    (n, outer, layers)
+}
+
+#[test]
+fn a_time_remapping_with_an_expression_is_worked_out() {
+    let (n, outer, layers) = looping();
+    let inner = query::precomp_source(&n.h.stage, &layers[3]).unwrap();
+    // Two seconds that show one, again and again: at 2.4 s as at 0.4 s, frame 5.
+    for (there, here) in [(10, 5), (60, 5), (110, 5), (30, 15)] {
+        n.go(&outer, there);
+        assert_eq!(n.at(&inner), here, "{there}");
+    }
+}
+
+/// What the ten of [`looping`] cost at every frame the time is dragged over:
+/// `cargo test --release -p bae-ui-motion --lib -- --ignored --nocapture moving_the_time`.
+#[test]
+#[ignore = "benchmark"]
+fn moving_the_time_over_looping_precomps() {
+    let (n, outer, layers) = looping();
+    let time = |mut go: Box<dyn FnMut(i64) + '_>| {
+        let mut all: Vec<f64> = (0..200)
+            .map(|frame| {
+                let start = std::time::Instant::now();
+                go(frame);
+                start.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        let first = all[0];
+        all.sort_by(f64::total_cmp);
+        format!(
+            "{:.3} ms, the first {first:.3} ms, at most {:.3} ms",
+            all[100], all[199]
+        )
+    };
+    println!(
+        "looping, kept: {}",
+        time(Box::new(|frame| n.go(&outer, frame)))
+    );
+    // An evaluator of its own for each layer and frame.
+    let anew = |frame: i64| {
+        for layer in &layers {
+            let at = FrameRate::FPS_25.frame_to_time(frame);
+            let mut eval = bae_anim::Evaluator::new();
+            let value = eval.evaluate_attribute(&n.h.stage, layer, "time_remap", at);
+            std::hint::black_box(value.unwrap());
+        }
+    };
+    println!("looping, anew: {}", time(Box::new(anew)));
+}
+
 /// What it costs to move the time in a project of 401 comps in three levels, each with 30 more
 /// layers: `cargo test --release -p bae-ui-motion --lib -- --ignored --nocapture moving_the_time`.
 #[test]
