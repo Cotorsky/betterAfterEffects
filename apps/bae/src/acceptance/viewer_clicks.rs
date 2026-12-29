@@ -207,3 +207,71 @@ fn clicks_with_a_shaky_pointer_or_a_busy_frame() {
         }
     }
 }
+
+/// #2810: holding Space to pan the Composition viewer produces OS key repeats;
+/// they must not toggle playback back and forth while dragging or holding Space.
+#[test]
+fn space_drag_ignores_os_key_repeats() {
+    let mut h = gui();
+    comp_with(&mut h, &["motion.layer.new.solid"]);
+    let t0 = h.state().now();
+    let c = screen(&h, W / 2.0, H / 2.0);
+    let space_key = |pressed, repeat| Event::Key {
+        key: Key::Space,
+        physical_key: Some(Key::Space),
+        pressed,
+        repeat,
+        modifiers: Modifiers::NONE,
+    };
+    send(&mut h, Event::PointerMoved(c));
+    send(&mut h, space_key(true, false));
+    settle(&mut h);
+    // Holding Space past the OS repeat delay before dragging must not toggle playback off/on.
+    send(&mut h, space_key(true, true));
+    settle(&mut h);
+    send(&mut h, space_key(true, true));
+    settle(&mut h);
+    // Start dragging while Space is still held and OS repeats keep arriving.
+    send(
+        &mut h,
+        Event::PointerButton {
+            pos: c,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+    );
+    settle(&mut h);
+    send(&mut h, Event::PointerMoved(c + egui::vec2(-60.0, 20.0)));
+    settle(&mut h);
+    assert!(
+        !h.state().is_playing(),
+        "Space-drag must stop the initial playback"
+    );
+    for _ in 0..3 {
+        send(&mut h, space_key(true, true));
+        settle(&mut h);
+        assert!(
+            !h.state().is_playing(),
+            "OS Space repeat while panning must not restart playback"
+        );
+    }
+    send(
+        &mut h,
+        Event::PointerButton {
+            pos: c + egui::vec2(-60.0, 20.0),
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        },
+    );
+    send(&mut h, space_key(false, false));
+    settle(&mut h);
+    assert!(!h.state().is_playing());
+    assert_eq!(h.state().now(), t0);
+    // Tapping Space alone still starts and stops playback.
+    key(&mut h, Modifiers::NONE, Key::Space);
+    assert!(h.state().is_playing());
+    key(&mut h, Modifiers::NONE, Key::Space);
+    assert!(!h.state().is_playing());
+}

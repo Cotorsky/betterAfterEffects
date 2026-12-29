@@ -1107,6 +1107,11 @@ impl Workbench {
                             return false;
                         }
                     }
+                    // Holding Space activates the temporary Hand tool while panning; OS key
+                    // repeats must not toggle playback back and forth (#2810).
+                    if *key == Key::Space && *repeat {
+                        return false;
+                    }
                     hits.push(binding.invocation());
                     false
                 }
@@ -2081,11 +2086,19 @@ mod tests {
         let ctx = crate::testing::ctx_with_fonts();
         let none = Modifiers::NONE;
         frame_in(&ctx, &mut wb, vec![]);
-        // Nothing focused: Space plays.
+        // Nothing focused: Space plays once; OS key repeats while holding Space are ignored.
         assert_eq!(
             frame_in(&ctx, &mut wb, vec![key(Key::Space, none)]),
             vec![Invocation::new("motion.play")]
         );
+        let repeat_space = Event::Key {
+            key: Key::Space,
+            physical_key: Some(Key::Space),
+            pressed: true,
+            repeat: true,
+            modifiers: none,
+        };
+        assert!(frame_in(&ctx, &mut wb, vec![repeat_space.clone()]).is_empty());
 
         // A focused button: Space and Enter press it, nothing else runs.
         *focus.lock().unwrap() = Some("button");
@@ -2100,7 +2113,7 @@ mod tests {
             vec![Invocation::new("layer.reveal_keyframes")]
         );
 
-        // A focused text field: Space types a space.
+        // A focused text field: Space (including key repeats) types spaces.
         *focus.lock().unwrap() = Some("field");
         frame_in(&ctx, &mut wb, vec![]);
         frame_in(&ctx, &mut wb, vec![]);
@@ -2110,6 +2123,8 @@ mod tests {
             vec![key(Key::Space, none), Event::Text(" ".into())],
         );
         assert!(typed.is_empty(), "{typed:?}");
+        let repeated = frame_in(&ctx, &mut wb, vec![repeat_space, Event::Text(" ".into())]);
+        assert!(repeated.is_empty(), "{repeated:?}");
         // …and U types a U.
         let typed = frame_in(
             &ctx,
@@ -2117,7 +2132,7 @@ mod tests {
             vec![key(Key::U, none), Event::Text("U".into())],
         );
         assert!(typed.is_empty(), "{typed:?}");
-        assert_eq!(text.lock().unwrap().as_str(), "a U");
+        assert_eq!(text.lock().unwrap().as_str(), "a  U");
     }
 
     /// #220: egui-winit reports Cmd/Ctrl+Shift+C, Cmd/Ctrl+Alt+Shift+C … as
