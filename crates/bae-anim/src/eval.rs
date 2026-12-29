@@ -4702,6 +4702,17 @@ impl CompiledLayer {
         }
     }
 
+    /// The point of the layer's own pixels AE takes a path from one layer to another by: a
+    /// path expression that gives another layer's path puts it as far from here as it is from
+    /// there in that layer. (Text and shapes have it at their origin.)
+    pub(crate) fn path_middle(&self, comp: &CompiledComp) -> [f64; 2] {
+        if matches!(self.kind, LayerKind::Text | LayerKind::Shape) {
+            return [0.0; 2];
+        }
+        let (w, h) = self.source_size(comp);
+        [f64::from(w) / 2.0, f64::from(h) / 2.0]
+    }
+
     /// AE's `hasVideo` / `hasAudio`: what the layer's source carries (a pre-comp
     /// has audio when a layer inside it does). `comp_of` finds nested comps.
     pub(crate) fn has_video_audio(

@@ -65,6 +65,8 @@ impl Command for SetTextPath {
                 if !own {
                     return Err(fail(format!("{mask} is not a mask of {}", p.layer)));
                 }
+                // It stops masking, and says so: its mode is None from then on (AE 26.2.1).
+                set(tx, &mask, "mode", Value::Enum("none".into()))?;
                 set(tx, &p.layer, PATH, Value::PrimRef(mask))
             }
             None => Ok(tx.clear_attr(&p.layer, PATH)?),
