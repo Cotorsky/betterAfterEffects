@@ -187,11 +187,12 @@ pub(super) fn apply(layer: ae::AEGP_LayerH, name: &str) -> Result<ae::AEGP_Effec
     let put = put.map_err(|_| refused())?;
     let (place, others) = put.split_first().ok_or_else(refused)?;
     let made = handle(id, *place, name);
-    let others = others.chunks_exact(2).map(|o| (o[0], o[1])).collect();
+    let (others, _) = others.as_chunks::<2>();
+    let others = others.iter().map(|[layer, place]| (*layer, *place));
     if let Some(n) = number(made)
         && let Some(e) = all().get_mut(n as usize)
     {
-        e.others = others;
+        e.others = others.collect();
     }
     Ok(made)
 }
@@ -576,7 +577,7 @@ mod tests {
             }
         });
         let ran = |part: &str| sent.iter().any(|s| s.contains(part));
-        assert!(ran(r#"n = "BAE Idle Test";"#), "{sent:#?}");
+        assert!(ran(r#"n = "BAE Idle Test", put"#), "{sent:#?}");
         assert!(ran("p = e.property(2);"), "{sent:#?}");
         assert!(ran("p.valueAtTime(2, false)"), "{sent:#?}");
         let set = sent.iter().find(|s| s.contains("p.setValue(7);"));
