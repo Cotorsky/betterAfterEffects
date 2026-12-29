@@ -4230,4 +4230,54 @@ fn right_click_effect_value_resets_parameter_to_default() {
         bae_motion::query::sample_attr(&fx.stage, &effect, &attr2, Time::ZERO),
         Some(Value::Vec2([500.0, 250.0]))
     );
+
+    // A window over the panel has the click, not the value under it.
+    let (_, texts) = run_panel(&fx, &mut panel, vec![]);
+    let at = (texts.iter().find(|(t, _)| t == "66.0")).expect("Other's value");
+    let at = at.1.center();
+    let mut covered = |events: Vec<egui::Event>| {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420.0, 700.0))),
+            events,
+            ..Default::default()
+        };
+        let mut requests = PanelRequests::default();
+        let mut out = fx.ctx.run_ui(raw, |ui| {
+            let mut cx = PanelContext::new(
+                &id,
+                "effect_controls",
+                &fx.stage,
+                &fx.author,
+                &fx.resources,
+                &mut requests,
+            );
+            panel.ui(ui, &mut cx);
+            egui::Area::new("over".into())
+                .order(egui::Order::Foreground)
+                .fixed_pos(at - vec2(60.0, 30.0))
+                .show(ui.ctx(), |ui| {
+                    ui.allocate_response(vec2(120.0, 60.0), egui::Sense::click());
+                });
+        });
+        out.textures_delta.clear();
+        fn says(shape: &egui::Shape, text: &str) -> bool {
+            match shape {
+                egui::Shape::Text(t) => t.galley.text() == text,
+                egui::Shape::Vec(v) => v.iter().any(|s| says(s, text)),
+                _ => false,
+            }
+        }
+        let menu = bae_ui::tr("Reveal in Timeline");
+        out.shapes.iter().any(|s| says(&s.shape, menu))
+    };
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    covered(vec![egui::Event::PointerMoved(at)]);
+    covered(vec![button(true)]);
+    covered(vec![button(false)]);
+    assert!(!covered(vec![]), "the menu came through what is over it");
 }

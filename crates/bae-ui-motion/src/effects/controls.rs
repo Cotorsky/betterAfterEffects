@@ -1728,10 +1728,10 @@ fn param_row(
         && param.kind.value_type().is_some()
         && query::locked_layer_of(stage, effect).is_none()
     {
-        let right_click = ui.input(|i| {
-            i.pointer.secondary_clicked()
-                && i.pointer.interact_pos().is_some_and(|p| used.contains(p))
-        });
+        // (The numbers take the pointer themselves. Not what a menu or a dialog covers, or what
+        // is scrolled out of the panel.)
+        let right_click =
+            ui.input(|i| i.pointer.secondary_clicked()) && ui.rect_contains_pointer(used);
         let mut vresp = ui.interact(
             used,
             ui.id().with(("fx-val-menu", effect.as_str(), param.id)),
