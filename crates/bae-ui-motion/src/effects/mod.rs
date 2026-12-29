@@ -941,6 +941,14 @@ fn menu_effects(
 /// What the Effect menu has below Remove All, in the menu that opens on a layer: a
 /// submenu for each category. Choosing an effect puts it on the selected layers.
 pub(crate) fn layer_menu(ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
+    if let Some(name) = choose_effect(ui, cx) {
+        cx.invoke_with(APPLY, json!({"match_name": name}));
+    }
+}
+
+/// The same categories in Effect Controls, where the target can be a locked layer.
+fn choose_effect(ui: &mut egui::Ui, cx: &PanelContext<'_>) -> Option<String> {
+    let mut chosen = None;
     let defs = registries(cx.resources).map(|r| r.defs);
     let plugins = defs.as_deref().map(of_plugins).unwrap_or_default();
     let may = !bae_ui::read_only::ProjectReadOnly::of(cx.resources);
@@ -954,12 +962,13 @@ pub(crate) fn layer_menu(ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
                 }
                 let button = egui::Button::new(effect.title.as_str());
                 if ui.add_enabled(may && effect.there, button).clicked() {
-                    cx.invoke_with(APPLY, json!({"match_name": effect.match_name}));
+                    chosen = Some(effect.match_name.clone());
                     ui.close();
                 }
             }
         });
     }
+    chosen
 }
 
 /// [`layer_menu`] as lines of a system menu.
