@@ -38,9 +38,9 @@ def ready(exe, out, home=None, comp=True):
 
 
 def head(d):
-    """The panel's name on its tab. (A window of its own is called like it, too.)"""
+    """The panel's name on its tab. (A window of its own is called like it, too, and so is its title, above.)"""
     d.rect(HERE)
-    return min(d.rects(HERE), key=lambda r: r[3] - r[1])
+    return max((r for r in d.rects(HERE) if r[3] - r[1] < 40 * d.bae.scale()), key=lambda r: r[1])
 
 
 def middle(box):
