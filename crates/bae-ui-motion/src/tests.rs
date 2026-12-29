@@ -29,6 +29,8 @@ mod playback_movies;
 mod playback_sequence;
 mod playback_survey;
 mod playback_worker;
+mod project_columns;
+mod project_rows;
 mod says_why;
 mod track_survey;
 mod viewer_frames;
@@ -301,11 +303,14 @@ impl Harness {
             &mut requests,
         );
         cx.focused = true;
-        assert!(panel.on_action(&inv, &mut cx), "{} not handled", inv.id);
+        // As the workbench does.
+        let done = cx.one_step_of(&inv, |cx| panel.on_action(&inv, cx));
+        assert!(done, "{} not handled", inv.id);
         requests
     }
 
     fn apply(&mut self, requests: PanelRequests) {
+        bae_ui::testing::assert_one_undo_step(&requests.invocations);
         for inv in &requests.invocations {
             self.exec(inv);
         }
