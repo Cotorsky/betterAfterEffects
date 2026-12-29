@@ -4713,6 +4713,11 @@ mod tests {
         assert_eq!(given([98, 48, 742, 412]), r([0, 0, 742, 412]));
         assert_eq!(given([36, 36, 717, 437]), r([0, 0, 717, 437]));
         assert_eq!(given([-160, -90, 800, 450]), r([-160, -90, 800, 450]));
+        // Transform again: larger, turned, half as large and moved, and all of it off the layer.
+        assert_eq!(given([-163, -93, 803, 453]), r([-163, -93, 803, 453]));
+        assert_eq!(given([-50, -139, 690, 499]), r([-50, -139, 690, 499]));
+        assert_eq!(given([339, 169, 661, 351]), r([0, 0, 661, 360]));
+        assert_eq!(given([778, -2, 1422, 362]), r([0, -2, 1422, 362]));
         // What masks leave stays (the runner says that the rest is empty), and so does what is
         // far away, for the memory it would take.
         for alone in [[100, 50, 300, 200], [9000, 0, 9640, 360], [0; 4]] {
