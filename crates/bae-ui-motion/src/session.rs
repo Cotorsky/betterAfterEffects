@@ -259,25 +259,37 @@ pub enum PreviewRange {
 }
 
 impl PreviewRange {
-    pub(crate) fn bounds(self, info: &CompInfo, now: Time) -> TimeRange {
-        let wa = info.work_area;
+    /// What is played of something `duration` long, in frames of `frame`, at the current time
+    /// `now`. `wa`: a comp's work area, or what is between the in and out point of footage;
+    /// `from_current`: it plays from `now` on.
+    pub(crate) fn within(
+        self,
+        wa: TimeRange,
+        (duration, frame): (Time, Time),
+        now: Time,
+        from_current: bool,
+    ) -> TimeRange {
         match self {
             PreviewRange::WorkArea => wa,
-            // The work area, grown to take in the current time (AE).
+            // The work area, grown to take in the current time; from a time after it on, all
+            // that is left is played (AE 26.2.1).
             PreviewRange::WorkAreaExtended => {
-                let end = (info.duration).max(info.frame_duration());
+                let end = duration.max(frame);
                 let start = wa.start.min(now);
                 let stop = if now >= wa.end {
-                    (now + info.frame_duration()).min(end)
+                    if from_current {
+                        end
+                    } else {
+                        (now + frame).min(end)
+                    }
                 } else {
                     wa.end
                 };
                 TimeRange::new(start, stop)
             }
-            PreviewRange::EntireDuration => TimeRange::new(Time::ZERO, info.duration),
+            PreviewRange::EntireDuration => TimeRange::new(Time::ZERO, duration),
             PreviewRange::Before(n) => {
-                let frame = info.frame_duration();
-                let end = (now + frame).min(info.duration.max(frame));
+                let end = (now + frame).min(duration.max(frame));
                 let start = Time((end.0 - frame.0 * i64::from(n.max(1))).max(0));
                 TimeRange::new(start, end)
             }
@@ -409,6 +421,21 @@ pub struct PreviewOptions {
     pub resolution: Option<u32>,
     /// On stop, the current time moves to the last frame played.
     pub move_time: bool,
+}
+
+impl PreviewOptions {
+    /// What of `info` they play at the current time `now`.
+    pub(crate) fn range_of(&self, info: &CompInfo, now: Time) -> TimeRange {
+        let lengths = (info.duration, info.frame_duration());
+        (self.range).within(info.work_area, lengths, now, self.from_current)
+    }
+
+    /// Where playing `range` begins: at the current time `now`, if it is in there and not in the
+    /// last frame, else at the start.
+    pub(crate) fn start(&self, range: TimeRange, frame: Time, now: Time) -> Time {
+        let there = self.from_current && range.contains(now) && now + frame < range.end;
+        if there { now } else { range.start }
+    }
 }
 
 impl Default for PreviewOptions {
@@ -1776,6 +1803,10 @@ impl Session {
                     .collect();
                 if let Some(first) = added.first() {
                     self.open_comp(first);
+                    // (AE 26.2.1: the comp in the Project panel, all that is in it here.)
+                    self.selected_items.clone_from(&added);
+                    self.selected_layers = query::comp_layers(stage, first);
+                    self.selected_keys.clear();
                     self.timeline_front = !*queue;
                     if *queue {
                         self.queue_comps.extend(added);
@@ -2147,7 +2178,7 @@ impl Session {
 
     /// The range Preview ▸ Range plays for the current time `now`.
     pub fn preview_range(&self, info: &CompInfo, now: Time) -> TimeRange {
-        self.preview_options().range.bounds(info, now)
+        self.preview_options().range_of(info, now)
     }
 
     /// Where playback of `info` would start and the range it plays (Preview
@@ -2156,14 +2187,7 @@ impl Session {
     pub fn play_start(&self, info: &CompInfo) -> (Time, TimeRange) {
         let now = self.time(&info.path);
         let range = self.preview_range(info, now);
-        let from = if self.preview_options().from_current
-            && range.contains(now)
-            && now + info.frame_duration() < range.end
-        {
-            now
-        } else {
-            range.start
-        };
+        let from = (self.preview_options()).start(range, info.frame_duration(), now);
         (from, range)
     }
 
@@ -2390,14 +2414,14 @@ impl Session {
         self.audio_clock = false;
     }
 
-    /// Play `asset`'s own sound from `from` over `0..duration` (the Footage
+    /// Play `asset`'s own sound from `from` over `range` (the Footage
     /// panel's preview). The composition's mix is prepared again when it plays.
     pub(crate) fn sound_footage(
         &mut self,
         cx: &bae_ui::PanelContext<'_>,
         asset: &PrimPath,
         from: Time,
-        duration: Time,
+        range: TimeRange,
         repeat: bool,
     ) {
         let Some(output) = &self.output else {
@@ -2418,7 +2442,7 @@ impl Session {
         }
         output.set_muted(false);
         output.prepare(mix);
-        output.seek(from, TimeRange::new(Time::ZERO, duration), repeat);
+        output.seek(from, range, repeat);
         self.footage_sound = true;
     }
 
@@ -2864,8 +2888,11 @@ mod tests {
         let now = Time::from_seconds(1.5);
         // AE's default: the work area grown to the current time.
         let r = s.preview_range(&info, now);
-        assert_eq!(r.start, Time::from_seconds(0.5));
-        assert!(r.end > now);
+        assert_eq!(r, TimeRange::new(Time::from_seconds(0.5), info.duration));
+        // Not from there on: up to it.
+        s.preview.profiles[0].from_current = false;
+        assert_eq!(s.preview_range(&info, now).end, now + info.frame_duration());
+        s.preview.profiles[0].from_current = true;
         s.preview.profiles[0].range = PreviewRange::WorkArea;
         assert_eq!(s.preview_range(&info, now), info.work_area);
         s.preview.profiles[0].range = PreviewRange::EntireDuration;

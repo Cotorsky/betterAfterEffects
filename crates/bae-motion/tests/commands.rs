@@ -5256,6 +5256,40 @@ fn a_comp_from_a_sound_is_as_large_as_the_open_one() {
     assert_eq!((width, height, rate), (320, 180, 24.0));
 }
 
+/// A comp made of a footage item goes by the item's name without the ending of a file, or the
+/// frames of a sequence; with a number where an item has the name (AE 26.2.1).
+#[test]
+fn a_comp_from_footage_is_named_without_the_ending() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut fx = Fx::new();
+    let mut item = |name: &str| {
+        let file = dir.path().join("a.png");
+        std::fs::write(&file, "a").unwrap();
+        let files = json!({"files": [{"path": file, "attrs": {}}]});
+        let item = fx.run("item.import", files)["items"][0].clone();
+        let named = json!({"type": "string", "value": name});
+        fx.run(
+            "attr.set",
+            json!({"path": item, "attr": "name", "value": named}),
+        );
+        let out = fx.run("comp.create_from_items", json!({"items": [item]}));
+        let comp = p(out["comps"][0].as_str().unwrap());
+        query::display_name_of(&fx.stage, &comp)
+    };
+    for (footage, comp) in [
+        ("beat.wav", "beat"),
+        ("v1.2 final.png", "v1.2 final"),
+        ("other.name", "other"),
+        ("shot_[0001-0003].png", "shot"),
+        ("plain", "plain 2"),
+        // The third of that name.
+        ("plain.png", "plain 3"),
+        (".png", ".png 2"),
+    ] {
+        assert_eq!(item(footage), comp, "{footage}");
+    }
+}
+
 /// An AE preset's points and positions are as wide on the screen in a layer or
 /// comp of other pixels, a point with an expression a fraction of the layer,
 /// and only a 3D layer turns about X (AE 26.2.1).

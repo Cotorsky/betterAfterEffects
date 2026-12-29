@@ -14,7 +14,7 @@ mod columns;
 mod dialogs;
 mod drags;
 mod empty;
-mod header;
+pub(crate) mod header;
 mod keys;
 mod layer_bar;
 mod markers;

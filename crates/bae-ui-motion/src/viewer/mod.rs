@@ -3129,7 +3129,7 @@ impl Panel for CompositionViewer {
                     );
                 }
                 if resp.dnd_release_payload::<ItemDrag>().is_some() {
-                    item.add_as_layer(cx, &session, DropPlacement::Viewer(Some(at)));
+                    item.add_as_layer(cx, &session, DropPlacement::Viewer(at));
                 }
             }
         }
