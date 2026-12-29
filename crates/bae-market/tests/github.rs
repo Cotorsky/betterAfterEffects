@@ -95,6 +95,10 @@ impl World {
                 .unwrap();
             zip.write_all(text.as_bytes()).unwrap();
         }
+        for (name, text) in files.iter().filter(|(name, _)| !name.contains('/')) {
+            let url = format!("{repository}/raw/refs/tags/{tag}/{name}");
+            self.github.put(&url, *text);
+        }
         let zip = zip.finish().unwrap().into_inner();
         let made = format!("codeload/{repository}/{tag}");
         self.github.set(&made, Page::Unmeasured(zip));
@@ -223,6 +227,11 @@ fn a_release_without_a_package_is_installed_from_its_source() {
         &[("plugin/bae-plugin.toml", &toml)],
     );
     assert_eq!(world.install("someone/other"), Err(Problem::NotAPackage));
+    // That is known before its source is fetched, however large that is.
+    world.source("someone/large", "v1.0.0", &[("README.md", "no plug-in")]);
+    let source = "someone/large/archive/refs/tags/v1.0.0.zip";
+    assert!(world.github.files.lock().unwrap().remove(source).is_some());
+    assert_eq!(world.install("someone/large"), Err(Problem::NotAPackage));
     // The release is called otherwise than the plug-in in it.
     world.source("someone/late", "v1.3.0", &files);
     let tag = Problem::Tag("v1.3.0".into(), "1.2.0".into());

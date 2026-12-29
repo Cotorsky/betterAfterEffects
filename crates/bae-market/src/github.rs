@@ -419,6 +419,13 @@ impl Market {
     ) -> Result<Staged, Problem> {
         let (site, repository) = (&self.source.github, &found.repository);
         let tag = encoded(&found.tag);
+        // (Asked before all of it is fetched: a repository can be large, and no plug-in at all. When
+        // it is not answered the source says so.)
+        let manifest = bae_plugin::manifest::MANIFEST_FILE;
+        let manifest = format!("{site}/{repository}/raw/refs/tags/{tag}/{manifest}");
+        if let Err(Fetching::NoPackage) = fetch::leads_to(&manifest) {
+            return Err(Problem::NotAPackage);
+        }
         let url = format!("{site}/{repository}/archive/refs/tags/{tag}.zip");
         let folder = self.folder.join("packages");
         std::fs::create_dir_all(&folder)?;
