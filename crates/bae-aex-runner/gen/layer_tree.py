@@ -45,9 +45,6 @@ def line(node, depth):
     ends = f"{limits:#x} {number(least) if limits & 1 else 0} {number(most) if limits & 2 else 0}" if limits else ""
     said = values.get(about, "")
     given = [number(v) for v in said.split()] if re.fullmatch(r"[-0-9. ]+", said) else []
-    if kind == "6":
-        # (Alpha comes last here.)
-        given = given[1:] + given[:1]
     parts = [str(depth), name, called, group, kind, flags, units, varies, kinds, "", ends, " ".join(given)]
     if modified:
         parts.append("changed")
