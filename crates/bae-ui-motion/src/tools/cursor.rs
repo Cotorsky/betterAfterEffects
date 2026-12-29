@@ -88,6 +88,9 @@ pub(crate) fn for_tool(tool: Tool, hover: Hover) -> Cursor {
         }
         OrbitCursor | OrbitScene | OrbitPoi | PanCursor | PanPoi | DollyCursor | DollyTo
         | DollyPoi => icon(tool.icon(), centre, None),
+        PuppetPosition | PuppetStarch | PuppetBend | PuppetAdvanced | PuppetOverlap => {
+            icon(tool.icon(), centre, None)
+        }
         TypeVertical => system(Cursor::Own(Shape::VerticalText), CursorIcon::VerticalText),
         TypeHorizontal => Cursor::System(CursorIcon::Text),
         // Not available in the Composition viewer in this version.
@@ -168,6 +171,25 @@ mod tests {
             panic!("camera tools have a pointer of their own");
         };
         assert_eq!(hot, vec2(8.0, 8.0));
+    }
+
+    #[test]
+    fn puppet_tools_have_custom_pointers() {
+        for tool in [
+            Tool::PuppetPosition,
+            Tool::PuppetStarch,
+            Tool::PuppetBend,
+            Tool::PuppetAdvanced,
+            Tool::PuppetOverlap,
+        ] {
+            let Cursor::Own(Shape::Icon { icon, hot, mark }) = for_tool(tool, Hover::default())
+            else {
+                panic!("{tool:?} should have a custom pointer, not NotAllowed");
+            };
+            assert_eq!(icon, tool.icon(), "{tool:?}");
+            assert_eq!(hot, vec2(8.0, 8.0), "{tool:?}");
+            assert_eq!(mark, None, "{tool:?}");
+        }
     }
 
     /// Every pointer a tool can have is small enough to be the system's, also
