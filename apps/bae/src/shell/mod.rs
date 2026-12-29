@@ -3579,13 +3579,13 @@ impl Shell {
         let facts = active
             .as_ref()
             .and_then(|c| bae_render::eval::comp_facts(self.document.stage(), c));
+        let front = (self.view.as_ref()).is_some_and(|v| v.window.has_focus())
+            || self.floats.borrow().any_focused()
+            || bae_platform::process::is_in_front();
         if self.smoke.is_none()
-            && let Some(view) = &self.view
+            && self.view.is_some()
             && let Some(owner) = self.owner_window()
         {
-            let front = view.window.has_focus()
-                || self.floats.borrow().any_focused()
-                || bae_platform::process::is_in_front();
             let selected = || {
                 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
                 let mut hash = DefaultHasher::new();
@@ -3606,7 +3606,8 @@ impl Shell {
             .is_some_and(|s| s.lock().is_playing());
         let drags =
             (self.view.as_ref()).is_some_and(|v| v.egui_ctx.input(|i| i.pointer.any_down()));
-        bae_aex::effect::scripts::set_busy(plays || drags);
+        // (Who is at a window of a plug-in's while BAE plays would wait there.)
+        bae_aex::effect::scripts::set_busy(drags || plays && front);
         let mut changed = false;
         bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, asked| {
             let mut source = asked.source.clone();

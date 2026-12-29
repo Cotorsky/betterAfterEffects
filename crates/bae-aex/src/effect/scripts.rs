@@ -41,11 +41,11 @@ pub(crate) fn wake() {
     }
 }
 
-/// The user drags something, or BAE plays.
+/// The user drags something in BAE, or watches it play.
 static BUSY: AtomicBool = AtomicBool::new(false);
 
-/// Whether the user drags something or BAE plays: what plug-ins ask by themselves and takes a
-/// moment ([`PluginScript::can_wait`]) waits until that is over.
+/// Whether the user drags something in BAE or watches it play: what plug-ins that stay ask by
+/// themselves and takes a moment ([`PluginScript::can_wait`]) waits until that is over.
 pub fn set_busy(busy: bool) {
     BUSY.store(busy, Ordering::Relaxed);
 }
