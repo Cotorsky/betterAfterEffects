@@ -32,7 +32,7 @@ for line in open(sys.argv[1], encoding="utf-8"):
 
 
 def number(text):
-    return f"{float(text):.6g}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def line(node, depth):

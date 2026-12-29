@@ -425,6 +425,7 @@ pub struct Moment {
 /// what the script `CompItem.__scene(time)` gives, as JSON.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Scene {
+    /// The comp itself.
     pub comp: CompInfo,
     /// Comp time, seconds.
     pub time: f64,
@@ -448,16 +449,21 @@ pub const MASK_MODES: [&str; 7] = [
 /// What a layer's property tree does not say of a mask.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SceneMask {
+    /// Its own name, or the one BAE made up.
     pub name: String,
     /// The place in [`MASK_MODES`].
     pub mode: u8,
+    /// Its other side counts.
     pub inverted: bool,
+    /// Nobody changes it.
     pub locked: bool,
+    /// Its tangents are reckoned from its points.
     pub roto_bezier: bool,
     /// Of its points for a variable feather.
     pub linear_falloff: bool,
     /// Its motion blur: 0 as the layer's, 1 off, 2 on (AEGP_MaskMBlur).
     pub blur: u8,
+    /// Of its outline in the viewer: red, green, blue.
     pub color: [f64; 3],
 }
 
