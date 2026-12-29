@@ -62,6 +62,10 @@ impl Column {
     }
 }
 
+/// Of the render times, where the card does not say when it goes from one layer to the next.
+pub(super) const WITHOUT_THE_CARD: &str =
+    "Without the graphics card's time: this one does not tell it layer by layer.";
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Columns {
@@ -331,7 +335,8 @@ impl Columns {
         self.menu(ui);
     }
 
-    pub(super) fn header_controls(&mut self, ui: &Ui, row: Rect, cols: &Cols) {
+    /// `whole`: the render times have the graphics card's in them.
+    pub(super) fn header_controls(&mut self, ui: &Ui, row: Rect, cols: &Cols, whole: bool) {
         let outline = Rect::from_min_max(row.min, pos2(row.left() + cols.end, row.bottom()));
         let header = ui
             .interact(outline, ui.id().with("timeline_columns"), Sense::click())
@@ -340,6 +345,15 @@ impl Columns {
             .ctx
             .input(|i| i.pointer.interact_pos())
             .map(|p| p.x - row.left());
+        let time = Column::RenderTime;
+        let header = match on {
+            Some(x)
+                if !whole && cols.visible(time) && cols.x(time) <= x && x < cols.right(time) =>
+            {
+                header.on_hover_text(tr(WITHOUT_THE_CARD))
+            }
+            _ => header,
+        };
         if header.clicked()
             && on.is_some_and(|x| cols.x(Column::Name) <= x && x < cols.right(Column::Name))
         {
