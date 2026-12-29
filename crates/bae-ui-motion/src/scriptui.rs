@@ -1,5 +1,6 @@
 //! egui presentation of live ExtendScript windows and docked panels.
 use bae_app::{AppBuilder, Resources};
+use bae_render::model::area::{self, Area};
 use bae_script::{RUN_SCRIPT, ScriptWindow, ScriptWindows};
 use bae_ui::color_picker::{self, ColorEdit};
 use bae_ui::{Panel, PanelContext, PanelKind, tr};
@@ -823,48 +824,60 @@ fn outlines(steps: &Value, from: egui::Pos2) -> Vec<(Vec<egui::Pos2>, bool)> {
     all
 }
 
-/// `points` filled. What is not convex is cut into triangles, one corner after the other.
-fn area(points: Vec<egui::Pos2>, fill: egui::Color32) -> egui::Shape {
-    let turn = |a: egui::Pos2, b: egui::Pos2, c: egui::Pos2| (b - a).rot90().dot(c - b);
+/// Whether `points` go around once and always turn the same way: a star whose lines cross only
+/// does the latter.
+fn convex(points: &[egui::Pos2]) -> bool {
     let size = points.len();
-    let turns = (0..size).map(|i| turn(points[i], points[(i + 1) % size], points[(i + 2) % size]));
+    let side = |i: usize| points[(i + 1) % size] - points[i % size];
     let (mut left, mut right) = (false, false);
-    turns.for_each(|t| {
-        left |= t > 0.;
-        right |= t < 0.;
-    });
-    if !(left && right) {
+    for i in 0..size {
+        let turn = side(i).rot90().dot(side(i + 1));
+        left |= turn > 0.;
+        right |= turn < 0.;
+    }
+    let ways = (0..size).map(|i| side(i).x).filter(|x| *x != 0.);
+    let ways: Vec<bool> = ways.map(|x| x > 0.).collect();
+    let next = ways.iter().cycle().skip(1);
+    !(left && right) && ways.iter().zip(next).filter(|(a, b)| a != b).count() <= 2
+}
+
+/// Cuts a filled path into triangles.
+#[derive(Default)]
+struct Cut;
+
+/// The paths of the last frame, cut: what a script draws is cut again only when it changes.
+type Cuts = egui::cache::FrameCache<Arc<Area>, Cut>;
+
+/// The key: the points' numbers bit by bit.
+impl egui::cache::ComputerMut<&[[u32; 2]], Arc<Area>> for Cut {
+    fn compute(&mut self, points: &[[u32; 2]]) -> Arc<Area> {
+        let number = |bits: u32| f64::from(f32::from_bits(bits));
+        let points: Vec<[f64; 2]> = points.iter().map(|p| p.map(number)).collect();
+        Arc::new(area::fill(&[points], area::Rule::NonZero))
+    }
+}
+
+/// `points` filled, moved by `by`.
+fn filled(
+    ctx: &egui::Context,
+    mut points: Vec<egui::Pos2>,
+    by: egui::Vec2,
+    fill: egui::Color32,
+) -> egui::Shape {
+    if convex(&points) {
+        points.iter_mut().for_each(|p| *p += by);
         return egui::Shape::convex_polygon(points, fill, egui::Stroke::NONE);
     }
-    let around: f32 = (0..size)
-        .map(|i| {
-            points[i]
-                .to_vec2()
-                .rot90()
-                .dot(points[(i + 1) % size].to_vec2())
-        })
-        .sum();
+    let key: Vec<[u32; 2]> = points
+        .iter()
+        .map(|p| [p.x.to_bits(), p.y.to_bits()])
+        .collect();
+    let cut = ctx.memory_mut(|m| m.caches.cache::<Cuts>().get(key.as_slice()).clone());
     let mut mesh = egui::Mesh::default();
-    points.iter().for_each(|p| mesh.colored_vertex(*p, fill));
-    let mut rest: Vec<usize> = (0..size).collect();
-    while rest.len() > 2 {
-        let n = rest.len();
-        let ear = (0..n).find(|i| {
-            let [a, b, c] = [0, 1, 2].map(|k| rest[(i + k) % n]);
-            let inside = |p: usize| {
-                let sides = [(a, b), (b, c), (c, a)];
-                sides
-                    .iter()
-                    .all(|(s, e)| turn(points[*s], points[*e], points[p]) * around >= 0.)
-            };
-            turn(points[a], points[b], points[c]) * around > 0.
-                && !rest.iter().any(|p| ![a, b, c].contains(p) && inside(*p))
-        });
-        let at = ear.unwrap_or(0);
-        let [a, b, c] = [0, 1, 2].map(|k| rest[(at + k) % n] as u32);
-        mesh.add_triangle(a, b, c);
-        rest.remove((at + 1) % n);
+    for [x, y] in &cut.points {
+        mesh.colored_vertex(egui::pos2(*x as f32, *y as f32) + by, fill);
     }
+    mesh.indices = cut.triangles.concat();
     egui::Shape::mesh(mesh)
 }
 
@@ -882,9 +895,9 @@ fn paint(ui: &egui::Ui, window: &ScriptWindow, rect: egui::Rect, drawn: &[Value]
     for what in drawn {
         let at = rect.min + pair(&what["at"]).unwrap_or_default();
         if let Some(fill) = color(&what["fill"]) {
-            for (points, _) in outlines(&what["path"], rect.min) {
+            for (points, _) in outlines(&what["path"], egui::Pos2::ZERO) {
                 if points.len() > 2 {
-                    painter.add(area(points, fill));
+                    painter.add(filled(ui.ctx(), points, rect.min.to_vec2(), fill));
                 }
             }
         } else if let Some(line) = color(&what["line"]) {
@@ -1319,6 +1332,22 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::cache::CacheTrait as _;
+
+    fn area_of(p: &[egui::Pos2]) -> f32 {
+        let cross = |i: usize| p[i].to_vec2().rot90().dot(p[(i + 1) % p.len()].to_vec2());
+        ((0..p.len()).map(cross).sum::<f32>() / 2.).abs()
+    }
+
+    /// Of all triangles of a filled path.
+    fn cut_area(shape: &egui::Shape) -> f32 {
+        let egui::Shape::Mesh(mesh) = shape else {
+            panic!("not cut into triangles");
+        };
+        let corner = |i: &u32| mesh.vertices[*i as usize].pos;
+        let triangle = |t: &[u32]| area_of(&t.iter().map(corner).collect::<Vec<_>>());
+        mesh.indices.chunks(3).map(triangle).sum()
+    }
 
     /// A path a script fills is filled where it is not convex, too, and nowhere else.
     #[test]
@@ -1337,25 +1366,49 @@ mod tests {
         ]);
         let all = outlines(&steps, egui::pos2(100., 50.));
         assert_eq!((all.len(), all[0].0.len(), all[0].1), (1, 8, true));
-        let area_of = |p: &[egui::Pos2]| {
-            let cross = |i: usize| p[i].to_vec2().rot90().dot(p[(i + 1) % p.len()].to_vec2());
-            ((0..p.len()).map(cross).sum::<f32>() / 2.).abs()
+        let ctx = egui::Context::default();
+        let red = |points: &[egui::Pos2]| {
+            filled(&ctx, points.to_vec(), egui::Vec2::ZERO, egui::Color32::RED)
         };
-        let whole = area_of(&all[0].0);
-        let egui::Shape::Mesh(mesh) = area(all[0].0.clone(), egui::Color32::RED) else {
-            panic!("not cut into triangles");
-        };
-        let corner = |i: &u32| mesh.vertices[*i as usize].pos;
-        let cut = mesh
-            .indices
-            .chunks(3)
-            .map(|t| area_of(&t.iter().map(corner).collect::<Vec<_>>()));
-        assert!((cut.sum::<f32>() - whole).abs() < 0.01);
+        assert!((cut_area(&red(&all[0].0)) - area_of(&all[0].0)).abs() < 0.01);
+        // A star in one stroke: its middle is run around twice and filled once.
+        let star: Vec<_> = (0..5)
+            .map(|i| egui::Vec2::angled(i as f32 * 0.8 * std::f32::consts::PI) * 50.)
+            .map(|v| v.to_pos2())
+            .collect();
+        assert!((cut_area(&red(&star)) - 2806.4).abs() < 1.);
         let square = outlines(&json!([["rectPath", 1, 2, 3, 4]]), egui::Pos2::ZERO);
         assert_eq!(square[0].0[2], egui::pos2(4., 6.));
-        assert!(matches!(
-            area(square[0].0.clone(), egui::Color32::RED),
-            egui::Shape::Path(_)
-        ));
+        assert!(matches!(red(&square[0].0), egui::Shape::Path(_)));
+    }
+
+    /// A curve of 2000 points is drawn in no time, every frame: cut once, and not by going
+    /// through all of its corners for each of them.
+    #[test]
+    fn a_long_curve_does_not_hold_the_window() {
+        let mut steps = vec![json!(["moveTo", 0, 200])];
+        steps.extend((0..2000).map(|i| {
+            let x = f64::from(i) * 0.3;
+            let y = 100. + 60. * (x * 0.11).sin() + 25. * (x * 0.9).cos();
+            json!(["lineTo", x, y])
+        }));
+        steps.push(json!(["lineTo", 600, 200]));
+        let steps = Value::Array(steps);
+        let ctx = egui::Context::default();
+        let draw = || {
+            let start = std::time::Instant::now();
+            let points = outlines(&steps, egui::Pos2::ZERO).remove(0).0;
+            let shape = filled(&ctx, points, egui::vec2(7., 9.), egui::Color32::RED);
+            (start.elapsed(), shape)
+        };
+        let (first, shape) = draw();
+        let again = (0..5).map(|_| draw().0).min().unwrap();
+        println!("2000 points: {first:?} the first time, then {again:?}");
+        let whole = area_of(&outlines(&steps, egui::Pos2::ZERO)[0].0);
+        assert!((cut_area(&shape) / whole - 1.).abs() < 1e-3);
+        // (Without optimization everything takes many times as long.)
+        let most = if cfg!(debug_assertions) { 40 } else { 2 };
+        assert!(first.as_millis() < most && again.as_millis() < most);
+        assert_eq!(ctx.memory_mut(|m| m.caches.cache::<Cuts>().len()), 1);
     }
 }
