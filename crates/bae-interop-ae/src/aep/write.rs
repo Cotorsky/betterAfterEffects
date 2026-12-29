@@ -1346,19 +1346,25 @@ impl<'a> Index<'a> {
             }
         }
         if model {
-            // Without them AE's own shadows and reflections of it are off.
-            let material =
-                names::encode_names(&["ADBE Material Options Group", "ADBE Casts Shadows"]);
-            let on = AttrSpec::with_value(Value::Float(1.));
-            let casts = match t.spec.attrs.get(&material) {
-                Some(a) if number(t, &material, 0.) != 0. || !a.keyframes.is_empty() => Some(a),
-                _ => flag(t, super::MODEL_SHADOWS, true).then_some(&on),
+            // (AE has its shadows off where nothing is said of them.)
+            let switches = match value(t, super::MODEL_OPTIONS) {
+                Some(Value::FloatList(own)) if own.len() == 4 => own.clone(),
+                _ => vec![1.; 4],
             };
+            let material = ["ADBE Material Options Group", "ADBE Casts Shadows"];
+            let material = names::encode_names(&material);
+            let ours = |a: &&AttrSpec| number(t, &material, 0.) != 0. || !a.keyframes.is_empty();
+            let ours = t.spec.attrs.get(&material).filter(ours);
             let mut group = Chunks::group("-_0_/-");
-            if let Some(a) = casts {
-                group.property("ADBE Casts Shadows", a, timing, [1.; 3])?;
+            for ((mn, unsaid), on) in super::MODEL_SWITCHES.into_iter().zip(switches) {
+                let own = AttrSpec::with_value(Value::Float(on));
+                let casts = ours.filter(|_| mn == "ADBE Casts Shadows");
+                // (Of the reflections AE always says something.)
+                let said = on != unsaid || mn == "ADBE Appears in Reflections";
+                if casts.is_some() || said {
+                    group.property(mn, casts.unwrap_or(&own), timing, [1.; 3])?;
+                }
             }
-            group.property("ADBE Appears in Reflections", &on, timing, [1.; 3])?;
             root.subgroup(mesh::COMPOSITING, group);
         }
         self.or_mark(

@@ -2973,19 +2973,29 @@ fn layers_of_3d_models_round_trip() {
         let from = find(0, "Layr")?;
         let from = find(from, group)?;
         let end = find(from, "ADBE Appears in Reflections")?;
-        let at = find(from, what).filter(|at| *at < end)?;
+        let at = find(from, what).filter(|at| *at <= end)?;
         let value = find(at, "cdat")? + 8;
         Some(file[value..value + 24].to_vec())
     };
-    let shadows = |file: &[u8]| {
-        after(file, "ADBE Compositing Options Group", "ADBE Casts Shadows")
-            .map(|v| v[..8] == 1f64.to_be_bytes())
+    // Casts Shadows, Accepts Shadows, Accepts Lights, Appears in Reflections.
+    let switches = |file: &[u8]| {
+        let names = ["Casts Shadows", "Accepts Shadows", "Accepts Lights"];
+        let names = names.into_iter().chain(["Appears in Reflections"]);
+        let said = names.map(|name| {
+            let name = format!("ADBE {name}");
+            let value = after(file, "ADBE Compositing Options Group", &name)?;
+            Some(f64::from_be_bytes(value[..8].try_into().unwrap()))
+        });
+        said.collect::<Vec<_>>()
     };
-    assert_eq!(shadows(&fixture_bytes("model_layer")), Some(true));
-    assert_eq!(shadows(&ours), Some(true));
+    let on = [Some(1.), None, None, Some(1.)];
+    assert_eq!(switches(&fixture_bytes("model_layer")), on);
+    assert_eq!(switches(&ours), on);
+    assert_eq!(r.value(layer.as_str(), "ae:modelOptions"), None);
+    let options = Value::FloatList(vec![2., 0., 1., 0.]);
     for (attr, value) in [
         ("transform:anchor_point", Value::Vec3([10., 20., 30.])),
-        ("ae:modelShadows", Value::Bool(false)),
+        ("ae:modelOptions", options.clone()),
     ] {
         let op = bae_model::Op::SetValue {
             path: layer.clone(),
@@ -2998,7 +3008,7 @@ fn layers_of_3d_models_round_trip() {
     }
     let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
     let moved = bae_interop_ae::aep::encode(&doc, &defs).unwrap();
-    assert_eq!(shadows(&moved), None);
+    assert_eq!(switches(&moved), [Some(2.), Some(0.), None, Some(0.)]);
     let place = after(&moved, "ADBE Transform Group", "ADBE Anchor Point");
     let pixels = [10f64, 20., 30.].map(f64::to_be_bytes).concat();
     assert_eq!(place, Some(pixels));
@@ -3014,10 +3024,7 @@ fn layers_of_3d_models_round_trip() {
         back.value(there.as_str(), "transform:anchor_point"),
         Some(Value::Vec3([10., 20., 30.]))
     );
-    assert_eq!(
-        back.value(there.as_str(), "ae:modelShadows"),
-        Some(Value::Bool(false))
-    );
+    assert_eq!(back.value(there.as_str(), "ae:modelOptions"), Some(options));
     // The animation a layer plays goes there and back by its number.
     let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
     let layer = r.stage.children(&layers)[0].clone();
