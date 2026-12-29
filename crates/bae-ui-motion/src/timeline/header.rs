@@ -486,7 +486,7 @@ impl TimelinePanel {
     #[allow(clippy::too_many_arguments)]
     fn ruler(
         &mut self,
-        ui: &mut Ui,
+        ui: &Ui,
         cx: &mut PanelContext<'_>,
         session: &SharedSession,
         info: &CompInfo,

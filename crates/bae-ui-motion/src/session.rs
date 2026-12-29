@@ -426,7 +426,7 @@ pub struct PreviewOptions {
     /// Always false, and only written: without it BAE 0.2.8 and older lose all of the preview
     /// settings. (They could cache from the current time and play from the start.)
     #[serde(skip_deserializing)]
-    cache_from_current: bool,
+    pub(crate) cache_from_current: bool,
 }
 
 impl PreviewOptions {
