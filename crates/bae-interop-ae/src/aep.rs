@@ -50,6 +50,7 @@ mod color;
 mod default_camera;
 mod ffx;
 mod ffx_write;
+mod font_axes;
 mod font_records;
 mod footage_colors;
 mod found;
@@ -2254,6 +2255,10 @@ fn text_animator(
                     }
                     at.member(&p, pc, &[&m], &mut spec, report);
                     let key = names::encode_names(&[m.as_str(), p.as_str()]);
+                    if p.starts_with(font_axes::PROPERTY) {
+                        font_axes::read(&key, &p, pc, c, &mut spec);
+                        continue;
+                    }
                     if pc.child(b"tdsb").is_none()
                         && let Some(a) = spec.attrs.get(&key)
                         && let Some(map) = names::decode(&key)
