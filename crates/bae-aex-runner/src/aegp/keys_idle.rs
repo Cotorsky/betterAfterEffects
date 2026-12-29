@@ -25,6 +25,8 @@ type Many = ae::AEGP_AddKeyframesInfoH;
 
 /// What AE answers where something is asked of a property that is no place.
 const NO_PLACE: E = 7434;
+/// What it answers where the value of a keyframe there is none of is asked for.
+const NO_KEY: E = 4358;
 
 /// The stream, if its keyframes are asked for from the project itself.
 ///
@@ -370,7 +372,8 @@ pub(super) fn time(s: StreamRef, at: Index, mode: ae::AEGP_LTimeMode, out: &mut 
 
 /// AEGP_GetNewKeyframeValue.
 pub(super) fn value(s: StreamRef, h: Stream, at: Index, out: &mut Value) -> E {
-    match kind(s).and_then(|kind| Ok((kind, key(s, at)?))) {
+    let there = |_| crate::gaps::refused(NO_KEY);
+    match kind(s).and_then(|kind| Ok((kind, key(s, at).map_err(there)?))) {
         // A path or a text is no numbers: it is what the property is then.
         Ok((kind, k))
             if [ae::AEGP_StreamType_MASK, ae::AEGP_StreamType_TEXT_DOCUMENT]
