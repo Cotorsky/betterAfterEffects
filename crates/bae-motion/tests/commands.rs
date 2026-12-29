@@ -3911,6 +3911,56 @@ fn import_replace_usage_swaps_every_user_in_one_step() {
     );
 }
 
+/// Enter in the Timeline: the expressions that name the layer get its new name in the same step,
+/// so one undo takes both back (AE 26.2.1). So they do when a text layer's text is another.
+#[test]
+fn expressions_go_with_a_renamed_layer_in_one_step() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let guide = fx.layer(&comp, "null", json!({"name": "Guide"}));
+    let text = fx.layer(&comp, "text", json!({"text": "Hello"}));
+    let solid = fx.layer(&comp, "solid", json!({}));
+    let set = |fx: &mut Fx, attr: &str, source: &str| {
+        let expression = json!({"path": solid, "attr": attr, "source": source});
+        fx.run("attr.set_expression", expression);
+    };
+    set(
+        &mut fx,
+        "opacity",
+        "thisComp.layer(\"Guide\").transform.opacity / 2",
+    );
+    set(
+        &mut fx,
+        "transform:rotation",
+        "thisComp.layer(\"Hello\").index",
+    );
+    let said = |fx: &Fx, attr: &str| {
+        let spec = query::attr_spec(&fx.stage, &solid, attr).unwrap();
+        spec.expression.as_ref().unwrap().source.clone()
+    };
+    let before = (
+        said(&fx, "transform:opacity"),
+        said(&fx, "transform:rotation"),
+    );
+    fx.run("layer.set_name", json!({"layer": guide, "name": "Steer"}));
+    let steer = "thisComp.layer(\"Steer\").transform.opacity / 2";
+    assert_eq!(said(&fx, "transform:opacity"), steer);
+    let author = fx.author.clone();
+    fx.stage.undo(&author).unwrap();
+    assert_eq!(query::display_name_of(&fx.stage, &guide), "Guide");
+    assert_eq!(said(&fx, "transform:opacity"), before.0);
+
+    fx.run("text.set_text", json!({"layer": text, "text": "World"}));
+    assert_eq!(query::display_name_of(&fx.stage, &text), "World");
+    assert_eq!(
+        said(&fx, "transform:rotation"),
+        "thisComp.layer(\"World\").index"
+    );
+    fx.stage.undo(&author).unwrap();
+    assert_eq!(query::display_name_of(&fx.stage, &text), "Hello");
+    assert_eq!(said(&fx, "transform:rotation"), before.1);
+}
+
 #[test]
 fn default_numbers_in_one_transaction_follow_renames_and_deletes() {
     let mut fx = Fx::new();

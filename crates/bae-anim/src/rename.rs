@@ -9,8 +9,10 @@
 //!   its quotes; a longer name containing it (`"ctrlbox"`) stays;
 //! - expressions on locked layers stay (AE stops there with an error).
 //!
-//! BAE does this in the command that renames (`attr.set` on `name`), so the
-//! rename and the expressions it fixes are one undo step.
+//! BAE does this in the commands that rename (`attr.set` on `name`,
+//! `layer.set_name`, a text layer's new text), so the rename and the
+//! expressions it fixes are one undo step. A script's `layer.name = …` and
+//! `replaceSource(item, false)` leave the expressions, as in AE.
 
 use std::collections::BTreeSet;
 
@@ -73,6 +75,21 @@ impl RenameFollower for Follow {
 /// AE's `autoFixExpressions(old, new)` (see the module): the expressions it
 /// rewrote, by prim and attribute.
 pub fn fix_expressions(tx: &mut Transaction<'_>, old: &str, new: &str) -> Vec<(PrimPath, String)> {
+    fix(tx, old, new, false)
+}
+
+/// [`fix_expressions`] where nobody renamed anything: a text layer's name went with its text.
+/// Those on locked layers are rewritten too (AE 26.2.1).
+pub fn fix_expressions_of_locked_too(tx: &mut Transaction<'_>, old: &str, new: &str) {
+    tx.allow_locked(|tx| fix(tx, old, new, true));
+}
+
+fn fix(
+    tx: &mut Transaction<'_>,
+    old: &str,
+    new: &str,
+    locked_too: bool,
+) -> Vec<(PrimPath, String)> {
     if old.is_empty() || old == new {
         return Vec::new();
     }
@@ -91,7 +108,7 @@ pub fn fix_expressions(tx: &mut Transaction<'_>, old: &str, new: &str) -> Vec<(P
             let locked = stage
                 .layer_of(path)
                 .is_some_and(|l| stage.is_layer_locked(&l));
-            !locked
+            (locked_too || !locked)
                 && evaluator
                     .expression_error(stage, path, attr, Time::ZERO)
                     .is_some()
