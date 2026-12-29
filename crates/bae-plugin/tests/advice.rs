@@ -3,7 +3,8 @@
 use std::fs;
 use std::path::Path;
 
-use bae_plugin::advice::{Advice, EFFECT_CATEGORIES, advise};
+use bae_plugin::advice::{Advice, EFFECT_CATEGORIES, advise, since};
+use bae_plugin::package::MemorySource;
 use bae_plugin::{DirSource, Package};
 
 const PLUGIN: &str = "schema_version = 1\n[plugin]\nid = \"com.example.dots\"\nversion = \"1.0.0\"\napi = \"1.0\"\nname = \"Dots\"\n";
@@ -37,6 +38,67 @@ fn one(advice: &[Advice], for_market: bool, words: &[&str]) {
     for word in words {
         assert!(advice.text.contains(word), "{word}: {}", advice.text);
     }
+}
+
+/// `com.example.dots` with this number, more in its effect, and this shader.
+fn version(number: &str, effect: &str, shader: &str) -> Package {
+    let plugin = PLUGIN.replace("1.0.0", number);
+    let files = MemorySource::new("dots")
+        .with_file("bae-plugin.toml", format!("{plugin}{EFFECT}{effect}"))
+        .with_file("dots.wgsl", shader);
+    Package::load(&files).unwrap_or_else(|d| panic!("{d:?}"))
+}
+
+#[test]
+fn another_picture_needs_another_big_number() {
+    let param = |default: &str, slider: &str| {
+        format!(
+            "[[effect.param]]\nid = 1\nkey = \"size\"\ntype = \"float\"\nname = \"Size\"\ndefault = {default}\nslider = [0, {slider}]\n"
+        )
+    };
+    let shader = "fn dots(c: vec4<f32>, px: BaePixel) -> vec4<f32> { return c * params.size; }\n";
+    let halved = shader.replace("c *", "c * 0.5 *");
+    let first = version("1.0.0", &param("1.0", "9"), shader);
+    let small = |params: &str, shader: &str| since(&version("1.0.1", params, shader), &first);
+
+    // Other words, another slider, other spaces and comments: the same picture.
+    let words = format!("description = \"Round.\"\n{}", param("1.0", "5"));
+    let spaced = shader.replace(
+        "{ return",
+        "{\n  /* a /* round */ one */ return // “圆”\n  ",
+    );
+    assert_eq!(small(&words, &spaced), None);
+
+    let says = ["1.0.0", "“Dots”", "2.0.0"];
+    one(
+        &Vec::from_iter(small(&param("1.0", "9"), &halved)),
+        false,
+        &says,
+    );
+    one(
+        &Vec::from_iter(small(&param("0.5", "9"), shader)),
+        false,
+        &says,
+    );
+    let gone = Package {
+        effects: Vec::new(),
+        ..version("1.1.0", &param("1.0", "9"), shader)
+    };
+    one(&Vec::from_iter(since(&gone, &first)), false, &says);
+
+    // Its author says so. (While the first number is 0, the second one does.)
+    let of = |number: &str, shader: &str| version(number, &param("1.0", "9"), shader);
+    assert_eq!(since(&of("2.0.0", &halved), &first), None);
+    let early = of("0.2.0", shader);
+    assert_eq!(since(&of("0.3.0", &halved), &early), None);
+    one(
+        &Vec::from_iter(since(&of("0.2.1", &halved), &early)),
+        false,
+        &["0.2.0", "0.3.0"],
+    );
+    // Nothing to say of the same one, or of an older one.
+    assert_eq!(since(&of("1.0.0", &halved), &first), None);
+    assert_eq!(since(&of("0.9.0", &halved), &first), None);
 }
 
 #[test]
