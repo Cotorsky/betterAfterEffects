@@ -3822,6 +3822,9 @@ fn told_layers(
             kind: match l.facts.as_deref().map(|f| f.kind.as_str()) {
                 Some("camera") => LayerKind::Camera,
                 Some("light") => LayerKind::Light,
+                // (Where nothing of it is drawn, its content does not say.)
+                Some("text") => LayerKind::Text,
+                Some("shape") => LayerKind::Shape,
                 _ => kind_of(l.kind),
             },
             to_world: placed.then(|| l.world.to_cols_array_2d()),

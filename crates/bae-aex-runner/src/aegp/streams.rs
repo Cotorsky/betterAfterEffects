@@ -1255,11 +1255,12 @@ fn layer_stream_name(which: i32) -> &'static str {
     }
 }
 
-/// AEGP_GetStreamName: as a UTF-16 memory handle.
+/// AEGP_GetStreamName: as a UTF-16 memory handle. `english`: what it is called as long as
+/// nobody names it.
 unsafe extern "C" fn stream_name(
     _: ae::AEGP_PluginID,
     h: ae::AEGP_StreamRefH,
-    _: ae::A_Boolean,
+    english: ae::A_Boolean,
     out: *mut ae::AEGP_MemHandle,
 ) -> ae::A_Err {
     // SAFETY: called in a command or idle hook; the plug-in's handle and
@@ -1276,6 +1277,7 @@ unsafe extern "C" fn stream_name(
         },
         StreamRef::Tree { layer, index } => {
             match frame.and_then(|f| super::dynamic::entry(f, layer, index)) {
+                Some(e) if english != 0 => e.english.to_string(),
                 Some(e) => e.name.to_string(),
                 None => return bad(),
             }

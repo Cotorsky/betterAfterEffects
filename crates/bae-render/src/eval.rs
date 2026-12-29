@@ -1150,10 +1150,12 @@ pub fn layer_tree(stage: &Stage, layer: &PrimPath, time: Time) -> Option<crate::
         let view = stage.prim(path)?;
         // AE's properties exist whether set or not: the schema's animatable
         // attributes (of the layer's kind) in the schema's order, at their
-        // defaults when not set, then the other attributes that are set.
+        // defaults when not set, then the other attributes that are set. (A text animator has
+        // but the properties somebody added.)
         let kind = sample(&view, "kind", t).and_then(|v| v.as_str().map(str::to_owned));
         let mut names: Vec<String> = view
             .prim_type()
+            .filter(|t| **t != PrimType::TEXT_ANIMATOR)
             .map(schema::attr_defs)
             .unwrap_or_default()
             .into_iter()

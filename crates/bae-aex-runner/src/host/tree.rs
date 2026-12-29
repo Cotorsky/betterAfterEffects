@@ -60,6 +60,8 @@ impl From<&String> for Word {
 pub(crate) struct TreeEntry {
     pub(crate) match_name: Word,
     pub(crate) name: Word,
+    /// What it is called as long as nobody gives it a name.
+    pub(crate) english: Word,
     pub(crate) group: StreamGroup,
     pub(crate) kind: StreamKind,
     pub(crate) value: [f64; 4],
@@ -127,6 +129,7 @@ impl Tree {
                 out: Vec::with_capacity(224),
                 layer: id,
                 streams,
+                item: false,
             };
             made.add(None, None, Some(sent), of_kind(kind));
             // The layer itself.
@@ -151,6 +154,9 @@ struct Made<'a> {
     out: Vec<TreeEntry>,
     layer: u32,
     streams: &'a [LayerStream],
+    /// What is added now is in a shape's or a text animator's item, all of whose members are
+    /// in the table: BAE's prims have more.
+    item: bool,
 }
 
 impl Made<'_> {
@@ -174,6 +180,7 @@ impl Made<'_> {
         let mut taken = vec![false; given.len()];
         // Members of an indexed group are BAE's, in its order; every effect ends alike.
         let indexed = known.is_some_and(|k| k.group == StreamGroup::Indexed);
+        let around = self.item;
         let its_members = match known.map_or("", |k| &k.name) {
             "ADBE Effect Parade" => &trees().effect[..],
             "ADBE Mask Parade" => &trees().mask[..],
@@ -187,13 +194,42 @@ impl Made<'_> {
             children.push(self.add(Some(at), Some(k), i.map(|i| &given[i]), &k.members));
         }
         for (s, _) in given.iter().zip(&taken).filter(|(_, taken)| !**taken) {
-            children.push(self.add(Some(at), None, Some(s), its_members));
+            let items = trees().items.iter().filter(|_| indexed);
+            let item = { items }.find(|k| s.match_name == *k.name);
+            if item.is_none() && around && !indexed {
+                continue;
+            }
+            self.item = item.is_some();
+            let members = item.map_or(its_members, |k| &k.members);
+            children.push(self.add(Some(at), item, Some(s), members));
+            self.item = around;
         }
         // (What BAE says of an effect comes before what every effect ends with.)
         if parent.is_some() && std::ptr::eq(members, &trees().effect[..]) {
             children.rotate_left(members.len());
         }
+        self.apart(&children, given);
         self.has(at, children, indexed)
+    }
+
+    /// A position whose parts are `given` is separated: they are shown among the `children`
+    /// of its group, and it is not.
+    fn apart(&mut self, children: &[u32], given: &[StreamNode]) {
+        if !given.iter().any(|s| s.match_name == "ADBE Position_0") {
+            return;
+        }
+        for c in children {
+            let e = &mut self.out[*c as usize];
+            if e.match_name == "ADBE Position" {
+                e.flags |= HIDDEN | IN_PARTS;
+                e.modified = false;
+            } else if e.match_name.starts_with("ADBE Position_")
+                && given.iter().any(|s| *s.match_name == *e.match_name)
+            {
+                e.flags &= !HIDDEN;
+                e.modified = e.animated;
+            }
+        }
     }
 
     /// Gives node `at` its `children`.
@@ -240,6 +276,12 @@ impl Made<'_> {
             return TreeEntry {
                 match_name: (&sent.match_name).into(),
                 name: (&sent.name).into(),
+                english: (if sent.english.is_empty() {
+                    &sent.name
+                } else {
+                    &sent.english
+                })
+                .into(),
                 group: sent.group,
                 kind: sent.kind,
                 value: sent.value,
@@ -267,7 +309,19 @@ impl Made<'_> {
         let mut animated = stream.is_some_and(|s| s.animated);
         let (mut path, mut text) = (None, None);
         let mut flags = k.flags;
+        let mut name = k.english.clone();
         if let Some(s) = sent {
+            if k.flags & NAMED != 0 && !s.name.is_empty() {
+                name = (&s.name).into();
+            }
+            if s.off {
+                flags &= !EYE;
+            }
+            // (BAE tells of those that were added.)
+            let around = parent.map(|p| &self.out[p as usize].match_name);
+            if around.is_some_and(|n| *n == "ADBE Text Animator Properties") {
+                flags &= !HIDDEN;
+            }
             let numbers = match s.kind {
                 StreamKind::OneD | StreamKind::Layer | StreamKind::Mask => 1,
                 StreamKind::TwoD | StreamKind::TwoDSpatial => 2,
@@ -291,7 +345,8 @@ impl Made<'_> {
             || k.start == Start::Value && value != k.value && (sent.is_some() || stream.is_some());
         TreeEntry {
             match_name: k.name.clone(),
-            name: k.english.clone(),
+            name,
+            english: k.english.clone(),
             group: k.group,
             kind: k.kind,
             value,
@@ -317,6 +372,8 @@ const HIDDEN: u32 = ae::AEGP_DynStreamFlag_HIDDEN as u32;
 pub(crate) const HIDDEN_TOO: u32 = 0x1000;
 /// Of effects and shape groups, which users name; its interface has no name for it.
 const NAMED: u32 = 8;
+/// Of a position that is separated; its interface has no name for it.
+const IN_PARTS: u32 = 0x800;
 const ANY: u32 = 0xffff;
 
 /// What AE takes as not modified.
@@ -494,6 +551,8 @@ struct Trees {
     light: Vec<Known>,
     effect: Vec<Known>,
     mask: Vec<Known>,
+    /// What users add to shape layers and texts.
+    items: Vec<Known>,
 }
 
 fn of_kind(kind: LayerKind) -> &'static [Known] {
@@ -532,6 +591,7 @@ fn trees() -> &'static Trees {
                 "[camera]" => &mut trees.camera,
                 "[light]" => &mut trees.light,
                 "[mask]" => &mut trees.mask,
+                "[items]" => &mut trees.items,
                 _ => &mut trees.effect,
             } = groups;
         }
@@ -578,7 +638,9 @@ fn known(lines: &mut std::iter::Peekable<impl Iterator<Item = &'static str>>) ->
             "5" => StreamKind::OneD,
             "6" => StreamKind::Color,
             "8" => StreamKind::Marker,
+            "9" => StreamKind::Data,
             "10" => StreamKind::Mask,
+            "11" => StreamKind::Path,
             "12" => StreamKind::Text,
             _ => StreamKind::NoData,
         },

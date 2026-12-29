@@ -908,6 +908,9 @@ pub struct StreamNode {
     pub match_name: String,
     /// Its name as AE shows it.
     pub name: String,
+    /// What it would be called had nobody named it, where that is not in AE's table.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub english: String,
     /// A group or a property.
     pub group: StreamGroup,
     /// A property's value type.
