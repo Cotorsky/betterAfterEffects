@@ -238,6 +238,7 @@ fn the_offline_merge_summary_shows_and_closes() {
         merged: vec![bae_sync::PrimDiff {
             sublayer: bae_model::SublayerId::new("root").unwrap(),
             path: comp,
+            name: None,
             change: bae_sync::PrimChange::Modified,
             attrs: vec!["name".into()],
             fields: Vec::new(),
@@ -298,6 +299,7 @@ fn others_show_by_the_name_they_go_by() {
         merged: vec![bae_sync::PrimDiff {
             sublayer: bae_model::SublayerId::new("root").unwrap(),
             path: comp,
+            name: None,
             change: bae_sync::PrimChange::Modified,
             attrs: vec!["name".into()],
             fields: Vec::new(),

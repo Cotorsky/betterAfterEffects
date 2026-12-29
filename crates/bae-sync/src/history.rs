@@ -1592,6 +1592,8 @@ pub struct PrimDiff {
     pub sublayer: SublayerId,
     /// Path at the newer version (the older one for `Removed`).
     pub path: PrimPath,
+    /// Its `name` value there, if it has one: what people know it by.
+    pub name: Option<String>,
     pub change: PrimChange,
     /// Attributes whose opinion (value, keyframes or expression) differs.
     pub attrs: Vec<String>,
@@ -1668,6 +1670,7 @@ fn diff_layers(
         out.push(PrimDiff {
             sublayer: id.clone(),
             path: n.path.clone(),
+            name: title(n.spec),
             change,
             attrs,
             fields,
@@ -1683,6 +1686,7 @@ fn diff_layers(
         out.push(PrimDiff {
             sublayer: id.clone(),
             path: was.path.clone(),
+            name: title(was.spec),
             change: PrimChange::Removed,
             attrs: listed(was.spec.attrs.keys()),
             fields: Vec::new(),
@@ -1694,6 +1698,12 @@ fn diff_layers(
     let removed = |d: &PrimDiff| d.change == PrimChange::Removed;
     out.cold_sort_by(|x, y| x.path.cmp(&y.path).then(removed(x).cmp(&removed(y))));
     out
+}
+
+/// A prim's `name` value in one sublayer.
+fn title(spec: &PrimSpec) -> Option<String> {
+    let name = spec.attrs.get("name")?.value.as_ref()?.as_str()?;
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// Attribute names a diff reports: the layer's AE id is bookkeeping the model
