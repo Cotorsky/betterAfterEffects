@@ -237,7 +237,7 @@ pub(super) unsafe extern "C" fn render(
         (size, pixels) = smaller(size, &pixels, by);
     }
     // (ARGB, as AE has it.)
-    for p in pixels.chunks_exact_mut(4) {
+    for p in pixels.as_chunks_mut::<4>().0 {
         p.rotate_right(1);
     }
     let [width, height] = size.map(|n| n as i32);
@@ -303,9 +303,9 @@ fn smaller([w, h]: [usize; 2], pixels: &[u8], by: [usize; 2]) -> ([usize; 2], Ve
             let (mut sum, mut n) = ([0u32; 4], 0);
             for y in y..h.min(y + by[1]) {
                 let row = &pixels[(y * w + x) * 4..(y * w + w.min(x + by[0])) * 4];
-                for p in row.chunks_exact(4) {
-                    let a = u32::from(p[3]);
-                    for (sum, v) in sum.iter_mut().zip([p[0], p[1], p[2]]) {
+                for [r, g, b, a] in row.as_chunks::<4>().0 {
+                    let a = u32::from(*a);
+                    for (sum, v) in sum.iter_mut().zip([*r, *g, *b]) {
                         *sum += u32::from(v) * a;
                     }
                     sum[3] += a;
