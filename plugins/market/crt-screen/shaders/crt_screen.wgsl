@@ -56,8 +56,7 @@ fn tube(@builtin(global_invocation_id) id: vec3<u32>) {
     let beam = exp(-off * off * mix(5.5, 1.6, lum));
     var rgb = c.rgb * mix(1.0, beam * 1.35, params.lines / 100.0);
     let third = i32(floor(p.x / max(pitch / 3.0, 1.0))) % 3;
-    var dots = vec3<f32>(0.42);
-    dots[third] = 1.75;
+    let dots = select(vec3<f32>(0.42), vec3<f32>(1.75), vec3<i32>(0, 1, 2) == vec3<i32>(third));
     rgb = rgb * mix(vec3<f32>(1.0), dots, params.mask / 100.0);
     rgb = rgb + halo * params.glow / 100.0 * 0.9;
     let far = length((uv - 0.5) * vec2<f32>(1.1, 1.2));
