@@ -1,6 +1,6 @@
 """Every effect of BAE's in many ways, drawn twice by one bae.exe: as it ships and as the tests compile it (Windows).
 
-    python tools/windows/effect_variants.py path/to/bae.exe out_folder [--part 1/4] [--most 60] [--minutes 20] [--only NAME ...]
+    python tools/windows/effect_variants.py path/to/bae.exe out_folder [--part 1/4] [--most 60] [--minutes 20] [--only NAME ...] [--skip NAME ...]
 
 shipped_shaders.py draws each effect with its default settings. Here each is drawn as it comes, with all its
 values moved, and once with each entry of each of its menus and switches (effect_variants.jsx), as another entry is
@@ -204,6 +204,7 @@ def main():
     parser.add_argument("--most", type=int, default=60, help="how many pictures of one effect at most")
     parser.add_argument("--minutes", type=float, default=20, help="no further effect is begun after this")
     parser.add_argument("--only", nargs="*", help="effects by the names scripts use")
+    parser.add_argument("--skip", nargs="*", default=[], help="effects not to draw, such as those a computer without a graphics card is too slow for")
     args = parser.parse_args()
     args.exe, args.out = os.path.abspath(args.exe), os.path.abspath(args.out)
     os.makedirs(args.out, exist_ok=True)
@@ -214,6 +215,9 @@ def main():
         names = bae.script('var o = []; for (var i = 0; i < app.effects.length; i++) o.push(app.effects[i].matchName); o.join("\\n");').split("\n")
         bae.close()
         names = [n for n in names if not n.startswith(SILENT) and not n.endswith(" Control")]
+        for name in args.skip:
+            print("not looked at:", name if name in names else f"{name} (there is no such effect)")
+        names = [n for n in names if n not in args.skip]
     nth, of = map(int, args.part.split("/"))
     drawers = [Drawer(args, sorted(set(names))[nth - 1::of], kind) for kind in KINDS]
     for drawer in drawers:
