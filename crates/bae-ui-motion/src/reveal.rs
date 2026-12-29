@@ -6,12 +6,14 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use bae_model::{PrimPath, Stage, Value, schema};
-use bae_motion::query;
+use bae_model::{PrimPath, Stage, Time, Value, schema};
+use bae_motion::{KeyRef, query};
+use bae_ui::PanelContext;
+use serde_json::json;
 
 use crate::common;
 use crate::props::{self, Node};
-use crate::session::{Pressed, Reveal, Session, hidden_prop_key};
+use crate::session::{Pending, Pressed, Reveal, Session, hidden_prop_key};
 
 /// What a list has: a property of a prim, an effect as a whole (no attribute:
 /// its row, with what is in it under its arrow), a layer's waveform or, after what
@@ -608,6 +610,84 @@ fn is_list(ask: &str) -> bool {
         ask,
         "animated" | "animation" | "modified" | "expressions" | "selected"
     )
+}
+
+/// Alt+Shift+P …, and Option+P on the Mac: a keyframe at the current time for
+/// each property the key lists, in one step, or the ones there go. The first of
+/// them decides (AE 26.2): with a keyframe here they go, without one those that
+/// have none get one. What changed is selected, and its row is listed besides the
+/// others. False where there is nothing to do it to.
+pub(crate) fn toggle_keys(
+    cx: &mut PanelContext<'_>,
+    s: &mut Session,
+    targets: &[PrimPath],
+    ask: &str,
+    now: Time,
+) -> bool {
+    let stage = cx.stage;
+    let alone = Reveal::Attrs(vec![ask.to_owned()]);
+    let mut here = Vec::new();
+    // (AE changes locked layers as well when no layer is selected; they are locked
+    // to stay as they are.)
+    for layer in targets.iter().filter(|l| !query::is_locked(stage, l)) {
+        let tree = props::layer_tree(stage, layer);
+        let mut asked = items_in(stage, layer, &tree, &alone);
+        asked.retain(|(path, _)| path == layer || !crate::masks::locked(stage, path));
+        if asked.is_empty() {
+            continue;
+        }
+        if let Some(hidden) = s.hidden_rows.get_mut(layer) {
+            hidden.retain(|key| !asked.iter().any(|item| hidden_key(layer, item) == *key));
+        }
+        let listed = s.reveal.get(layer).cloned();
+        let have = (listed.as_ref()).map(|now| items_in(stage, layer, &tree, now));
+        match (listed, have) {
+            (Some(now), Some(have)) if !have.is_empty() || is_emptied(&now) => {
+                let next = joined(&now, have, asked.clone(), ask);
+                let others = besides(s, layer).to_vec();
+                relist(s, layer, next, others);
+            }
+            (None, _) if s.twirled.contains(layer) => {}
+            _ => {
+                s.reveal.insert(layer.clone(), alone.clone());
+            }
+        }
+        asked.retain(|(_, attr)| attr != WAVEFORM);
+        here.extend(asked.into_iter().map(|(path, attr)| {
+            let time = query::to_key_time(stage, &path, now);
+            let has = query::attr_spec(stage, &path, &attr)
+                .is_some_and(|spec| spec.keyframes.contains_key(&time));
+            (KeyRef::new(path, attr, time), has)
+        }));
+    }
+    let Some(&(_, remove)) = here.first() else {
+        return false;
+    };
+    here.retain(|(_, has)| *has == remove);
+    let keys: Vec<KeyRef> = here.into_iter().map(|(key, _)| key).collect();
+    s.selected_props = keys
+        .iter()
+        .map(|k| (k.path.clone(), k.attr.clone()))
+        .collect();
+    cx.one_step_named("Toggle Keyframes", |cx| {
+        if remove {
+            cx.invoke_with("key.delete", json!({ "keys": keys }));
+            return;
+        }
+        let edits: Vec<_> = keys
+            .iter()
+            .filter_map(|k| {
+                let value = query::sample_attr(stage, &k.path, &k.attr, k.time)?;
+                Some(json!({"path": k.path, "attr": k.attr, "time": k.time, "value": value}))
+            })
+            .collect();
+        if !edits.is_empty() {
+            cx.invoke_with("attr.set_many", json!({"edits": edits, "auto_key": true}));
+        }
+    });
+    s.selected_keys = if remove { Vec::new() } else { keys };
+    s.expect(Pending::Keys(s.selected_keys.clone()));
+    true
 }
 
 /// An expression is written: the Timeline opens down to it and has its text in

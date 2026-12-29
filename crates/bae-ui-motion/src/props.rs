@@ -1252,20 +1252,6 @@ fn flatten_props(nodes: &[Node], out: &mut Vec<Node>) {
     }
 }
 
-/// The masks of `layer`, in order.
-pub(crate) fn masks_of(stage: &Stage, layer: &PrimPath) -> Vec<PrimPath> {
-    layer.child("masks").map_or_else(
-        |_| Vec::new(),
-        |masks| {
-            stage
-                .children(&masks)
-                .into_iter()
-                .filter(|m| stage.prim(m).is_some_and(|v| v.is_a(&PrimType::MASK)))
-                .collect()
-        },
-    )
-}
-
 /// A data layer's Data group: Number of Rows (CSV / TSV), then Outline with
 /// the file's values as AE names them (`bae_model::data`).
 pub(crate) fn data_node(stage: &Stage, layer: &PrimPath) -> Option<Node> {

@@ -47,7 +47,8 @@ pub mod ids {
     /// (params `{"path": "<prim>", "attr": "<attr>"}`, `attr` optional) the
     /// property revealed (Window ▸ Activity Log).
     pub const GO_TO: &str = "motion.go_to";
-    /// Params `{"attr": "<attr>"}`.
+    /// Params `{"attr": "<attr>"}`, what [`REVEAL`] calls `what`. (AE's "Add and
+    /// Reveal a New … Keyframe", `"only": true`, does the same.)
     pub const TOGGLE_KEY: &str = "motion.toggle_key";
     /// Composition > New Composition (Cmd/Ctrl+N): opens Composition Settings.
     pub const NEW_COMP: &str = "motion.new_comp";
@@ -4753,68 +4754,16 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             crate::reveal::press(stage, &mut s, &targets, what, add);
         }
         ids::TOGGLE_KEY => {
-            let Some(reveal_as) = inv.params.get("attr").and_then(|v| v.as_str()) else {
+            let Some(attr) = inv.params.get("attr").and_then(|v| v.as_str()) else {
                 return true;
             };
-            // Mask Path / Mask Feather (Alt+Shift+M / F): every mask of the layer.
-            let mask_attr = match reveal_as {
-                "mask_path" => Some("path"),
-                "mask_feather" => Some("feather"),
-                _ => None,
+            let targets = if layers.is_empty() {
+                query::comp_layers(stage, &info.path)
+            } else {
+                layers.clone()
             };
-            let targets: Vec<(PrimPath, PrimPath)> = layers
-                .iter()
-                .flat_map(|l| match mask_attr {
-                    Some(_) => crate::props::masks_of(stage, l)
-                        .into_iter()
-                        .map(|m| (l.clone(), m))
-                        .collect::<Vec<_>>(),
-                    None => vec![(l.clone(), l.clone())],
-                })
-                .collect();
-            let attr = mask_attr.unwrap_or(reveal_as);
-            // AE's "Add and Reveal a New … Keyframe" (`only`): a key is added,
-            // never removed, and only that property is shown.
-            let only = inv.params.get("only").and_then(|v| v.as_bool()) == Some(true);
-            // The current time in each one's own, and whether it has a keyframe there.
-            let here = targets.iter().map(|(_, path)| {
-                let time = query::to_key_time(stage, path, now);
-                let spec = query::attr_spec(stage, path, attr);
-                (time, spec.is_some_and(|a| a.keyframes.contains_key(&time)))
-            });
-            let here: Vec<(Time, bool)> = here.collect();
-            // AE 26.2.1: the layer selected first decides for all of them. With a
-            // keyframe here on it, the ones here go; without, each gets one that
-            // has none. One step, whatever they had.
-            let remove = !only && here.first().is_some_and(|(_, key)| *key);
-            let (mut keys, mut edits) = (Vec::new(), Vec::new());
-            for ((_, path), (time, key)) in targets.iter().zip(here) {
-                if key {
-                    if remove {
-                        keys.push(KeyRef::new(path.clone(), attr, time));
-                    }
-                } else if !remove && let Some(v) = query::sample_attr(stage, path, attr, time) {
-                    edits.push(json!({"path": path, "attr": attr, "time": time, "value": v}));
-                }
-            }
-            cx.one_step_named("Toggle Keyframes", |cx| {
-                if !keys.is_empty() {
-                    cx.invoke_with("key.delete", json!({ "keys": keys }));
-                }
-                if !edits.is_empty() {
-                    let params = json!({ "edits": edits, "auto_key": true });
-                    cx.invoke_with("attr.set_many", params);
-                }
-            });
-            for (l, _) in &targets {
-                let mut r = match s.reveal.get(l) {
-                    Some(Reveal::Attrs(v)) if !only => v.clone(),
-                    _ => Vec::new(),
-                };
-                if !r.iter().any(|a| a == reveal_as) {
-                    r.push(reveal_as.to_owned());
-                }
-                s.reveal.insert(l.clone(), Reveal::Attrs(r));
+            if !crate::reveal::toggle_keys(cx, &mut s, &targets, attr, now) {
+                why::say(cx, id, why::NOT_KEYED);
             }
         }
         // AE: with effects, masks or shape items selected, Arrange moves

@@ -19,29 +19,29 @@ const OPEN: &str = "Masks/|*|Anchor Point|Position|Scale|Rotation|Opacity";
 const TURNS: &str = "Orientation|X Rotation|Y Rotation|Z Rotation";
 
 impl H {
-    fn animate(&mut self, prim: &PrimPath, attr: &str) {
+    pub(super) fn animate(&mut self, prim: &PrimPath, attr: &str) {
         let params = json!({"path": prim, "attr": attr, "animated": true, "time": 0});
         self.run("attr.set_animated", params);
     }
 
-    fn express(&mut self, prim: &PrimPath, attr: &str) {
+    pub(super) fn express(&mut self, prim: &PrimPath, attr: &str) {
         let params = json!({"path": prim, "attr": attr, "source": "value"});
         self.run("attr.set_expression", params);
     }
 
-    fn mask(&mut self, layer: &PrimPath) {
+    pub(super) fn mask(&mut self, layer: &PrimPath) {
         self.run(
             "mask.create",
             json!({"layer": layer, "kind": "rect", "position": [10.0, 10.0], "size": [20.0, 20.0]}),
         );
     }
 
-    fn effect(&mut self, layer: &PrimPath, name: &str) -> PrimPath {
+    pub(super) fn effect(&mut self, layer: &PrimPath, name: &str) -> PrimPath {
         let params = json!({"layers": [layer], "match_name": name});
         path(&self.run("effect.apply", params)["effects"][0])
     }
 
-    fn layer(&mut self, kind: &str) -> PrimPath {
+    pub(super) fn layer(&mut self, kind: &str) -> PrimPath {
         let params = json!({"comp": self.comp, "kind": kind});
         path(&self.run("layer.create", params)["path"])
     }
@@ -50,7 +50,7 @@ impl H {
 /// Presses `keys` with `layers` selected: `P` and `P`, long after each other;
 /// `UU` at once; `` ` `` is Ctrl+`; `@0+1` selects these of `all`; `^Mask_1` clicks the arrow
 /// of the first group called so.
-fn press_keys(h: &mut H, tl: &mut TimelinePanel, all: &[PrimPath], keys: &str) {
+pub(super) fn press_keys(h: &mut H, tl: &mut TimelinePanel, all: &[PrimPath], keys: &str) {
     let bound = crate::actions::bindings().bindings;
     let session = h.session();
     for key in keys.split(' ') {
@@ -102,7 +102,7 @@ fn press_keys(h: &mut H, tl: &mut TimelinePanel, all: &[PrimPath], keys: &str) {
 
 /// The rows under `layer`: `Fill>` a closed group, `Fill/` an open one, `=` the
 /// text of an expression.
-fn listed(h: &H, tl: &mut TimelinePanel, layer: &PrimPath) -> String {
+pub(super) fn listed(h: &H, tl: &mut TimelinePanel, layer: &PrimPath) -> String {
     let session = h.session();
     let layers = tl.layer_list(&h.stage, &h.comp);
     let rows = tl.rows(&h.stage, &layers, &session.lock());
@@ -155,7 +155,7 @@ fn check<const N: usize>(h: &mut H, layers: &[PrimPath; N], cases: &[(&str, [&st
 
 /// Two masks, keyframes on Position and on one of two effects, expressions on
 /// Rotation and on the other effect, another Scale.
-fn solid() -> (H, PrimPath) {
+pub(super) fn solid() -> (H, PrimPath) {
     let mut h = H::new();
     with_effects(&mut h);
     let layer = h.layer.clone();
