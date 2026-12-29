@@ -193,7 +193,7 @@ pub fn newest_ae() -> Option<PathBuf> {
 
 /// The file After Effects is started from: that of the newest one here, or where that of
 /// `year` would be.
-pub fn ae_program(year: u16) -> PathBuf {
+pub fn ae_program(year: u32) -> PathBuf {
     let usual = || applications().join(format!("Adobe After Effects {year}"));
     let app = newest_ae().unwrap_or_else(usual);
     if cfg!(windows) {

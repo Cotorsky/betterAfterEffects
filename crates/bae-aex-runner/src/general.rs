@@ -572,7 +572,7 @@ pub(crate) fn library_of(id: ae::AEGP_PluginID) -> Option<PathBuf> {
 }
 
 /// The After Effects plug-ins are told this is: 26.2.
-const YEAR: u16 = 2026;
+const YEAR: u32 = 2026;
 
 /// The general plug-ins started here.
 static STARTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
