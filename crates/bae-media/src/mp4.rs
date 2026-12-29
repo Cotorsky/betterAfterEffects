@@ -820,15 +820,75 @@ pub(crate) struct SampleTime {
     pub sync: bool,
 }
 
+/// The first track with pictures, or with sound.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Track {
+    Picture,
+    Sound,
+}
+
+/// When the samples of a track whose edits move it are shown, in the file's order (100 ns);
+/// `None` for each that the edits cut away. No iterator without such edits, and where
+/// [`video_samples`] has none.
+#[cfg(any(windows, test))]
+pub(crate) fn edited(moov: &[u8], track: Track) -> Option<impl Iterator<Item = Option<i64>> + '_> {
+    let track = match track {
+        Track::Picture => video_track(moov)?,
+        Track::Sound => children(moov)
+            .filter(|(kind, _)| kind == b"trak")
+            .map(|(_, body)| body)
+            .find(|trak| is_sound(trak))?,
+    };
+    let (start, _, media_time) = first_edit(track)?;
+    if start == 0 && media_time == 0 {
+        return None;
+    }
+    let scale = find(moov, b"mvhd")
+        .and_then(mvhd_timescale)
+        .filter(|&s| s > 0)?;
+    let start = (i128::from(start) * 10_000_000 / i128::from(scale)) as i64;
+    let shown = |s: SampleTime| (s.presentation >= 0).then_some(s.presentation);
+    Some(samples(moov, track)?.map(move |s| Some(start + shown(s)?)))
+}
+
+/// How much later than `shown` ([`edited`]) a reader gives its samples, in 100 ns, by the first
+/// three that are shown: of what is cut away some readers say 0. `None` where it is no more than
+/// rounding, and where they do not agree.
+#[cfg(any(windows, test))]
+pub(crate) fn lateness(
+    shown: impl Iterator<Item = Option<i64>>,
+    mut given: impl FnMut() -> Option<i64>,
+) -> Option<i64> {
+    const ROUNDING: i64 = 10_000;
+    let (mut late, mut seen) = (None, 0);
+    for shown in shown {
+        let given = given()?;
+        let Some(shown) = shown else { continue };
+        if (given - shown - *late.get_or_insert(given - shown)).abs() > ROUNDING {
+            return None;
+        }
+        seen += 1;
+        if seen == 3 {
+            break;
+        }
+    }
+    late.filter(|late| seen > 1 && late.abs() > ROUNDING)
+}
+
 /// The samples of the first video track in decode order. `None` for
 /// fragmented movies, edit lists that are not a plain offset
 /// ([`media_start`]) and inconsistent tables.
 #[cfg(any(windows, test))]
 pub(crate) fn video_samples(moov: &[u8]) -> Option<impl Iterator<Item = SampleTime> + '_> {
+    samples(moov, video_track(moov)?)
+}
+
+#[cfg(any(windows, test))]
+fn samples<'a>(moov: &'a [u8], track: &'a [u8]) -> Option<impl Iterator<Item = SampleTime> + 'a> {
     if find(moov, b"mvex").is_some() {
         return None;
     }
-    let track = video_track(moov)?;
     let mdia = find(track, b"mdia")?;
     let scale = find(mdia, b"mdhd")
         .and_then(mvhd_timescale)
@@ -1144,6 +1204,77 @@ mod tests {
         ] {
             assert_eq!(picture_size(&fixtures.join(file)), size, "{file}");
         }
+    }
+
+    /// How late a reader gives a movie's samples is found by comparing them with the file's own
+    /// table, whatever it does with the edits, and whatever it says of what they cut away.
+    #[test]
+    fn a_reader_that_leaves_the_edits_is_found_out() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        // (How long the edits are, in 100 ns, and whether they cut anything away.)
+        for (file, track, edit, cuts) in [
+            ("clicks.mp4", Track::Picture, 800_000, false),
+            ("clicks.mp4", Track::Sound, 213_333, true),
+            ("clicks-cut.mp4", Track::Picture, 2_800_000, true),
+            ("clicks-cut.mp4", Track::Sound, 2_960_000, true),
+            ("uneven/cut.mp4", Track::Picture, 0, true),
+            ("uneven/cut-far.mp4", Track::Picture, 0, true),
+        ] {
+            let moov = read_moov(&fixtures.join(file)).unwrap();
+            let of = |edit: Option<i64>| {
+                let shown: Vec<_> = edited(&moov, track).unwrap().collect();
+                assert_eq!(shown.contains(&None), cuts, "{file}, {track:?}");
+                let trak = children(&moov)
+                    .filter(|(kind, _)| kind == b"trak")
+                    .find(|(_, trak)| match track {
+                        Track::Picture => is_video(trak),
+                        Track::Sound => is_sound(trak),
+                    })
+                    .unwrap()
+                    .1;
+                let mut given = samples(&moov, trak).unwrap().map(|s| match edit {
+                    // (Cut away: 0.)
+                    None => s.presentation.max(0),
+                    Some(edit) => s.presentation + edit,
+                });
+                lateness(shown.into_iter(), || given.next())
+            };
+            let (_, _, media_time) = first_edit(match track {
+                Track::Picture => video_track(&moov).unwrap(),
+                Track::Sound => {
+                    children(&moov)
+                        .find(|(kind, trak)| kind == b"trak" && is_sound(trak))
+                        .unwrap()
+                        .1
+                }
+            })
+            .unwrap();
+            assert!(media_time > 0, "{file}, {track:?}");
+            assert_eq!(of(None), None, "{file}, {track:?}: taken off");
+            for late in [edit, 2 * edit].into_iter().filter(|late| *late > 0) {
+                assert_eq!(of(Some(late)), Some(late), "{file}, {track:?}");
+            }
+        }
+        // A movie without edits needs no look.
+        let plain = read_moov(&fixtures.join("fragmented.mp4")).unwrap();
+        assert!(edited(&plain, Track::Picture).is_none());
+    }
+
+    #[test]
+    fn samples_that_do_not_agree_say_nothing_of_a_reader() {
+        let late = |given: &[i64]| {
+            let shown = [Some(0), None, Some(1_600_000), Some(800_000)];
+            let mut given = given.iter().copied();
+            lateness(shown.into_iter(), || given.next())
+        };
+        assert_eq!(late(&[800_000, 0, 2_400_000, 1_600_000]), Some(800_000));
+        // (Within a millisecond.)
+        assert_eq!(late(&[800_000, 0, 2_409_000, 1_591_000]), Some(800_000));
+        assert_eq!(late(&[3_000, 0, 1_603_000, 803_000]), None);
+        assert_eq!(late(&[800_000, 0, 2_400_000, 800_000]), None);
+        assert_eq!(late(&[800_000, 0, 1_600_000, 800_000]), None);
+        // The file ends before three are shown.
+        assert_eq!(late(&[800_000, 0]), None);
     }
 
     #[test]
