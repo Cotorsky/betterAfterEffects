@@ -2074,7 +2074,7 @@ fn who_searches_for_a_script_goes_on_typing() {
             ..Default::default()
         };
         let mut wide = 0.0;
-        let out = fx.ctx.run_ui(raw, |ui| {
+        let mut out = fx.ctx.run_ui(raw, |ui| {
             let mut cx = PanelContext::new(
                 &id,
                 "effects",
@@ -2091,6 +2091,7 @@ fn who_searches_for_a_script_goes_on_typing() {
                 ui.min_rect().width()
             };
         });
+        out.textures_delta.clear();
         sideways |= wide > WIDTH + 0.5;
         let texts = out.shapes.iter().filter_map(|s| match &s.shape {
             egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
