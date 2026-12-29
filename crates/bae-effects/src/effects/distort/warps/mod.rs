@@ -335,7 +335,7 @@ impl Warp {
             }
         }
         if matches!(kind, Kind::CcTiler | Kind::CcTilerShrunk) {
-            w.f32s(352, &shrunk_size(p.f(1), size).map(|n| n as f32));
+            w.f32s(352, &shrunk_size(p.f(1), all).map(|n| n as f32));
         }
         let offset = gpu::push_uniform(&rt, &w);
         let resources = [
