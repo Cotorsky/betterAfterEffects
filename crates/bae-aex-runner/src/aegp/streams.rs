@@ -1274,31 +1274,25 @@ fn layer_stream_name(which: i32) -> &'static str {
     }
 }
 
-/// AEGP_GetStreamName: as a UTF-16 memory handle. `english`: what it is called as long as
-/// nobody names it.
-unsafe extern "C" fn stream_name(
-    _: ae::AEGP_PluginID,
-    h: ae::AEGP_StreamRefH,
-    english: ae::A_Boolean,
-    out: *mut ae::AEGP_MemHandle,
-) -> ae::A_Err {
-    // SAFETY: called in a command or idle hook; the plug-in's handle and
-    // out value.
-    let (frame, Some(s), Some(out)) = (unsafe { frame_at(h) }, unsafe { stream(h) }, unsafe {
-        fresh(out)
-    }) else {
-        return bad();
+/// What stream `h` is called (`english`: whatever people named it).
+///
+/// # Safety
+/// Called on the plug-in's handle, in a command or an idle hook.
+unsafe fn name_of(h: ae::AEGP_StreamRefH, english: ae::A_Boolean) -> Result<String, ae::A_Err> {
+    // SAFETY: as the caller says.
+    let (frame, Some(s)) = (unsafe { frame_at(h) }, unsafe { stream(h) }) else {
+        return Err(bad());
     };
-    let name = match s {
+    Ok(match s {
         StreamRef::Param(i) => match frame.and_then(|f| f.defs.get(i)) {
             Some(d) => crate::host::c_text(&d.name_do_not_use_directly),
-            None => return bad(),
+            None => return Err(bad()),
         },
         StreamRef::Tree { layer, index } => {
             match frame.and_then(|f| super::dynamic::entry(f, layer, index)) {
                 Some(e) if english != 0 => e.english.to_string(),
                 Some(e) => e.name.to_string(),
-                None => return bad(),
+                None => return Err(bad()),
             }
         }
         StreamRef::Layer { which, .. } => layer_stream_name(which).to_owned(),
@@ -1310,12 +1304,46 @@ unsafe extern "C" fn stream_name(
         }
         .to_owned(),
         StreamRef::CompMarkers { .. } => layer_stream_name(MARKER).to_owned(),
-        StreamRef::Of { .. } => match on_stream(s, "return String(p.name);") {
-            Ok(name) => name,
-            Err(e) => return e,
-        },
+        StreamRef::Of { .. } => on_stream(s, "return String(p.name);")?,
+    })
+}
+
+/// AEGP_GetStreamName: as a UTF-16 memory handle.
+unsafe extern "C" fn stream_name(
+    _: ae::AEGP_PluginID,
+    h: ae::AEGP_StreamRefH,
+    english: ae::A_Boolean,
+    out: *mut ae::AEGP_MemHandle,
+) -> ae::A_Err {
+    // SAFETY: called in a command or idle hook; the plug-in's handle and
+    // out value.
+    match unsafe { (fresh(out), name_of(h, english)) } {
+        (Some(out), Ok(name)) => {
+            *out = utf16_handle(&name);
+            ok()
+        }
+        (None, _) => bad(),
+        (_, Err(e)) => e,
+    }
+}
+
+/// AEGP_GetStreamName (to AEGP_StreamSuite3): a buffer of AE's stream name size.
+unsafe extern "C" fn stream_name_old(
+    h: ae::AEGP_StreamRefH,
+    english: ae::A_Boolean,
+    out: *mut ae::A_char,
+) -> ae::A_Err {
+    if out.is_null() {
+        return bad();
+    }
+    // SAFETY: called in a command or idle hook; the plug-in's handle.
+    let name = match unsafe { name_of(h, english) } {
+        Ok(name) => name,
+        Err(e) => return e,
     };
-    *out = utf16_handle(&name);
+    let bytes = crate::host::platform_text_in(&name, ae::AEGP_MAX_STREAM_NAME_SIZE as usize);
+    // SAFETY: the plug-in's buffer of AEGP_MAX_STREAM_NAME_SIZE bytes.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr().cast(), out, bytes.len()) };
     ok()
 }
 
@@ -1877,7 +1905,10 @@ unsafe extern "C" fn get_expression<const WIDE: bool>(
             }
         }
     };
-    *out = text_handle(&text, !WIDE);
+    *out = match WIDE {
+        true => utf16_handle(&text),
+        false => text_handle(&text, true),
+    };
     ok()
 }
 
@@ -2065,6 +2096,17 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
         true => slot!(new_value::<true>, Value),
         false => slot!(new_value::<false>, Value),
     };
+    let name = if version >= ae::kAEGPStreamSuiteVersion4 as i32 {
+        slot!(
+            stream_name,
+            unsafe extern "C" fn(P, S, ae::A_Boolean, *mut ae::AEGP_MemHandle) -> E
+        )
+    } else {
+        slot!(
+            stream_name_old,
+            unsafe extern "C" fn(S, ae::A_Boolean, *mut ae::A_char) -> E
+        )
+    };
     type Expression = unsafe extern "C" fn(P, S, *mut ae::AEGP_MemHandle) -> E;
     let expression = match wide {
         true => slot!(get_expression::<true>, Expression),
@@ -2125,13 +2167,7 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
             "AEGP_DisposeStream",
             slot!(dispose_stream, unsafe extern "C" fn(S) -> E),
         ),
-        (
-            "AEGP_GetStreamName",
-            slot!(
-                stream_name,
-                unsafe extern "C" fn(P, S, ae::A_Boolean, *mut ae::AEGP_MemHandle) -> E
-            ),
-        ),
+        ("AEGP_GetStreamName", name),
         (
             "AEGP_GetStreamUnitsText",
             slot!(

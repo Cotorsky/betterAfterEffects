@@ -498,7 +498,7 @@ unsafe fn world_ref<'a>(world: ae::AEGP_WorldH) -> Option<&'a ae::PF_EffectWorld
     unsafe { world.cast::<ae::PF_EffectWorld>().as_ref() }
 }
 
-/// AEGP_New (worlds).
+/// AEGP_New (worlds): of 8 bits when the type is none (AE 26.2.1).
 unsafe extern "C" fn new_world(
     _: ae::AEGP_PluginID,
     ty: ae::AEGP_WorldType,
@@ -507,9 +507,10 @@ unsafe extern "C" fn new_world(
     world: *mut ae::AEGP_WorldH,
 ) -> ae::A_Err {
     // SAFETY: `world` is the plug-in's out value.
-    let (Some(format), Some(out)) = (format_of(ty), unsafe { fresh(world) }) else {
+    let Some(out) = (unsafe { fresh(world) }) else {
         return bad();
     };
+    let format = format_of(ty).unwrap_or(ARGB32);
     let mut w = Box::new(
         // SAFETY: all-zero is a valid PF_EffectWorld.
         unsafe { std::mem::zeroed::<ae::PF_EffectWorld>() },

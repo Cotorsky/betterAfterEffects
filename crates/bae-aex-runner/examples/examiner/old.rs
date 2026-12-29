@@ -71,7 +71,13 @@ pub unsafe fn ask(a: &Ask) {
         };
         worlds(a);
         let Some(made) = comps(a, &s) else { return };
-        selections(a, &s, made);
+        selections(a, &s, made, "");
+        // (BAE has a selection in the comp only that is open.)
+        if let Some((_, layer)) = crate::project::layers(a).first() {
+            let mut open = std::ptr::null_mut();
+            call!(s.layer, AEGP_GetLayerParentComp(*layer, &mut open));
+            selections(a, &s, open, "open: ");
+        }
         comments(a, &s, made);
         frames(a, &s, made);
         keys(a, &s, made);
@@ -237,7 +243,7 @@ fn layer_item(layer: ae::AEGP_LayerH) -> ae::AEGP_CollectionItem {
     item
 }
 
-unsafe fn selections(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
+unsafe fn selections(a: &Ask, s: &Suites, comp: ae::AEGP_CompH, of: &str) {
     // SAFETY: as in `layer_of`.
     unsafe {
         let lists: Option<&ae::AEGP_CollectionSuite1> = a.suite(ae::kAEGPCollectionSuite, 1);
@@ -247,17 +253,22 @@ unsafe fn selections(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
         };
         let mut h = std::ptr::null_mut();
         let e = call!(list, AEGP_NewCollection(a.id(), &mut h));
-        a.note(LIST, "1 AEGP_NewCollection", e, told(a, s, list, h));
+        a.note(
+            LIST,
+            &format!("{of}1 AEGP_NewCollection"),
+            e,
+            told(a, s, list, h),
+        );
         for index in [0, 2, 3] {
             let item = layer_item(nth(s, comp, index));
             let e = call!(list, AEGP_CollectionPushBack(h, &item));
-            let about = format!("1 AEGP_CollectionPushBack {index}");
+            let about = format!("{of}1 AEGP_CollectionPushBack {index}");
             a.note(LIST, &about, e, told(a, s, list, h));
         }
         // (Beyond what there is After Effects does not live through it.)
         for (first, last) in [(1, 2), (0, 0)] {
             let e = call!(list, AEGP_CollectionErase(h, first, last));
-            let about = format!("1 AEGP_CollectionErase {first} {last}");
+            let about = format!("{of}1 AEGP_CollectionErase {first} {last}");
             a.note(LIST, &about, e, told(a, s, list, h));
         }
         macro_rules! selected {
@@ -268,11 +279,11 @@ unsafe fn selections(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
                     let layer = layer_item(nth(s, comp, 1));
                     call!(list, AEGP_CollectionPushBack(h, &layer));
                     let e = call!(suite, AEGP_SetSelection(comp, h));
-                    a.note(COMP, concat!($version, " AEGP_SetSelection"), e, told(a, s, list, h));
+                    a.note(COMP, &format!("{of}{} AEGP_SetSelection", $version), e, told(a, s, list, h));
                     let mut now = std::ptr::null_mut();
                     let e = call!(suite, AEGP_GetNewCollectionFromCompSelection(a.id(), comp, &mut now));
-                    let about = concat!($version, " AEGP_GetNewCollectionFromCompSelection");
-                    a.note(COMP, about, e, told(a, s, list, now));
+                    let about = format!("{of}{} AEGP_GetNewCollectionFromCompSelection", $version);
+                    a.note(COMP, &about, e, told(a, s, list, now));
                     if !now.is_null() {
                         call!(list, AEGP_DisposeCollection(now));
                     }
@@ -280,7 +291,7 @@ unsafe fn selections(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
                     let e = call!(s.comp, AEGP_GetNewCollectionFromCompSelection(a.id(), comp, &mut now));
                     let mut n = 77;
                     call!(new, AEGP_GetCollectionNumItems(now, &mut n));
-                    a.note(COMP, concat!("26 the selection after ", $version), e, n);
+                    a.note(COMP, &format!("{of}26 the selection after {}", $version), e, n);
                     if !now.is_null() {
                         call!(new, AEGP_DisposeCollection(now));
                     }
@@ -289,7 +300,7 @@ unsafe fn selections(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
         }
         selected!(AEGP_CompSuite1 4 AEGP_CompSuite2 6 AEGP_CompSuite3 7);
         let e = call!(list, AEGP_DisposeCollection(h));
-        a.note(LIST, "1 AEGP_DisposeCollection", e, "");
+        a.note(LIST, &format!("{of}1 AEGP_DisposeCollection"), e, "");
     }
 }
 
@@ -647,6 +658,19 @@ unsafe fn expressions(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
             )*};
         }
         read!(AEGP_StreamSuite1 4 AEGP_StreamSuite2 7 AEGP_StreamSuite3 8 AEGP_StreamSuite4 9 AEGP_StreamSuite5 10 AEGP_StreamSuite6 11);
+        macro_rules! named {
+            ($($suite:ident $version:literal)*) => {$(
+                let old: Option<&ae::$suite> = a.suite(ae::kAEGPStreamSuite, $version);
+                if let Some(old) = old {
+                    let mut name = [b'*' as c_char; 80];
+                    name[79] = 0;
+                    let e = call!(old, AEGP_GetStreamName(h, 1 as _, name.as_mut_ptr()));
+                    let used = name.iter().position(|c| *c == 0).unwrap_or(0);
+                    a.note(STREAM, concat!($version, " AEGP_GetStreamName"), e, format!("{used} {}", narrow(name[..].as_ptr())));
+                }
+            )*};
+        }
+        named!(AEGP_StreamSuite1 4 AEGP_StreamSuite2 7 AEGP_StreamSuite3 8);
         macro_rules! set {
             ($($suite:ident $version:literal $text:literal)*) => {$(
                 let old: Option<&ae::$suite> = a.suite(ae::kAEGPStreamSuite, $version);
