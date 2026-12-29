@@ -532,6 +532,7 @@ fn walk(dir: &Path, depth: usize, out: &mut Walked) {
     };
     let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     entries.cold_sort();
+    let aliases = bae_platform::alias::Aliases::of(dir);
     for path in entries {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if switched_off(name) {
@@ -541,7 +542,7 @@ fn walk(dir: &Path, depth: usize, out: &mut Walked) {
             out.files.push(path);
         } else if path.is_dir() && depth < DEEPEST && !leads_back(&path) {
             walk(&path, depth + 1, out);
-        } else if bae_platform::alias::is_one(&path) {
+        } else if aliases.has(&path) {
             follow(&path, depth, out);
         }
     }
