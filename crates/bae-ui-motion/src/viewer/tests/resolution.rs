@@ -120,3 +120,32 @@ fn mouse_wheel_over_resolution_field_steps_and_clamps_resolution() {
     assert!(r.invocations.is_empty(), "{:?}", r.invocations);
     assert_eq!(h.viewer.render_factor, [1; 2]);
 }
+
+/// A trackpad's many small movements are one step per notch's worth, not one
+/// each; what is left over is forgotten when the pointer goes elsewhere.
+#[test]
+fn a_trackpad_steps_the_resolution_once_per_notch() {
+    let mut h = H::new();
+    let pos = h.labeled("(Full)").expect("resolution field");
+    let swipe = |h: &mut H, dy: f32| {
+        let event = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, dy),
+            modifiers: Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+        };
+        h.move_to(pos, Modifiers::NONE, vec![event])
+    };
+    h.move_to(pos, Modifiers::NONE, Vec::new());
+    for _ in 0..4 {
+        let r = swipe(&mut h, -10.0);
+        assert!(r.invocations.is_empty(), "{:?}", r.invocations);
+    }
+    let r = swipe(&mut h, -10.0);
+    assert_eq!(one(&r, "comp.set_settings")["resolution"], json!([2, 2]));
+    h.apply(&r);
+    assert!(swipe(&mut h, -40.0).invocations.is_empty());
+    h.move_to(pos + vec2(0.0, -300.0), Modifiers::NONE, Vec::new());
+    h.move_to(pos, Modifiers::NONE, Vec::new());
+    assert!(swipe(&mut h, -40.0).invocations.is_empty());
+}
