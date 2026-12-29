@@ -1321,17 +1321,16 @@ impl GraphEditor {
                     let va = &vaxes[pi];
                     let tp = p.key_time(axis.t(pointer.x));
                     let mut vp = va.v(pointer.y);
-                    if !p.speed && mods.shift {
-                        // Shift keeps the handle level (speed 0).
-                        if let Some(v) = p
-                            .spec
-                            .keyframes
-                            .get(&key.time)
-                            .and_then(|k| comps(&k.value))
-                            .and_then(|c| c.get(*dim).copied())
-                        {
-                            vp = v;
-                        }
+                    if mods.shift {
+                        // Shift keeps the handle level: at the value (speed 0), in the
+                        // speed graph at the speed it had when the drag began. (That one is
+                        // not AE's, where Shift does nothing there; users asked for it.)
+                        let k = p.spec.keyframes.get(&key.time);
+                        let level = match p.speed {
+                            true => k.map(|k| ease_of(k, *side, *dim).speed * p.rate()),
+                            false => k.and_then(|k| comps(&k.value)?.get(*dim).copied()),
+                        };
+                        vp = level.unwrap_or(vp);
                     } else if p.speed && snapping && (pointer.y - va.y(0.0)).abs() <= SNAP_PX {
                         // Snap to the 0 speed line.
                         vp = 0.0;

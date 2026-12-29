@@ -849,3 +849,28 @@ fn transform_box_corner_modifiers_and_anchor() {
     assert!((v1 - 90.0).abs() < 1e-3, "{v1}");
     assert!(v2 < -1.0, "{v2}");
 }
+
+/// In the speed graph Shift keeps the speed the handle had, whatever it was.
+#[test]
+fn shift_keeps_a_speed_graph_handle_level() {
+    let mut h = H::new();
+    h.keys(POS, &[(0.0, vec3(0.0, 0.0)), (1.0, vec3(600.0, 0.0))]);
+    let (k0, k1) = (h.key(POS, 0.0), h.key(POS, 1.0));
+    h.run("key.ease", json!({"keys": [k0, k1]}));
+    h.session().lock().selected_keys = vec![k0.clone()];
+    let mut tl = h.graph();
+    let drag = |h: &mut H, tl: &mut TimelinePanel, at: f64, speed: f64, mods| {
+        h.frame(tl, Vec::new(), Modifiers::NONE);
+        let va = vaxis(tl, POS);
+        let from = handle_pos(tl, &k0, true);
+        let to = pos2(x_of(tl, at), va.y(speed));
+        let r = h.drag(tl, from, to, mods);
+        h.apply(&r);
+        h.spec(POS).keyframes[&Time::ZERO].ease_out[0]
+    };
+    let was = drag(&mut h, &mut tl, 0.3, 400.0, Modifiers::NONE);
+    assert!(was.speed > 100.0, "{was:?}");
+    let e = drag(&mut h, &mut tl, 0.6, 900.0, Modifiers::SHIFT);
+    assert!((e.speed - was.speed).abs() < 1e-6, "{was:?} -> {e:?}");
+    assert!((e.influence - 60.0).abs() < 1.0, "{e:?}");
+}
