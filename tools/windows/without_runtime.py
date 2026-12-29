@@ -16,6 +16,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bae_window import ESC, HOME_NEW_PROJECT, Results, click, press, until  # noqa: E402
@@ -45,8 +46,34 @@ def puts_back(found):
             os.rename(path + ".away", path)
 
 
+def taken_from_the_list(me, row, before, seconds=60):
+    """Whether the plug-in goes from the page: what a screen reader hears, and the picture where its `row` was.
+    (What is heard has gaps while the window is slow: the page has to be there without the plug-in.) What changes
+    is written down with its time."""
+    from PIL import ImageChops, ImageGrab
+
+    began, last, seen = time.time(), None, 0
+    while time.time() - began < seconds:
+        names = [n[0] for n in me.mouse.panels.read()]
+        page = any(n.startswith("BAE looks for plug-ins") for n in names)
+        listed = "Found, but not used:" in names or "made in C++.aex" in names
+        drawn = ImageChops.difference(ImageGrab.grab(tuple(map(int, row))), before).getbbox() is not None
+        with open(me.bae.log.name, encoding="utf-8", errors="replace") as log:
+            searched = "searched the folders again" in log.read()
+        now = {"page read": page, "listed": listed, "picture changed": drawn, "search over": searched,
+               "notice": [n for n in names if n.startswith("Effects: ")]}
+        if now != last:
+            print(f"  {time.time() - began:5.1f} s, {len(names)} names: {now}", flush=True)
+            last = now
+        seen = seen + 1 if page and not listed and drawn else 0
+        if seen == 3:
+            return True
+        time.sleep(0.4)
+    return False
+
+
 def main():
-    from PIL import ImageGrab  # noqa: F401  (loaded while the runtime is there)
+    from PIL import ImageGrab  # (loaded while the runtime is there)
 
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     exe, out, results = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), Results()
@@ -83,11 +110,12 @@ def main():
             if language != "en":
                 me.end()
         puts_back(away)
+        row = me.mouse.rects("^made in C\\+\\+\\.aex$")[0]
+        before = ImageGrab.grab(tuple(map(int, row)))
         me.mouse.hand.click(me.mouse.middle("^Search Again$"))
-        gone = until(lambda: not me.mouse.rects("^Found, but not used:$"), 60, None)
+        results.add(taken_from_the_list(me, row, before), "with the runtime there and Search Again it is not in the list any more, read and seen")
         me.mouse.settle()
         me.bae.shot("searched again")
-        results.add(bool(gone), "with the runtime there and Search Again it is not in the list any more")
         press(ESC)
         print("scene:", me.bae.tool("script_run", source=SCENE)[:200], flush=True)
         me.mouse.settle()
