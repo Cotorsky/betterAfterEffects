@@ -709,6 +709,8 @@
     item: { value: function (i) { return typeof i === "number" ? itemAt(itemsOf(this._p), i) : this.items[i]; } },
   });
 
+  // The seconds a frame of an item takes: of a still or a solid one (AE 26.2.1).
+  function frameLength(i) { return i.frameRate > 0 ? 1 / i.frameRate : i.duration === 0 ? 1 : 0; }
   function AVItem(path) { Item.call(this, path); }
   AVItem.prototype = derive(Item.prototype, {
     constructor: { value: AVItem },
@@ -717,7 +719,7 @@
     pixelAspect: { get: function () { return this._i().pixelAspect; } },
     duration: { get: function () { return this._i().duration; } },
     frameRate: { get: function () { return this._i().frameRate; } },
-    frameDuration: { get: function () { var r = this._i().frameRate; return r > 0 ? 1 / r : 0; } },
+    frameDuration: { get: function () { return frameLength(this._i()); } },
     hasVideo: { get: function () { return true; } },
     // The comps with a layer of it, in the project's order.
     usedIn: {
@@ -794,7 +796,7 @@
       },
     },
     frameDuration: {
-      get: function () { var r = this._i().frameRate; return r > 0 ? 1 / r : 0; },
+      get: function () { return frameLength(this._i()); },
       set: function () { rateOf(this, "frameDuration"); },
     },
     pixelAspect: {

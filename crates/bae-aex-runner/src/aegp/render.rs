@@ -171,28 +171,28 @@ unsafe extern "C" fn new_from_effect<const DOWN: bool>(
     let Some(call) = (unsafe { running() }) else {
         return bad();
     };
-    if !DOWN
-        && call.dialog.is_some()
-        && std::ptr::eq(call, crate::host::resolve(effect.cast()))
-        && let Some(f) = call.frame.as_ref()
-    {
-        let mut upstream = options(&f.when, &f.input, f.when.layer.id, 0);
-        upstream.upstream = true;
-        new_options(upstream, out);
-        return ok();
-    }
     // (The user works with it, and no frame is drawn.)
     if call.dialog.is_some()
         && let Some(f) = call.frame.as_ref()
     {
         let own = std::ptr::eq(call, crate::host::resolve(effect.cast()));
-        let mut all = call.other_effects.iter();
-        let place = all.find(|e| match own {
-            true => super::is_own(call, e),
-            false => std::ptr::eq(&***e, effect.cast::<OtherEffect>()),
-        });
-        if let Some(e) = place {
-            new_options(alone(&f.when, e.layer, e.index + u32::from(DOWN)), out);
+        let place = if own {
+            super::own_place(call)
+        } else {
+            let mut all = call.other_effects.iter();
+            let other = all.find(|e| std::ptr::eq(&***e, effect.cast::<OtherEffect>()));
+            other.map(|e| (e.layer, e.index))
+        };
+        // (Its editor has what is before it already.)
+        if own && !DOWN {
+            let (layer, before) = place.unwrap_or((f.when.layer.id, 0));
+            let mut upstream = options(&f.when, &f.input, layer, before);
+            (upstream.upstream, upstream.alone) = (true, place.is_some());
+            new_options(upstream, out);
+            return ok();
+        }
+        if let Some((layer, index)) = place {
+            new_options(alone(&f.when, layer, index + u32::from(DOWN)), out);
             return ok();
         }
     }
@@ -361,39 +361,18 @@ unsafe extern "C" fn render_layer(
     let Some(format) = format_of(o.world) else {
         return bad();
     };
-    if o.alone {
-        if super::draws() {
-            return super::locked();
-        }
-        let of = format!("app.project.layerByID({})", o.layer);
-        let time = f64::from(o.time.value) / f64::from(o.time.scale.max(1));
-        let every = o.downsample[0].max(o.downsample[1]);
-        let effects = (o.effects != ALL).then_some(o.effects);
-        return match super::pictures::drawn(&of, time, every, format, effects) {
-            Ok(picture) => {
-                let straight = o.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
-                *out = picture.receipt(format, every, straight, false);
-                ok()
-            }
-            Err(e) => e,
-        };
-    }
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    let Some(call) = (unsafe { running() }) else {
-        return bad();
-    };
-    if o.upstream {
-        let Some(frames) = &call.dialog else {
-            return bad();
-        };
+    let call = unsafe { running() };
+    // (What its editor has before it; where there is none it is drawn as any other.)
+    let before = call.as_ref().filter(|_| o.upstream).and_then(|call| {
         let time = LayerTime {
             time: o.time.value,
             scale: o.time.scale,
         };
-        let scale = o.downsample[0].max(1) as u32;
-        let Some(([width, height], mut pixels)) = frames.pixels(time, scale) else {
-            return bad();
-        };
+        let frames = call.dialog.as_ref()?;
+        frames.pixels(time, o.downsample[0].max(1) as u32)
+    });
+    if let Some(([width, height], mut pixels)) = before {
         let mut world = crate::host::World {
             width,
             height,
@@ -414,6 +393,26 @@ unsafe extern "C" fn render_layer(
         .cast();
         return ok();
     }
+    if o.alone {
+        if super::draws() {
+            return super::locked();
+        }
+        let of = format!("app.project.layerByID({})", o.layer);
+        let time = f64::from(o.time.value) / f64::from(o.time.scale.max(1));
+        let every = o.downsample[0].max(o.downsample[1]);
+        let effects = (o.effects != ALL).then_some(o.effects);
+        return match super::pictures::drawn(&of, time, every, format, effects) {
+            Ok(picture) => {
+                let straight = o.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
+                *out = picture.receipt(format, every, straight, false);
+                ok()
+            }
+            Err(e) => e,
+        };
+    }
+    let (Some(call), false) = (call, o.upstream) else {
+        return bad();
+    };
     let Some(frame) = call.frame.as_mut() else {
         return bad();
     };

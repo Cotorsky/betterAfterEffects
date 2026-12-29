@@ -1645,19 +1645,21 @@ unsafe fn another_effect(effect: ae::AEGP_EffectRefH) -> Option<(u32, u32)> {
 /// Whether the effect at `place` is the one `call` runs: BAE says which it is, or it is
 /// the only one of its name on its layer.
 fn is_own(call: &Call, place: &OtherEffect) -> bool {
-    let Some(frame) = call.frame.as_ref() else {
-        return false;
+    own_place(call) == Some((place.layer, place.index))
+}
+
+/// The layer of the effect `call` runs, and its place there.
+fn own_place(call: &Call) -> Option<(u32, u32)> {
+    let frame = call.frame.as_ref()?;
+    let layer = frame.when.layer.id;
+    let by_name = || {
+        let [name, ..] = frame.names()?;
+        let effects = frame.layer_effects(layer)?.iter().enumerate();
+        let mut same = effects.filter(|(_, effect)| **effect == name);
+        let (first, _) = same.next()?;
+        same.next().is_none().then_some(first as u32)
     };
-    if let Some(own) = frame.place {
-        return frame.when.layer.id == place.layer && own == place.index;
-    }
-    let Some(name) = frame.names().map(|[match_name, ..]| match_name) else {
-        return false;
-    };
-    let effects = frame.layer_effects(place.layer).unwrap_or(&[]);
-    frame.when.layer.id == place.layer
-        && effects.get(place.index as usize) == Some(&name)
-        && effects.iter().filter(|e| **e == name).count() == 1
+    Some((layer, frame.place.or_else(by_name)?))
 }
 
 /// The effects whose keys plug-ins have: match name, name and category. A key is
