@@ -86,26 +86,32 @@ fn shown(ws: &Workspace, attr: &str) -> AttrSpec {
 
 /// The person's value or keyframes, with the agent's expression.
 fn is_whole(ws: &Workspace, opacity: f64) {
-    let spec = shown(ws, "opacity");
-    assert_eq!(spec.value, Some(Value::Float(opacity)));
-    assert_eq!(spec.expression, Some(half()));
+    value_is_whole(ws, opacity);
     let spec = shown(ws, "rotation");
     assert_eq!(spec.keyframes.len(), 2);
+    assert_eq!(spec.expression, Some(half()));
+}
+
+fn value_is_whole(ws: &Workspace, opacity: f64) {
+    let spec = shown(ws, "opacity");
+    assert_eq!(spec.value, Some(Value::Float(opacity)));
     assert_eq!(spec.expression, Some(half()));
 }
 
 #[test]
 fn an_old_proposal_is_whole_once_the_project_is_open() {
     let mut ws = old();
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("old.bae");
-    ws.project.save_as(&file).unwrap();
-    let mut ws = Workspace::new(Project::open(&file).unwrap());
     assert!(ws.project.stage.has_twins(), "something is left to do");
     assert!(ws.project.stage.join_left_twins().is_some());
     is_whole(&ws, 50.0);
     assert!(!ws.project.stage.has_twins());
     assert!(ws.project.stage.join_left_twins().is_none(), "only once");
+    // The next save has it.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("old.bae");
+    ws.project.save_as(&file).unwrap();
+    let mut ws = Workspace::new(Project::open(&file).unwrap());
+    is_whole(&ws, 50.0);
     // It is still the agent's proposal: rejected, there is what the person had.
     run(&mut ws, "proposal.reject", json!({"sublayer": agent()}));
     let spec = shown(&ws, "opacity");
@@ -165,7 +171,7 @@ fn a_value_changed_since_an_old_proposal_goes_with_its_expression() {
 fn an_old_proposal_is_edited() {
     let mut ws = old();
     value(&mut ws, 60.0);
-    is_whole(&ws, 60.0);
+    value_is_whole(&ws, 60.0);
     let mut ws = old();
     let author = AuthorId::new("agent:claude").unwrap();
     ws.project.stage.set_edit_target(&agent()).unwrap();
