@@ -1029,7 +1029,7 @@ mod tests {
                 "0012 'Path' Mask 0x1 0 0x0 '' 0x0 0 0 [0.0, 0.0, 0.0, 0.0] 0",
                 "0013 'Hidden' OneD 0x1003 1 0xffff '' 0x3 0 9 [0.0, 0.0, 0.0, 0.0] 0",
                 "0014 'Data' Data 0x1 1 0x7 '' 0x4 0 0 [0.0, 0.0, 0.0, 0.0] 1",
-                "ADBE Effect Built In Params '' NoData 0x1 0 0x0 '' 0x0 0 0 [0.0, 0.0, 0.0, 0.0] 0",
+                "ADBE Effect Built In Params 'Compositing Options' NoData 0x1 0 0x0 '' 0x0 0 0 [0.0, 0.0, 0.0, 0.0] 0",
             ]
         );
     }
