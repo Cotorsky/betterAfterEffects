@@ -156,7 +156,7 @@ mod tests {
         let _one = ONE_AT_A_TIME.lock();
         let (woken, wakes) = channel();
         let woken = Mutex::new(woken);
-        run_here(move || woken.lock().send(()).unwrap());
+        run_here(move || drop(woken.lock().send(())));
         // The one that runs them cannot wait for one.
         let script = |source: &str| PluginScript {
             source: source.to_owned(),
