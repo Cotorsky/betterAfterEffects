@@ -7435,7 +7435,8 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
             return None;
         }
         let (length, room) = (CFStringGetLength(made), out.len() as isize);
-        let (all, at) = (Range { location: 0, length }, out.as_mut_ptr());
+        let location = 0;
+        let (all, at) = (Range { location, length }, out.as_mut_ptr());
         let written = CFStringGetBytes(made, all, SIMPLIFIED, 0, 0, at, room, &mut used);
         CFRelease(made);
         written == length
