@@ -577,6 +577,12 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
     tr(fixed).to_owned()
 }
 
+/// A layer's Audio Levels: decibels, the left side first.
+pub(crate) const LEVELS: &str = "audio:levels";
+
+/// The loudest a level is dragged to; typed ones go up to 24 (AE 26.2.1).
+pub(crate) const LEVEL_DRAGGED: f64 = 12.0;
+
 /// Unit drawn after a value.
 fn suffix(attr: &str) -> &'static str {
     match attr {
@@ -606,6 +612,7 @@ fn suffix(attr: &str) -> &'static str {
         | "gradient_rotation"
         | "wiggle_transform:rotation"
         | "wave:phase" => "°",
+        LEVELS => "dB",
         _ => "",
     }
 }
@@ -613,6 +620,7 @@ fn suffix(attr: &str) -> &'static str {
 fn decimals(attr: &str) -> usize {
     match attr {
         "transform:opacity" | "opacity" | "points" => 0,
+        LEVELS => 2,
         _ => 1,
     }
 }
@@ -635,7 +643,7 @@ pub(crate) enum Edit {
 /// The color swatch of a property in the Timeline and in Effect Controls.
 const SWATCH: egui::Vec2 = egui::Vec2::new(32.0, 14.0);
 
-enum Num {
+pub(crate) enum Num {
     None,
     Typing,
     Live(f64),
@@ -674,10 +682,14 @@ pub(crate) struct NumStyle {
     /// The least and greatest number that can be entered
     /// ([`bae_anim::value_range`]).
     pub range: Option<(f64, f64)>,
+    /// A plus before what is not negative ("+4.40").
+    pub plus: bool,
+    /// As many decimals, not what the property has.
+    pub places: Option<usize>,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn number(
+pub(crate) fn number(
     ui: &mut Ui,
     id: Id,
     model: f64,
@@ -689,26 +701,35 @@ fn number(
 ) -> Num {
     let key = id.with("scrub");
     let mut v = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(model);
-    let places = decimals(attr);
+    let places = style.places.unwrap_or_else(|| decimals(attr));
     // AE's Properties panel drops a whole value's decimals ("960", "100%").
     let mixed = style.mixed & 1 != 0;
     let display = |x: f64| {
         if mixed {
             "–".to_owned()
-        } else {
+        } else if style.plus {
+            format!("{x:+.places$}")
+        } else if style.trim {
             crate::ae_panels::character::trimmed(x, places)
+        } else {
+            format!("{x:.places$}")
         }
     };
-    let parse = |t: &str| widgets::eval(t);
+    let levels = attr == LEVELS;
+    let parse = |t: &str| widgets::eval(t.trim_end().trim_end_matches(suffix));
     let resp = ui
         .push_id(id, |ui| {
             let mut hot = HotNumber::new(&mut v)
                 .tint(tint)
                 .decimals(places)
-                .speed(if attr.ends_with("opacity") { 1.0 } else { 0.5 })
+                .speed(if levels || attr.ends_with("opacity") {
+                    1.0
+                } else {
+                    0.5
+                })
                 .suffix(suffix)
                 .label(name);
-            if style.trim || mixed {
+            if style.trim || mixed || levels {
                 hot = hot.text(&display, &parse);
             }
             if let Some((min, max)) = style.range {
@@ -720,6 +741,12 @@ fn number(
             ui.add(hot)
         })
         .inner;
+    if levels
+        && (resp.dragged_by(egui::PointerButton::Primary)
+            || resp.drag_stopped_by(egui::PointerButton::Primary))
+    {
+        v = v.min(LEVEL_DRAGGED);
+    }
     if resp.drag_stopped_by(egui::PointerButton::Primary) {
         ui.data_mut(|d| d.remove::<f64>(key));
         return Num::Commit(v);
@@ -884,6 +911,50 @@ pub(crate) fn value_editor_styled(
         Value::Int(v) => {
             let n = number(ui, id, *v as f64, "points", "", name, tint, style);
             apply(n, &|x| Value::Int(x.round() as i64));
+        }
+        Value::Vec2(v) if attr == LEVELS => {
+            // AE 26.2.1: one number where both sides are as loud, "+0.00dB", and it sets
+            // both; else the left, then the right, "+4.40,6.80dB". What is being dragged or
+            // typed stays what it is until it is let go.
+            let kept = id.with("sides");
+            let was = ui.data(|d| d.get_temp::<bool>(kept));
+            let shown = v.map(|x| (x * 100.0).round());
+            let apart = was.unwrap_or(shown[0] != shown[1]);
+            for i in 0..=usize::from(apart) {
+                column(ui, i);
+                let side = [name, tr(["Left", "Right"][i])];
+                let n = number(
+                    ui,
+                    id.with(i),
+                    v[i],
+                    attr,
+                    if i == 1 || fields || !apart {
+                        suffix(attr)
+                    } else {
+                        ""
+                    },
+                    &bae_ui::a11y::context(if apart { &side } else { &side[..1] }),
+                    tint,
+                    NumStyle {
+                        plus: i == 0,
+                        ..component(style, i)
+                    },
+                );
+                apply(n, &|x| {
+                    let mut w = if apart { *v } else { [x; 2] };
+                    w[i] = x;
+                    Value::Vec2(w)
+                });
+                if i == 0 && apart && !fields {
+                    ui.label(",");
+                }
+            }
+            if out != Edit::None {
+                ui.data_mut(|d| d.insert_temp(kept, apart));
+            } else if was.is_some() {
+                ui.data_mut(|d| d.remove::<bool>(kept));
+                ui.ctx().request_repaint();
+            }
         }
         Value::Vec2(v) | Value::Vec3([v @ .., _])
             if matches!(value, Value::Vec2(_)) || dims == 2 =>
