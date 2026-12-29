@@ -142,15 +142,20 @@ class Test:
     def dock(self, side):
         """BAE again, with the pages docked: the layout it saved, changed. (Dragging a floating window by its tab
         moves the system's window here, whatever is under the pointer.)"""
+        # (It saves the layout when it quits.)
+        menu("BAE", "Quit BAE")
+        try:
+            self.bae.wait(40)
+        except subprocess.TimeoutExpired:
+            self.shot("does not quit")
+            raise AssertionError("BAE does not quit") from None
+        file, saved, layout = self.layout()
         if not self.pages:
             # As they were opened: the blue one, then the green one.
-            floating = lambda: self.layout()[2].get("floating", [])  # noqa: E731
-            assert until(lambda: len(floating()) == 2, 40), "the layout with both pages is not saved"
-            self.pages = {n: f["root"]["frame"]["tabs"][0] for n, f in zip(("blue", "green"), floating())}
-            self.plain = self.layout()[2]["root"]
-        self.bae.kill()
-        self.bae.wait()
-        file, saved, layout = self.layout()
+            floating = layout.get("floating", [])
+            assert len(floating) == 2, f"both pages are not in the layout: {json.dumps(layout)[:400]}"
+            self.pages = {n: f["root"]["frame"]["tabs"][0] for n, f in zip(("blue", "green"), floating)}
+            self.plain = layout["root"]
         frame = lambda n, i: {"frame": {"id": i, "tabs": [self.pages[n]], "active": 0}}  # noqa: E731
         root = json.loads(json.dumps(self.plain))
         beside = [root, frame("blue", 9002)]
