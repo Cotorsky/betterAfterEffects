@@ -6,6 +6,7 @@ The movie is made here (FFmpeg: the one of the PATH, or `pip install imageio-ffm
 some of them there is a click in the sound. It has a hole of two seconds, one near the end, too, pictures that are left
 out and a slow part, as recordings of a screen and movies of telephones have it. No window is opened: `bae mcp` makes the project,
 `bae render` exports it. `--mkv`: the same in a file that only the decoder component reads; it has to be installed.
+`--movflags=frag_keyframe+empty_moov`: an MP4 in fragments, as recorders write it.
 """
 import json, os, random, re, shutil, struct, subprocess, sys
 
@@ -80,6 +81,7 @@ def make(movie, times, clicks, length):
                "-c:a", "aac", "-b:a", "128k"]
     if movie.endswith(".mp4"):
         command += ["-video_track_timescale", str(SECOND)]
+        command += next((["-movflags", word[11:]] for word in sys.argv if word.startswith("--movflags=")), [])
     subprocess.run([*command, movie], input=b"".join(picture(k) for k in range(len(times))), check=True)
 
 
