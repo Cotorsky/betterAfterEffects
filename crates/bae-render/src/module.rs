@@ -100,6 +100,7 @@ impl AppModule for RenderModule {
         )
         .with_args(args)
         .uses_plugins()
+        .asks_for_plugins()
         .with_run(|ctx| {
             let desc = ctx
                 .app
@@ -144,9 +145,14 @@ impl AppModule for RenderModule {
                     .cloned()
                     .unwrap_or_default(),
             };
-            // Effects (07's built-ins, plugin effects).
-            let mut effects = crate::EffectLibrary::new();
-            effects.sync(&ctx.app.registry::<dyn crate::Effect>());
+            // Effects (07's built-ins, plugin effects): once the project is open, which brings
+            // those of the installed AE plug-ins it uses ([`ProjectOpener`]).
+            let registry = ctx.app.registry::<dyn crate::Effect>();
+            let effects = move || {
+                let mut effects = crate::EffectLibrary::new();
+                effects.sync(&registry);
+                effects
+            };
             run(
                 ctx.matches,
                 move || GpuContext::new_headless(desc),
@@ -377,7 +383,8 @@ impl std::fmt::Debug for FontCheck {
 /// How `bae render` opens its project, installed by the app as a resource:
 /// a project folder being shared was last saved when sharing started, and
 /// everyone's edits since are in its logs, which the app reads too (sync
-/// spec 4.9). Without it (no app), `Project::open`.
+/// spec 4.9). It also has the installed plug-ins read whose effects the project
+/// uses, for which nobody waited until then. Without it (no app), `Project::open`.
 #[derive(Clone)]
 pub struct ProjectOpener(pub OpenProject);
 
@@ -586,7 +593,7 @@ fn run(
     media: Option<MediaHandle>,
     encoders: Option<Encoders>,
     providers: &[std::sync::Arc<dyn SourceProvider>],
-    effects: crate::EffectLibrary,
+    effects: impl FnOnce() -> crate::EffectLibrary,
     wording: &Wording,
 ) -> anyhow::Result<ExitCode> {
     let entered = Instant::now();
@@ -739,7 +746,7 @@ fn run(
     }
     #[cfg(not(feature = "media"))]
     let _ = media;
-    *renderer.effects_mut() = effects;
+    *renderer.effects_mut() = effects();
     for provider in providers {
         renderer.providers_mut().register(provider.clone());
     }
@@ -1141,7 +1148,7 @@ mod tests {
                     None,
                     None,
                     &[],
-                    Default::default(),
+                    crate::EffectLibrary::new,
                     &Wording::default()
                 )
                 .unwrap(),
@@ -1263,7 +1270,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                Default::default(),
+                crate::EffectLibrary::new,
                 &Wording::default()
             )
             .unwrap(),
@@ -1344,7 +1351,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                Default::default(),
+                crate::EffectLibrary::new,
                 &Wording::default(),
             )
             .unwrap()
@@ -1417,7 +1424,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                Default::default(),
+                crate::EffectLibrary::new,
                 &Wording::default()
             )
             .unwrap(),
@@ -1582,7 +1589,7 @@ mod tests {
             None,
             None,
             &[],
-            Default::default(),
+            crate::EffectLibrary::new,
             &Wording::default(),
         )
     }

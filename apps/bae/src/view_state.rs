@@ -118,6 +118,24 @@ fn read_project_plugins_first(app: &App, stage: &Stage) {
     }
 }
 
+/// Reads the installed AE plug-ins that the project uses, for a command that waits for no
+/// others: what is not there afterwards is not on this computer, or does not start.
+pub(crate) fn read_plugins_used(stage: &Stage) {
+    let Some(pending) = bae_app::PendingRegistrations::published() else {
+        return;
+    };
+    let mut names = effects_used(stage);
+    names.retain(|name| {
+        let known = bae_effects::registries::definition(name);
+        bae_aex::catalog::is_needed(name, known.as_deref())
+    });
+    // (The scanner's threads read some of them meanwhile.)
+    pending.first(names.clone());
+    for name in &names {
+        pending.resolve(name);
+    }
+}
+
 /// The match names of the project's effects, each once.
 fn effects_used(stage: &Stage) -> Vec<String> {
     let mut names = Vec::new();
