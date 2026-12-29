@@ -332,7 +332,6 @@ const ZH: &[(&str, &str)] = &[
     ("Drawn layers", "画好的图层"),
     ("Decoded footage", "解码好的素材"),
     ("Most: {program}", "最多的是 {program}"),
-    ("Plug-ins", "插件"),
     ("Other programs", "其他程序"),
     ("Free", "空闲"),
     ("Use a Lower Performance Level", "换成低一档"),
