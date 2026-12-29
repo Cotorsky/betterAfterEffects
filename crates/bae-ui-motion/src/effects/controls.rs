@@ -1451,6 +1451,7 @@ fn param_row(
     }
     let mut edit = Edit::None;
     let expression = spec.expression.as_ref().is_some_and(|e| e.enabled);
+    let mut value_rect: Option<Rect> = None;
     let row = ae_row(ui, |ui, left| {
         let x = left + STEP * depth.saturating_sub(1) as f32;
         if twirl.is_some() {
@@ -1534,6 +1535,9 @@ fn param_row(
         if area {
             return;
         }
+        let val_right = value_right(ui).max(vx);
+        let row_y = ui.max_rect().y_range();
+        value_rect = Some(Rect::from_x_y_ranges(vx..=val_right, row_y));
         if lumetri && let Some(caption) = super::lumetri_ui::button_caption(param.id) {
             let width =
                 (ui.max_rect().right() - GUTTER - 5.0 - ui.cursor().left()).clamp(60.0, 200.0);
@@ -1716,6 +1720,37 @@ fn param_row(
             now,
             Edit::Commit(Value::Int(n)),
         );
+    }
+    // AE: a right-click on the parameter value opens the same property menu as
+    // its name, so individual numbers / points / colors can be reset (#2806).
+    if let Some(used) = value_rect
+        && !disabled
+        && param.kind.value_type().is_some()
+        && query::locked_layer_of(stage, effect).is_none()
+    {
+        let right_click = ui.input(|i| {
+            i.pointer.secondary_clicked()
+                && i.pointer.interact_pos().is_some_and(|p| used.contains(p))
+        });
+        let mut vresp = ui.interact(
+            used,
+            ui.id().with(("fx-val-menu", effect.as_str(), param.id)),
+            Sense::hover(),
+        );
+        if right_click {
+            vresp.flags |= egui::response::Flags::CLICKED;
+        }
+        crate::common::context_menu(&vresp, &mut |ui| {
+            crate::timeline::menus::property_menu(
+                ui,
+                cx,
+                session,
+                effect,
+                &attr,
+                now,
+                crate::timeline::menus::MenuPlace::EffectControls,
+            );
+        });
     }
     // An expression pick whip dragged from the Timeline.
     if let Some(whip) = row.response.dnd_release_payload::<crate::expr::Whip>() {
