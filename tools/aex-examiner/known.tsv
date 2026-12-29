@@ -31,3 +31,14 @@ in_data->utils get_platform_data 6 	only on a Mac
 AEGP Item Suite (after: )?item \d+ "(solids|tone.wav|changed layer)"	the folder of solids has another name in AE's language, and its place in the order goes by that
 AEGP Layer Suite AEGP_SetLayerFlag 0x(10000|100000) 	BAE makes no null of a layer that is there, and has no such switch for sublayers
 AEGP Layer Mask Suite the mask at first 	the next colour of a cycle, which each program has its own of
+in_data shutter_phase .*RENDER 4 	AE's numbers of 16 bits: a 65536th
+extra output_request .*RENDER [345] 	how far beyond the comp a plug-in is asked: AE rounds its tenth otherwise
+AEGP Effect Suite (AEGP_AddEffectMask|AEGP_NumEffectMask with two|AEGP_GetEffectMaskID 1 with two)	BAE keeps an effect to one mask
+AEGP Layer Suite AEGP_SetLayerFlag 0x2000 	looking at a point of interest: of cameras in BAE, of every layer in AE
+AEGP Stream Suite a camera: ADBE Camera Aperture at 	AE's new camera has 25.3093, which it shows as 25.3; BAE's has 25.3
+in_data downsample_[xy] .*RENDER 1 1.000	in AE the plug-in's own half frame (21) runs through it, too; BAE draws that one afterwards
+extra checkout_(output|param|layer_pixels) .*RENDER 1 1.000	the same
+extra checkout_layer_pixels of the input .*RENDER [36] 	AE says a pixel aspect of 0/0 for a part of the layer
+PF Path Data Suite PF_PathGetName 	the name as BAE writes it in the project; AE's is in the program's language
+AEGP Render Suite AEGP_IsItemWorthwhileToRender 	AE without a window has no frames to keep, and says error 1
+AEGP Comp Suite (\d+ AEGP_GetNewCollectionFromCompSelection|26 the selection after \d+) 	in BAE the comp that is open has a selection, no other
