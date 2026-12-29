@@ -523,6 +523,21 @@ fn an_mp3_without_a_length_is_counted() {
     assert!(late.samples.iter().any(|v| v.abs() > 0.05));
 }
 
+/// 24 bits with the high byte first, as QuickTime has them: 440 Hz at half of full scale.
+#[test]
+fn a_movie_says_which_byte_is_first() {
+    let mut source = FileAudio::open(&fixture("high-byte-first.mov")).unwrap();
+    let sound = source.read(0, 4800).unwrap();
+    assert_eq!((sound.sample_rate, sound.frames()), (RATE, 4800));
+    for (i, heard) in sound.samples.iter().enumerate() {
+        let tone = (i as f64 * 440.0 / 48_000.0 * std::f64::consts::TAU).sin() * 0.5;
+        assert!(
+            (f64::from(*heard) - tone).abs() < 1e-5,
+            "{i}: {heard}, not {tone}"
+        );
+    }
+}
+
 /// Bytes of an MP3 in a file of another kind are not its sound: rather none than noise. An MP3
 /// by another name is one.
 #[test]

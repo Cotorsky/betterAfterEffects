@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 
 use parking_lot::Mutex;
+use symphonia::core::codecs::audio::AudioCodecParameters;
+use symphonia::core::formats::FormatReader;
 
 mod bare;
 
@@ -209,7 +211,8 @@ pub fn probe(path: &std::path::Path) -> Vec<AudioInfo> {
         .iter()
         .filter_map(|track| {
             let params = track.codec_params.as_ref()?.audio()?;
-            Some(stream_info(track, params))
+            let params = in_the_right_order(path, &*format, params);
+            Some(stream_info(track, &params))
         })
         .enumerate()
         .map(|(i, mut info)| {
@@ -343,9 +346,7 @@ impl symphonia::core::io::MediaSource for PastTags {
     }
 }
 
-fn open_format(
-    path: &std::path::Path,
-) -> Result<Box<dyn symphonia::core::formats::FormatReader>, MediaError> {
+fn open_format(path: &std::path::Path) -> Result<Box<dyn FormatReader>, MediaError> {
     use symphonia::core::formats::FormatOptions;
     use symphonia::core::formats::probe::Hint;
     use symphonia::core::io::MediaSourceStream;
@@ -388,9 +389,31 @@ fn open_format(
         .map_err(|e| MediaError::decode(path, e))
 }
 
+/// Symphonia takes the 24 and 32 bit sound of a QuickTime movie for one with the low byte first
+/// whatever the file says: read so, it is noise.
+fn in_the_right_order(
+    path: &std::path::Path,
+    format: &dyn FormatReader,
+    params: &AudioCodecParameters,
+) -> AudioCodecParameters {
+    use symphonia::core::codecs::audio::well_known as id;
+    let mut params = params.clone();
+    let high_first = match params.codec {
+        id::CODEC_ID_PCM_S24LE => id::CODEC_ID_PCM_S24BE,
+        id::CODEC_ID_PCM_S32LE => id::CODEC_ID_PCM_S32BE,
+        id::CODEC_ID_PCM_F32LE => id::CODEC_ID_PCM_F32BE,
+        id::CODEC_ID_PCM_F64LE => id::CODEC_ID_PCM_F64BE,
+        _ => return params,
+    };
+    if format.format_info().short_name == "isomp4" && crate::mp4::high_byte_first(path) {
+        params.codec = high_first;
+    }
+    params
+}
+
 fn stream_info(
     track: &symphonia::core::formats::Track,
-    params: &symphonia::core::codecs::audio::AudioCodecParameters,
+    params: &AudioCodecParameters,
 ) -> AudioInfo {
     let sample_rate = params.sample_rate.unwrap_or(0);
     let codec = symphonia::default::get_codecs()
@@ -471,11 +494,8 @@ impl FileAudio {
                     .then(|| crate::component::Sound::open(path));
                 match (component, native) {
                     (Some(Ok(reader)), _) => Reader::Component(Box::new(reader)),
-                    // In a stream of MPEG's own there are only some bytes too many between the
-                    // packets. In another file it is not sound at all, but noise.
-                    (_, Ok(reader)) if !reader.searched || in_mpeg_stream(path) => {
-                        Reader::Native(Box::new(reader))
-                    }
+                    // What was found by chance is not sound, but noise: rather none.
+                    (_, Ok(reader)) if !reader.searched => Reader::Native(Box::new(reader)),
                     (Some(Err(error)), _) | (None, Err(error)) => return Err(error),
                     (None, Ok(_)) => {
                         return Err(MediaError::decode(path, "no sound that can be read"));
@@ -518,19 +538,13 @@ impl AudioSource for FileAudio {
     }
 }
 
-fn in_mpeg_stream(path: &std::path::Path) -> bool {
-    let streams = ["ts", "mts", "m2ts", "m2t", "mpg", "mpeg", "vob"];
-    let ext = path.extension().unwrap_or_default();
-    streams.iter().any(|s| ext.eq_ignore_ascii_case(s))
-}
-
 /// An audio file decoded with symphonia: the first audio stream, random
 /// access by sample frame. Reading forward continues decoding; a jump back or
 /// far ahead seeks (sample accurate).
 struct NativeAudio {
     path: std::path::PathBuf,
     info: AudioInfo,
-    format: Box<dyn symphonia::core::formats::FormatReader>,
+    format: Box<dyn FormatReader>,
     decoder: Box<dyn symphonia::core::codecs::audio::AudioDecoder>,
     track_id: u32,
     time_base: Option<symphonia::core::units::TimeBase>,
@@ -541,7 +555,7 @@ struct NativeAudio {
     at_end: bool,
     /// Encoder delay to drop (decoded frame `priming` is frame `delay`).
     priming: u64,
-    /// Not what it seems ([`bare`]): only for when nobody else can read it.
+    /// Not what it seems ([`bare`]): nothing to listen to.
     searched: bool,
     /// Silence before the sound, which begins later than the picture.
     delay: u64,
@@ -579,7 +593,8 @@ impl NativeAudio {
             .as_ref()
             .and_then(|p| p.audio())
             .ok_or_else(|| MediaError::decode(path, "no audio parameters"))?;
-        let info = stream_info(track, params);
+        let params = in_the_right_order(path, &*format, params);
+        let info = stream_info(track, &params);
         if info.sample_rate == 0 || info.channels == 0 {
             return Err(MediaError::decode(
                 path,
@@ -587,7 +602,7 @@ impl NativeAudio {
             ));
         }
         let decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .make_audio_decoder(&params, &AudioDecoderOptions::default())
             .map_err(|e| MediaError::decode(path, e))?;
         let (track_id, time_base) = (track.id, track.time_base);
         let mut info = info;
