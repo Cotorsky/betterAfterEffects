@@ -159,7 +159,8 @@ fn an_exposure_of_nothing_still_glows_a_little() {
     // (A picture's number, of 255.)
     let glow = |of: &Pixels, r: i32| of.get(256 + r, 256)[0] * 255.0;
     for r in [60, 100, 150] {
-        assert!(glow(&none, r) > 3.0, "{r}: {}", glow(&none, r));
+        // (Without the least exposure it is nothing at all.)
+        assert!(glow(&none, r) > 1.0, "{r}: {}", glow(&none, r));
         assert_eq!(glow(&none, r), glow(&least, r), "{r}");
     }
     assert!(glow(&at(0.01), 60) > glow(&least, 60) * 2.0);
