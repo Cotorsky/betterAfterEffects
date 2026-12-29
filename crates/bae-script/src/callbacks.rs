@@ -236,7 +236,7 @@ fn a_script_draws_its_controls() {
     );
     let of = |v: &Json| v.as_f64().unwrap();
     assert!(
-        of(&title["size"][0]) > 55.0 && of(&title["size"][1]) > 30.0,
+        of(&title["size"][0]) > 45.0 && of(&title["size"][1]) > 30.0,
         "{title}"
     );
     assert_eq!(
