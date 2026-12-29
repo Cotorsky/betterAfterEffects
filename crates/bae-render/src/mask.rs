@@ -94,8 +94,10 @@ pub struct MaskEdge {
 /// coverage ramps across the band; the blur smooths the steps.
 pub const FEATHER_STEPS: usize = 16;
 
-/// Samples per path segment for the feather contours.
-const FEATHER_SAMPLES: usize = 24;
+/// Pixels from one sample of a path to the next for the feather contours, and the fewest and the
+/// most samples of a segment.
+const FEATHER_SAMPLE: f64 = 6.0;
+const FEATHER_SAMPLES: (f64, f64) = (4.0, 400.0);
 
 /// A feather point as (path parameter, signed radius: outward positive).
 fn signed(f: &bae_model::FeatherPoint) -> (f64, f64) {
@@ -114,28 +116,59 @@ fn feather_reach(m: &RenderMask) -> (f64, f64) {
     })
 }
 
-/// Radius at path parameter `u` from feather points `(u, r)` (sorted), from one to
-/// the next around the closed path; one point gives a constant radius.
-fn feather_radius(points: &[(f64, f64)], u: f64, period: f64) -> f64 {
-    match points {
-        [] => 0.0,
-        [(_, r)] => *r,
-        _ => {
-            let next = points.iter().position(|(pu, _)| *pu > u).unwrap_or(0);
-            let prev = (next + points.len() - 1) % points.len();
-            let ((u0, r0), (mut u1, r1)) = (points[prev], points[next]);
-            let mut u = u;
-            if u1 <= u0 {
-                u1 += period;
-                if u < u0 {
-                    u += period;
-                }
-            }
-            // (Eased, as AE's is: 26.2.1, 40 and 80 px on two sides of a rectangle.)
-            let f = ((u - u0) / (u1 - u0)).clamp(0.0, 1.0);
-            r0 + (r1 - r0) * f * f * (3.0 - 2.0 * f)
+/// A feather point beside a closed path: how far along the path, its radius, its tension.
+#[derive(Clone, Copy)]
+struct Reach {
+    at: f64,
+    radius: f64,
+    tension: f64,
+}
+
+/// The radius `at` a length along a closed path as long as `around`, from feather points in
+/// order. From one to the next it goes along a cubic whose handles are half as long as the way
+/// between them, shorter by the tension, and point where the points on both sides of theirs lie
+/// (AE 26.2.1, from its pictures of 2 to 4 points on a straight side; to 1 px at 200).
+fn feather_radius(points: &[Reach], at: f64, around: f64) -> f64 {
+    let n = points.len();
+    if n < 2 {
+        return points.first().map_or(0.0, |p| p.radius);
+    }
+    // (Before the first and after the last it goes on around the path.)
+    let point = |i: isize| {
+        let p = points[i.rem_euclid(n as isize) as usize];
+        (p.at + around * i.div_euclid(n as isize) as f64, p.radius)
+    };
+    let next = points.iter().position(|p| p.at > at).unwrap_or(n) as isize;
+    let ((s0, r0), (s1, r1)) = (point(next - 1), point(next));
+    let way = s1 - s0;
+    if way < 1e-9 {
+        return r1;
+    }
+    let slope = |i: isize| {
+        let ((a, ra), (b, rb)) = (point(i - 1), point(i + 1));
+        (rb - ra) / (b - a).max(1e-9)
+    };
+    let handle = |i: isize| {
+        let tension = points[i.rem_euclid(n as isize) as usize].tension;
+        0.5 * way * (1.0 - tension.clamp(0.0, 1.0))
+    };
+    let (h0, h1) = (handle(next - 1), handle(next));
+    let cubic = |t: f64, p: [f64; 4]| {
+        let c = 1.0 - t;
+        c * c * c * p[0] + 3.0 * c * t * (c * p[1] + t * p[2]) + t * t * t * p[3]
+    };
+    // (Along the path it only goes forward: halved until it is there.)
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..24 {
+        let t = 0.5 * (low + high);
+        if cubic(t, [0.0, h0, way - h1, way]) < at - s0 {
+            low = t;
+        } else {
+            high = t;
         }
     }
+    let ends = [r0, r0 + slope(next - 1) * h0, r1 - slope(next) * h1, r1];
+    cubic(0.5 * (low + high), ends).max(0.0)
 }
 
 /// A point of a closed path.
@@ -148,6 +181,8 @@ struct Sample {
     along: [f64; 2],
     /// Path parameter: segment index + t.
     u: f64,
+    /// How far along the path, from the first vertex on.
+    way: f64,
 }
 
 /// Samples of a closed path, at a corner one for each of its sides; empty for an open or
@@ -158,7 +193,7 @@ fn path_samples(path: &BezierPath) -> Vec<Sample> {
         return Vec::new();
     }
     let tangent = |list: &[[f64; 2]], i: usize| list.get(i).copied().unwrap_or([0.0, 0.0]);
-    let mut samples: Vec<Sample> = Vec::with_capacity(n * (FEATHER_SAMPLES + 1));
+    let mut samples: Vec<Sample> = Vec::new();
     for i in 0..n {
         let j = (i + 1) % n;
         let p0 = path.vertices[i];
@@ -167,8 +202,13 @@ fn path_samples(path: &BezierPath) -> Vec<Sample> {
         let p3 = path.vertices[j];
         let p1 = [p0[0] + o[0], p0[1] + o[1]];
         let p2 = [p3[0] + t[0], p3[1] + t[1]];
-        for k in 0..=FEATHER_SAMPLES {
-            let s = k as f64 / FEATHER_SAMPLES as f64;
+        let far = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+        let long = far(p0, p1) + far(p1, p2) + far(p2, p3);
+        let (fewest, most) = FEATHER_SAMPLES;
+        let steps = (long / FEATHER_SAMPLE).clamp(fewest, most).ceil() as usize;
+        for k in 0..=steps {
+            // (Evenly along a straight one.)
+            let s = path.t_at_part(i as u32, k as f64 / steps as f64);
             let c = 1.0 - s;
             let at = |d: usize| {
                 c * c * c * p0[d]
@@ -191,14 +231,17 @@ fn path_samples(path: &BezierPath) -> Vec<Sample> {
                 },
                 [p3[0] - p0[0], p3[1] - p0[1]],
             ];
-            let way = ways.into_iter().find(|v| v[0].hypot(v[1]) > 1e-9);
-            let way = way.unwrap_or([1.0, 0.0]);
-            let len = way[0].hypot(way[1]);
+            let ahead = ways.into_iter().find(|v| v[0].hypot(v[1]) > 1e-9);
+            let ahead = ahead.unwrap_or([1.0, 0.0]);
+            let len = ahead[0].hypot(ahead[1]);
+            let at = [at(0), at(1)];
+            let way = samples.last().map_or(0.0, |s| s.way + far(s.at, at));
             samples.push(Sample {
-                at: [at(0), at(1)],
+                at,
                 normal: [0.0; 2],
-                along: [way[0] / len, way[1] / len],
+                along: [ahead[0] / len, ahead[1] / len],
                 u: i as f64 + s,
+                way,
             });
         }
     }
@@ -364,16 +407,30 @@ impl Nearby {
     }
 }
 
-/// Point and outward unit normal of a closed path at parameter `u` (segment
-/// index + t), from the nearest sample.
+/// The sample of a closed path at parameter `u` (segment index + t), between its two
+/// neighbours.
+fn sample_at(samples: &[Sample], u: f64) -> Option<Sample> {
+    let u = u.rem_euclid(samples.last()?.u.max(1.0));
+    let k = samples.partition_point(|s| s.u < u);
+    let (a, b) = (samples.get(k.saturating_sub(1))?, samples.get(k)?);
+    let f = if b.u > a.u {
+        (u - a.u) / (b.u - a.u)
+    } else {
+        1.0
+    };
+    let mix = |a: f64, b: f64| a + (b - a) * f;
+    let near = if f < 0.5 { a } else { b };
+    Some(Sample {
+        at: [mix(a.at[0], b.at[0]), mix(a.at[1], b.at[1])],
+        way: mix(a.way, b.way),
+        u,
+        ..*near
+    })
+}
+
+/// Point and outward unit normal of a closed path at parameter `u` (segment index + t).
 pub fn path_frame(path: &BezierPath, u: f64) -> Option<([f64; 2], [f64; 2])> {
-    let samples = path_samples(path);
-    let n = path.vertices.len() as f64;
-    let u = u.rem_euclid(n.max(1.0));
-    samples
-        .iter()
-        .min_by(|a, b| (a.u - u).abs().total_cmp(&(b.u - u).abs()))
-        .map(|s| (s.at, s.normal))
+    sample_at(&path_samples(path), u).map(|s| (s.at, s.normal))
 }
 
 /// Outlines of a closed path between its inner (`f` = 0) and outer (`f` = 1)
@@ -384,27 +441,35 @@ pub fn feather_offsets(path: &BezierPath, fractions: &[f64]) -> Vec<Vec<Point>> 
     if samples.is_empty() || path.feather.is_empty() {
         return Vec::new();
     }
-    let n = path.vertices.len() as f64;
-    let mut outer: Vec<(f64, f64)> = Vec::new();
-    let mut inner: Vec<(f64, f64)> = Vec::new();
+    let around = samples.last().map_or(0.0, |s| s.way);
+    let (mut outer, mut inner) = (Vec::new(), Vec::new());
     for f in &path.feather {
         let (u, r) = signed(f);
-        let u = u.rem_euclid(n);
+        let Some(s) = sample_at(&samples, u) else {
+            continue;
+        };
+        let point = Reach {
+            at: s.way,
+            radius: r.abs(),
+            tension: f.tension,
+        };
         if r > 0.0 {
-            outer.push((u, r));
+            outer.push(point);
         } else if r < 0.0 {
-            inner.push((u, -r));
+            inner.push(point);
         }
     }
-    outer.sort_by(|a, b| a.0.total_cmp(&b.0));
-    inner.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let reach = outer.iter().chain(&inner).map(|p| p.1).fold(0.0, f64::max);
+    outer.sort_by(|a, b| a.at.total_cmp(&b.at));
+    inner.sort_by(|a, b| a.at.total_cmp(&b.at));
+    let all = outer.iter().chain(&inner);
+    // (Between two points it can go beyond both.)
+    let reach = 1.5 * all.map(|p| p.radius).fold(0.0, f64::max);
     let near = Nearby::new(&samples, reach);
     let outlines = fractions.iter().flat_map(|f| {
         outlines_beside(&samples, &near, |s| {
             let (ro, ri) = (
-                feather_radius(&outer, s.u, n),
-                feather_radius(&inner, s.u, n),
+                feather_radius(&outer, s.way, around),
+                feather_radius(&inner, s.way, around),
             );
             -ri + f * (ri + ro)
         })
@@ -928,7 +993,8 @@ fn geometry_support(m: &RenderMask, unit: f64) -> Option<Rect> {
         .filter_map(path_bounds)
         .reduce(|a, b| union(&a, &b))?;
     let s = sigma_px(m, unit);
-    let grow = f64::from(m.expansion).max(0.0) + feather_reach(m).0 + unit.max(1.0);
+    // (Between feather points the band can be a little wider than at both.)
+    let grow = f64::from(m.expansion).max(0.0) + 1.25 * feather_reach(m).0 + unit.max(1.0);
     Some(Rect::new(
         b.x0 - grow - 3.0 * s[0],
         b.y0 - grow - 3.0 * s[1],
@@ -1430,6 +1496,64 @@ mod tests {
             lines += 1;
         });
         assert!((4..200_000).contains(&lines), "{lines}");
+    }
+
+    /// The radius between feather points, along the top of a rectangle of 1800 by 600 (AE
+    /// 26.2.1: its pictures' half-way line).
+    #[test]
+    fn feather_radii_go_as_after_effects() {
+        let around = 4800.0;
+        let on = |part: f64, radius: f64, tension: f64| Reach {
+            at: part * 1800.0,
+            radius,
+            tension,
+        };
+        let near = |points: &[Reach], ae: &[(f64, f64)], within: f64| {
+            for &(part, radius) in ae {
+                let got = feather_radius(points, part * 1800.0, around);
+                assert!((got - radius).abs() < within, "{part}: {got}, not {radius}");
+            }
+        };
+        let two = |tension| [on(0.3, 20.0, tension), on(0.7, 80.0, tension)];
+        let ae = [
+            (0.38, 23.2),
+            (0.46, 37.9),
+            (0.5, 49.5),
+            (0.54, 61.1),
+            (0.62, 75.9),
+        ];
+        near(&two(0.0), &ae, 0.8);
+        let ae = [
+            (0.34, 25.4),
+            (0.42, 37.5),
+            (0.5, 49.6),
+            (0.58, 61.7),
+            (0.66, 73.8),
+        ];
+        near(&two(1.0), &ae, 1.0);
+        let three = [on(0.2, 40.0, 0.0), on(0.5, 100.0, 0.0), on(0.8, 60.0, 0.0)];
+        let ae = [
+            (0.211, 39.7),
+            (0.345, 66.7),
+            (0.478, 98.7),
+            (0.611, 92.5),
+            (0.745, 63.1),
+        ];
+        near(&three, &ae, 1.0);
+        let four = [
+            on(0.1, 40.0, 0.0),
+            on(0.3, 100.0, 0.0),
+            on(0.5, 60.0, 0.0),
+            on(0.9, 120.0, 0.0),
+        ];
+        let ae = [
+            (0.245, 89.3),
+            (0.378, 89.1),
+            (0.511, 59.8),
+            (0.645, 77.3),
+            (0.778, 111.7),
+        ];
+        near(&four, &ae, 1.0);
     }
 
     /// The outlines of a feather band end where they meet at a corner inside, and go around it

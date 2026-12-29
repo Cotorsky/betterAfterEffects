@@ -338,6 +338,31 @@ impl BezierPath {
         self.vertices.len() == self.in_tangents.len()
             && self.vertices.len() == self.out_tangents.len()
     }
+
+    /// Whether `segment` goes from one vertex to the next without handles.
+    fn is_straight(&self, segment: usize) -> bool {
+        let next = (segment + 1) % self.vertices.len().max(1);
+        self.out_tangents.get(segment) == Some(&[0.0; 2])
+            && self.in_tangents.get(next) == Some(&[0.0; 2])
+    }
+
+    /// Which part of the way along its segment a feather point at `t` is: what After Effects
+    /// keeps of it. (Measured on straight segments, AE 26.2.1. A curved one's is its `t`.)
+    pub fn part_of_segment(&self, segment: u32, t: f64) -> f64 {
+        match self.is_straight(segment as usize) {
+            // (Rounded: there and back it is what it was.)
+            true => (t * t * (3.0 - 2.0 * t) * 1e12).round() / 1e12,
+            false => t,
+        }
+    }
+
+    /// The `t` of a feather point that is `part` of the way along its segment.
+    pub fn t_at_part(&self, segment: u32, part: f64) -> f64 {
+        match self.is_straight(segment as usize) {
+            true => 0.5 - ((1.0 - 2.0 * part.clamp(0.0, 1.0)).asin() / 3.0).sin(),
+            false => part,
+        }
+    }
 }
 
 pub mod base64_bytes {
