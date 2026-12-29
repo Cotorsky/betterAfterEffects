@@ -48,19 +48,27 @@ fn an_effect_belongs_where_people_look() {
     one(
         &wrong,
         true,
-        &["“Dots (My Studio)”", "`category`", "[[effect]]"],
+        &["“Dots (`My Studio`)”", "`category`", "[[effect]]"],
     );
     one(&wrong, true, EFFECT_CATEGORIES);
     one(&of(""), true, &["“Dots”", "Stylize"]);
+    // The menu does not take the space away either: it would be a category of its own.
+    let spaced = of("category = \" Stylize\"\n");
+    one(&spaced, true, &["“Dots (` Stylize`)”"]);
 }
 
 #[test]
 fn both_languages_have_their_names() {
     let manifest = format!("{PLUGIN}{EFFECT}category = \"Stylize\"\n");
+    // (Who writes no Chinese is not kept out of the market.)
     let none = advice(&manifest, "", "{}");
-    one(&none, true, &["“Dots”", "locales/zh-CN.toml", "`[plugin]`"]);
+    one(
+        &none,
+        false,
+        &["“Dots”", "locales/zh-CN.toml", "`[plugin]`"],
+    );
     let half = advice(&manifest, "[plugin]\nname = \"网点\"\n", "{}");
-    one(&half, true, &["`[effect.dots]`", "name = \"...\""]);
+    one(&half, false, &["`[effect.dots]`", "name = \"...\""]);
     let chinese = manifest.replacen("name = \"Dots\"", "name = \"网点\"", 1);
     one(
         &advice(&chinese, CHINESE, "{}"),
@@ -122,7 +130,10 @@ fn our_own_ones_are_by_the_rules() {
         let path = entry.unwrap().path();
         if path.join("bae-plugin.toml").is_file() {
             let package = Package::load(&DirSource::new(&path)).unwrap();
-            let wrong = advise(&package).into_iter().filter(|a| a.for_market);
+            // (Both names among it, though others are let in without the Chinese one. The menu that
+            // some give is for BAE 0.2.7.)
+            let wrong = advise(&package).into_iter();
+            let wrong = wrong.filter(|a| a.for_market || !a.text.contains("`menu`"));
             assert_eq!(wrong.collect::<Vec<_>>(), [], "{}", path.display());
             seen += 1;
         }

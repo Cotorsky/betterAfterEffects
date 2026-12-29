@@ -83,11 +83,12 @@ fn listed(names: &[String]) -> String {
 
 fn categories(package: &Package) -> Option<Advice> {
     let effects = package.manifest.effects.iter();
-    let wrong = effects.filter(|e| !EFFECT_CATEGORIES.contains(&e.category.trim()));
+    // (As it is written: the menu takes it like that, and " Stylize" is another one there.)
+    let wrong = effects.filter(|e| !EFFECT_CATEGORIES.contains(&e.category.as_str()));
     let wrong: Vec<String> = wrong
         .map(|e| match e.category.trim() {
             "" => e.name.clone(),
-            category => format!("{} ({category})", e.name),
+            _ => format!("{} (`{}`)", e.name, e.category),
         })
         .collect();
     if wrong.is_empty() {
@@ -132,9 +133,9 @@ fn chinese_names(package: &Package) -> Option<Advice> {
     let (_, at) = without.first()?;
     let shown: Vec<String> = without.iter().map(|(name, _)| (*name).to_owned()).collect();
     said(
-        "There is no Chinese name for {names}: in the Chinese interface the English one is shown. Write it into locales/zh-CN.toml, the first of them as `[{at}]` and below it `name = \"...\"`.",
+        "There is no Chinese name for {names}: in the Chinese interface the English one is shown. Write it into locales/zh-CN.toml, the first of them as `[{at}]` and below it `name = \"...\"`. The market takes it without, too: we can add the Chinese when it is listed.",
         &[("{names}", &listed(&shown)), ("{at}", at)],
-        true,
+        false,
     )
 }
 
@@ -254,8 +255,8 @@ const ZH: &[(&str, &str)] = &[
         "分类不对，或者没写分类：{names}。“效果”菜单里会单独多出一个分类，用户找不到。把 [[effect]] 里的 `category` 改成下面的一个（写英文）：{all}。",
     ),
     (
-        "There is no Chinese name for {names}: in the Chinese interface the English one is shown. Write it into locales/zh-CN.toml, the first of them as `[{at}]` and below it `name = \"...\"`.",
-        "没有中文名：{names}。中文界面里只能显示英文。写进 locales/zh-CN.toml，比如第一个：先写一行 `[{at}]`，下面写 `name = \"中文名\"`。",
+        "There is no Chinese name for {names}: in the Chinese interface the English one is shown. Write it into locales/zh-CN.toml, the first of them as `[{at}]` and below it `name = \"...\"`. The market takes it without, too: we can add the Chinese when it is listed.",
+        "没有中文名：{names}。中文界面里只能显示英文。写进 locales/zh-CN.toml，比如第一个：先写一行 `[{at}]`，下面写 `name = \"中文名\"`。不写也能上架，上架时我们可以帮你补。",
     ),
     (
         "The English name is a Chinese one: {names}. In the English interface nobody can read it. Write the English name into bae-plugin.toml, and the Chinese one into locales/zh-CN.toml.",
