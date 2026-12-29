@@ -17,7 +17,7 @@
     "name": "BAE"
   },
   "license": "Apache-2.0",
-  "repository": "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/lower-thirds",
+  "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/lower-thirds",
   "category": "template",
   "tags": [
     "title",
@@ -43,10 +43,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.lower-thirds-1.0.0.baeplugin",
-        "size": 55166,
-        "sha256": "1ef506a7b1409031a1e4eb6cf75ea62b8dd4fa6b35128b4b0fcf8c86cc8a8a43"
+        "size": 55163,
+        "sha256": "81325075d394d3b6c1916bb4b50fd019c05d063636c1ce8353a444c0f485c8a3"
       },
-      "fingerprint": "30a7c37f08090189c88d4c520e387c0b540300576834f962eac125e37148fe56",
+      "fingerprint": "414d801ccac4c2dd061bca75f0cfafa535e2461c95be58920d243e42f40508b1",
       "level": "content",
       "changes": {
         "en": "First version.",

@@ -17,7 +17,7 @@
     "name": "BAE"
   },
   "license": "Apache-2.0",
-  "repository": "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/pixel-dither",
+  "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/pixel-dither",
   "category": "stylize",
   "tags": [
     "pixel",
@@ -43,10 +43,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.pixel-dither-1.0.0.baeplugin",
-        "size": 113953,
-        "sha256": "2e69bbe238e221b9ccaa5ca1446975900d465b05457e9ee22428caa992af5d3a"
+        "size": 113949,
+        "sha256": "3db8b7a8fda9b09f3873e7e86b623930f972323dad946cd136bb424fafc8cc0d"
       },
-      "fingerprint": "d5d0bba213086fd85f04fbc4cea9ab8d27ceaf12f44f874b0592bd32ad52ad5b",
+      "fingerprint": "f6cff9632031d3db19dcb99320ef611d68b472fcde0114ceb8702aa087402a75",
       "level": "content",
       "changes": {
         "en": "First version.",

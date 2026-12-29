@@ -17,7 +17,7 @@
     "name": "BAE"
   },
   "license": "Apache-2.0",
-  "repository": "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/controller",
+  "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/controller",
   "category": "workflow",
   "tags": [
     "null",
@@ -42,10 +42,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.controller-1.0.0.baeplugin",
-        "size": 12176,
-        "sha256": "c75ddc69b7011b6e80ff5b3efc4e6cd8777df71d25b0a80f2f616f06e834ef5f"
+        "size": 12173,
+        "sha256": "0cc252db522c4d07c99ddf8bcf22b5d8438f84e49eade6c7c2e3bb9305942d13"
       },
-      "fingerprint": "b6481a1e48de7af5a18e25ba5c8a1dfc782155649b2771b41d76d8b6dfe55720",
+      "fingerprint": "06634561759e838397eef6a80a6ed12a6c78c3cd274b1a06c53f5783dd884603",
       "level": "script",
       "permissions": [
         "project:write"

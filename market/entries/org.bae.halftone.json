@@ -17,7 +17,7 @@
     "name": "BAE"
   },
   "license": "Apache-2.0",
-  "repository": "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/halftone",
+  "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/halftone",
   "category": "stylize",
   "tags": [
     "print",
@@ -43,10 +43,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.halftone-1.0.0.baeplugin",
-        "size": 172729,
-        "sha256": "ebac6ae6a0f7e869b0773d0fb8aa318934741a1221c2d53579bc43da585bd127"
+        "size": 172725,
+        "sha256": "0266f8a6f227b8c0cbf0c3cf00f623edbde903de3f28bcaa81250b63a2937ee2"
       },
-      "fingerprint": "7588a19e9c814ef89ffc193d43c7c4ee7696e275cbe57f341a7061cbe650e088",
+      "fingerprint": "748b900226296711f82556709cbe3c3b87542d68b6a534d3ba8873492b50fce0",
       "level": "content",
       "changes": {
         "en": "First version.",

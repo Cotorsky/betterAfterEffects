@@ -17,7 +17,7 @@
     "name": "BAE"
   },
   "license": "Apache-2.0",
-  "repository": "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/snap-to-pixels",
+  "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/snap-to-pixels",
   "category": "workflow",
   "tags": [
     "align",
@@ -42,10 +42,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.snap-to-pixels-1.0.0.baeplugin",
-        "size": 12210,
-        "sha256": "e4902c74ab0933a828769a0d442f9aa8cf634dfae93ef826057b776b9702eed7"
+        "size": 12207,
+        "sha256": "6430e0420d518d55c5db8534134f58c6561fe667265dcb074fc9de8f23807c78"
       },
-      "fingerprint": "948a16e98085fc4850b826ef7bf422f702d7b9ddca1186e3775bb171fa8bf006",
+      "fingerprint": "fb6cf663aa3f9623f1712581c49c907e9f5f5bbd1bd8ddb83669da23066a2739",
       "level": "script",
       "permissions": [
         "project:write"

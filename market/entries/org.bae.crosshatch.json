@@ -17,7 +17,7 @@
     "name": "BAE"
   },
   "license": "Apache-2.0",
-  "repository": "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/crosshatch",
+  "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/crosshatch",
   "category": "stylize",
   "tags": [
     "drawing",
@@ -42,10 +42,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.crosshatch-1.0.0.baeplugin",
-        "size": 202569,
-        "sha256": "c53e986600cf53a8edb316b2de5c64eb4d6966b4f0dec3937e6e7d34c1112fc9"
+        "size": 202566,
+        "sha256": "ab785b4312e4759ef733aa8bb4c7e03eb36eca901e77245463ddee72cd5f3585"
       },
-      "fingerprint": "d06af7e687fad596aa6b891cdd77eda423ae953ce5bbbc959fc5ff05f5d2ec5c",
+      "fingerprint": "a47c87fe9a50f46b8a67770cd1ab5778165311732be573af3995cc2df051cea8",
       "level": "content",
       "changes": {
         "en": "First version.",

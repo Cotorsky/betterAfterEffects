@@ -56,16 +56,18 @@ impl ItemDrag {
             return;
         };
         let items = self.layer_items(cx.stage, &active);
-        for (k, item) in items.iter().enumerate() {
-            let placement = match &placement {
-                DropPlacement::Viewer(p) => DropPlacement::Viewer(*p),
-                DropPlacement::Timeline { index, start } => DropPlacement::Timeline {
-                    index: index + k,
-                    start: *start,
-                },
-            };
-            add_item_layer(cx, session, item, placement);
-        }
+        cx.one_step(|cx| {
+            for (k, item) in items.iter().enumerate() {
+                let placement = match &placement {
+                    DropPlacement::Viewer(p) => DropPlacement::Viewer(*p),
+                    DropPlacement::Timeline { index, start } => DropPlacement::Timeline {
+                        index: index + k,
+                        start: *start,
+                    },
+                };
+                add_item_layer(cx, session, item, placement);
+            }
+        });
     }
 }
 
@@ -1746,7 +1748,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Hide This", "隐藏此项"),
     ("Rename This...", "重命名此项..."),
     ("Columns", "列数"),
-    ("Column Width", "列宽"),
     // The lines beside the thumbnail (AE 26 zh_CN).
     (", used 1 time", "，使用了 1 次"),
     (", used @0 times", "，使用了 @0 次"),

@@ -17,7 +17,7 @@
     "name": "BAE"
   },
   "license": "Apache-2.0",
-  "repository": "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/duotone",
+  "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/duotone",
   "category": "color",
   "tags": [
     "duotone",
@@ -42,10 +42,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.duotone-1.0.0.baeplugin",
-        "size": 35079,
-        "sha256": "6b1cc384a5c4efb31a98bccc2dc30a58df295e5d8f5166ed36de5289945e0cb6"
+        "size": 35075,
+        "sha256": "00155a169a14d45aa1c41abbd700f23e223b1a3dee65c7825cb3c432d4e52846"
       },
-      "fingerprint": "1e85eaaabb141ef9027c1f37cdbd88f449818e4478dbfa1f3b6703af9697358a",
+      "fingerprint": "7a39c5f675ed3f610762ca05eab5c8ecdc9c4c5fb2d5db20d25611b7b335cd73",
       "level": "content",
       "changes": {
         "en": "First version.",

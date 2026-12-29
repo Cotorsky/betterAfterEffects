@@ -17,7 +17,7 @@
     "name": "BAE"
   },
   "license": "Apache-2.0",
-  "repository": "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/crt-screen",
+  "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/crt-screen",
   "category": "stylize",
   "tags": [
     "crt",
@@ -43,10 +43,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.crt-screen-1.0.0.baeplugin",
-        "size": 87975,
-        "sha256": "9a7e3c2f6afb9588b4e14d8ba2ec895cc4f8ad6be86915b1e335b08f75d61874"
+        "size": 87972,
+        "sha256": "ae883e289bf5f3bfc465137c9750ffe3aeb9149b3d00180de54cea5dcfc666ac"
       },
-      "fingerprint": "e04acc095ee9e8fbc49914c519f1bccff892cf9896d1e1f2d367675a058f9514",
+      "fingerprint": "5e7d860c16313a7b44b040e3a21effb3da4d710433df5369958d455313eb7f21",
       "level": "content",
       "changes": {
         "en": "First version.",

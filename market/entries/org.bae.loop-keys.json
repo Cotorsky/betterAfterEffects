@@ -17,7 +17,7 @@
     "name": "BAE"
   },
   "license": "Apache-2.0",
-  "repository": "https://github.com/FELIXDAD/betterAfterEffects/tree/dev/plugins/market/loop-keys",
+  "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/loop-keys",
   "category": "workflow",
   "tags": [
     "loop",
@@ -42,10 +42,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.loop-keys-1.0.0.baeplugin",
-        "size": 16465,
-        "sha256": "02d8f32765a30a93fcebc8d492cbdce1738dd163071d7c5d292dda7a11259cae"
+        "size": 16463,
+        "sha256": "84a72ae36198bdbba6a9031456b6886738c665dfa494e5baec587ec7d21f934c"
       },
-      "fingerprint": "accc892654fd2cd6c932b106f6b79fb5ef47f8af5ebd01816c9d6ce19595b477",
+      "fingerprint": "bc7d3d2db17e84677b95bf60b8e7bb06d730c1b7e8888d8850cebe54a9f2a109",
       "level": "script",
       "permissions": [
         "project:write"
