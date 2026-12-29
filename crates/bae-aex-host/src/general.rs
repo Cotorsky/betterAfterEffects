@@ -31,8 +31,11 @@ pub enum Question {
     },
     /// The general plug-in of the last answer runs and offers the suite.
     Offered,
-    /// Every effect there is; with the names AE's own have in its Chinese version, or in English.
-    Effects { chinese: bool },
+    /// Every effect there is.
+    Effects {
+        /// With the names AE's own have in its Chinese version, else in English.
+        chinese: bool,
+    },
 }
 
 impl Question {

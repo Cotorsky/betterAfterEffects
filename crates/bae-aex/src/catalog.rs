@@ -1266,10 +1266,15 @@ mod tests {
     #[test]
     fn plug_ins_are_told_of_effects_as_in_ae() {
         let told = |match_name: &str, name: &str, category: &str, chinese| {
-            let mut own = bae_model::EffectDef::default();
-            own.match_name = match_name.into();
-            own.name = name.into();
-            own.category = category.into();
+            let own = bae_model::EffectDef {
+                match_name: match_name.into(),
+                name: name.into(),
+                category: category.into(),
+                plugin: None,
+                params: Vec::new(),
+                thread_safe: true,
+                gpu: true,
+            };
             let said = as_in_ae(&own, chinese);
             assert_eq!(said.match_name, match_name);
             (said.name, said.category)

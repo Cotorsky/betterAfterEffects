@@ -105,7 +105,7 @@ fn ask(question: Question) -> Option<Answer> {
         static OWN: std::sync::OnceLock<General> = std::sync::OnceLock::new();
         let own = OWN.get_or_init(|| {
             let files = scan(&ae_folders()).general.into_iter();
-            General::new(files.map(|f| (f, None)).collect(), Box::new(Vec::new))
+            General::new(files.map(|f| (f, None)).collect(), Box::new(|_| Vec::new()))
         });
         drop(turn);
         return Some(own.answer(&question));
