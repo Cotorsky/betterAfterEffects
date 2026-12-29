@@ -28,6 +28,7 @@ mod playback_expressions;
 mod playback_movies;
 mod playback_sequence;
 mod playback_survey;
+mod playback_views;
 mod playback_worker;
 mod project_columns;
 mod project_rows;
