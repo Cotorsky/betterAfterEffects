@@ -8,11 +8,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The aliases in a folder. The system is asked for those of the whole folder at once, when the
-/// first of its files is looked at: asked for each file, a folder of thousands on a slow disk or
-/// a server takes long.
+/// first of its files is looked at: asked for each of thousands of files, that takes long.
 pub struct Aliases<'a> {
     folder: &'a Path,
-    /// `None`: the system does not say it of this folder at once.
+    /// `None`: the system does not say it of this folder at once, each file is asked for.
     names: OnceCell<Option<HashSet<OsString>>>,
 }
 
@@ -32,6 +31,10 @@ impl<'a> Aliases<'a> {
 }
 
 /// The names of the aliases in `folder`; `None` where the system does not say it of all of them.
+///
+/// Only disks of Apple's kinds are asked. On an ExFAT or MS-DOS disk (macOS 27) the system says
+/// that it tells Finder's flags of each file, and they are none, also of an alias: they are in
+/// a file beside it there. What a server says is not known.
 #[cfg(target_os = "macos")]
 fn names_in(folder: &Path) -> Option<HashSet<OsString>> {
     use std::os::fd::AsRawFd;
@@ -44,12 +47,22 @@ fn names_in(folder: &Path) -> Option<HashSet<OsString>> {
         | libc::ATTR_CMN_NAME
         | libc::ATTR_CMN_OBJTYPE
         | libc::ATTR_CMN_FNDRINFO;
+    const TOLD: usize = 4;
     const NAME: usize = 24;
     const KIND: usize = 32;
     const FINDER: usize = 36;
     const A_FILE: u32 = 1;
 
-    let folder = std::fs::File::open(folder).ok()?;
+    let open = std::fs::File::open(folder).ok()?;
+    // SAFETY: numbers, and an open folder.
+    let disk = unsafe {
+        let mut disk: libc::statfs = std::mem::zeroed();
+        (libc::fstatfs(open.as_raw_fd(), &raw mut disk) == 0).then_some(disk)
+    }?;
+    let kind = disk.f_fstypename.map(|c| c as u8);
+    if !kind.starts_with(b"apfs\0") && !kind.starts_with(b"hfs\0") {
+        return None;
+    }
     // SAFETY: numbers.
     let mut asked: libc::attrlist = unsafe { std::mem::zeroed() };
     (asked.bitmapcount, asked.commonattr) = (libc::ATTR_BIT_MAP_COUNT, ASKED);
@@ -58,7 +71,7 @@ fn names_in(folder: &Path) -> Option<HashSet<OsString>> {
         // SAFETY: an open folder, what is asked of it, and a buffer of `room.len()` bytes.
         let count = unsafe {
             libc::getattrlistbulk(
-                folder.as_raw_fd(),
+                open.as_raw_fd(),
                 (&raw mut asked).cast(),
                 room.as_mut_ptr().cast(),
                 room.len(),
@@ -76,11 +89,19 @@ fn names_in(folder: &Path) -> Option<HashSet<OsString>> {
             };
             let (one, others) = rest.split_at_checked(number(rest, 0)? as usize)?;
             rest = others;
-            let finder = one.get(FINDER..FINDER + 32)?;
-            if number(one, KIND)? == A_FILE && finder[FLAGS] & IS_ALIAS != 0 {
-                let from = NAME + number(one, NAME)? as usize;
-                let name = one.get(from..from + number(one, NAME + 4)? as usize)?;
-                names.insert(OsString::from_vec(name.strip_suffix(b"\0")?.to_vec()));
+            if number(one, KIND)? != A_FILE {
+                continue;
+            }
+            let told = number(one, TOLD)? & libc::ATTR_CMN_FNDRINFO != 0;
+            let flags = one.get(FINDER..FINDER + 32)?[FLAGS];
+            if told && flags & IS_ALIAS == 0 {
+                continue;
+            }
+            let from = NAME + number(one, NAME)? as usize;
+            let name = one.get(from..from + number(one, NAME + 4)? as usize)?;
+            let name = OsString::from_vec(name.strip_suffix(b"\0")?.to_vec());
+            if told || is_one(&folder.join(&name)) {
+                names.insert(name);
             }
         }
     }
