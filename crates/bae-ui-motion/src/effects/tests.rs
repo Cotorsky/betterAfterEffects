@@ -3678,3 +3678,124 @@ fn what_is_selected_or_dragged_onto_the_panel_is_saved() {
     let selected = drop_on_panel(&fx, Part::Property(rotation.0, rotation.1));
     assert_eq!((selected.effects.len(), selected.properties.len()), (1, 1));
 }
+
+#[test]
+fn effect_controls_reorder_drag_collapses_temporarily_previews_gap_and_auto_scrolls() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let blur = fx.apply(&layer, "ADBE Gaussian Blur 2");
+    let tint = fx.apply(&layer, "ADBE Tint");
+    let fill = fx.apply(&layer, "ADBE Fill");
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    session.lock().selected_layers = vec![layer.clone()];
+
+    let mut panel = crate::panels::EffectControlsPanel::default();
+    let run_sized = |fx: &Fx,
+                     panel: &mut crate::panels::EffectControlsPanel,
+                     height: f32,
+                     events: Vec<egui::Event>| {
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("effect_controls");
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(360.0, height),
+            )),
+            predicted_dt: 1.0 / 60.0,
+            events,
+            ..Default::default()
+        };
+        let mut out = fx.ctx.run_ui(raw, |ui| {
+            let mut cx =
+                PanelContext::new(&id, "", &fx.stage, &fx.author, &fx.resources, &mut requests);
+            cx.focused = true;
+            panel.ui(ui, &mut cx);
+        });
+        out.textures_delta.clear();
+        (requests, out.shapes)
+    };
+
+    // Expanded normally: all three effects are open.
+    let (_, expanded_shapes) = run_sized(&fx, &mut panel, 400.0, Vec::new());
+    assert!(panel.controls.is_open(&blur));
+    assert!(panel.controls.is_open(&tint));
+    assert!(panel.controls.is_open(&fill));
+
+    // Start dragging `blur`: all effects collapse temporarily (far fewer shapes)
+    // while preserving `is_open` state, and dropping below `fill` reorders it to
+    // the bottom in one step.
+    let drag = EffectDrag::Existing(std::sync::Arc::from([blur.clone()]));
+    egui::DragAndDrop::set_payload(&fx.ctx, drag);
+    // Layer header is ~20pt, 3 collapsed effect headers are 17pt each (~20..71pt).
+    let below_fill = egui::pos2(120.0, 95.0);
+    let (_, collapsed_shapes) = run_sized(
+        &fx,
+        &mut panel,
+        400.0,
+        vec![egui::Event::PointerMoved(below_fill)],
+    );
+    assert!(
+        collapsed_shapes.len() < expanded_shapes.len(),
+        "effects should temporarily collapse while dragging ({} vs {})",
+        collapsed_shapes.len(),
+        expanded_shapes.len()
+    );
+    assert!(panel.controls.is_open(&blur));
+    assert!(panel.controls.is_open(&tint));
+    assert!(panel.controls.is_open(&fill));
+
+    let (requests, _) = run_sized(
+        &fx,
+        &mut panel,
+        400.0,
+        vec![
+            egui::Event::PointerMoved(below_fill),
+            egui::Event::PointerButton {
+                pos: below_fill,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            },
+        ],
+    );
+    assert_eq!(requests.invocations.len(), 1, "{:?}", requests.invocations);
+    assert_eq!(requests.invocations[0].id, "effect.reorder");
+    assert_eq!(requests.invocations[0].params["index"], json!(2));
+    fx.run("effect.reorder", requests.invocations[0].params.clone());
+    assert_eq!(fx.stack(&layer), ["Tint", "Fill", "Gaussian Blur"]);
+
+    // After release, original expanded state is intact.
+    assert!(panel.controls.is_open(&blur));
+    assert!(panel.controls.is_open(&tint));
+    assert!(panel.controls.is_open(&fill));
+
+    // Add many effects and drag near the bottom edge of a short panel: scroll
+    // offset advances automatically.
+    for _ in 0..10 {
+        fx.apply(&layer, "ADBE Invert");
+    }
+    let drag = EffectDrag::Existing(std::sync::Arc::from([tint.clone()]));
+    egui::DragAndDrop::set_payload(&fx.ctx, drag);
+    let near_bottom = egui::pos2(120.0, 128.0);
+    run_sized(
+        &fx,
+        &mut panel,
+        140.0,
+        vec![egui::Event::PointerMoved(near_bottom)],
+    );
+    let before_scroll = panel.controls.last_scroll_y;
+    for _ in 0..5 {
+        run_sized(
+            &fx,
+            &mut panel,
+            140.0,
+            vec![egui::Event::PointerMoved(near_bottom)],
+        );
+    }
+    assert!(
+        panel.controls.last_scroll_y > before_scroll,
+        "dragging near bottom edge should auto-scroll down (before={before_scroll}, after={})",
+        panel.controls.last_scroll_y
+    );
+    egui::DragAndDrop::clear_payload(&fx.ctx);
+}

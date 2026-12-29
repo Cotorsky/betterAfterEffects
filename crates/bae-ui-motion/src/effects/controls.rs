@@ -40,9 +40,22 @@ pub(crate) struct ControlsState {
     asked: std::collections::HashMap<PrimPath, (u64, super::plugin_ui::Pass)>,
     /// The controls plug-ins draw themselves, by effect and parameter.
     own: std::collections::HashMap<(PrimPath, u32), super::plugin_ui::Own>,
+    /// Next vertical scroll offset requested by edge auto-scroll during effect drag.
+    drag_scroll_y: Option<f32>,
+    /// Last rendered scroll offset, exposed for tests.
+    #[cfg(test)]
+    pub(crate) last_scroll_y: f32,
 }
 
 impl ControlsState {
+    pub(crate) fn take_drag_scroll(&mut self) -> Option<f32> {
+        self.drag_scroll_y.take()
+    }
+
+    pub(crate) fn set_drag_scroll(&mut self, y: f32) {
+        self.drag_scroll_y = Some(y);
+    }
+
     /// Twirls an effect open or closed (AE: Right / Left in Effect Controls).
     pub(crate) fn set_open(&mut self, effect: &PrimPath, open: bool) {
         if open {
@@ -665,6 +678,9 @@ pub(crate) fn show(
             state.rename = Some((effect.clone(), super::instance_name(cx.stage, effect)));
         }
     }
+    let reordering = egui::DragAndDrop::payload::<super::EffectDrag>(ui.ctx())
+        .and_then(|drag| drag.moved_within(layer).map(|m| m.to_vec()));
+    let mut headers: Vec<(&PrimPath, Rect)> = Vec::new();
     for effect in &effects {
         let match_name = cx
             .stage
@@ -680,9 +696,30 @@ pub(crate) fn show(
                 short_of_memory(session, eval, cx.stage, effect, def, now)
             });
         let shown = def.as_deref();
-        header(ui, cx, state, effect, shown, &match_name, now, warning);
+        let band = header(
+            ui,
+            cx,
+            state,
+            effect,
+            shown,
+            &match_name,
+            now,
+            warning,
+            reordering.is_some(),
+        );
         if match_name == bae_motion::camera_track::MATCH_NAME {
             crate::tracker::camera::update(ui, cx, effect);
+        }
+        if let Some(moved) = reordering.as_deref() {
+            if moved.contains(effect) {
+                ui.painter()
+                    .rect_filled(band, 0.0, Color32::from_black_alpha(90));
+            }
+            headers.push((effect, band));
+            // Temporarily collapse all effects during an in-layer reorder drag
+            // without mutating `state.collapsed`, so their expansion state is
+            // restored as soon as the drag finishes (#2838).
+            continue;
         }
         if state.collapsed.contains(effect.as_str()) {
             continue;
@@ -744,7 +781,7 @@ pub(crate) fn show(
             }
         }
     }
-    // Below the last effect: dragged effects of this layer go to the bottom.
+    // Below the last effect: empty space deselects effects on click.
     let rest = ui.available_rect_before_wrap();
     let end = ui.allocate_rect(
         Rect::from_min_size(rest.min, vec2(rest.width(), rest.height().max(ROW_H))),
@@ -752,18 +789,51 @@ pub(crate) fn show(
     );
     let end = end.labeled(egui::WidgetType::Other, tr("Effect Controls"));
     empty_place(ui, session, &end);
-    if let Some(dragged) = end.dnd_hover_payload::<super::EffectDrag>()
-        && let Some(moved) = dragged.moved_within(layer)
+    // In-layer reorder preview and drop: compute the gap from the pointer's Y
+    // against every collapsed header row so the full panel width is a target
+    // and insertion lines snap cleanly between rows (or after the last row).
+    if let Some(moved) = reordering.as_deref()
+        && !headers.is_empty()
+        && let Some(pos) = ui.ctx().pointer_latest_pos()
+        && ui.clip_rect().contains(pos)
     {
+        let insert_before = headers
+            .iter()
+            .find(|(_, r)| pos.y < r.center().y)
+            .map(|(effect, _)| *effect);
+        let index = super::reorder_index(cx.stage, layer, moved, insert_before);
+        let mut projected: Vec<&PrimPath> = effects.iter().filter(|e| !moved.contains(e)).collect();
+        for (offset, e) in moved.iter().enumerate() {
+            projected.insert(index + offset, e);
+        }
+        let changes_order = projected.iter().copied().ne(effects.iter());
         crate::drag_feedback::accept(ui.ctx());
-        ui.painter().hline(
-            end.rect.x_range(),
-            end.rect.top(),
-            egui::Stroke::new(2.0, color::ACCENT),
-        );
-        if end.dnd_release_payload::<super::EffectDrag>().is_some() {
-            let index = super::reorder_index(cx.stage, layer, moved, None);
-            cx.invoke_with("effect.reorder", json!({"effects": moved, "index": index}));
+        if changes_order {
+            let line_y = match insert_before {
+                Some(target) => headers
+                    .iter()
+                    .find(|(e, _)| *e == target)
+                    .map_or(headers[0].1.top(), |(_, r)| r.top()),
+                None => headers.last().expect("non-empty headers").1.bottom(),
+            };
+            let x_range = headers[0].1.x_range();
+            let painter = ui.painter();
+            painter.rect_filled(
+                Rect::from_min_max(
+                    pos2(x_range.min, line_y - 2.0),
+                    pos2(x_range.max, line_y + 2.0),
+                ),
+                0.0,
+                color::ACCENT.gamma_multiply(0.25),
+            );
+            painter.hline(x_range, line_y, egui::Stroke::new(2.0, color::ACCENT));
+            painter.circle_filled(pos2(x_range.min + 3.0, line_y), 3.0, color::ACCENT);
+        }
+        if crate::drag_feedback::released(ui.ctx()) {
+            if changes_order {
+                cx.invoke_with("effect.reorder", json!({"effects": moved, "index": index}));
+            }
+            egui::DragAndDrop::clear_payload(ui.ctx());
         }
     }
     true
@@ -787,7 +857,8 @@ fn header(
     match_name: &str,
     now: Time,
     warning: Option<String>,
-) {
+    reordering: bool,
+) -> Rect {
     let stage = cx.stage;
     let enabled = stage
         .prim(effect)
@@ -802,8 +873,9 @@ fn header(
     let left = ui.max_rect().left();
     let right = ui.max_rect().right() - GUTTER;
     let top = ui.cursor().top();
+    let band = Rect::from_min_max(pos2(left, top), pos2(right, top + ROW_H + 1.0));
     ui.painter().rect_filled(
-        Rect::from_min_max(pos2(left, top), pos2(right, top + ROW_H + 1.0)),
+        band,
         0.0,
         if selected {
             color::ROW_SELECTED
@@ -816,8 +888,8 @@ fn header(
         ui.spacing_mut().interact_size.y = ROW_H + 1.0;
         ui.set_min_height(ROW_H + 1.0);
         goto(ui, left + 3.0);
-        let mut open = !state.collapsed.contains(effect.as_str());
-        if widgets::disclosure(ui, &mut open).clicked() {
+        let mut open = !reordering && !state.collapsed.contains(effect.as_str());
+        if widgets::disclosure(ui, &mut open).clicked() && !reordering {
             match def {
                 Some(def) if recursive_click(ui) => state.twirl_all(effect, def, open),
                 _ => state.set_open(effect, open),
@@ -953,19 +1025,6 @@ fn header(
                 || crate::drag_feedback::Ghost::of(&title, count),
                 || drag,
             );
-            if let Some(layer) = bae_motion::effect::layer_of_effect(effect)
-                && let Some(dragged) = title.dnd_hover_payload::<super::EffectDrag>()
-                && let Some(moved) = dragged.moved_within(&layer)
-                && !moved.contains(effect)
-            {
-                crate::drag_feedback::accept(ui.ctx());
-                ui.painter()
-                    .hline(left..=right, top, egui::Stroke::new(2.0, color::ACCENT));
-                if title.dnd_release_payload::<super::EffectDrag>().is_some() {
-                    let index = super::reorder_index(stage, &layer, moved, Some(effect));
-                    cx.invoke_with("effect.reorder", json!({"effects": moved, "index": index}));
-                }
-            }
             title.context_menu(|ui| effect_menu(ui, cx, effect, def, match_name, now));
         }
         // About... is in the effect's context menu.
@@ -994,6 +1053,7 @@ fn header(
             }
         }
     });
+    band
 }
 
 fn invoke_dialog(cx: &mut PanelContext<'_>, effect: &PrimPath, time: Time, action: DialogAction) {
