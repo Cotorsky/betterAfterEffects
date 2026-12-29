@@ -2907,7 +2907,11 @@ impl Panel for CompositionViewer {
             &info,
             &comp,
             &view,
-            effective,
+            if puppet.owns {
+                Tool::PuppetPosition
+            } else {
+                effective
+            },
             &painter,
             &self.prefs,
         );
@@ -2920,7 +2924,7 @@ impl Panel for CompositionViewer {
             area,
             rulers,
             &opts,
-            effective == Tool::Selection && !path.owns && !points.owns && !tracks,
+            effective == Tool::Selection && !puppet.owns && !path.owns && !points.owns && !tracks,
         );
         let select_cursor = if puppet.owns {
             puppet.cursor
@@ -2931,18 +2935,22 @@ impl Panel for CompositionViewer {
         } else if path.owns || sketching || guide_busy {
             path.cursor
         } else {
-            points.cursor.or(path.cursor).or(select_tool::frame(
-                &mut self.select,
-                ui,
-                &resp,
-                cx,
-                &session,
-                &info,
-                &comp,
-                &view,
-                effective,
-                &painter,
-            ))
+            puppet
+                .cursor
+                .or(points.cursor)
+                .or(path.cursor)
+                .or(select_tool::frame(
+                    &mut self.select,
+                    ui,
+                    &resp,
+                    cx,
+                    &session,
+                    &info,
+                    &comp,
+                    &view,
+                    effective,
+                    &painter,
+                ))
         };
         // `BAE_LOG=bae::viewer::input=debug`: what a press or release in the
         // viewer reached (clicks that select nothing on some systems).
