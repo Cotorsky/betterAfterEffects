@@ -868,6 +868,12 @@ fn area(points: Vec<egui::Pos2>, fill: egui::Color32) -> egui::Shape {
     egui::Shape::mesh(mesh)
 }
 
+/// The interface's font, `bold` where there is one.
+fn script_font(ctx: &egui::Context, size: f32, bold: bool) -> egui::FontId {
+    let font = bold.then(|| bae_ui::theme::bold(ctx, size)).flatten();
+    font.unwrap_or(egui::FontId::proportional(size))
+}
+
 /// What a control's `onDraw` drew ([`Value`]s of scriptui.js), over `rect`.
 fn paint(ui: &egui::Ui, window: &ScriptWindow, rect: egui::Rect, drawn: &[Value]) {
     let painter = ui
@@ -890,14 +896,10 @@ fn paint(ui: &egui::Ui, window: &ScriptWindow, rect: egui::Rect, drawn: &[Value]
                 });
             }
         } else if let Some(text) = what["text"].as_str() {
-            let font = egui::FontId::proportional(what["font"].as_f64().unwrap_or(12.) as f32);
+            let size = what["font"].as_f64().unwrap_or(12.) as f32;
+            let font = script_font(ui.ctx(), size, what["bold"] == true);
             let ink = color(&what["color"]).unwrap_or_else(|| ui.visuals().text_color());
-            let bold = what["bold"] == true;
-            painter.text(at, egui::Align2::LEFT_TOP, text, font.clone(), ink);
-            if bold {
-                let at = at + egui::vec2(0.5, 0.);
-                painter.text(at, egui::Align2::LEFT_TOP, text, font, ink);
-            }
+            painter.text(at, egui::Align2::LEFT_TOP, text, font, ink);
         } else if let Some(texture) = what["image"].as_u64().and_then(|n| image(ui, window, n)) {
             let size = pair(&what["size"]).unwrap_or_else(|| texture.size_vec2());
             let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
@@ -922,9 +924,24 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                 let event = json!({"id": id, "kind": kind, "value": value, "modifiers": modifiers});
                 send(cx, window, event);
             };
-            let rich = |text: &str| match color(&node["foreground"]) {
-                Some(c) => egui::RichText::new(text).color(c),
-                None => egui::RichText::new(text),
+            // (A script's 12 is the size of the texts around it.)
+            let body = egui::TextStyle::Body.resolve(ui.style()).size;
+            let font = node["font"]["size"].as_f64().map(|size| {
+                let bold = node["font"]["bold"] == true;
+                script_font(ui.ctx(), body * size as f32 / 12., bold)
+            });
+            let rich = |text: &str| {
+                let mut rich = egui::RichText::new(text);
+                if let Some(c) = color(&node["foreground"]) {
+                    rich = rich.color(c);
+                }
+                if let Some(font) = &font {
+                    rich = rich.font(font.clone());
+                }
+                match node["font"]["italic"] == true {
+                    true => rich.italics(),
+                    false => rich,
+                }
             };
             let size = pair(&node["size"]);
             let fixed = size.filter(|s| s.x > 0. && s.y > 0.);

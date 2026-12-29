@@ -85,11 +85,15 @@
   ScriptUIGraphics.prototype.strokePath = function (pen, path) {
     draws(this, { path: steps(this, path), line: paint(pen), width: pen && Number(pen.lineWidth) || 1 });
   };
+  // A font's size, 12 unless it says; and whether it is bold or italic, by number or by name.
   function fontSize(font) { return font && Number(font.size) || 12; }
+  function styled(font, number, name) {
+    return !!font && (font.style === number || font.style === 3 || name.test(String(font.style)) || name.test(String(font.name)));
+  }
   ScriptUIGraphics.prototype.drawString = function (text, pen, x, y, font) {
     font = font || this.font;
     draws(this, { text: String(text), color: paint(pen), at: [Number(x) || 0, Number(y) || 0], font: fontSize(font),
-      bold: !!font && (/bold/i.test(String(font.style)) || font.style === 1 || font.style === 3) });
+      bold: styled(font, 1, /bold/i) });
   };
   ScriptUIGraphics.prototype.measureString = function (text, font, width) {
     var size = fontSize(font || this.font) / 12, w = textWidth(text) * size;
@@ -462,7 +466,12 @@
   }
   // [width, height] of a control by itself.
   function natural(c) {
-    var w = textWidth(c.text);
+    // (A larger font makes the text larger, not what is around it.)
+    var large = fontSize(c._graphics && c._graphics.font) / 12, w = Math.round(textWidth(c.text) * large), more = Math.max(0, Math.round((large - 1) * 15));
+    var size = usual(c, w);
+    return more && c.text !== "" ? [size[0], size[1] + more] : size;
+  }
+  function usual(c, w) {
     switch (c.type) {
       case "button": return [Math.max(80, w + 28), 31];
       case "iconbutton": return [37, 37];
@@ -772,6 +781,7 @@
       justify: node.justify || props.justify || null, characters: node.characters || props.characters || null,
       flat: props.style === "toolbutton", toggle: !!props.toggle,
       background: gr ? solid(gr.backgroundColor) : null, foreground: gr ? solid(gr.foregroundColor) : null,
+      font: gr && gr.font ? { size: fontSize(gr.font), bold: styled(gr.font, 1, /bold/i), italic: styled(gr.font, 2, /italic/i) } : null,
       hover: !!draw || heard("mouseover") || heard("mouseout"),
       presses: !!draw || heard("mousedown") || heard("mouseup"),
       keys: heard("keydown") || heard("keyup"), focus: node.active && node.window._focus || null,
@@ -936,7 +946,13 @@
     newImage: function (normal, disabled, pressed, rollover) {
       return new ScriptUIImage(normal, disabled, pressed, rollover);
     },
-    newFont: function (name, style, size) { return { name: String(name), style: style, size: size }; },
+    // Also newFont("Arial-Bold:14") and newFont("Arial", 14).
+    newFont: function (name, style, size) {
+      var parts = /^(.*):(\d+(?:\.\d+)?)$/.exec(String(name));
+      if (parts && size === undefined) { name = parts[1]; size = Number(parts[2]); }
+      else if (size === undefined && typeof style === "number" && style > 3) { size = style; style = 0; }
+      return { name: String(name), family: String(name), style: style, size: size === undefined ? 12 : size };
+    },
     environment: { keyboardState: { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, keyName: null } },
     FontStyle: { REGULAR: 0, BOLD: 1, ITALIC: 2, BOLDITALIC: 3 }
   };

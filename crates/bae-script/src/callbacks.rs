@@ -222,11 +222,27 @@ fn a_script_draws_its_controls() {
         b.addEventListener("mousedown", function (e) { said.push(e.type + e.clientX + "," + e.clientY); });
         b.addEventListener("mouseup", function (e) { said.push(e.type); });
         b.onClick = function () { alert(said.join() + " " + String(this.graphics.measureString("Go")[1] > 10)); };
+        var title = w.add("statictext", undefined, "Title"); title.graphics.font = ScriptUI.newFont("Arial", ScriptUI.FontStyle.BOLD, 24);
+        w.add("edittext").graphics.font = ScriptUI.newFont("Arial-ItalicMT:10");
         var broken = w.add("group"); broken.onDraw = function () { nothing.at.all; };
         w.show();"#;
     let mut desk = Desk::new(false);
     let opened = desk.run(json!({"source": source, "interactive": true}));
     assert_eq!(opened.error, None);
+    let title = desk.control("statictext");
+    assert_eq!(
+        title["font"],
+        json!({"size": 24, "bold": true, "italic": false})
+    );
+    let of = |v: &Json| v.as_f64().unwrap();
+    assert!(
+        of(&title["size"][0]) > 55.0 && of(&title["size"][1]) > 30.0,
+        "{title}"
+    );
+    assert_eq!(
+        desk.control("edittext")["font"],
+        json!({"size": 10, "bold": false, "italic": true})
+    );
     let button = desk.control("button");
     let blue = json!({"path": [["rectPath", 0, 0, 90, 30]], "fill": [0, 0, 1, 1]});
     let line =
