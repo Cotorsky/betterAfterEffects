@@ -44,10 +44,10 @@
       "published": "2026-12-27",
       "package": {
         "url": "packages/org.bae.text-motion-1.0.0.baeplugin",
-        "size": 49960,
-        "sha256": "a3a2a50d66880914627edf1eb9b15e8f9c09dbf6e83d1d72541d6e1c65a57215"
+        "size": 49958,
+        "sha256": "1ea2a64fb5a49f3acd985100bfd5cf845cffbb1af5fe28a8e790594e375974b0"
       },
-      "fingerprint": "940f149306d92e51fbc3a9e443f509d11b1276cb366579e9a2fb9d3317c44231",
+      "fingerprint": "aa284fc1b794812e15ac1cf1af2e453398f303a884571dc4436669641ae5676c",
       "level": "content",
       "changes": {
         "en": "First version.",
