@@ -48,18 +48,36 @@ unsafe extern "C" fn new_from_item(_: ae::AEGP_PluginID, item: ae::AEGP_ItemH, o
     let (Some(item), Some(out)) = (item_id(item), unsafe { fresh(out) }) else {
         return bad();
     };
-    let world = match idle::run("String(app.project.bitsPerChannel)").as_deref() {
-        Ok("16") => ae::AEGP_WorldType_16,
-        Ok("32") => ae::AEGP_WorldType_32,
-        Ok(_) => ae::AEGP_WorldType_8,
-        Err(e) => return *e,
+    // An editor cannot synchronously ask the idle hook for its own input.
+    // SAFETY: the plug-in is inside a host callback. Copy the metadata here.
+    let current = unsafe { super::frame_now() }
+        .filter(|frame| frame.comp_info.as_ref().is_some_and(|c| c.id == item));
+    let (world, step) = if let Some(frame) = current {
+        (
+            super::render::world_type(crate::host::world_format(&frame.input)),
+            ae::A_Time {
+                value: frame.when.comp_step(),
+                scale: frame.when.at.scale,
+            },
+        )
+    } else {
+        let world = match idle::run("String(app.project.bitsPerChannel)").as_deref() {
+            Ok("16") => ae::AEGP_WorldType_16,
+            Ok("32") => ae::AEGP_WorldType_32,
+            Ok(_) => ae::AEGP_WorldType_8,
+            Err(e) => return *e,
+        };
+        (
+            world as ae::AEGP_WorldType,
+            ae::A_Time { value: 1, scale: 1 },
+        )
     };
     // SAFETY: all-zero is a valid value of these: numbers alone.
     let mut options: Options = unsafe { std::mem::zeroed() };
     options.item = item;
     options.time.scale = 1;
-    options.step = ae::A_Time { value: 1, scale: 1 };
-    options.world = world as ae::AEGP_WorldType;
+    options.step = step;
+    options.world = world;
     options.downsample = [1, 1];
     options.matte = ae::AEGP_MatteMode_PREMUL_BLACK as ae::AEGP_MatteMode;
     options.quality = ae::AEGP_ItemQuality_BEST as ae::AEGP_ItemQuality;
@@ -227,6 +245,19 @@ pub(super) unsafe extern "C" fn render(
     };
     if draws() {
         return locked();
+    }
+    // During an editor callback, stop before the requesting effect. A full
+    // composition render would wait for the same effect to return.
+    // SAFETY: this callback holds no reference to the current call.
+    if let Some(call) = unsafe { crate::host::running() }
+        && call.dialog.is_some()
+        && call
+            .frame
+            .as_ref()
+            .and_then(|f| f.comp_info.as_ref())
+            .is_some_and(|c| c.id == o.item)
+    {
+        return super::render::editor_frame(call, o.time, o.downsample, o.world, o.matte, out);
     }
     let (mut size, mut pixels) = match drawn(o) {
         Ok(drawn) => drawn,

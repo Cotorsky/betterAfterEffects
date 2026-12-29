@@ -5,7 +5,8 @@
 //! What the functions of "SP Suites Suite" say was asked of AE 26.2.1 with two plug-ins
 //! of our own, one that offers a suite and one that asks for it.
 //!
-//! Each process has its own copy of a general plug-in, there for its suites only: its
+//! An interactive editor may also need its companion plug-in’s idle hooks.
+//! Each process otherwise has a copy for its suites only: its
 //! idle hooks do not run (there is a copy for each effect, and in AE one; that one is in a
 //! process of its own, [`crate::stay`]), its menu commands and panels are taken and shown
 //! nowhere.
@@ -583,7 +584,12 @@ pub(crate) fn stay(plugin: &Path) -> Result<(), String> {
     started_as(plugin, false)
 }
 
-/// Starts the general plug-ins of the file `plugin` for their suites, unless they are.
+/// An editor companion needs idle hooks while its window is open.
+pub fn start_editor(plugin: &Path) -> Result<(), String> {
+    started_as(plugin, false)
+}
+
+/// Starts a general plug-in for its suites only.
 fn start(plugin: &Path) -> Result<(), String> {
     started_as(plugin, true)
 }

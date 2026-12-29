@@ -27,6 +27,20 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Pencil.AMP", "铅笔.AMP"),
     ("File version not recognized", "文件版本未被识别"),
     // Effect Controls / Effects & Presets.
+    ("Loading control…", "正在加载控件…"),
+    ("Waiting for plug-in…", "等待插件响应…"),
+    (
+        "Click to focus the open plug-in window.",
+        "点击切换到已打开的插件窗口。",
+    ),
+    ("Default scene", "默认场景"),
+    ("Custom scene", "自定义场景"),
+    ("No scene data", "无场景数据"),
+    ("bytes", "字节"),
+    (
+        "Edit the scene in Scene Setup.",
+        "在上方的 Scene Setup 中编辑场景。",
+    ),
     ("Swap Colors", "交换颜色"),
     ("Missing effect", "缺失效果"),
     (

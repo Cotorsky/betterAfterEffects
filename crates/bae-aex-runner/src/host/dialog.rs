@@ -191,10 +191,46 @@ pub(crate) fn control(call: &mut Call, i: usize) -> Option<&mut ParamUi> {
     Some(controls.entry(i as u32).or_insert_with(|| ui(def)))
 }
 
+impl FrameCall {
+    /// Give an editor a private value. A plug-in may mutate it before deciding
+    /// whether to call SetStreamValue. Both copies belong to this command and
+    /// are released by end_frame, including on cancellation or error.
+    pub(crate) fn copy_stream_data(
+        &mut self,
+        i: usize,
+        source: ae::PF_ArbitraryH,
+    ) -> Option<ae::PF_ArbitraryH> {
+        if source.is_null() || self.defs.get(i)?.param_type != ae::PF_Param_ARBITRARY_DATA {
+            return None;
+        }
+        // SAFETY: the module that made the frame outlives it. The plug-in
+        // owns the format of a handle, so only its callbacks can copy it.
+        let module = unsafe { self.module.as_ref() }?;
+        let bytes = module.flatten(i, source).ok()?;
+        let copy = module.unflatten(i, &bytes).ok()?;
+        if copy.is_null() {
+            return None;
+        }
+        self.arbitrary.push((i, copy));
+        Some(copy)
+    }
+}
+
 /// AEGP writes target the same parameter list as USER_CHANGED_PARAM.
 pub(crate) fn set_stream(call: &mut Call, i: usize, v: &ae::AEGP_StreamVal2) -> Option<()> {
     call.dialog.as_ref()?;
-    let def = call.frame.as_mut()?.defs.get_mut(i)?;
+    let frame = call.frame.as_mut()?;
+    if frame.defs.get(i)?.param_type == ae::PF_Param_ARBITRARY_DATA {
+        // SAFETY: this is the arbitrary-data member. The caller can dispose
+        // or reuse its handle immediately after the write.
+        let copy = frame.copy_stream_data(i, unsafe { v.arbH.cast() })?;
+        let def = &mut frame.defs[i];
+        def.u.arb_d.value = copy;
+        // SAFETY: after setup the union stores change flags.
+        unsafe { def.uu.change_flags |= ae::PF_ChangeFlag_CHANGED_VALUE as i32 };
+        return Some(());
+    }
+    let def = frame.defs.get_mut(i)?;
     // SAFETY: the stream's type selects the union member. Interactive
     // selectors use full resolution, as do AEGP points.
     let value = unsafe {

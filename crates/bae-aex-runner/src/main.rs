@@ -1110,6 +1110,7 @@ fn serve() -> u8 {
     // in AE: a crash in one's GLOBAL_SETDOWN would take the others with it.
     let mut quiet: Vec<((std::path::PathBuf, u32), Module)> = Vec::new();
     let mut editors = Editors::default();
+    let previews = Arc::new(Mutex::new(None));
     let mut kept = AllKept::default();
     let _last = SetDown;
     let mut turn = general::turn();
@@ -1146,8 +1147,18 @@ fn serve() -> u8 {
             Request::Dialog {
                 plugin,
                 effect,
+                editor_host,
                 mut dialog,
             } if dialog.action.is_quiet() => {
+                if let Some(host) = &editor_host
+                    && let Err(error) = general::start_editor(host)
+                {
+                    return u8::from(send(&mut output, &Reply::Failed(error)).is_err());
+                }
+                #[cfg(windows)]
+                let interactive = editor_host.is_some() && dialog.action.may_take_long();
+                #[cfg(windows)]
+                let comp = interactive.then(|| dialog.context.comp.clone()).flatten();
                 let instance = dialog.instance;
                 let sent = std::mem::take(&mut dialog.context.kept);
                 dialog.context.kept = kept.of(instance, sent).clone();
@@ -1179,12 +1190,16 @@ fn serve() -> u8 {
                 let mut script = scripts_through(line.clone());
                 let answer = bae_aex_runner::with_scripts(&mut script, || match dialog.action {
                     DialogAction::Event(event) => {
-                        let pick = pick_through(line);
-                        let frames = Asks::none().frames;
+                        let pick = pick_through(line.clone());
+                        let frames = frames_through(line, previews.clone());
                         module.event(&mut editors, *dialog, event, Asks { frames, pick })
                     }
                     _ => module.answer(*dialog, Asks::none()),
                 });
+                #[cfg(windows)]
+                if interactive && answer.is_ok() {
+                    serve_editor(comp, &mut script);
+                }
                 match answer {
                     Ok(mut r) => {
                         r.again = bae_aex_runner::host::wants_frames_again();
@@ -1202,6 +1217,7 @@ fn serve() -> u8 {
                 plugin,
                 effect,
                 dialog,
+                ..
             } => {
                 let Ok(pipe) = output.try_clone() else {
                     return 1;
@@ -1209,29 +1225,8 @@ fn serve() -> u8 {
                 let line = Arc::new(Mutex::new((pipe, input)));
                 let pick = pick_through(line.clone());
                 let mut script = scripts_through(line.clone());
-                let mut mapping: Option<Mapping> = None;
-                let frames = move |at, scale| {
-                    let mut line = line.lock().ok()?;
-                    let _turn = general::turn();
-                    let (pipe, input) = &mut *line;
-                    write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
-                    let bytes = read_message(input).ok()?;
-                    let Request::DialogPixels { size: [w, h], shm } =
-                        serde_json::from_slice(&bytes).ok()?
-                    else {
-                        return None;
-                    };
-                    if let Some(spec) = shm {
-                        mapping = Some(spec.open().ok()?);
-                    }
-                    let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-                    if len == 0 {
-                        return None;
-                    }
-                    Some(([w, h], mapping.as_ref()?.get(..len)?.to_vec()))
-                };
                 let asks = Asks {
-                    frames: Box::new(frames),
+                    frames: frames_through(line, previews.clone()),
                     pick,
                 };
                 let module = match Module::for_dialog(&plugin, effect as usize, dialog.owner) {
@@ -1273,6 +1268,39 @@ fn serve() -> u8 {
     }
 }
 
+/// Some AEGPs queue the request and return from the click before opening their
+/// modeless editor. The normal runner loop blocks on stdin, so give the editor
+/// idle time and dispatch messages here while its script channel is alive.
+#[cfg(windows)]
+fn serve_editor(comp: Option<CompInfo>, script: &mut bae_aex_runner::Script<'_>) {
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_QUIT,
+    };
+    let started = Instant::now();
+    let mut opened = false;
+    loop {
+        // SAFETY: read and dispatch only the calling thread's own messages.
+        unsafe {
+            let mut message: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if message.message == WM_QUIT {
+                    return;
+                }
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        bae_aex_runner::idle(comp.clone(), 1, script);
+        if bae_aex_host::windows::editor_open() {
+            opened = true;
+        } else if opened || started.elapsed() >= Duration::from_secs(2) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+}
+
 /// Writes the reply to a request: what the plug-in's threads ask BAE after it goes
 /// unanswered.
 fn send(output: &mut impl io::Write, reply: &Reply) -> io::Result<()> {
@@ -1310,6 +1338,38 @@ fn scripts_through(
         let (output, input) = &mut *line;
         run_in_bae(output, input, source)
     }
+}
+
+/// One shared mapping per runner. BAE sends a new mapping only when it grows.
+fn frames_through(
+    line: Arc<
+        Mutex<(
+            impl io::Write + Send + 'static,
+            impl io::Read + Send + 'static,
+        )>,
+    >,
+    previews: Arc<Mutex<Option<Mapping>>>,
+) -> bae_aex_runner::host::Frames {
+    Box::new(move |at, scale| {
+        let mut line = line.lock().ok()?;
+        let _turn = general::turn();
+        let (pipe, input) = &mut *line;
+        write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
+        let bytes = read_message(input).ok()?;
+        let Request::DialogPixels { size: [w, h], shm } = serde_json::from_slice(&bytes).ok()?
+        else {
+            return None;
+        };
+        let mut mapping = previews.lock().ok()?;
+        if let Some(spec) = shm {
+            *mapping = Some(spec.open().ok()?);
+        }
+        let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+        if len == 0 {
+            return None;
+        }
+        Some(([w, h], mapping.as_ref()?.get(..len)?.to_vec()))
+    })
 }
 
 /// Asks BAE for a colour the user picks, over the pipes requests come through.

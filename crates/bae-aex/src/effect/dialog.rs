@@ -272,18 +272,39 @@ const QUIET_FOR: std::time::Duration = std::time::Duration::from_secs(120);
 /// A runner that answers quiet questions, its plug-in loaded.
 struct QuietRunner {
     plugin: std::path::PathBuf,
+    /// Keep a user gesture together even if a background update intervenes.
+    editor: bool,
     runner: Arc<Mutex<Option<Runner>>>,
     asked: Instant,
 }
 
 static QUIET: Mutex<Vec<QuietRunner>> = Mutex::new(Vec::new());
 
+/// A data-less button drawn by an effect can edit its settings in another
+/// parameter. These editors open on release and rely on state from mouse-down.
+/// Replaying only the release on another desktop cannot recreate that state.
+fn editor_gesture(action: DialogAction, params: &[ParamDescriptor]) -> bool {
+    let DialogAction::Event(event) = action else {
+        return false;
+    };
+    event.over.is_none()
+        && event.kind.is_press()
+        && params
+            .iter()
+            .any(|p| p.index == event.param && p.ui.control && matches!(p.kind, ParamKind::NoData))
+        && params
+            .iter()
+            .any(|p| matches!(p.kind, ParamKind::ArbitraryData { .. }))
+}
+
 /// Asks `plugin` a quiet question in a runner of its own: not the one that
 /// renders, which may be busy with a frame.
 fn ask_quietly(
     plugin: &Plugin,
     dialog: Dialog,
-    foreground: impl FnOnce(u32),
+    editor: bool,
+    foreground: impl FnOnce(&Runner),
+    mut input: impl FnMut(bae_aex_host::ipc::LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
 ) -> Result<DialogResult, RunnerError> {
     use std::sync::atomic::Ordering;
     if plugin.excess.controls.load(Ordering::Relaxed) {
@@ -295,10 +316,11 @@ fn ask_quietly(
         let first = all.is_empty();
         let i = all
             .iter()
-            .position(|q| q.plugin == plugin.path)
+            .position(|q| q.plugin == plugin.path && q.editor == editor)
             .unwrap_or_else(|| {
                 all.push(QuietRunner {
                     plugin: plugin.path.clone(),
+                    editor,
                     runner: Arc::default(),
                     asked: Instant::now(),
                 });
@@ -330,13 +352,13 @@ fn ask_quietly(
         all[i].runner.clone()
     };
     let mut runner = runner.lock();
-    let ask = |runner: &mut Runner, mut dialog: Dialog| {
+    let mut ask = |runner: &mut Runner, mut dialog: Dialog| {
         if runner.is_unseen() {
             dialog.owner = bae_aex_host::windows::unseen_owner();
         }
         let (path, pick) = (plugin.path.clone(), &mut super::drawn::pick);
         let script = &mut |asked: &PluginScript| super::scripts::run(&plugin.name, asked);
-        runner.dialog(path, plugin.effect, dialog, |_, _| None, pick, script)
+        runner.dialog(path, plugin.effect, dialog, &mut input, pick, script)
     };
     let clicked = dialog.action.may_take_long();
     // One that was started for a click is no place for what the plug-in is asked without one.
@@ -344,7 +366,11 @@ fn ask_quietly(
     let runner = match &mut *runner {
         Some(runner) if runner.alive() && !elsewhere(runner) => runner,
         gone => {
-            let runner = gone.insert(plugin.start_runner()?);
+            let runner = gone.insert(if editor {
+                plugin.start_runner_for_user()?
+            } else {
+                plugin.start_runner()?
+            });
             if clicked && runner.is_unseen() {
                 // What it opens when it starts is not for the click.
                 let first = Dialog {
@@ -358,11 +384,20 @@ fn ask_quietly(
     };
     let mut foreground = Some(foreground);
     if clicked && !runner.is_unseen() {
-        foreground.take().into_iter().for_each(|f| f(runner.pid()));
+        foreground.take().into_iter().for_each(|f| f(runner));
     }
     let again = runner.is_unseen().then(|| dialog.clone());
     runner.set_clicked(clicked);
+    let started = Instant::now();
     let mut answer = ask(runner, dialog);
+    if clicked && started.elapsed().as_millis() >= 250 {
+        tracing::info!(
+            pid = runner.pid(),
+            "plug-in interaction for {} finished in {:?} (including time in its window)",
+            plugin.name,
+            started.elapsed()
+        );
+    }
     if matches!(answer, Err(RunnerError::Unseen))
         && let Some(dialog) = again
     {
@@ -372,7 +407,8 @@ fn ask_quietly(
             true => plugin.start_runner_for_user()?,
             false => plugin.start_runner()?,
         };
-        foreground.take().into_iter().for_each(|f| f(runner.pid()));
+        foreground.take().into_iter().for_each(|f| f(runner));
+        runner.set_clicked(clicked);
         answer = ask(runner, dialog);
     }
     if let Err(RunnerError::TooMuchMemory(bytes)) = &answer {
@@ -674,15 +710,6 @@ pub fn run(
             .collect(),
     };
     let (own, at) = (l.path.clone(), l.time);
-    if action.is_quiet() {
-        let asked = ask_quietly(&fx.plugin, dialog, foreground);
-        let mut result = asked.map_err(|e| e.to_string())?;
-        let ui = own_control.zip(result.ui.take());
-        let changes = fx.changes(stage, effect, own, at, &previous, result, true)?;
-        return Ok(Changes { ui, ..changes });
-    }
-    let mut runner = (fx.plugin.start_runner_for_user()).map_err(|e| e.to_string())?;
-    foreground(runner.pid());
     let mut renderer = std::cell::LazyCell::new(make_renderer);
     let mut preview_error = None;
     let mut unavailable = |reason: String| {
@@ -690,63 +717,101 @@ pub fn run(
         preview_error.get_or_insert(reason);
         None
     };
+    let mut input = |at: bae_aex_host::ipc::LayerTime, scale: u32| {
+        if at.scale == 0 {
+            return unavailable("invalid preview time scale".into());
+        }
+        let renderer = std::cell::LazyCell::force_mut(&mut renderer);
+        let dep = bae_render::effect::LayerDependency::before_effect(
+            l.path.clone(),
+            Time::from_seconds(at.seconds()),
+            effect.clone(),
+        );
+        let scale = scale.max(1);
+        let width = w.div_ceil(scale);
+        let height = h.div_ceil(scale);
+        let region = IRect::from_size(width, height);
+        let request = bae_render::RenderRequest {
+            resolution: bae_render::Resolution::Custom(scale),
+            ..Default::default()
+        };
+        let mut pixels = vec![0; width as usize * height as usize * 4];
+        let frame = match renderer.render_layer(&scene, &request, &mut frames, &dep, region) {
+            Ok(frame) => frame,
+            Err(err) => return unavailable(err.to_string()),
+        };
+        let Some(frame) = frame else {
+            // Outside the layer's active span there are no input pixels.
+            return Some(([width, height], pixels));
+        };
+        let image = match renderer.read_rgba8(&frame, bae_render::OutputAlpha::Premultiplied) {
+            Ok(image) => image,
+            Err(err) => return unavailable(err.to_string()),
+        };
+        // The graph clips to available pixels. Return the full input canvas.
+        for (y, row) in image
+            .data
+            .chunks_exact(image.bytes_per_row as usize)
+            .enumerate()
+        {
+            let offset = ((frame.image.rect.y0 as usize + y) * width as usize
+                + frame.image.rect.x0 as usize)
+                * 4;
+            let Some(dest) = pixels.get_mut(offset..offset + row.len()) else {
+                return unavailable("preview pixels outside the layer".into());
+            };
+            dest.copy_from_slice(row);
+        }
+        for p in pixels.as_chunks_mut::<4>().0 {
+            p.rotate_right(1);
+        }
+        Some(([width, height], pixels))
+    };
+    if action.is_quiet() {
+        let editor = cfg!(windows)
+            && (editor_gesture(action, &fx.params)
+                // Element's Scene Setup is a bitmap control. Drawing it
+                // already loads the module needed by its mouse-down.
+                || matches!(action, DialogAction::Event(e) if e.over.is_none()
+                    && fx.plugin.match_name == "VIDEOCOPILOT 3DArray")
+                // Looks draws Edit on a data parameter. Starting on the hidden
+                // desktop would initialize the entire editor twice on release.
+                || matches!(action, DialogAction::Event(e) if e.over.is_none()
+                    && e.kind.is_press()
+                    && (fx.plugin.match_name == "MB LookSuite3"
+                        || bae_aex_host::general::General::editor_for(&fx.plugin.path).is_some())));
+        let mut editing = None;
+        let asked = ask_quietly(
+            &fx.plugin,
+            dialog,
+            editor,
+            |runner| {
+                if let Some((param, panel)) = own_control {
+                    editing = Some(super::drawn::Editing::begin(
+                        &effect,
+                        param,
+                        panel,
+                        runner.editor(),
+                    ));
+                }
+                foreground(runner.pid());
+            },
+            &mut input,
+        );
+        drop(editing);
+        let mut result = asked.map_err(|e| e.to_string())?;
+        let ui = own_control.zip(result.ui.take());
+        let changes = fx.changes(stage, effect, own, at, &previous, result, true)?;
+        return Ok(Changes { ui, ..changes });
+    }
+    let mut runner = (fx.plugin.start_runner_for_user()).map_err(|e| e.to_string())?;
+    foreground(runner.pid());
     let result = runner
         .dialog(
             fx.plugin.path.clone(),
             fx.plugin.effect,
             dialog,
-            |at, scale| {
-                if at.scale == 0 {
-                    return unavailable("invalid preview time scale".into());
-                }
-                let renderer = std::cell::LazyCell::force_mut(&mut renderer);
-                let dep = bae_render::effect::LayerDependency::before_effect(
-                    l.path.clone(),
-                    Time::from_seconds(at.seconds()),
-                    effect.clone(),
-                );
-                let scale = scale.max(1);
-                let width = w.div_ceil(scale);
-                let height = h.div_ceil(scale);
-                let region = IRect::from_size(width, height);
-                let request = bae_render::RenderRequest {
-                    resolution: bae_render::Resolution::Custom(scale),
-                    ..Default::default()
-                };
-                let mut pixels = vec![0; width as usize * height as usize * 4];
-                let frame = match renderer.render_layer(&scene, &request, &mut frames, &dep, region)
-                {
-                    Ok(frame) => frame,
-                    Err(err) => return unavailable(err.to_string()),
-                };
-                let Some(frame) = frame else {
-                    // Outside the layer's active span there are no input pixels.
-                    return Some(([width, height], pixels));
-                };
-                let image =
-                    match renderer.read_rgba8(&frame, bae_render::OutputAlpha::Premultiplied) {
-                        Ok(image) => image,
-                        Err(err) => return unavailable(err.to_string()),
-                    };
-                // The graph clips to available pixels. Return the full input canvas.
-                for (y, row) in image
-                    .data
-                    .chunks_exact(image.bytes_per_row as usize)
-                    .enumerate()
-                {
-                    let offset = ((frame.image.rect.y0 as usize + y) * width as usize
-                        + frame.image.rect.x0 as usize)
-                        * 4;
-                    let Some(dest) = pixels.get_mut(offset..offset + row.len()) else {
-                        return unavailable("preview pixels outside the layer".into());
-                    };
-                    dest.copy_from_slice(row);
-                }
-                for p in pixels.as_chunks_mut::<4>().0 {
-                    p.rotate_right(1);
-                }
-                Some(([width, height], pixels))
-            },
+            input,
             &mut super::drawn::pick,
             &mut |asked| super::scripts::run(&fx.plugin.name, asked),
         )
@@ -773,6 +838,64 @@ fn check_preview(result: DialogResult, error: Option<String>) -> Result<DialogRe
 mod tests {
     use super::*;
     use bae_model::{AuthorId, CommandRegistry};
+
+    #[test]
+    fn a_custom_editor_keeps_the_press_and_release_together() {
+        use bae_aex_host::params::{DiskId, ParamName};
+        use bae_aex_host::ui::{Interface, UiEvent, UiEventKind};
+        let button = ParamDescriptor {
+            index: 1,
+            disk_id: DiskId(107),
+            former_id: None,
+            name: ParamName::new("Open").unwrap(),
+            kind: ParamKind::NoData,
+            flags: Default::default(),
+            ui: bae_aex_host::params::ParamUiFlags {
+                control: true,
+                ..Default::default()
+            },
+            custom_ui_size: Some((102, 20)),
+        };
+        let settings = ParamDescriptor {
+            index: 2,
+            disk_id: DiskId(24),
+            kind: ParamKind::ArbitraryData {
+                arb_type: 1,
+                default_flat: vec![1],
+            },
+            ui: Default::default(),
+            custom_ui_size: None,
+            ..button.clone()
+        };
+        let params = [button, settings];
+        let event = |kind| {
+            DialogAction::Event(UiEvent {
+                param: 1,
+                panel: 0,
+                over: None,
+                kind,
+                frame: [0, 0, 102, 20],
+                scale: 1.0,
+                interface: Interface::DARK,
+                point: [45, 10],
+                clicks: 1,
+                modifiers: Default::default(),
+            })
+        };
+        for kind in [
+            UiEventKind::Click,
+            UiEventKind::Drag { last: false },
+            UiEventKind::Drag { last: true },
+        ] {
+            assert!(editor_gesture(event(kind), &params));
+            assert!(!editor_gesture(event(kind), &params[..1]));
+        }
+        assert!(event(UiEventKind::Drag { last: true }).may_take_long());
+        assert!(!event(UiEventKind::Drag { last: false }).may_take_long());
+        assert!(!editor_gesture(event(UiEventKind::Draw), &params));
+        assert!(!editor_gesture(event(UiEventKind::Hover), &params));
+        assert!(!editor_gesture(DialogAction::Update, &params));
+    }
 
     #[test]
     fn empty_reply_reports_failed_input_but_cancel_is_not_an_error() {
@@ -845,6 +968,43 @@ mod tests {
             ui: None,
         };
         (stage, commands, user, changes)
+    }
+
+    #[test]
+    fn editor_bytes_survive_undo_redo_and_reopening() {
+        use bae_model::project::Project;
+        let (mut stage, commands, user, mut changes) = opened();
+        let effect = changes.effect.clone();
+        let attr = param_attr(24);
+        let data = Value::Bytes(vec![0, 255, 42, 0, 9].into());
+        changes.quiet = true;
+        changes.parameters = vec![Parameter {
+            attr: attr.clone(),
+            name: "Settings".into(),
+            before: None,
+            value: data.clone(),
+        }];
+        let write = changes.prepare(&stage).unwrap();
+        commands
+            .execute(
+                &mut stage,
+                &user,
+                "attr.set_many",
+                json!({"edits":write.edits}),
+            )
+            .unwrap();
+        assert_eq!(stage.prim(&effect).unwrap().value(&attr), Some(&data));
+        stage.undo(&user).unwrap();
+        assert!(stage.prim(&effect).unwrap().value(&attr).is_none());
+        stage.redo(&user).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.bae");
+        Project::from_stage(stage).save_as(&path).unwrap();
+        let project = Project::open(&path).unwrap();
+        assert_eq!(
+            project.stage.prim(&effect).unwrap().value(&attr),
+            Some(&data)
+        );
     }
 
     #[test]

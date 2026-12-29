@@ -1459,8 +1459,11 @@ unsafe extern "C" fn new_value(
 ) -> ae::A_Err {
     // SAFETY: called in a command or idle hook; the plug-in's handle, time
     // and out value.
+    let call = unsafe { running() };
+    let interactive = call.as_ref().is_some_and(|c| c.dialog.is_some());
+    // SAFETY: the plug-in supplies the stream, time and out value for this call.
     let (frame, Some(s), Some(t), Some(out)) = (
-        unsafe { frame() },
+        call.and_then(|c| c.frame.as_mut()),
         unsafe { stream(h) },
         unsafe { time.as_ref() },
         unsafe { value.as_mut() },
@@ -1483,19 +1486,27 @@ unsafe extern "C" fn new_value(
             Err(e) => e,
         };
     };
-    // Arbitrary data: AE 26.2.1 answers with an empty value (no handle), at
-    // any time, keyframed or not; disposing of it does nothing.
+    // AE 26.2.1 gives a renderer an empty stream value for arbitrary data.
+    // A custom editor needs a writable copy of the current settings instead.
     if let StreamRef::Param(i) = s
         && frame
             .defs
             .get(i)
             .is_some_and(|d| d.param_type == ae::PF_Param_ARBITRARY_DATA)
     {
-        *out = ae::AEGP_StreamValue2 {
-            streamH: h,
-            // SAFETY: all-zero is a valid AEGP_StreamVal2 (a null handle).
-            val: unsafe { std::mem::zeroed() },
-        };
+        // SAFETY: all-zero is a valid AEGP_StreamVal2 (a null handle).
+        let mut val: ae::AEGP_StreamVal2 = unsafe { std::mem::zeroed() };
+        if interactive && is_now(&frame.when, mode, t) {
+            // SAFETY: the definition's type was checked above.
+            let current = unsafe { frame.defs[i].u.arb_d.value };
+            if !current.is_null() {
+                let Some(copy) = frame.copy_stream_data(i, current) else {
+                    return bad();
+                };
+                val.arbH = copy.cast();
+            }
+        }
+        *out = ae::AEGP_StreamValue2 { streamH: h, val };
         return ok();
     }
     // Markers, gradients: a value that is no number. AE says error 3 for a layer's.
@@ -1531,7 +1542,8 @@ unsafe extern "C" fn dispose_value(value: *mut ae::AEGP_StreamValue2) -> ae::A_E
         _ => false,
     };
     if arbitrary {
-        // (Empty, as `new_value` gives it.)
+        // The command owns any interactive copy until end_frame.
+        v.val.arbH = std::ptr::null_mut();
         return ok();
     }
     if matches!(

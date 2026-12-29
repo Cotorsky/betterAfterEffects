@@ -36,7 +36,7 @@ pub(super) struct Receipt {
     pub(super) region: ae::A_LRect,
 }
 
-fn world_type(format: u32) -> ae::AEGP_WorldType {
+pub(super) fn world_type(format: u32) -> ae::AEGP_WorldType {
     (match format {
         ARGB128 => ae::AEGP_WorldType_32,
         ARGB64 => ae::AEGP_WorldType_16,
@@ -273,6 +273,51 @@ pub(super) fn world_from(
     Box::into_raw(world).cast()
 }
 
+/// Both item and layer checkouts share the current editor's input and receipt lifetime.
+pub(super) fn editor_frame(
+    call: &crate::host::Call,
+    time: ae::A_Time,
+    downsample: [ae::A_short; 2],
+    world: ae::AEGP_WorldType,
+    matte: ae::AEGP_MatteMode,
+    out: &mut ae::AEGP_FrameReceiptH,
+) -> ae::A_Err {
+    let Some(format) = format_of(world) else {
+        return bad();
+    };
+
+    let Some(frames) = &call.dialog else {
+        return bad();
+    };
+    let time = LayerTime {
+        time: time.value,
+        scale: time.scale,
+    };
+    let scale = downsample[0].max(1) as u32;
+    let Some(([width, height], mut pixels)) = frames.pixels(time, scale) else {
+        return bad();
+    };
+    let mut world = crate::host::World {
+        width,
+        height,
+        depth: bae_aex_host::ipc::Depth::Eight,
+        origin: [0, 0],
+        pixels: &mut pixels,
+    };
+    let straight = matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
+    *out = Box::into_raw(Box::new(Receipt {
+        world: world_from(&world.layer(), true, format, straight),
+        region: ae::A_LRect {
+            left: 0,
+            top: 0,
+            right: width as _,
+            bottom: height as _,
+        },
+    }))
+    .cast();
+    ok()
+}
+
 /// Suite 4 has one more argument before the cancellation callback. Reading
 /// its receipt from the v5 slot would dereference the cancel refcon.
 unsafe extern "C" fn render_layer_v4(
@@ -307,36 +352,7 @@ unsafe extern "C" fn render_layer(
         return bad();
     };
     if o.upstream {
-        let Some(frames) = &call.dialog else {
-            return bad();
-        };
-        let time = LayerTime {
-            time: o.time.value,
-            scale: o.time.scale,
-        };
-        let scale = o.downsample[0].max(1) as u32;
-        let Some(([width, height], mut pixels)) = frames.pixels(time, scale) else {
-            return bad();
-        };
-        let mut world = crate::host::World {
-            width,
-            height,
-            depth: bae_aex_host::ipc::Depth::Eight,
-            origin: [0, 0],
-            pixels: &mut pixels,
-        };
-        let straight = o.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
-        *out = Box::into_raw(Box::new(Receipt {
-            world: world_from(&world.layer(), true, format, straight),
-            region: ae::A_LRect {
-                left: 0,
-                top: 0,
-                right: width as _,
-                bottom: height as _,
-            },
-        }))
-        .cast();
-        return ok();
+        return editor_frame(call, o.time, o.downsample, o.world, o.matte, out);
     }
     let Some(frame) = call.frame.as_mut() else {
         return bad();
@@ -987,6 +1003,60 @@ mod tests {
             let change_flags = unsafe { def.uu.change_flags };
             assert_eq!(change_flags, ae::PF_ChangeFlag_CHANGED_VALUE as i32);
             assert_eq!(crate::host::float_color(def).blue, 0.75);
+        });
+    }
+
+    #[test]
+    fn dialog_checks_out_the_current_item_without_an_idle_script() {
+        use super::super::{comp_frame, script};
+        use crate::host::dialog::{Asks, Session};
+        let mut input = World {
+            width: 2,
+            height: 1,
+            depth: Depth::Eight,
+            origin: [0, 0],
+            pixels: &mut [],
+        };
+        Call::running_frame(WHEN, &mut input, &mut [], &[], false, |call| {
+            call.frame.as_mut().unwrap().comp_info = Some(bae_aex_host::ipc::CompInfo {
+                id: 731,
+                ..Default::default()
+            });
+            call.dialog = Some(Box::new(Session::new(Asks {
+                frames: Box::new(|at, scale| {
+                    (at.time == 12 && at.scale == 30 && scale == 1)
+                        .then(|| ([2, 1], vec![255, 42, 0, 0, 255, 0, 0, 0]))
+                }),
+                ..Asks::none()
+            })));
+            let suite =
+                comp_frame::options_suite(ae::kAEGPRenderOptionsSuiteVersion4 as i32).unwrap();
+            let mut options = std::ptr::null_mut();
+            let mut receipt = std::ptr::null_mut();
+            let mut world = std::ptr::null_mut();
+            let time = ae::A_Time {
+                value: 12,
+                scale: 30,
+            };
+            // SAFETY: the v4 suite lives through the running call. The receipt
+            // owns its pixels until check-in, independently of the options.
+            unsafe {
+                let suite = &*suite.cast::<ae::AEGP_RenderOptionsSuite4>();
+                assert_eq!(
+                    suite.AEGP_NewFromItem.unwrap()(0, script::item_handle(731), &mut options),
+                    ok()
+                );
+                assert_eq!(suite.AEGP_SetTime.unwrap()(options, time), ok());
+                assert_eq!(
+                    comp_frame::render(options, None, std::ptr::null_mut(), &mut receipt),
+                    ok()
+                );
+                assert_eq!(suite.AEGP_Dispose.unwrap()(options), ok());
+                assert_eq!(receipt_world(receipt, &mut world), ok());
+                let pixel = load_pixel(world_ref(world).unwrap(), 0, 0);
+                assert!((pixel[1] - 42.0 / 255.0).abs() < 1e-5);
+                assert_eq!(checkin(receipt), ok());
+            }
         });
     }
 

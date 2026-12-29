@@ -13,7 +13,7 @@ use bae_aex::effect::drawn::{
 use bae_model::{PrimPath, TextDocument, Time, UndoGroup, Value};
 use bae_ui::color_picker::{ColorEdit, picker};
 use bae_ui::theme::{self, color};
-use bae_ui::{Accessible as _, PanelContext};
+use bae_ui::{Accessible as _, PanelContext, tr};
 use egui::{
     Color32, ColorImage, CursorIcon, Pos2, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2,
     vec2,
@@ -24,6 +24,23 @@ use vello_cpu::peniko::{Fill, ImageSampler};
 
 /// Where AE's own controls below a row begin.
 const LEFT: f32 = 47.0;
+
+/// Compare the opaque scene with the plug-in's own default, without
+/// interpreting its format or treating the byte count as an object count.
+pub(super) fn scene_status(
+    value: Option<&Value>,
+    default: Option<&Value>,
+) -> (&'static str, usize) {
+    let Some(Value::Bytes(data)) = value.or(default) else {
+        return ("No scene data", 0);
+    };
+    let label = match default {
+        _ if data.is_empty() => "No scene data",
+        Some(Value::Bytes(original)) if original == data => "Default scene",
+        _ => "Custom scene",
+    };
+    (label, data.len())
+}
 
 /// What a drawing depends on.
 #[derive(Clone, PartialEq)]
@@ -60,8 +77,8 @@ pub(crate) struct Own {
     never: bool,
     /// The last answer it knows.
     seen: u64,
-    /// Asked at this time, and no answer yet.
-    waiting: Option<f64>,
+    /// When and what we asked, until the plug-in replies.
+    waiting: Option<(f64, UiEventKind)>,
     /// The last question, and when it was asked.
     asked: Option<(Pass, Request)>,
     events: VecDeque<UiEvent>,
@@ -155,6 +172,11 @@ pub(super) struct Control<'a> {
     pub values: Vec<Option<Value>>,
 }
 
+fn panel_id(cx: &PanelContext<'_>) -> u64 {
+    use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(cx.panel.as_str())
+}
+
 pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, control: Control<'_>) {
     // (A plug-in that keeps something there and shows nothing.)
     let height = if own.empty { 0.0 } else { control.height };
@@ -168,6 +190,32 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
     let id = ui
         .id()
         .with(("fx-own", control.effect.as_str(), control.param));
+    if let Some(editor) = drawn::editor(control.effect, control.param, panel_id(cx)) {
+        let label = tr("Click to focus the open plug-in window.");
+        let response = ui
+            .interact(rect, id, Sense::click())
+            .labeled(egui::WidgetType::Button, control.label)
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(label);
+        // Keep the plug-in's own artwork while its dialog owns the gesture.
+        let painter = ui.painter_at(rect);
+        if own.texture.is_some() && !own.empty {
+            own.paint(&painter, rect.min, None, Color32::WHITE);
+        } else {
+            painter.text(
+                rect.left_center(),
+                egui::Align2::LEFT_CENTER,
+                control.label,
+                theme::font(theme::metrics::FONT_SIZE),
+                color::ACCENT_HOVER,
+            );
+        }
+        if response.clicked() {
+            editor.focus();
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(250));
+        return;
+    }
     let response = ui
         .interact(rect, id, Sense::click_and_drag())
         .labeled(egui::WidgetType::Other, control.label);
@@ -200,7 +248,18 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
         true => Color32::WHITE,
         false => Color32::from_white_alpha(90),
     };
-    own.paint(&ui.painter_at(rect), rect.min, None, tint);
+    let painter = ui.painter_at(rect);
+    if let Some(status) = own.status(ui.input(|i| i.time)) {
+        painter.text(
+            rect.left_center(),
+            egui::Align2::LEFT_CENTER,
+            tr(status),
+            theme::font(theme::metrics::FONT_SIZE),
+            color::ACCENT_HOVER,
+        );
+    } else {
+        own.paint(&painter, rect.min, None, tint);
+    }
 }
 
 /// AE's pointers (`PF_Cursor_…`) as near as the system has them; `None`: the usual one.
@@ -262,10 +321,7 @@ impl Own {
         asked: Asked<'_>,
         takes: bool,
     ) {
-        let panel = {
-            use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
-            BuildHasherDefault::<DefaultHasher>::default().hash_one(cx.panel.as_str())
-        };
+        let panel = panel_id(cx);
         match drawn::new_answer(asked.effect, asked.param, panel, &mut self.seen) {
             Some(Ok(answer)) => self.answered(ui, &answer),
             Some(Err(_)) => {
@@ -314,7 +370,7 @@ impl Own {
             });
             let next = next.or_else(|| self.hover(ui, asked.hover, event));
             if let Some(event) = next {
-                self.waiting = Some(ui.input(|i| i.time));
+                self.waiting = Some((ui.input(|i| i.time), event.kind));
                 if event.kind != UiEventKind::Hover {
                     self.look = Some(look);
                 }
@@ -425,9 +481,18 @@ impl Own {
             (self.undrawn, self.empty) = (None, true);
             return;
         };
-        let image = crate::ae_panels::character::with_fonts(|fonts| {
-            rasterize(&answer.drawing, region, scale, fonts)
-        });
+        // A bitmap button can be shown before the system font scan finishes.
+        let image = if answer
+            .drawing
+            .iter()
+            .any(|cmd| matches!(cmd, DrawCmd::Text { .. }))
+        {
+            crate::ae_panels::character::with_fonts(|fonts| {
+                rasterize(&answer.drawing, region, scale, Some(fonts))
+            })
+        } else {
+            Some(rasterize(&answer.drawing, region, scale, None))
+        };
         let Some(image) = image else {
             // The fonts are being read, right after BAE started.
             ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -449,6 +514,27 @@ impl Own {
         }
     }
 
+    fn queued_click(&self) -> bool {
+        self.events.iter().any(|e| e.kind == UiEventKind::Click)
+    }
+
+    fn status(&self, now: f64) -> Option<&'static str> {
+        if self.queued_click()
+            || self
+                .waiting
+                .is_some_and(|(since, kind)| kind.is_press() && !self.held && now - since >= 0.25)
+        {
+            return Some("Waiting for plug-in…");
+        }
+        if self.texture.is_none()
+            && (self.undrawn.is_some()
+                || self.waiting.is_some_and(|(since, _)| now - since >= 0.15))
+        {
+            return Some("Loading control…");
+        }
+        None
+    }
+
     /// What the user does with the pointer, for the plug-in.
     fn pointer(&mut self, ui: &Ui, takes: bool, event: impl Fn(UiEventKind, Pos2, u32) -> UiEvent) {
         // (egui counts a click when the button is up again.)
@@ -465,8 +551,12 @@ impl Own {
         let Some(at) = at else {
             return;
         };
-        // It has a window of its own open: clicks meanwhile are not for later.
-        let away = self.waiting.is_some_and(|since| now - since > 1.0);
+        // A slow draw or hover cannot have opened an editor. Keep the first
+        // press behind it, but don't replay more clicks after a modal dialog.
+        let away = self.queued_click()
+            || self
+                .waiting
+                .is_some_and(|(since, kind)| kind.is_press() && now - since > AGAIN);
         if pressed && takes && !self.held && !away {
             let clicks = match self.clicked {
                 Some((before, when, clicks)) if now - when < AGAIN && before.distance(at) < 4.0 => {
@@ -685,7 +775,7 @@ fn rasterize(
     drawing: &[DrawCmd],
     [left, top, width, height]: Rect2,
     scale: f32,
-    fonts: &mut bae_text::FontSystem,
+    mut fonts: Option<&mut bae_text::FontSystem>,
 ) -> ColorImage {
     let [width, height] =
         [width, height].map(|v| (v as f32 * scale).round().clamp(1.0, 8192.0) as u16);
@@ -746,6 +836,7 @@ fn rasterize(
                 width,
                 ellipsis,
             } => {
+                let fonts = fonts.as_deref_mut().expect("text drawings require fonts");
                 let (layout, wide) = line(fonts, text, *size, *color, *width, *ellipsis);
                 let x = f64::from(origin[0])
                     - match align {
@@ -842,6 +933,18 @@ fn line(
 mod tests {
     use super::*;
 
+    #[test]
+    fn scene_settings_compare_the_data_not_just_its_size() {
+        let default = Value::Bytes(vec![1, 2, 3].into());
+        let custom = Value::Bytes(vec![1, 2, 4].into());
+        assert_eq!(scene_status(None, Some(&default)), ("Default scene", 3));
+        assert_eq!(
+            scene_status(Some(&custom), Some(&default)),
+            ("Custom scene", 3)
+        );
+        assert_eq!(scene_status(None, None), ("No scene data", 0));
+    }
+
     fn pixel(image: &ColorImage, x: usize, y: usize) -> [u8; 4] {
         image.pixels[y * image.width() + x].to_array()
     }
@@ -887,8 +990,7 @@ mod tests {
                 scale: 1.0,
             },
         ];
-        let mut fonts = bae_text::FontSystem::new();
-        let image = rasterize(&drawing, [0, 0, 20, 20], 2.0, &mut fonts);
+        let image = rasterize(&drawing, [0, 0, 20, 20], 2.0, None);
         assert_eq!(image.size, [40, 40]);
         let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
         assert_eq!(pixel(&image, 4, 4), red);
@@ -917,7 +1019,7 @@ mod tests {
             ellipsis: false,
         };
         let mut columns = |command| {
-            let image = rasterize(&[command], [0, 0, 100, 20], 1.0, &mut fonts);
+            let image = rasterize(&[command], [0, 0, 100, 20], 1.0, Some(&mut fonts));
             let inked = |x: &usize| (0..20).any(|y| pixel(&image, *x, y)[3] > 60);
             let inked: Vec<usize> = (0..100).filter(inked).collect();
             (inked[0], inked[inked.len() - 1])
@@ -947,7 +1049,7 @@ mod tests {
         assert_eq!(bounds(&[], whole), None);
         assert_eq!(bounds(&[fill(square(900.0, 0.0, 9.0), RED)], whole), None);
         let region = bounds(&drawing, whole).unwrap();
-        let image = rasterize(&drawing, region, 2.0, &mut bae_text::FontSystem::new());
+        let image = rasterize(&drawing, region, 2.0, None);
         assert_eq!(image.size, [220, 100]);
         let own = Own {
             inked: inked(&image, region),
@@ -997,6 +1099,62 @@ mod tests {
         assert_eq!(interface(), Interface::DARK);
     }
 
+    #[test]
+    fn a_slow_draw_keeps_one_press_and_its_release() {
+        for pending in [
+            UiEventKind::Draw,
+            UiEventKind::Hover,
+            UiEventKind::Click,
+            UiEventKind::Drag { last: true },
+        ] {
+            let mut own = Own {
+                waiting: Some((0.0, pending)),
+                ..Own::default()
+            };
+            let ctx = egui::Context::default();
+            let pos = pos2(45.0, 10.0);
+            for (i, pressed) in [true, false, true, false].into_iter().enumerate() {
+                let input = egui::RawInput {
+                    time: Some(2.0 + i as f64 * 0.1),
+                    events: vec![egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::default(),
+                    }],
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    own.pointer(ui, true, |kind, at, clicks| UiEvent {
+                        param: 1,
+                        panel: 1,
+                        over: None,
+                        kind,
+                        frame: [0, 0, 200, 24],
+                        scale: 1.0,
+                        interface: Interface::DARK,
+                        point: [at.x as i32, at.y as i32],
+                        clicks,
+                        modifiers: Modifiers::default(),
+                    });
+                });
+                output.textures_delta.clear();
+            }
+            assert_eq!(own.status(2.5), Some("Waiting for plug-in…"));
+            own.waiting = None;
+            own.follows = true;
+            if !pending.is_press() {
+                let click = own.next_event().unwrap();
+                assert_eq!((click.kind, click.point), (UiEventKind::Click, [45, 10]));
+                assert_eq!(
+                    own.next_event().unwrap().kind,
+                    UiEventKind::Drag { last: true }
+                );
+            }
+            assert_eq!(own.next_event(), None);
+        }
+    }
+
     /// Clicks and drags reach the plug-in in their order, a drag only as it is
     /// by then, and only if the plug-in follows the pointer.
     #[test]
@@ -1041,7 +1199,7 @@ mod tests {
             let (w, h) = size.split_once(',').unwrap();
             let (w, h) = (w.parse().unwrap(), h.parse().unwrap());
             let began = std::time::Instant::now();
-            let image = rasterize(&drawing, [0, 0, w, h], 2.0, &mut fonts);
+            let image = rasterize(&drawing, [0, 0, w, h], 2.0, Some(&mut fonts));
             println!("{file}: {:?}", began.elapsed());
             let out = std::fs::File::create(format!("{file}.png")).unwrap();
             let [w, h] = image.size.map(|v| v as u32);

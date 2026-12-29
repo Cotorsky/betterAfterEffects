@@ -699,7 +699,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         aex_dialog: false,
         folders,
         folders_tried: false,
-        aex_questions: None,
+        aex_questions: Default::default(),
         app,
         proxy: Proxy::new(proxy),
         smoke: global.smoke_test.map(SmokeTest::new),
@@ -955,8 +955,8 @@ struct Shell {
     folders: Option<crate::folders::Searcher>,
     /// A search there took folders that are not kept yet.
     folders_tried: bool,
-    /// The thread that asks AE plug-ins about the user's changes.
-    aex_questions: Option<std::sync::mpsc::Sender<aex_dialog::Question>>,
+    /// A modal editor must not block other plug-ins' controls.
+    aex_questions: std::collections::HashMap<String, aex_dialog::Questions>,
     /// File ▸ Collaborate ▸ Join: share the project being read once it is open.
     join_read: bool,
     /// The offline merge being summarized on a worker.
