@@ -114,8 +114,8 @@ fn feather_reach(m: &RenderMask) -> (f64, f64) {
     })
 }
 
-/// Radius at path parameter `u` from feather points `(u, r)` (sorted), linear
-/// around the closed path; one point gives a constant radius.
+/// Radius at path parameter `u` from feather points `(u, r)` (sorted), from one to
+/// the next around the closed path; one point gives a constant radius.
 fn feather_radius(points: &[(f64, f64)], u: f64, period: f64) -> f64 {
     match points {
         [] => 0.0,
@@ -131,21 +131,34 @@ fn feather_radius(points: &[(f64, f64)], u: f64, period: f64) -> f64 {
                     u += period;
                 }
             }
+            // (Eased, as AE's is: 26.2.1, 40 and 80 px on two sides of a rectangle.)
             let f = ((u - u0) / (u1 - u0)).clamp(0.0, 1.0);
-            r0 + (r1 - r0) * f
+            r0 + (r1 - r0) * f * f * (3.0 - 2.0 * f)
         }
     }
 }
 
-/// Samples of a closed path (point, unit outward normal, path parameter); empty
-/// for an open or degenerate path.
-fn path_samples(path: &BezierPath) -> Vec<([f64; 2], [f64; 2], f64)> {
+/// A point of a closed path.
+#[derive(Clone, Copy)]
+struct Sample {
+    at: [f64; 2],
+    /// Outward, of length 1.
+    normal: [f64; 2],
+    /// Where the path goes on to, of length 1.
+    along: [f64; 2],
+    /// Path parameter: segment index + t.
+    u: f64,
+}
+
+/// Samples of a closed path, at a corner one for each of its sides; empty for an open or
+/// degenerate path.
+fn path_samples(path: &BezierPath) -> Vec<Sample> {
     let n = path.vertices.len();
     if !path.closed || n < 2 {
         return Vec::new();
     }
     let tangent = |list: &[[f64; 2]], i: usize| list.get(i).copied().unwrap_or([0.0, 0.0]);
-    let mut samples: Vec<([f64; 2], [f64; 2], f64)> = Vec::with_capacity(n * FEATHER_SAMPLES);
+    let mut samples: Vec<Sample> = Vec::with_capacity(n * (FEATHER_SAMPLES + 1));
     for i in 0..n {
         let j = (i + 1) % n;
         let p0 = path.vertices[i];
@@ -154,7 +167,7 @@ fn path_samples(path: &BezierPath) -> Vec<([f64; 2], [f64; 2], f64)> {
         let p3 = path.vertices[j];
         let p1 = [p0[0] + o[0], p0[1] + o[1]];
         let p2 = [p3[0] + t[0], p3[1] + t[1]];
-        for k in 0..FEATHER_SAMPLES {
+        for k in 0..=FEATHER_SAMPLES {
             let s = k as f64 / FEATHER_SAMPLES as f64;
             let c = 1.0 - s;
             let at = |d: usize| {
@@ -168,26 +181,187 @@ fn path_samples(path: &BezierPath) -> Vec<([f64; 2], [f64; 2], f64)> {
                     + 6.0 * c * s * (p2[d] - p1[d])
                     + 3.0 * s * s * (p3[d] - p2[d])
             };
-            let mut dv = [der(0), der(1)];
-            if dv[0].hypot(dv[1]) < 1e-9 {
-                dv = [p3[0] - p0[0], p3[1] - p0[1]];
-            }
-            samples.push(([at(0), at(1)], dv, i as f64 + s));
+            // (At an end whose handle has no length the curve heads for the other handle.)
+            let ways = [
+                [der(0), der(1)],
+                if s < 0.5 {
+                    [p2[0] - p0[0], p2[1] - p0[1]]
+                } else {
+                    [p3[0] - p1[0], p3[1] - p1[1]]
+                },
+                [p3[0] - p0[0], p3[1] - p0[1]],
+            ];
+            let way = ways.into_iter().find(|v| v[0].hypot(v[1]) > 1e-9);
+            let way = way.unwrap_or([1.0, 0.0]);
+            let len = way[0].hypot(way[1]);
+            samples.push(Sample {
+                at: [at(0), at(1)],
+                normal: [0.0; 2],
+                along: [way[0] / len, way[1] / len],
+                u: i as f64 + s,
+            });
         }
     }
     // Outward normals: the right-hand normal of a positively oriented path.
     let area: f64 = (0..samples.len())
         .map(|i| {
-            let (a, b) = (samples[i].0, samples[(i + 1) % samples.len()].0);
+            let (a, b) = (samples[i].at, samples[(i + 1) % samples.len()].at);
             a[0] * b[1] - b[0] * a[1]
         })
         .sum();
     let side = if area >= 0.0 { 1.0 } else { -1.0 };
     for s in &mut samples {
-        let len = s.1[0].hypot(s.1[1]).max(1e-9);
-        s.1 = [side * s.1[1] / len, -side * s.1[0] / len];
+        s.normal = [side * s.along[1], -side * s.along[0]];
     }
     samples
+}
+
+/// The outlines beside a closed path that are `off` (outward positive) from the nearest point
+/// of it, each `off` taken at that point. Around the outside of a corner they are round; where
+/// two sides of the path come together inside, each ends where it meets the other.
+fn outlines_beside(
+    samples: &[Sample],
+    near: &Nearby,
+    off: impl Fn(&Sample) -> f64,
+) -> Vec<Vec<Point>> {
+    let mut points: Vec<(Point, bool)> = Vec::with_capacity(samples.len());
+    let mut put = |foot: [f64; 2], normal: [f64; 2], off: f64| {
+        let q = [foot[0] + normal[0] * off, foot[1] + normal[1] * off];
+        let least = off.abs() * 0.99 - 0.05;
+        points.push((Point::new(q[0], q[1]), !near.within(q, least)));
+    };
+    for (i, a) in samples.iter().enumerate() {
+        let r = off(a);
+        put(a.at, a.normal, r);
+        let b = &samples[(i + 1) % samples.len()];
+        if (a.at[0] - b.at[0]).hypot(a.at[1] - b.at[1]) > 1e-9 {
+            continue;
+        }
+        let turn = (a.normal[0] * b.normal[1] - a.normal[1] * b.normal[0])
+            .atan2(a.normal[0] * b.normal[0] + a.normal[1] * b.normal[1]);
+        let ahead: f64 = (0..2)
+            .map(|d| (b.normal[d] - a.normal[d]) * r * (a.along[d] + b.along[d]))
+            .sum();
+        if ahead > 0.0 {
+            let steps = (turn.abs() / 0.2).ceil() as usize;
+            for k in 1..steps {
+                let (sin, cos) = (turn * k as f64 / steps as f64).sin_cos();
+                let n = a.normal;
+                put(a.at, [n[0] * cos - n[1] * sin, n[0] * sin + n[1] * cos], r);
+            }
+        }
+    }
+    let n = points.len();
+    let good = |i: usize| points[i % n].1;
+    let at = |i: usize| points[i % n].0;
+    let Some(first) = (0..n).find(|&i| !good(i)) else {
+        return vec![points.into_iter().map(|p| p.0).collect()];
+    };
+    // The parts that stay, from the first point of each to the last.
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    let mut i = first;
+    while i < first + n {
+        if good(i) {
+            let start = i;
+            while i + 1 < first + n && good(i + 1) {
+                i += 1;
+            }
+            parts.push((start, i));
+        }
+        i += 1;
+    }
+    // Each goes on in the one it runs into, mostly the next.
+    let runs_into = |k: usize| {
+        let end = parts[k].1;
+        let next = (k + 1) % parts.len();
+        let others = (0..parts.len()).filter(|&m| m != next);
+        let met = std::iter::once(next).chain(others).find_map(|m| {
+            let start = parts[m].0 + n;
+            crossing(at(end), at(end + 1), at(start - 1), at(start)).map(|p| (m, Some(p)))
+        });
+        met.unwrap_or((next, None))
+    };
+    let mut seen = vec![false; parts.len()];
+    let mut outlines = Vec::new();
+    for from in 0..parts.len() {
+        let mut outline = Vec::new();
+        let mut k = from;
+        while !std::mem::replace(&mut seen[k], true) {
+            outline.extend((parts[k].0..=parts[k].1).map(at));
+            let (next, corner) = runs_into(k);
+            outline.extend(corner);
+            k = next;
+        }
+        if outline.len() > 2 {
+            outlines.push(outline);
+        }
+    }
+    outlines
+}
+
+/// Where the line from `a` to `b` crosses the one from `c` to `d`.
+fn crossing(a: Point, b: Point, c: Point, d: Point) -> Option<Point> {
+    let (r, s) = (b - a, d - c);
+    let den = r.cross(s);
+    if den.abs() < 1e-12 {
+        return None;
+    }
+    let (t, u) = ((c - a).cross(s) / den, (c - a).cross(r) / den);
+    let on = |x: f64| (-1e-6..=1.0 + 1e-6).contains(&x);
+    (on(t) && on(u)).then(|| a + r * t)
+}
+
+/// The segments of a path by where they are.
+struct Nearby {
+    cell: f64,
+    segments: Vec<[f64; 4]>,
+    cells: rustc_hash::FxHashMap<(i32, i32), Vec<u32>>,
+}
+
+impl Nearby {
+    /// To be asked for distances of up to `reach`.
+    fn new(samples: &[Sample], reach: f64) -> Self {
+        let next = samples.iter().cycle().skip(1);
+        let segments: Vec<[f64; 4]> = samples
+            .iter()
+            .zip(next)
+            .map(|(a, b)| [a.at[0], a.at[1], b.at[0], b.at[1]])
+            .collect();
+        let mut near = Self {
+            cell: reach.max(8.0),
+            segments,
+            cells: Default::default(),
+        };
+        for (i, s) in near.segments.iter().enumerate() {
+            let (a, b) = (near.cell_of(s[0], s[1]), near.cell_of(s[2], s[3]));
+            for x in a.0.min(b.0)..=a.0.max(b.0) {
+                for y in a.1.min(b.1)..=a.1.max(b.1) {
+                    near.cells.entry((x, y)).or_default().push(i as u32);
+                }
+            }
+        }
+        near
+    }
+
+    fn cell_of(&self, x: f64, y: f64) -> (i32, i32) {
+        (
+            (x / self.cell).floor() as i32,
+            (y / self.cell).floor() as i32,
+        )
+    }
+
+    /// Whether the path is closer to `p` than `distance`.
+    fn within(&self, p: [f64; 2], distance: f64) -> bool {
+        let (x, y) = self.cell_of(p[0], p[1]);
+        distance > 0.0
+            && (x - 1..=x + 1).any(|x| {
+                (y - 1..=y + 1).any(|y| {
+                    let here = self.cells.get(&(x, y)).into_iter().flatten();
+                    here.into_iter()
+                        .any(|&i| point_segment(p, &self.segments[i as usize]) < distance)
+                })
+            })
+    }
 }
 
 /// Point and outward unit normal of a closed path at parameter `u` (segment
@@ -198,13 +372,13 @@ pub fn path_frame(path: &BezierPath, u: f64) -> Option<([f64; 2], [f64; 2])> {
     let u = u.rem_euclid(n.max(1.0));
     samples
         .iter()
-        .min_by(|a, b| (a.2 - u).abs().total_cmp(&(b.2 - u).abs()))
-        .map(|s| (s.0, s.1))
+        .min_by(|a, b| (a.u - u).abs().total_cmp(&(b.u - u).abs()))
+        .map(|s| (s.at, s.normal))
 }
 
-/// Offsets of a closed path between its inner (`f` = 0) and outer (`f` = 1)
-/// variable-width feather boundaries (its `feather` points), one polyline per
-/// fraction, layer pixels.
+/// Outlines of a closed path between its inner (`f` = 0) and outer (`f` = 1)
+/// variable-width feather boundaries (its `feather` points), for one fraction after
+/// the other, layer pixels. One can be in several parts, or nowhere.
 pub fn feather_offsets(path: &BezierPath, fractions: &[f64]) -> Vec<Vec<Point>> {
     let samples = path_samples(path);
     if samples.is_empty() || path.feather.is_empty() {
@@ -224,19 +398,18 @@ pub fn feather_offsets(path: &BezierPath, fractions: &[f64]) -> Vec<Vec<Point>> 
     }
     outer.sort_by(|a, b| a.0.total_cmp(&b.0));
     inner.sort_by(|a, b| a.0.total_cmp(&b.0));
-    fractions
-        .iter()
-        .map(|f| {
-            samples
-                .iter()
-                .map(|(p, normal, u)| {
-                    let (ro, ri) = (feather_radius(&outer, *u, n), feather_radius(&inner, *u, n));
-                    let off = -ri + f * (ri + ro);
-                    Point::new(p[0] + normal[0] * off, p[1] + normal[1] * off)
-                })
-                .collect()
+    let reach = outer.iter().chain(&inner).map(|p| p.1).fold(0.0, f64::max);
+    let near = Nearby::new(&samples, reach);
+    let outlines = fractions.iter().flat_map(|f| {
+        outlines_beside(&samples, &near, |s| {
+            let (ro, ri) = (
+                feather_radius(&outer, s.u, n),
+                feather_radius(&inner, s.u, n),
+            );
+            -ri + f * (ri + ro)
         })
-        .collect()
+    });
+    outlines.collect()
 }
 
 /// The feather contours of a closed mask path, in layer pixels. Coverage
@@ -1257,6 +1430,54 @@ mod tests {
             lines += 1;
         });
         assert!((4..200_000).contains(&lines), "{lines}");
+    }
+
+    /// The outlines of a feather band end where they meet at a corner inside, and go around it
+    /// outside (AE 26.2.1); where the band is wider than the shape there is none.
+    #[test]
+    fn feather_outlines_are_clean_at_corners() {
+        let band = |radius: f64, f: f64| {
+            let (w, h) = (300.0, 160.0);
+            let path = BezierPath {
+                vertices: vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]],
+                in_tangents: vec![[0.0; 2]; 4],
+                out_tangents: vec![[0.0; 2]; 4],
+                closed: true,
+                feather: vec![bae_model::FeatherPoint {
+                    segment: 0,
+                    t: 0.5,
+                    radius: radius.abs(),
+                    tension: 0.0,
+                    hold: false,
+                    inner: radius < 0.0,
+                    corner_angle: 0.0,
+                }],
+            };
+            let area = |line: &Vec<Point>| {
+                let next = line.iter().cycle().skip(1);
+                let twice: f64 = line
+                    .iter()
+                    .zip(next)
+                    .map(|(a, b)| a.x * b.y - b.x * a.y)
+                    .sum();
+                twice / 2.0
+            };
+            let outlines = feather_offsets(&path, &[f]);
+            (outlines.len(), outlines.iter().map(area).sum::<f64>())
+        };
+        let near = |(parts, area): (usize, f64), expected: f64| {
+            assert!(
+                parts == 1 && (area / expected - 1.0).abs() < 2e-3,
+                "{parts}: {area}"
+            );
+        };
+        near(band(-40.0, 0.5), 260.0 * 120.0);
+        near(band(-40.0, 0.0), 220.0 * 80.0);
+        near(
+            band(40.0, 1.0),
+            300.0 * 160.0 + 920.0 * 40.0 + std::f64::consts::PI * 1600.0,
+        );
+        assert_eq!(band(-100.0, 0.0).0, 0);
     }
 
     #[test]
