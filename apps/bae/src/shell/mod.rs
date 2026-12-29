@@ -749,6 +749,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         editing_notice_at: None,
         step_notice: Default::default(),
         plugin_failures: Default::default(),
+        dismissed_plugin_waits: Default::default(),
         misplaced: None,
         unlike_illustrator: Default::default(),
         collab_client: None,
@@ -960,6 +961,8 @@ struct Shell {
     step_notice: ui::step_notice::StepNotice,
     /// Plug-ins that could not be loaded and the user has not looked at.
     plugin_failures: crate::plugin_failures::PluginFailures,
+    /// Waiting plug-in notices the user closed during this session.
+    dismissed_plugin_waits: crate::plugin_waits::Dismissed,
     /// Plug-ins and scripts in the wrong place that the user was not told of yet.
     misplaced: Option<crate::misplaced::Misplaced>,
     unlike_illustrator: crate::unlike_illustrator::UnlikeIllustrator,
@@ -1452,6 +1455,24 @@ impl Shell {
                 if let Some(plugin) = inv.params.get("plugin").and_then(|p| p.as_str()) {
                     bae_aex::windows::show(std::path::Path::new(plugin));
                 }
+            }
+            crate::plugin_waits::DISMISS => {
+                if let Some(plugin) = inv.params.get("plugin").and_then(|p| p.as_str()) {
+                    let says = inv
+                        .params
+                        .get("says")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    self.dismissed_plugin_waits
+                        .dismiss(std::path::PathBuf::from(plugin), says);
+                }
+                if let Some(view) = &mut self.view
+                    && view.status.notice_stays
+                {
+                    view.status.say(String::new());
+                }
+                self.show_waiting_plugins();
             }
             crate::autosave::FORGET => {
                 if let Some(path) = inv.params.get("path").and_then(|p| p.as_str()) {
@@ -3040,7 +3061,10 @@ impl Shell {
         let Some(view) = &mut self.view else {
             return;
         };
-        let waits = waiting.first().map(crate::plugin_waits::notice);
+        let waits = self
+            .dismissed_plugin_waits
+            .first(&waiting)
+            .map(crate::plugin_waits::notice_with_dismiss);
         if view.status.say_waiting(waits) {
             // (When the other notice goes nothing else may have BAE draw again.)
             (view.egui_ctx).request_repaint_after(Duration::from_millis(250));

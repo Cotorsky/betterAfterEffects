@@ -762,7 +762,7 @@ mod tests {
             ];
             strings.extend(texts.map(String::from));
             use crate::plugin_waits as w;
-            strings.extend([w::ASKS, w::IS_OPEN, w::SILENT, w::OPEN].map(String::from));
+            strings.extend([w::ASKS, w::IS_OPEN, w::SILENT, w::OPEN, w::CLOSE].map(String::from));
         }
         {
             use crate::unlike_illustrator as u;
