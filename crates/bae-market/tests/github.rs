@@ -231,11 +231,12 @@ fn a_release_without_a_package_is_installed_from_its_source() {
 
     // It was enough that GitHub has the manifest: nobody waited for the file itself.
     assert!(world.raw.accept().is_err());
-    // What says neither yes nor no is no reason to stop.
-    world.source("someone/shy", "v1.2.0", &files);
+    // What says neither yes nor no is no reason to stop. (For somebody who has none of it yet.)
+    let other = World::new();
+    other.source("someone/shy", "v1.2.0", &files);
     let manifest = "someone/shy/raw/refs/tags/v1.2.0/bae-plugin.toml";
-    world.github.set(manifest, Page::Says("403 Forbidden"));
-    assert!(world.fetch("someone/shy", None).is_ok());
+    other.github.set(manifest, Page::Says("403 Forbidden"));
+    assert_eq!(other.install("someone/shy"), Ok(Done::Installed));
 
     // No plug-in at the top of the repository.
     world.source(
