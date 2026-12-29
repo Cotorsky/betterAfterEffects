@@ -1,5 +1,6 @@
 //! ProRes movies of BAE's own encoder ([`bae_media::mov_animation`]), read again: on macOS by the
-//! system's decoder, elsewhere by BAE's.
+//! system's decoder, on Windows by BAE's. (Elsewhere the component reads ProRes.)
+#![cfg(any(windows, target_vendor = "apple"))]
 
 mod common;
 
