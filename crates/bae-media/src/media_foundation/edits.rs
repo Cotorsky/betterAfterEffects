@@ -21,7 +21,7 @@ pub(super) fn late(platform: &Platform, path: &Path, moov: &[u8], track: Track) 
     if !crate::mp4::is_edited(moov, track) {
         return Some(0);
     }
-    let first = crate::mp4::edited(moov, track)?;
+    let edited = crate::mp4::Edited::of(moov, track)?;
     let reader = platform
         .open_reader(path, &platform.attributes().ok()?)
         .ok()?;
@@ -36,7 +36,7 @@ pub(super) fn late(platform: &Platform, path: &Path, moov: &[u8], track: Track) 
         reader.SetStreamSelection(every, false).ok()?;
         reader.SetStreamSelection(stream, true).ok()?;
     }
-    let late = crate::mp4::lateness(&first, || packet(&reader, stream))?;
+    let late = edited.lateness(|| packet(&reader, stream))?;
     if late != 0 {
         tracing::debug!(
             ?track,
