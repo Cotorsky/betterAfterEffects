@@ -375,8 +375,15 @@ unsafe extern "C" fn set_mask_name(m: ae::AEGP_MaskRefH, name: *mut ae::A_char) 
     let Some(name) = (unsafe { idle::name(name.cast_const().cast(), false) }) else {
         return bad();
     };
+    // (As AE 26.2.1: one that does not fit its room is none, and a mask of no name is called
+    // what it is.)
+    let name = match name.len() {
+        0 => "Mask",
+        n if n >= ae::AEGP_MAX_MASK_NAME_SIZE as usize => return bad(),
+        _ => &name,
+    };
     // SAFETY: the plug-in's handle.
-    unsafe { change(m, &format!("p.name = {};", idle::quoted(&name))) }
+    unsafe { change(m, &format!("p.name = {};", idle::quoted(name))) }
 }
 
 /// AEGP_GetMaskInvert.
