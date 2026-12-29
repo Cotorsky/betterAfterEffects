@@ -7322,9 +7322,75 @@ pub(crate) fn to_platform_text(text: &str) -> Vec<u8> {
 /// As much of `text` in the platform's encoding as goes into `room` bytes with its NUL: no part
 /// of a character.
 pub(crate) fn platform_text_in(text: &str, room: usize) -> Vec<u8> {
+    text_in(text, room, to_platform_text)
+}
+
+/// [`platform_text_in`] in what AE's Chinese version writes effects' names in: code page 936,
+/// on macOS Apple's own for simplified Chinese (not UTF-8: FX Console reads AE's so).
+pub(crate) fn chinese_text_in(text: &str, room: usize) -> Vec<u8> {
+    text_in(text, room, chinese)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn chinese(text: &str) -> Vec<u8> {
+    encoded(text, 936)
+}
+
+#[cfg(target_os = "macos")]
+fn chinese(text: &str) -> Vec<u8> {
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFStringCreateWithBytes(
+            allocator: *const c_void,
+            bytes: *const u8,
+            length: isize,
+            encoding: u32,
+            external: u8,
+        ) -> *const c_void;
+        fn CFStringGetBytes(
+            text: *const c_void,
+            range: [isize; 2],
+            encoding: u32,
+            instead: u8,
+            external: u8,
+            out: *mut u8,
+            room: isize,
+            used: *mut isize,
+        ) -> isize;
+        fn CFStringGetLength(text: *const c_void) -> isize;
+        fn CFRelease(what: *const c_void);
+    }
+    const UTF8: u32 = 0x0800_0100;
+    const SIMPLIFIED: u32 = 25;
+    let (mut out, mut used) = (vec![0; text.len() * 2], 0);
+    // SAFETY: a string of these bytes, asked for as many as `out` has room for, let go.
+    unsafe {
+        let length = text.len() as isize;
+        let made = CFStringCreateWithBytes(std::ptr::null(), text.as_ptr(), length, UTF8, 0);
+        if made.is_null() {
+            return Vec::new();
+        }
+        let (all, room) = ([0, CFStringGetLength(made)], out.len() as isize);
+        CFStringGetBytes(
+            made,
+            all,
+            SIMPLIFIED,
+            b'?',
+            0,
+            out.as_mut_ptr(),
+            room,
+            &mut used,
+        );
+        CFRelease(made);
+    }
+    out.truncate(used.max(0) as usize);
+    out
+}
+
+fn text_in(text: &str, room: usize, encode: fn(&str) -> Vec<u8>) -> Vec<u8> {
     let mut bytes = Vec::new();
     for c in text.chars() {
-        let c = to_platform_text(c.encode_utf8(&mut [0; 4]));
+        let c = encode(c.encode_utf8(&mut [0; 4]));
         if bytes.len() + c.len() >= room {
             break;
         }
@@ -10886,6 +10952,12 @@ pub(crate) mod tests {
     fn text_that_is_too_long_ends_with_a_whole_character() {
         assert_eq!(platform_text_in("Glow", 5), b"Glow\0");
         assert_eq!(platform_text_in("Glow", 4), b"Glo\0");
+        // (模糊 as AE's Chinese version has it.)
+        assert_eq!(
+            chinese_text_in("CC \u{6a21}\u{7cca}", 48),
+            b"CC \xc4\xa3\xba\xfd\0"
+        );
+        assert_eq!(chinese_text_in("\u{6a21}\u{7cca}", 4), b"\xc4\xa3\0");
         let name = "é".repeat(20);
         let said = platform_text_in(&name, 32);
         let kept = from_platform_text(&said[..said.len() - 1]);

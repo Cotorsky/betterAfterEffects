@@ -756,13 +756,12 @@ fn register_known(
     (std::mem::take(&mut *scan.done.lock()), gone)
 }
 
-/// What AE's own effect `match_name` is called in the language of the interface, as AE says it
-/// (26.2.1, in Chinese: 双向模糊); `name` if it is none of AE's.
-fn named(match_name: &str, name: &str) -> String {
-    let chinese = bae_i18n::lang() == bae_i18n::Lang::Zh;
-    let aes = chinese.then(bae_catalog::ae_effects).unwrap_or_default();
-    let known = aes.iter().find(|e| e.match_name == match_name);
-    known.map_or(bae_i18n::tr(name), |e| e.name_zh).to_owned()
+/// What AE's own effect `match_name` is called in its Chinese version (26.2.1 says 双向模糊);
+/// `name` if it is none of AE's.
+fn in_chinese(match_name: &str, name: &str) -> String {
+    let mut aes = bae_catalog::ae_effects().iter();
+    let known = aes.find(|e| e.match_name == match_name);
+    known.map_or(name, |e| e.name_zh).to_owned()
 }
 
 /// Lists the effects there are for a plug-in that asks for all: BAE's own and those of the
@@ -780,12 +779,16 @@ fn installed_effects(
             category: category(&f.descriptor.category).to_owned(),
         })
         .collect();
-    Box::new(move || {
+    Box::new(move |chinese| {
+        let named = |match_name: &str, name: &str| match chinese {
+            true => in_chinese(match_name, name),
+            false => name.to_owned(),
+        };
         let own = registries.definitions.snapshot();
         let own = own.iter().map(|entry| InstalledEffect {
             match_name: entry.item().match_name.clone(),
             name: named(&entry.item().match_name, &entry.item().name),
-            category: bae_i18n::tr(&entry.item().category).to_owned(),
+            category: entry.item().category.clone(),
         });
         let mut all: BTreeMap<String, InstalledEffect> = of_files
             .iter()

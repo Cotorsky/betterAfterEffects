@@ -121,7 +121,8 @@ fn ask(question: Question) -> Option<Answer> {
 
 /// Every effect BAE has: match name, name and category.
 pub(crate) fn effects() -> Vec<[String; 3]> {
-    match ask(Question::Effects) {
+    let chinese = crate::aegp::is_chinese();
+    match ask(Question::Effects { chinese }) {
         Some(Answer::Effects(all)) => all
             .into_iter()
             .map(|e| [e.match_name, e.name, e.category])
