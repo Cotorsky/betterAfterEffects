@@ -631,15 +631,16 @@ unsafe fn frames(a: &Ask) {
             a.note("AEGP Render Suite", &about, e, said);
             call!(r, AEGP_CheckinFrame(receipt));
         }
-        // A part of it, and what its colours are multiplied with and how they stand.
-        const PARTS: [[ae::A_long; 4]; 2] = [[40, 20, 200, 120], [300, 170, 400, 200]];
-        let first = ae::A_Time {
-            value: 0,
-            scale: 25,
-        };
-        call!(o, AEGP_SetTime(h, first));
+        // A part of it, at times nothing was asked at (AE gives all of a frame it has; one that
+        // reaches beyond the frame is the end of it).
         call!(o, AEGP_SetWorldType(h, 1));
-        for (half, [left, top, right, bottom]) in [(1, PARTS[0]), (2, PARTS[0]), (1, PARTS[1])] {
+        let [left, top, right, bottom] = [41, 20, 200, 121];
+        for (half, at) in [(1, 10), (2, 11)] {
+            let when = ae::A_Time {
+                value: at,
+                scale: 25,
+            };
+            call!(o, AEGP_SetTime(h, when));
             let part = ae::A_LRect {
                 left,
                 top,
