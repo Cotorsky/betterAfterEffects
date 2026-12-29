@@ -1193,6 +1193,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("Master Volume", "主音量"),
     ("Left and Right", "左和右"),
+    // After a mask's feather and expansion.
+    (" pixels", " 像素"),
     ("Left output level", "左输出电平"),
     ("Right output level", "右输出电平"),
     // Preview panel

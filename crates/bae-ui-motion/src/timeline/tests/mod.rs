@@ -483,6 +483,7 @@ mod markers;
 mod marquee;
 mod mask_row;
 mod multi_edit;
+mod numbers;
 mod outline;
 mod preview;
 mod reveal;
