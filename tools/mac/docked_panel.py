@@ -204,7 +204,9 @@ class Test:
         for page, box in at.items():
             hole, count, whole = changed(before, now, box)
             of = (hole[2] - hole[0]) * (hole[3] - hole[1]) if hole else 0
-            fine = count == 0 or count >= of * 0.85 and (count < whole * 0.98 or reaches_past(before, now, box))
+            fine = count == 0 or count >= of * 0.85 and (
+                # (The system's window darkens all of BAE's.)
+                count < whole * 0.98 or "system" in name or reaches_past(before, now, box, (0, 30, *self.size[:1], 30 + self.size[1])))
             row[page] = "untouched" if not count else f"{100 * count / whole:.0f} % covered" + ("" if fine else ", MORE than what is over it")
             good &= fine
         closes()
