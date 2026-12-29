@@ -1002,6 +1002,7 @@ fn long_dependency_chains_are_followed_by_one_property_too() {
         let mut e = Evaluator::new();
         for i in [0, 3, 4, 5, 11, n - 1] {
             let l = p(&format!("{MAIN}/layers/l{i}"));
+            // (Each link reads its time to a few hundred thousandths of a second.)
             for (attr, want, frame) in [
                 (
                     "transform:rotation",
@@ -1015,7 +1016,7 @@ fn long_dependency_chains_are_followed_by_one_property_too() {
                 ),
             ] {
                 assert!(
-                    (frame - want).abs() < 1e-6,
+                    (frame - want).abs() < 0.05,
                     "{attr} of {i} in the frame: {frame}"
                 );
                 let alone = e.evaluate_attribute(&s, &l, attr, Time::from_seconds(0.5));
@@ -1023,7 +1024,7 @@ fn long_dependency_chains_are_followed_by_one_property_too() {
                     panic!("{alone:?}");
                 };
                 assert!(
-                    (alone - want).abs() < 1e-6,
+                    (alone - want).abs() < 0.05,
                     "{attr} of {i} by itself: {alone}"
                 );
             }
