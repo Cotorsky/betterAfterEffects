@@ -208,7 +208,10 @@ fn path_samples(path: &BezierPath) -> Vec<Sample> {
         let steps = (long / FEATHER_SAMPLE).clamp(fewest, most).ceil() as usize;
         for k in 0..=steps {
             // (Evenly along a straight one.)
-            let s = path.t_at_part(i as u32, k as f64 / steps as f64);
+            let s = match (path.is_straight(i), k as f64 / steps as f64) {
+                (true, part) => path.t_at_part(i as u32, part),
+                (false, t) => t,
+            };
             let c = 1.0 - s;
             let at = |d: usize| {
                 c * c * c * p0[d]
