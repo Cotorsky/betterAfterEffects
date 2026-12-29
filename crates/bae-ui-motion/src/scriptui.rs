@@ -1250,7 +1250,8 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                             if response.clicked() {
                                 event(cx, "onChange", json!(i));
                             }
-                            if node["doubles"] == true && response.double_clicked() {
+                            if node["doubles"] == true && bae_ui::clicks::double_clicked(&response)
+                            {
                                 event(cx, "onDoubleClick", json!(i));
                             }
                         }
