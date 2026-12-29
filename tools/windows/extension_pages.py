@@ -55,3 +55,18 @@ def changed(before, now, box):
     other = ImageChops.difference(before.crop(box), now.crop(box)).convert("L").point(lambda v: 255 if v else 0)
     at = other.getbbox()
     return at, other.histogram()[255], (box[2] - box[0]) * (box[3] - box[1])
+
+
+def reaches_past(before, now, page):
+    """Whether what came over `page` ends beside it on every side: its edge is there, as long as the page.
+    (What is inside it can be as dark as the panels it covers.)"""
+    left, top, right, bottom = page
+    beside = 40
+    sides = [(max(left - beside, 0), top, left, bottom), (right, top, min(right + beside, before.width), bottom),
+             (left, max(top - beside, 0), right, top), (left, bottom, right, min(bottom + 4 * beside, before.height))]
+    for n, side in enumerate(sides):
+        at = changed(before, now, side)[0]
+        along = 1 if n < 2 else 0
+        if at is None or at[along + 2] - at[along] < 0.8 * (side[along + 2] - side[along]):
+            return False
+    return True

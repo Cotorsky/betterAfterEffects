@@ -9,6 +9,7 @@ the keyboard and the pointer, and quits BAE: only for a computer nobody uses.
 """
 
 import argparse
+import glob
 import json
 import os
 import shutil
@@ -17,7 +18,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "windows"))
-from extension_pages import FIELD, changed, make, where  # noqa: E402
+from extension_pages import FIELD, changed, make, reaches_past, where  # noqa: E402
 
 SIDE = 260
 COLORS = {"green": (0, 255, 0), "blue": (0, 0, 255), "red": (255, 0, 0)}
@@ -52,12 +53,6 @@ def click(x, y, right=False):
     time.sleep(0.4)
 
 
-def drag(start, end):
-    steps = "".join(f"mouse(6, {start[0] + (end[0] - start[0]) * i / 20}, {start[1] + (end[1] - start[1]) * i / 20});" for i in range(1, 21))
-    osa(EVENTS + f"mouse(5, {start[0]}, {start[1]}); mouse(1, {start[0]}, {start[1]}); delay(0.4); {steps} delay(1); mouse(2, {end[0]}, {end[1]});")
-    time.sleep(2)
-
-
 def key(name, command=False):
     osa(EVENTS + f"key({KEYS[name]}, {0x100000 if command else 0});")
     time.sleep(0.4)
@@ -71,11 +66,19 @@ def menu(*path):
     return osa(f'tell application "System Events" to tell (first process whose name is "bae" or name is "BAE") to click {item} of menu 1 of menu bar item "{path[0]}" of menu bar 1', "AppleScript")
 
 
+def frames(node):
+    """The panel groups of a layout."""
+    if "frame" in node:
+        return [node["frame"]]
+    return [f for child in node["split"]["children"] for f in frames(child)]
+
+
 class Test:
     def __init__(self, app, out, restored):
         from PIL import Image
 
         self.image, self.out, self.shots, self.failed, self.table = Image, out, 0, 0, []
+        self.pages, self.plain = {}, None
         home = os.path.join(out, "home")
         shutil.rmtree(home, ignore_errors=True)
         os.makedirs(os.path.join(home, "config"))
@@ -83,11 +86,16 @@ class Test:
         with open(os.path.join(home, "config", "preferences.json"), "w") as file:
             json.dump({"kind": "bae-preferences", "version": 1, "data": {"startup_repair.enable_home_screen": False}}, file)
         subprocess.run(["defaults", "write", "com.adobe.CSXS.12", "PlayerDebugMode", "1"], check=True)
-        log = open(os.path.join(out, "bae.txt"), "wb")
-        self.bae = subprocess.Popen([os.path.join(app, "Contents", "MacOS", "bae"), "--log", "info"], stdout=log, stderr=log, env={**os.environ, "BAE_HOME": home})
+        self.app, self.home, self.restored = app, home, restored
+        self.start()
+
+    def start(self):
+        log = open(os.path.join(self.out, "bae.txt"), "ab")
+        program = os.path.join(self.app, "Contents", "MacOS", "bae")
+        self.bae = subprocess.Popen([program, "--log", "info"], stdout=log, stderr=log, env={**os.environ, "BAE_HOME": self.home})
         self.width, self.height = [int(v) for v in osa('ObjC.import("AppKit"); const f = $.NSScreen.mainScreen.frame.size; f.width + " " + f.height').split()]
         time.sleep(25)
-        size = (int(self.width * 0.9), int(self.height * 0.8)) if restored else (self.width, self.height - 30)
+        size = (int(self.width * 0.9), int(self.height * 0.8)) if self.restored else (self.width, self.height - 30)
         osa(f'tell application "System Events" to tell (first process whose name is "bae" or name is "BAE")\nset frontmost to true\nset position of window 1 to {{0, 30}}\nset size of window 1 to {{{size[0]}, {size[1]}}}\nend tell', "AppleScript")
         self.size = size
         time.sleep(4)
@@ -118,15 +126,48 @@ class Test:
         self.failed += not good
         print("RESULT", "ok " if good else "BAD", text, flush=True)
 
-    def at(self, x, y):
-        return self.size[0] * x, 30 + self.size[1] * y
-
-    def open_page(self, name, to):
+    def open_page(self, name):
         menu("Window", "Extensions", f"Cover {name}")
-        box = until(lambda: self.page(name)[1] > 1000 and self.page(name)[0], 60)
-        assert box, f"the {name} page is not there"
-        if to:
-            drag((box[0] + 30, box[1] - 14), self.at(*to))
+        assert until(lambda: self.page(name)[1] > 1000, 60), f"the {name} page is not there"
+
+    def layout(self):
+        """The file with the workspaces, what is in it, and the layout on screen."""
+        for file in glob.glob(os.path.join(self.home, "**", "workspaces.json"), recursive=True):
+            with open(file, encoding="utf-8") as text:
+                saved = json.load(text)
+            state = saved.get("data", saved)
+            return file, saved, state["current"].get(state.get("active"), {})
+        return None, None, {}
+
+    def dock(self, side):
+        """BAE again, with the pages docked: the layout it saved, changed. (Dragging a floating window by its tab
+        moves the system's window here, whatever is under the pointer.)"""
+        if not self.pages:
+            # As they were opened: the blue one, then the green one.
+            floating = lambda: self.layout()[2].get("floating", [])  # noqa: E731
+            assert until(lambda: len(floating()) == 2, 40), "the layout with both pages is not saved"
+            self.pages = {n: f["root"]["frame"]["tabs"][0] for n, f in zip(("blue", "green"), floating())}
+            self.plain = self.layout()[2]["root"]
+        self.bae.kill()
+        self.bae.wait()
+        file, saved, layout = self.layout()
+        frame = lambda n, i: {"frame": {"id": i, "tabs": [self.pages[n]], "active": 0}}  # noqa: E731
+        root = json.loads(json.dumps(self.plain))
+        beside = [root, frame("blue", 9002)]
+        if side == "at the side":
+            beside.insert(0, frame("green", 9001))
+        else:
+            viewer = max(frames(root), key=lambda f: ("comp" in " ".join(f["tabs"]).lower(), len(f["tabs"])))
+            viewer["tabs"].append(self.pages["green"])
+            viewer["active"] = len(viewer["tabs"]) - 1
+        sizes = [900 if part is root else 260 for part in beside]
+        layout["root"], layout["floating"] = {"split": {"axis": "Row", "children": beside, "sizes": sizes}}, []
+        with open(file, "w", encoding="utf-8") as text:
+            json.dump(saved, text)
+        self.start()
+        for name in self.pages:
+            assert until(lambda n=name: self.page(n)[1] > 1000, 90), f"the {name} page is not there again"
+        time.sleep(3)
 
     def one(self, side, name, opens, closes, at):
         click(at["green"][0] + 60, at["green"][1] + 32)
@@ -143,7 +184,7 @@ class Test:
         for page, box in at.items():
             hole, count, whole = changed(before, now, box)
             of = (hole[2] - hole[0]) * (hole[3] - hole[1]) if hole else 0
-            fine = count == 0 or count >= of * 0.85 and count < whole * 0.98
+            fine = count == 0 or count >= of * 0.85 and (count < whole * 0.98 or reaches_past(before, now, box))
             row[page] = "untouched" if not count else f"{100 * count / whole:.0f} % covered" + ("" if fine else ", MORE than what is over it")
             good &= fine
         closes()
@@ -178,13 +219,11 @@ def main():
     test = Test(os.path.abspath(a.app), out, a.restored)
     try:
         test.shot("started")
-        test.open_page("blue", (0.93, 0.55))
-        test.open_page("green", (0.08, 0.3))
+        test.open_page("blue")
+        test.open_page("green")
         esc = lambda: key("esc")  # noqa: E731
         for side in ("at the side", "in the middle"):
-            if side == "in the middle":
-                box = test.page("green")[0]
-                drag((box[0] + 30, box[1] - 14), test.at(0.5, 0.4))
+            test.dock(side)
             at = {page: test.page(page)[0] for page in ("green", "blue")}
             print(side, at, flush=True)
             test.shot(side)

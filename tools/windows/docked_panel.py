@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import covered_panel as cover  # noqa: E402
 from bae_window import HOME_NEW_PROJECT, C, U, W, Bae, Results, click, until  # noqa: E402
 from change_scale import scale  # noqa: E402
-from extension_pages import FIELD, changed, make  # noqa: E402
+from extension_pages import FIELD, changed, make, reaches_past  # noqa: E402
 from panel_checks import unsigned  # noqa: E402
 from press_keys import press  # noqa: E402
 from use_mouse import Mouse  # noqa: E402
@@ -149,21 +149,6 @@ def openers(mouse, bae):
         ("Floating panel", floats, unfloats),
         ("Open file (system)", lambda: menu("File", "Open Project"), esc),
     ]
-
-
-def reaches_past(before, now, page):
-    """Whether what came over `page` ends beside it on every side: its edge is there, as long as the page.
-    (What is inside it can be as dark as the panels it covers.)"""
-    left, top, right, bottom = page
-    beside = 40
-    sides = [(max(left - beside, 0), top, left, bottom), (right, top, min(right + beside, before.width), bottom),
-             (left, max(top - beside, 0), right, top), (left, bottom, right, min(bottom + 4 * beside, before.height))]
-    for n, side in enumerate(sides):
-        at = changed(before, now, side)[0]
-        along = 1 if n < 2 else 0
-        if at is None or at[along + 2] - at[along] < 0.8 * (side[along + 2] - side[along]):
-            return False
-    return True
 
 
 def one(results, mouse, bae, pages, side, window, table):
