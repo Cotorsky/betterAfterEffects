@@ -1234,7 +1234,7 @@ impl TimelinePanel {
                             json!({"keys": [KeyRef::new(path.clone(), attr, key_now)]}),
                         );
                     } else if let Some(v) =
-                        common::current_value(self.eval.get(cx.stage), stage, path, attr, now)
+                        common::value_to_key(self.eval.get(cx.stage), stage, path, attr, now)
                     {
                         cx.invoke_with(
                             "attr.set_at",

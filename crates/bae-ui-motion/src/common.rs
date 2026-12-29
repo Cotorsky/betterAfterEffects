@@ -1503,6 +1503,19 @@ pub(crate) fn under_expression(
     has_expression(stage, path, attr).then(under)
 }
 
+/// The value a keyframe of `attr` of `path` gets that is made at comp time `now` and is to
+/// change nothing: the one there is, under the expression if it has one.
+pub(crate) fn value_to_key(
+    eval: &mut Evaluator,
+    stage: &Stage,
+    path: &PrimPath,
+    attr: &str,
+    now: Time,
+) -> Option<Value> {
+    let shown = current_value(eval, stage, path, attr, now)?;
+    Some(under_expression(stage, path, attr, now, &shown).unwrap_or(shown))
+}
+
 /// Whether an expression decides what `attr` of `path` is.
 pub(crate) fn has_expression(stage: &Stage, path: &PrimPath, attr: &str) -> bool {
     let expression = query::attr_spec(stage, path, attr).and_then(|s| s.expression.as_ref());

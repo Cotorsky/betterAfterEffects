@@ -106,3 +106,18 @@ fn layers_with_and_without_expressions_move_together() {
     assert_eq!(both(&h, &a, "transform:position")[1][..2], [140.0, 210.0]);
     assert_eq!(both(&h, &b, "transform:position")[1][..2], [380.0, 120.0]);
 }
+
+/// The Pan Behind tool moves the anchor point and the layer against it: 20 pixels to the right,
+/// both values under their expressions are 20 more (AE).
+#[test]
+fn pan_behind_moves_both_values_under_their_expressions() {
+    let mut h = H::new();
+    let a = layer(&mut h, "value + [100, 0]");
+    expression(&mut h, &a, "transform:anchor_point", "value + [10, 0]");
+    h.tools().lock().set(Tool::PanBehind);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let r = h.drag((160.0, 150.0), (180.0, 150.0), Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(both(&h, &a, "transform:anchor_point")[0][..2], [80.0, 40.0]);
+    assert_eq!(both(&h, &a, "transform:position")[0][..2], [80.0, 150.0]);
+}

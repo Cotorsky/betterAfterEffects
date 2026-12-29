@@ -257,4 +257,8 @@ fn a_number_under_an_expression_is_dragged_and_typed() {
     h.session().lock().scrub = None;
     h.apply(&h.edit(&a, POS, Edit::Commit(value(90.0, 150.0))));
     assert_eq!(own(&h), value(90.0, 150.0), "typed");
+    // A keyframe made there (the diamond, Add Keyframe) keeps it, too.
+    let mut eval = bae_anim::Evaluator::new();
+    let keyed = common::value_to_key(&mut eval, &h.stage, &a, POS, Time::ZERO);
+    assert_eq!(keyed, Some(value(90.0, 150.0)));
 }
