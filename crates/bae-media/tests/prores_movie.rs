@@ -23,13 +23,17 @@ const PROFILES: [(ProResProfile, &str); 6] = [
 ];
 const FRAMES: u32 = 7;
 
-/// Frame `n` as bar code, 16 bit; the alpha rises from the left to the right.
-fn coded_frame(n: u32, [width, height]: [u32; 2]) -> CpuFrame {
+/// Frame `n` as bar code, 16 bit; with `clear` the alpha rises from the left to the right. (A
+/// movie without alpha shows that over black: the bars on the left would not be seen.)
+fn coded_frame(n: u32, [width, height]: [u32; 2], clear: bool) -> CpuFrame {
     let mut data = Vec::new();
     for _ in 0..height {
         for x in 0..width {
             let [r, g, b, _] = code_pixel(n, x, width).map(|v| u16::from(v) * 257);
-            let alpha = (x * 65535 / width.max(2).saturating_sub(1)).min(65535) as u16;
+            let alpha = match clear {
+                true => (x * 65535 / width.max(2).saturating_sub(1)).min(65535) as u16,
+                false => u16::MAX,
+            };
             data.extend([r, g, b, alpha].into_iter().flat_map(u16::to_ne_bytes));
         }
     }
@@ -72,7 +76,9 @@ fn every_profile_is_read_with_its_alpha_tags_and_sound() {
             settings.audio = Some(sound);
             let mut encoder = AnimationFormat.create(&settings).unwrap();
             for n in 0..FRAMES {
-                encoder.push_frame_owned(coded_frame(n, size)).unwrap();
+                encoder
+                    .push_frame_owned(coded_frame(n, size, deep))
+                    .unwrap();
             }
             let samples = (0..2 * 9600).map(|i| (i as f32 * 0.02).sin() * 0.5);
             let sound = AudioBuffer {
@@ -139,7 +145,7 @@ fn a_movie_of_more_than_4_gib() {
     let mut encoder = AnimationFormat.create(&settings).unwrap();
     // Noise is what takes most; its alpha says which frame it is.
     let mut seed = 1_u64;
-    let mut noise = coded_frame(0, [width, height]);
+    let mut noise = coded_frame(0, [width, height], true);
     for value in noise.data.as_chunks_mut::<2>().0 {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         *value = ((seed >> 40) as u16).to_ne_bytes();
@@ -171,7 +177,7 @@ fn a_movie_of_more_than_4_gib() {
 fn how_fast() {
     let dir = tempfile::tempdir().unwrap();
     let size @ [width, height] = [3840, 2160];
-    let mut frame = coded_frame(5, size);
+    let mut frame = coded_frame(5, size, true);
     // Waves with some grain.
     let mut seed = 1_u64;
     for (i, pixel) in frame.data.as_chunks_mut::<8>().0.iter_mut().enumerate() {
