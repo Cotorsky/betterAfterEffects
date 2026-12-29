@@ -537,6 +537,7 @@ impl TextLayout {
 
     /// The text without the glyphs that do not show in `within` once `matrix` places it; those
     /// of runs that `keep` says are all there.
+    #[cfg(feature = "render")]
     pub(crate) fn shown_in(
         &self,
         matrix: Affine,
