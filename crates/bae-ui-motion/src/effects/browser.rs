@@ -714,7 +714,7 @@ impl Panel for EffectsPanel {
                     }
                 }
                 // Not here: perhaps there.
-                if searching {
+                if !query.is_empty() {
                     ui.add_space(8.0);
                     market = widgets::link(ui, tr(MARKET)).clicked();
                 }
