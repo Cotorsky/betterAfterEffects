@@ -1725,7 +1725,7 @@ fn edits_that_are_only_heard_leave_what_is_drawn() {
     let later = Value::Time(p.rate.frame_to_time(3));
     let quiet = Value::Vec2([-6.0, -6.0]);
     let solid = p.solid.clone();
-    let mut edit = |p: &mut Playing, path: &PrimPath, attr: &str, value: &Value| {
+    let edit = |p: &mut Playing, path: &PrimPath, attr: &str, value: &Value| {
         p.h.run("attr.set", json!({"path":path,"attr":attr,"value":value}));
         played(p)
     };
