@@ -323,9 +323,8 @@ fn blocked_message(path: &Path) -> String {
     )
 }
 
-/// Why a plug-in file whose effects crashed the runner `times` starts in a
-/// row is not loaded (`why`: how the runner ended this time), and when it
-/// is tried again.
+/// Why a plug-in file that did not answer when its effects were read is not loaded (`why`: how
+/// long it was waited for), and when it is tried again.
 fn silent_message(path: &Path, why: &str) -> String {
     format!(
         "{}: {SILENT} ({why}); tried again, after all others, when BAE next starts",
@@ -333,6 +332,9 @@ fn silent_message(path: &Path, why: &str) -> String {
     )
 }
 
+/// Why a plug-in file whose effects crashed the runner `times` starts in a
+/// row is not loaded (`why`: how the runner ended this time), and when it
+/// is tried again.
 fn crash_message(path: &Path, why: Option<&str>, times: u32) -> String {
     let why = why.map_or_else(String::new, |w| format!(" ({w})"));
     if times >= CRASHES_BEFORE_GIVING_UP {

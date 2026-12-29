@@ -455,6 +455,45 @@ mod tests {
         scan.join().unwrap();
     }
 
+    /// An effect in another project that this one references is one of its own: what is
+    /// referenced there in turn, too.
+    #[test]
+    fn effects_of_referenced_projects_are_used() {
+        let registry = bae_model::CommandRegistry::with_builtins();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        // A robot with one effect, and a friend from another project.
+        let project = |effect: &str, friend: Option<(&str, Stage)>| {
+            let mut stage = Stage::new();
+            let mut run = |id: &str, params: serde_json::Value| {
+                registry.execute(&mut stage, &author, id, params).unwrap();
+            };
+            let create = |path: &str, kind: &str| json!({"path": path, "prim_type": kind});
+            run("prim.create", create("/robot", "Layer"));
+            run("prim.create", create("/robot/effect", "Effect"));
+            run(
+                "attr.set",
+                json!({"path": "/robot/effect", "attr": "match_name",
+                    "value": {"type": "string", "value": effect}}),
+            );
+            if let Some((file, other)) = friend {
+                run("prim.create", create("/robot/friend", "Layer"));
+                let from = json!([{"project": file, "prim": "/robot"}]);
+                run(
+                    "prim.set_references",
+                    json!({"path": "/robot/friend", "references": from}),
+                );
+                stage.attach_project(file, other);
+            }
+            stage
+        };
+        let far = project("Vendor Far", None);
+        let near = project("Vendor Near", Some(("Far.bae", far)));
+        let own = project("Vendor Own", Some(("Near.bae", near)));
+        let mut used = effects_used(&own);
+        used.sort_unstable();
+        assert_eq!(used, ["Vendor Far", "Vendor Near", "Vendor Own"]);
+    }
+
     fn active(app: &App) -> Option<String> {
         let s = app.resource::<SharedSession>().unwrap().lock();
         s.active_comp.as_ref().map(ToString::to_string)
