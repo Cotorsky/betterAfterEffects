@@ -1198,7 +1198,9 @@ pub(crate) fn value_editor_styled(
         _ => {}
     }
     ui.data_mut(|d| match &out {
-        Edit::Live(_) if linked => d.insert_temp(begun, start),
+        Edit::Live(_) if linked => {
+            d.insert_temp(begun, start);
+        }
         _ => d.remove::<[f64; 3]>(begun),
     });
     out
