@@ -233,8 +233,16 @@ const ZH: &[(&str, &str)] = &[
         "“{parameter}”同时被别人改过，已用插件窗口里的值。",
     ),
     (
+        crate::mcp_cli::NOT_LESS,
+        "连到打开着的窗口的 AI 和你一样直接改工程，不能限制成只提方案或只读。要限制，就不开窗口，用 bae mcp 工程文件；要连窗口，就去掉 --permission。",
+    ),
+    (
         crate::mcp_cli::LOST,
         "工程里还有没存的改动，随这次运行一起丢掉了。脚本可以存盘：app.project.save(new File(路径))。",
+    ),
+    (
+        crate::cep::ENDED,
+        "这个面板的网页自己退出了好几次，不再打开。关掉面板再打开，可以重试。",
     ),
     ("Plug-in dialog failed.", "插件对话框调用失败。"),
     ("Opening plug-in dialog…", "正在打开插件窗口…"),
@@ -248,6 +256,10 @@ const ZH: &[(&str, &str)] = &[
     ),
     ("The plug-in returned no changes.", "插件未返回修改。"),
     (
+        "The window of the plug-in “{name}” does not respond, and BAE cannot be used while it is open.\n\nEnd the plug-in? What you changed in its window is lost. Your project stays as it is and can be saved.",
+        "插件“{name}”的窗口没有响应，它开着的时候 BAE 也用不了。\n\n要结束这个插件吗？在它窗口里改的会丢掉，工程不受影响，可以接着保存。",
+    ),
+    (
         "“{layer}” has too many shapes to be drawn: it is missing in the picture.",
         "“{layer}”的图形太多，画不出来，画面里没有这一层。",
     ),
@@ -258,6 +270,12 @@ const ZH: &[(&str, &str)] = &[
         "效果：新增 {found} 个，去掉 {gone} 个。菜单里的脚本：{scripts} 个。",
     ),
     // A user's edit of what an agent proposed (`EditNote`, status bar).
+    (
+        crate::ui::STAYED[0],
+        "有 {count} 个合成里有你做的东西，留下来了",
+    ),
+    (crate::ui::STAYED[1], "有 {count} 个图层你改过，留下来了"),
+    (crate::ui::STAYED[2], "有 {count} 样东西你正在用，留下来了"),
     (
         "Took over {agent}’s proposal for “{property}”",
         "已接手 {agent} 对“{property}”的提议",
@@ -302,17 +320,63 @@ const ZH: &[(&str, &str)] = &[
         "Restart BAE with installed plugins disabled for this session?",
         "重新启动 BAE，并在本次运行中停用已安装的插件？",
     ),
+    ("Choose a Performance Level", "选一个性能档位"),
+    ("Start Using BAE", "开始使用"),
+    ("Automatic (recommended)", "自动（推荐）"),
+    ("This computer: {level}", "这台电脑用“{level}”"),
+    ("Keep my settings", "保留我现在的设置"),
     (
-        "BAE is using software rendering. Check that a hardware GPU driver is available.",
-        "BAE 正在使用软件渲染。请检查显卡驱动是否可用。",
+        "Exports are the same. You can change it in Preferences.",
+        "导出都一样，以后在首选项里能改",
+    ),
+    (
+        "No graphics card, or less than {b} GB",
+        "没有独立显卡，或显存不到 {b} GB",
+    ),
+    ("Less than {b} GB of memory", "内存不到 {b} GB"),
+    ("{a} to {b} GB", "{a} 到 {b} GB"),
+    ("{a} GB and more", "{a} GB 以上"),
+    ("No graphics card was found", "没有找到显卡"),
+    ("{card}, {n} GB", "{card}，{n} GB"),
+    ("{card}, {n} GB of memory", "{card}，{n} GB 内存"),
+    ("Drawn layers", "画好的图层"),
+    ("Decoded footage", "解码好的素材"),
+    ("Most: {program}", "最多的是 {program}"),
+    ("Other programs", "其他程序"),
+    ("Free", "空闲"),
+    ("Use a Lower Performance Level", "换成低一档"),
+    (
+        "BAE found no graphics card it can use: the processor draws, which is much slower. If this computer has one, update its driver.",
+        "没有能用的显卡，BAE 让处理器来画，会慢很多。电脑上有显卡的话，请更新显卡驱动。",
     ),
     (
         "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.",
         "显卡停止了响应。BAE 已重新连接显卡；工程没有改动，缓存的帧已清空。",
     ),
     (
+        crate::shell::GPU_GONE_KEPT,
+        "显卡驱动停了，没存的改动已经留了一份，下次打开 BAE 时可以恢复。",
+    ),
+    (
+        crate::shell::GPU_GONE_NOT_KEPT,
+        "显卡驱动停了，BAE 只能退出。上次保存以后的改动没能存下来：{why}",
+    ),
+    (crate::shell::GPU_GONE, "显卡驱动停了，BAE 只能退出。"),
+    (
+        crate::shell::NO_CARD,
+        "没有找到能用的显卡，BAE 打不开。请更新显卡驱动，或者重启电脑再试。",
+    ),
+    (
         "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.",
         "显存不足：分几次画，会慢一些；画不出来的停在上一帧。工程没有受影响，可以照常保存。",
+    ),
+    (
+        "The graphics card's memory is not enough: BAE uses the computer's memory as well, which is slower.",
+        "显存不够，用了内存，会慢一些。",
+    ),
+    (
+        "BAE could not start with the graphics card “{card}” and has gone back to Automatic (Preferences > Memory & CPU).",
+        "用显卡“{card}”启动不了，BAE 已改回“自动”（首选项 > 内存和 CPU）。",
     ),
     (
         "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.",
@@ -438,6 +502,10 @@ const ZH: &[(&str, &str)] = &[
     (
         crate::ui::crash_repair::MESSAGE,
         "我们检测到您的上次会话发生崩溃。崩溃可能是由存在缺陷的增效工具引起。我们建议启动安全模式会话以诊断问题。在安全模式会话期间，不会加载已安装的增效工具。",
+    ),
+    (
+        crate::ui::crash_repair::CARD_MESSAGE,
+        "上次打开时显卡驱动停了，BAE 只能退出。",
     ),
     (
         crate::ui::crash_repair::COPY_SAVED,
@@ -791,10 +859,6 @@ const ZH: &[(&str, &str)] = &[
         "“{detail}” takes too long on this graphics card and could hang the computer. Its plug-in was switched off: Window > Plug-in Market > Installed.",
         "“{detail}”在这块显卡上太慢，可能卡住电脑，它的插件已停用。在“窗口 > 插件市场 > 已安装”里能看到。",
     ),
-    (
-        "GPU-first motion graphics and compositing.",
-        "以 GPU 为基础的动态图形与合成应用。",
-    ),
     ("Save Anyway", "仍然保存"),
 ];
 
@@ -869,6 +933,8 @@ mod tests {
     #[test]
     fn file_menu_and_dialog_strings_have_chinese() {
         register_tables();
+        // (Its module brings them to the program.)
+        bae_ui_market::register_words();
         let mut strings: Vec<String> = crate::shell::file_menu_titles();
         strings.extend(
             [
@@ -894,6 +960,7 @@ mod tests {
                 "Revert",
                 "Crash Repair Options",
                 crate::ui::crash_repair::MESSAGE,
+                crate::ui::crash_repair::CARD_MESSAGE,
                 crate::ui::crash_repair::COPY_SAVED,
                 "Start in Safe Mode",
                 "Continue",
@@ -980,7 +1047,7 @@ mod tests {
             ];
             strings.extend(texts.map(String::from));
             use crate::plugin_waits as w;
-            strings.extend([w::ASKS, w::IS_OPEN, w::SILENT, w::OPEN].map(String::from));
+            strings.extend([w::ASKS, w::IS_OPEN, w::SILENT, w::OPEN, w::CLOSE].map(String::from));
         }
         {
             use crate::unlike_illustrator as u;
@@ -1077,6 +1144,22 @@ mod tests {
         );
         assert!(two.contains("and 1 more"), "{two}");
         assert!(crate::ui::edit_notice(&stage, &[]).is_empty());
+        let stayed = |holds: &[&PrimPath], used: &[&PrimPath]| EditNote::Stayed {
+            proposal: SublayerId::new("agent/claude").unwrap(),
+            holds: holds.iter().map(|p| (*p).clone()).collect(),
+            used: used.iter().map(|p| (*p).clone()).collect(),
+        };
+        let said = |holds: &[&PrimPath], used: &[&PrimPath]| {
+            crate::ui::edit_notice(&stage, &[stayed(holds, used)])
+        };
+        assert_eq!(
+            said(&[&path, &path], &[]),
+            "Layers kept, since you changed them: 2"
+        );
+        assert_eq!(said(&[], &[&path]), "Items kept, since you use them: 1");
+        for key in crate::ui::STAYED {
+            assert!(ZH.iter().any(|(k, _)| *k == key), "{key}");
+        }
         for key in [
             "Took over {agent}’s proposal for “{property}”",
             "Took over {agent}’s proposal for “{property}” and {count} more",

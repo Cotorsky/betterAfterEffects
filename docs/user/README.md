@@ -103,9 +103,9 @@
 
 ### 插件和插件市场
 
-市场里的点一下就装好；你电脑上的 AE 插件接着用。
+自带的装好就能用，市场里还有更多；你电脑上的 AE 插件接着用。
 
-- [插件市场](plugin-market.md)（0.2.7 起）
+- [插件市场](plugin-market.md)
 - [AE 插件、脚本和扩展面板](ae-plugins.md)
 - [自己做一个插件](../plugins/README.md)
 
@@ -118,7 +118,7 @@
 直接打开 .aep，改完存回去。你的快捷键和工作区也能搬。
 
 - [打开和存回 AE 工程](ae-interop.md)
-- [搬 AE 的设置、快捷键和工作区](ae-interop.md#把-ae-的首选项快捷键工作区和脚本面板搬过来)（0.2.7 起）
+- [搬 AE 的设置、快捷键和工作区](ae-interop.md#把-ae-的首选项快捷键工作区和脚本面板搬过来)
 - [AE 的动画预设](animation-presets.md)
 
 </td>
@@ -134,7 +134,7 @@
 - [导出 mp4](in-app-tutorials.md#导出)
 - [播放和预览](preview.md)
 - [素材太大，用代理](proxies.md)
-- [H.265 和别的视频格式](h265.md)　·　[无损 MOV](lossless-mov.md)
+- [H.265 和别的视频格式](h265.md)　·　[ProRes](prores.md)　·　[无损 MOV](lossless-mov.md)
 
 </td>
 <td width="50%" valign="top">
@@ -180,7 +180,7 @@
 
 ## 这一版有什么新的
 
-[0.2.6 的发布说明](../releases/0.2.6.md)，更早的在[更新记录](../../CHANGELOG.md)里。标着“0.2.7 起”的，下一版才有。
+[0.2.8](../releases/0.2.8.md) 和 [0.2.7](../releases/0.2.7.md) 的发布说明，更早的在[更新记录](../../CHANGELOG.md)里。
 
 ---
 

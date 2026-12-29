@@ -325,6 +325,8 @@ pub(crate) struct DisplayOutput {
     uniform: wgpu::Buffer,
     /// Viewer display colour management ([`Renderer::set_display_transform`]).
     color: Option<Arc<crate::display_color::DisplayColor>>,
+    /// That is still being compiled (on the UI thread): the frame is incomplete.
+    waits: bool,
 }
 
 impl DisplayOutput {
@@ -339,7 +341,9 @@ impl DisplayOutput {
         image: &GpuImage,
         incomplete: bool,
     ) -> OutputTarget {
-        if incomplete && let Some(target) = self.available {
+        if (incomplete || self.waits)
+            && let Some(target) = self.available
+        {
             return target;
         }
         let [w, h] = self.grid.map_or_else(|| image.texel_size(), |g| g.size);
@@ -464,12 +468,12 @@ pub struct PreparedFrame {
 
 /// How much of the GPU's memory an image an effect asks for may take: a third of what BAE
 /// may use of the card's own, a gigabyte at least. (Not of what the system lets it use
-/// now, which gets less as other programs take theirs.)
+/// now, which gets less as other programs take theirs; nor does the performance level
+/// matter: it shows in the picture.)
 fn largest_image() -> Option<u64> {
     #[cfg(feature = "media")]
     {
-        use bae_media::memory::{gpu_memory, max_percent};
-        gpu_memory().map(|m| (m.total / 300 * u64::from(max_percent())).max(1 << 30))
+        bae_media::memory::gpu_memory().map(|m| (m.total / 300 * 80).max(1 << 30))
     }
     #[cfg(not(feature = "media"))]
     None
@@ -498,11 +502,15 @@ pub(crate) fn no_memory() -> RenderError {
 
 /// Which other programs have the card's memory, for an error; empty if none stands out.
 fn who_has_it() -> String {
+    let computer = match bae_gpu::small_card() {
+        true => ", and the computer has too little free memory to help out",
+        false => "",
+    };
     #[cfg(feature = "media")]
     if let Some(crowded) = bae_media::memory::crowded_now() {
-        return format!(": {}", crowded.who());
+        return format!("{computer}: {}", crowded.who());
     }
-    String::new()
+    computer.to_owned()
 }
 
 struct Built {
@@ -1285,13 +1293,25 @@ impl Renderer {
             Plan::Build(frames) => (frames, None),
             built => (None, Some(built)),
         };
-        for squeezed in 1..=TRIES {
+        // (On a small card what the last frame did without: 0 on any other.)
+        let first = crate::strain::level();
+        if first > 0 {
+            crate::exec::squeeze(first);
+        }
+        for squeezed in first + 1..=TRIES {
             self.hold_back()?;
+            let only_on_the_card = crate::strain::only_on_the_card(squeezed - 1);
             let failed = bae_gpu::out_of_memory_errors();
             let faults = bae_gpu::Faults::begin();
-            let look = output
-                .as_ref()
-                .map(|o| (o.grid, o.format, o.uniform.clone(), o.color.clone()));
+            let look = output.as_ref().map(|o| {
+                (
+                    o.grid,
+                    o.format,
+                    o.uniform.clone(),
+                    o.color.clone(),
+                    o.waits,
+                )
+            });
             let once = built.is_some();
             let done = if let Some(built) = built.take() {
                 self.render_until_done(comp, request, built, output.take(), shown)
@@ -1302,7 +1322,9 @@ impl Renderer {
                 };
                 self.render_until_done(comp, request, again, output.take(), shown)
             };
+            drop(only_on_the_card);
             if bae_gpu::out_of_memory_errors() == failed && !faults.any() {
+                crate::strain::drawn(squeezed - 1);
                 if squeezed > 1 {
                     crate::exec::squeeze(0);
                 }
@@ -1316,6 +1338,7 @@ impl Renderer {
             // (What it holds is not free, and would be drawn into again.)
             drop(done);
             self.give_all_back();
+            crate::strain::failed(squeezed - 1, !crate::is_interactive_thread());
             if crate::is_interactive_thread() {
                 return Err(RenderError::Unfinished("graphics memory".into()));
             }
@@ -1324,12 +1347,13 @@ impl Renderer {
             }
             self.gpu.wait_idle()?;
             crate::exec::squeeze(squeezed);
-            output = look.map(|(grid, format, uniform, color)| DisplayOutput {
+            output = look.map(|(grid, format, uniform, color, waits)| DisplayOutput {
                 grid,
                 available: None,
                 format,
                 uniform,
                 color,
+                waits,
             });
         }
         crate::exec::squeeze(0);
@@ -1360,6 +1384,8 @@ impl Renderer {
                 // (However long that takes: it draws all the while.)
                 self.gpu.wait_idle()?;
                 self.give_all_back();
+                self.gpu.wait_idle()?;
+            } else if bae_media::memory::borrows_much() {
                 self.gpu.wait_idle()?;
             } else if bae_media::memory::gpu_memory().is_some_and(|m| m.used > m.limit()) {
                 let began = Instant::now();
@@ -1402,9 +1428,15 @@ impl Renderer {
         let mut output = output;
         loop {
             // For another turn.
-            let look = output
-                .as_ref()
-                .map(|o| (o.grid, o.format, o.uniform.clone(), o.color.clone()));
+            let look = output.as_ref().map(|o| {
+                (
+                    o.grid,
+                    o.format,
+                    o.uniform.clone(),
+                    o.color.clone(),
+                    o.waits,
+                )
+            });
             let plan = Plan::Build(Some(&mut *frames));
             let (frame, target) = self.render_once(comp, request, plan, output, shown)?;
             if !self.unfinished
@@ -1413,12 +1445,13 @@ impl Renderer {
             {
                 return Ok((frame, target));
             }
-            output = look.map(|(grid, format, uniform, color)| DisplayOutput {
+            output = look.map(|(grid, format, uniform, color, waits)| DisplayOutput {
                 grid,
                 available: target,
                 format,
                 uniform,
                 color,
+                waits,
             });
         }
     }
@@ -1432,7 +1465,10 @@ impl Renderer {
         shown: Option<u64>,
     ) -> Result<(RenderedFrame, Option<OutputTarget>), RenderError> {
         self.unfinished = false;
-        (self.pipelines).begin_frame(request.purpose == crate::RenderPurpose::Final);
+        let waits = output.as_ref().is_some_and(|output| output.waits);
+        let last = request.purpose == crate::RenderPurpose::Final;
+        self.pipelines.begin_frame(last);
+        let _all_alike = bae_gpu::draws::waiting(last);
         self.forget_stopped();
         self.follow_gpu_memory();
         #[cfg(feature = "media")]
@@ -1466,10 +1502,10 @@ impl Renderer {
                     warnings: Vec::new(),
                     effect_shortages: Vec::new(),
                     footage_failures: Vec::new(),
-                    incomplete: false,
+                    incomplete: waits,
                     layer_times: Vec::new(),
                     layer_gpu_times: Vec::new(),
-                    content_key: self.roots.get(key).copied(),
+                    content_key: self.roots.get(key).copied().filter(|_| !waits),
                 },
                 output,
             ));
@@ -1566,10 +1602,10 @@ impl Renderer {
                     warnings,
                     effect_shortages: Vec::new(),
                     footage_failures: Vec::new(),
-                    incomplete: false,
+                    incomplete: waits,
                     layer_times: Vec::new(),
                     layer_gpu_times: Vec::new(),
-                    content_key: Some(root),
+                    content_key: (!waits).then_some(root),
                 },
                 output,
             ));
@@ -1706,10 +1742,10 @@ impl Renderer {
                 effect_failures,
                 effect_shortages,
                 footage_failures,
-                incomplete,
+                incomplete: incomplete || waits,
                 layer_times: layer_times(&graph, &executed.node_times),
                 layer_gpu_times: self.gpu_times.clone(),
-                content_key: root.filter(|_| !incomplete),
+                content_key: root.filter(|_| !incomplete && !waits),
             },
             output,
         ))
@@ -1982,6 +2018,12 @@ impl Renderer {
         });
     }
 
+    /// The transform of [`Self::set_display_transform`] is still being compiled for the UI
+    /// thread: what was converted last has not gone through it.
+    pub fn display_waits(&self) -> bool {
+        (self.display_color.as_ref()).is_some_and(|state| state.prepared.is_none())
+    }
+
     /// Converts to RGBA8. Return the display target here only after its consumers have released it.
     pub fn output_texture(
         &mut self,
@@ -2078,7 +2120,7 @@ impl Renderer {
             *previous = params;
         }
         // Display colour management (its pipeline may still compile: the
-        // frame is shown unconverted until then).
+        // frame is incomplete until then).
         let color = match &mut self.display_color {
             Some(state) => {
                 if state.prepared.is_none() {
@@ -2103,6 +2145,7 @@ impl Renderer {
             available,
             format,
             uniform: uniform.clone(),
+            waits: self.display_color.is_some() && color.is_none(),
             color,
         }
     }

@@ -168,10 +168,11 @@ def steps(bae, project, picture, results):
         seen |= {n[len("Install "):] for n in d.names("^Install (?!from )")}
         d.hand.wheel(d.cards(), -3)
     bae.shot("the end of the list")
-    results.add(len(seen) == 19, f"all of what BAE came with is there: {len(seen)}: {sorted(seen)}")
+    # (Its effects and presets are not to be installed: they are part of it.)
+    results.add(len(seen) == 6, f"all of what BAE came with is there: {len(seen)}: {sorted(seen)}")
 
-    # An effect, presets and a script.
-    for name, plugin in (("Halftone", "org.bae.halftone"), ("Entrances and Exits", "org.bae.entrances"), ("Stagger Layers", "org.bae.stagger")):
+    # A template and a script.
+    for name, plugin in (("Lower Thirds", "org.bae.lower-thirds"), ("Stagger Layers", "org.bae.stagger")):
         d.push(f"^Install {name}$")
         if plugin == "org.bae.stagger":
             asked = until(lambda: d.rects("^Allow and Install$"), 30, None)
@@ -182,12 +183,13 @@ def steps(bae, project, picture, results):
         there = until(lambda: installed(bae, plugin) and not d.rects(f"^(Install|Stop) {name}$"), 60, None)
         results.add(bool(there), f"{name} is installed")
     d.settle()
-    bae.shot("installed three")
+    bae.shot("installed two")
     d.close_market()
 
     # They are used.
     d.ready(picked("Red"))
-    plain = red(d)
+    # (The picture is behind: the market is still to be seen for a while.)
+    plain = until(lambda: red(d), 60, None) or 0
     d.menu("Effect", "Stylize", "Halftone")
     until(lambda: "Halftone" in has(d, "Red"), 30, None)
     # (In its own inks there is no red.)
@@ -204,7 +206,7 @@ def steps(bae, project, picture, results):
     results.add(has(d, "Green") != empty, f"a preset is found, and a layer has it: {empty} to {has(d, 'Green')}")
     d.ready("; ".join(picked(n) for n in ("Red", "Green", "Blue")))
     before = ask(d, STARTS)
-    d.menu("Animation", "BAE Tools", "Stagger Down by One Frame")
+    d.menu("Animation", "Script Tools", "Stagger Down by One Frame")
     moved = until(lambda: ask(d, STARTS) != before, 30, None)
     bae.shot("staggered")
     results.add(bool(moved), f"the script is in the menu, and moves the layers: {before} to {ask(d, STARTS)}")
@@ -222,15 +224,15 @@ def steps(bae, project, picture, results):
     results.add(bool(until(off, 30, None)), "the effect is switched off")
     d.settle()
     bae.shot("switched off")
-    for name, plugin in (("Entrances and Exits", "org.bae.entrances"), ("Halftone", "org.bae.halftone")):
+    for name, plugin in (("Lower Thirds", "org.bae.lower-thirds"), ("Stagger Layers", "org.bae.stagger")):
         d.push(f"^Remove\\.\\.\\. {re.escape(name)}$")
         d.push(f"^Remove {re.escape(name)}$")
         gone = until(lambda: not installed(bae, plugin), 30, None)
         results.add(bool(gone), f"{name} is removed")
     d.close_market()
-    d.settle()
+    until(lambda: red(d) > plain / 2, 60, None)
     bae.shot("without the effect")
-    results.add(red(d) > plain / 2, f"the layer is drawn without the effect now: red {red(d)}")
+    results.add(bool(until(lambda: red(d) > plain / 2, 60, None)), f"the layer is drawn without the effect now: red {red(d)}")
     results.add("Halftone" in has(d, "Red"), "and still has it, for when it is there again")
 
     # The connection is back. Nobody clicks anything.

@@ -205,6 +205,27 @@ pub fn newest_ae() -> Option<PathBuf> {
     newest_of(installed_ae())
 }
 
+/// The file After Effects is started from: that of the newest one here, or where that of
+/// `year` would be.
+pub fn ae_program(year: u32) -> PathBuf {
+    let usual = || applications().join(format!("Adobe After Effects {year}"));
+    let app = newest_ae().unwrap_or_else(usual);
+    if cfg!(windows) {
+        return AfterEffects { year, app }.program().join(PROGRAM);
+    }
+    let mut bundle = app.file_name().unwrap_or_default().to_owned();
+    bundle.push(".app");
+    app.join(bundle).join("Contents/MacOS/After Effects")
+}
+
+/// The folder applications are installed in.
+fn applications() -> PathBuf {
+    match cfg!(windows) {
+        true => program_files().join("Adobe"),
+        false => PathBuf::from("/Applications"),
+    }
+}
+
 fn newest_of(installed: Vec<AfterEffects>) -> Option<PathBuf> {
     let there = installed.into_iter().rev().find(AfterEffects::is_there);
     there.map(|ae| ae.app)
@@ -214,12 +235,7 @@ fn newest_of(installed: Vec<AfterEffects>) -> Option<PathBuf> {
 /// installed in, and, on Windows, wherever its installer says it put one, or Windows
 /// starts one from.
 fn installed_ae() -> Vec<AfterEffects> {
-    let apps = if cfg!(windows) {
-        program_files().join("Adobe")
-    } else {
-        PathBuf::from("/Applications")
-    };
-    let mut found = ae_in(&apps);
+    let mut found = ae_in(&applications());
     found.extend(registry::installed_ae());
     for app in registry::started().filter_map(|command| app_of(&command)) {
         if !found.iter().any(|ae| same(&ae.app, &app)) {
@@ -748,6 +764,17 @@ mod preset_tests {
             (format!("After Effects {year}"), app.join(inner))
         };
         assert_eq!(found, [of("2026"), of("2025")]);
+    }
+
+    /// After Effects' program is where that of the year is put, if there is none.
+    #[test]
+    fn the_program_is_named_without_an_after_effects() {
+        let program = ae_program(2026);
+        let inner = match cfg!(windows) {
+            true => r"Support Files\AfterFX.exe",
+            false => "Contents/MacOS/After Effects",
+        };
+        assert!(program.ends_with(inner), "{program:?}");
     }
 
     /// The user's own presets are in the documents, by version, under a name

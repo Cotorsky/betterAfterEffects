@@ -60,6 +60,8 @@ mod win_keys;
 mod win_menu_colors;
 #[cfg(windows)]
 mod win_save;
+#[cfg(windows)]
+mod win_stuck;
 mod window_state;
 
 // The menu acceptance tests check the same labels as the native menu.
@@ -75,8 +77,8 @@ use anyhow::Context as _;
 use bae_app::{App, AppBuilder, AppModule};
 use bae_gpu::viewport::{ViewportTextureId, ViewportTextureRegistry};
 use bae_gpu::{
-    DeviceLostSubscription, GpuContext, GpuContextDescriptor, GpuError, PresentModePreference,
-    SurfaceColorPreference, SurfaceOptions, WindowSurface, wgpu,
+    AdapterSelection, DeviceLostSubscription, GpuContext, GpuContextDescriptor, GpuError,
+    PresentModePreference, SurfaceColorPreference, SurfaceOptions, WindowSurface, wgpu,
 };
 use bae_platform::single_instance::SingleInstanceError;
 use bae_platform::{AppDirs, GlobalOptions, SettingsFile, SingleInstance, clipboard, crash};
@@ -98,13 +100,38 @@ use bae_ui::dialog::{Alert, AlertButton, AlertKind};
 const CANCEL_SAVE: &str = "file.cancel_save";
 /// The alert after a failed GPU allocation.
 pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.";
+/// `BAE_DEBUG_LOSE_CARD=<file>`: once the file is there the device is removed as by the
+/// system; while `gone` is in it no other is found. For `tools/windows/card_gone.py`.
+const DEBUG_LOSE_CARD: &str = "BAE_DEBUG_LOSE_CARD";
+/// BAE ends: the card was lost and cannot be had again. What became of the open project,
+/// or that there was none.
+pub(crate) const GPU_GONE_KEPT: &str = "The graphics driver stopped. A copy of what was not saved is kept, and can be restored the next time BAE starts.";
+pub(crate) const GPU_GONE_NOT_KEPT: &str = "The graphics driver stopped, and BAE has to end. What was changed since the project was last saved could not be kept: {why}";
+pub(crate) const GPU_GONE: &str = "The graphics driver stopped, and BAE has to end.";
+/// BAE does not start.
+pub(crate) const NO_CARD: &str = "BAE found no graphics card it can use and cannot start. Update the graphics driver, or restart the computer.";
 /// Other programs have the graphics card's memory, and BAE gave some back for them.
 pub(crate) const CROWDED_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.";
 /// The same, where the program that has most is known.
 pub(crate) const CROWDED_BY_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory, {program} the most ({most}). BAE takes less for now and is slower.";
+/// The card chosen in Preferences was given up (`graphics_card`).
+pub(crate) const CARD_NOTICE: &str = "BAE could not start with the graphics card “{card}” and has gone back to Automatic (Preferences > Memory & CPU).";
 pub(crate) const GPU_MEMORY_NOTICE: &str = "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.";
+/// Part of what BAE draws with is in the computer's memory ([`bae_media::memory::take_borrowed`]).
+pub(crate) const BORROWED_NOTICE: &str = "The graphics card's memory is not enough: BAE uses the computer's memory as well, which is slower.";
 use bae_ui::history::HistoryLog;
 use window_state::{WindowState, WorkbenchSettings};
+
+/// Environment variable: the window of the first start shows although BAE has a home of its
+/// own ([`starts_for_its_user`]).
+const FIRST_START_ENV: &str = "BAE_FIRST_START";
+
+/// Whether the user starts BAE, not a script or a test: those give it a home of its own.
+fn starts_for_its_user() -> bool {
+    let set = |name| std::env::var_os(name).is_some();
+    let measures = set("BAE_PLAY_REPORT");
+    set(FIRST_START_ENV) || !set(bae_platform::dirs::HOME_ENV) && !measures
+}
 
 /// [`CROWDED_NOTICE`] with its numbers.
 fn crowded_notice(crowded: &bae_media::memory::Crowded) -> String {
@@ -296,6 +323,36 @@ pub(crate) fn media_folders(
         &folder("disk.media_cache_database_folder"),
         &folder("disk.media_cache_folder"),
     )
+}
+
+/// What BAE says when it ends for want of a graphics card, by what became of the project.
+fn last_words(outcomes: &[crash::EmergencyOutcome]) -> String {
+    match crate::emergency::of_the_project(outcomes) {
+        Some(Ok(_)) => tr(GPU_GONE_KEPT).to_owned(),
+        Some(Err(why)) => tr(GPU_GONE_NOT_KEPT).replace("{why}", why),
+        None => tr(GPU_GONE).to_owned(),
+    }
+}
+
+/// The one way out on Windows when the graphics card is gone, with the lost device and all that
+/// uses it still in place: saves as a crash does, says what happened, and stops the process
+/// without taking anything down.
+#[cfg(windows)]
+fn end_as_it_is(reason: &str) -> ! {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    crash::hold_other_crashes();
+    win_stuck::hold_other_faults();
+    let outcomes = crash::report_fatal(&format!("{}: {reason}", crate::emergency::CARD_GONE));
+    win_stuck::say(&last_words(&outcomes));
+    // SAFETY: this process ends here; no thread of it goes on.
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+    std::process::exit(1)
+}
+
+/// [`last_words`] of a crash.
+#[cfg(windows)]
+fn farewell(outcomes: &[crash::EmergencyOutcome]) {
+    win_stuck::say(&last_words(outcomes));
 }
 
 /// Quit, then start again in Safe Mode (installed plugins off).
@@ -655,10 +712,13 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         && let Some(crash) = app.remove_resource::<crate::emergency::PreviousCrash>()
     {
         crash_copy.clone_from(&crash.copy);
-        workspace.offer_crash_repair(crash.copy);
+        workspace.offer_crash_repair(crash.copy, crash.card);
     }
     if startup.is_none() && global.smoke_test.is_none() && !global.safe_mode {
         workspace.start_without_project();
+    }
+    if global.smoke_test.is_none() && !global.safe_mode && starts_for_its_user() {
+        workspace.offer_performance_level();
     }
 
     let folders = crate::folders::Searcher::new(&app, {
@@ -711,6 +771,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         to_show: None,
         last_resize: None,
         recoveries: 0,
+        last_words: None,
+        debug_lose_card: std::env::var_os(DEBUG_LOSE_CARD).map(Into::into),
         gate: CommitGate::default(),
         gate_deadline: None,
         ui_passes: 0,
@@ -747,8 +809,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         agent_pointers: crate::collab::AgentPointers::default(),
         editing_told: crate::collab::EditingTold::default(),
         editing_notice_at: None,
+        lower_level_offered: false,
         step_notice: Default::default(),
         plugin_failures: Default::default(),
+        dismissed_plugin_waits: Default::default(),
         misplaced: None,
         unlike_illustrator: Default::default(),
         collab_client: None,
@@ -869,8 +933,16 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     // to. (A process ended before that leaves them next to the file, for the
     // next one to open it.)
     let away = shell.document.take_put_away();
+    let last_words = shell.last_words.take();
     drop(shell);
     drop(instance);
+    if let Some(words) = last_words {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title(bae_platform::APP_NAME)
+            .set_description(words)
+            .show();
+    }
     away.wait();
     install_waiting(updates);
     exit_code
@@ -959,10 +1031,14 @@ struct Shell {
     /// When the notice became “… is editing …”: a change right after it
     /// (the drag that started it ending) does not clear it.
     editing_notice_at: Option<Instant>,
+    /// The notice of too little graphics memory offered a lower performance level.
+    lower_level_offered: bool,
     /// What of the last thing the user did could not be done.
     step_notice: ui::step_notice::StepNotice,
     /// Plug-ins that could not be loaded and the user has not looked at.
     plugin_failures: crate::plugin_failures::PluginFailures,
+    /// Waiting plug-in notices the user closed during this session.
+    dismissed_plugin_waits: crate::plugin_waits::Dismissed,
     /// Plug-ins and scripts in the wrong place that the user was not told of yet.
     misplaced: Option<crate::misplaced::Misplaced>,
     unlike_illustrator: crate::unlike_illustrator::UnlikeIllustrator,
@@ -1041,6 +1117,10 @@ struct Shell {
     /// Time of the last `Resized` event while live-resize mode is on.
     last_resize: Option<Instant>,
     recoveries: u32,
+    /// Why BAE ends, said by the system's message box once its windows are gone.
+    last_words: Option<String>,
+    /// [`DEBUG_LOSE_CARD`].
+    debug_lose_card: Option<std::path::PathBuf>,
     /// Holds file commands and Quit until the edits before them are committed.
     gate: CommitGate,
     /// When held commands run even without the committing frame.
@@ -1166,12 +1246,23 @@ impl Shell {
 
     /// Creates the GPU context, surface, egui state and renderer for `window`.
     fn create_view(&mut self, window: Arc<Window>) -> anyhow::Result<WindowView> {
-        let desc = self
+        let mut desc = self
             .app
             .resource::<GpuContextDescriptor>()
             .cloned()
             .unwrap_or_default();
-        let (gpu, surface) = GpuContext::new_with_surface(desc, window.clone())?;
+        let (gpu, surface) = match GpuContext::new_with_surface(desc.clone(), window.clone()) {
+            // The card the user chose does not work.
+            Err(_) if matches!(desc.adapter, AdapterSelection::Named(_)) => {
+                if let AdapterSelection::Named(card) = std::mem::take(&mut desc.adapter) {
+                    crate::graphics_card::gave_up(&self.prefs, card);
+                }
+                self.app.insert_resource(desc.clone());
+                GpuContext::new_with_surface(desc, window.clone())?
+            }
+            made => made?,
+        };
+        self.workspace.set_graphics_cards(&gpu);
         let size = window.inner_size();
         let options = SurfaceOptions {
             present_mode: if self.smoke.is_some() {
@@ -1197,12 +1288,24 @@ impl Shell {
 
         let lost_subscription = {
             let proxy = self.proxy.clone();
+            #[cfg(windows)]
+            let has_a_user = self.smoke.is_none();
             gpu.on_device_lost(move |info| {
                 if !info.destroyed {
+                    // Whatever crashes before there is another one crashes because of it.
+                    crash::set_context(crate::emergency::CARD, crate::emergency::CARD_STOPPED);
+                    #[cfg(windows)]
+                    if has_a_user {
+                        crash::set_farewell(Some(farewell));
+                    }
                     let _ = proxy.send_event(UserEvent::DeviceLost);
                 }
             })
         };
+        if self.recoveries > 0 {
+            crash::set_context(crate::emergency::CARD, "there again");
+            crash::set_farewell(None);
+        }
         self.app.insert_resource(gpu.clone());
         if let Some(desktop) = self
             .app
@@ -1455,6 +1558,24 @@ impl Shell {
                 if let Some(plugin) = inv.params.get("plugin").and_then(|p| p.as_str()) {
                     bae_aex::windows::show(std::path::Path::new(plugin));
                 }
+            }
+            crate::plugin_waits::DISMISS => {
+                if let Some(plugin) = inv.params.get("plugin").and_then(|p| p.as_str()) {
+                    let says = inv
+                        .params
+                        .get("says")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    self.dismissed_plugin_waits
+                        .dismiss(std::path::PathBuf::from(plugin), says);
+                }
+                if let Some(view) = &mut self.view
+                    && view.status.notice_stays
+                {
+                    view.status.say(String::new());
+                }
+                self.show_waiting_plugins();
             }
             crate::autosave::FORGET => {
                 if let Some(path) = inv.params.get("path").and_then(|p| p.as_str()) {
@@ -3059,7 +3180,10 @@ impl Shell {
         let Some(view) = &mut self.view else {
             return;
         };
-        let waits = waiting.first().map(crate::plugin_waits::notice);
+        let waits = self
+            .dismissed_plugin_waits
+            .first(&waiting)
+            .map(crate::plugin_waits::notice_with_dismiss);
         if view.status.say_waiting(waits) {
             // (When the other notice goes nothing else may have BAE draw again.)
             (view.egui_ctx).request_repaint_after(Duration::from_millis(250));
@@ -3089,8 +3213,24 @@ impl Shell {
     /// A GPU allocation failed (once per run): caches already gave memory
     /// back, BAE goes on with the last picture; the user learns why.
     fn show_gpu_memory_notice(&mut self) {
-        if bae_media::memory::take_notice() {
+        let out = bae_media::memory::take_notice();
+        let borrowed = bae_media::memory::take_borrowed();
+        if out {
             self.set_notice(tr(GPU_MEMORY_NOTICE).to_owned());
+        }
+        if borrowed {
+            self.set_notice(tr(BORROWED_NOTICE).to_owned());
+        }
+        // Offered once.
+        if (out || borrowed)
+            && !std::mem::replace(&mut self.lower_level_offered, true)
+            && bae_gpu::level::level().lower().is_some()
+            && let Some(view) = &mut self.view
+        {
+            view.status.notice_action = Some(ui::NoticeAction {
+                label: tr("Use a Lower Performance Level").to_owned(),
+                invocation: Invocation::new(ui::performance::LOWER),
+            });
         }
         if let Some(crowded) = bae_media::memory::take_crowded() {
             self.set_notice(crowded_notice(&crowded));
@@ -3340,6 +3480,14 @@ impl Shell {
             &pages,
             &wake,
         );
+        #[cfg(windows)]
+        {
+            let ended = self.cep.take_ended();
+            if !ended.is_empty() {
+                view.window.request_redraw();
+            }
+            frame.set_ended(ended, &open);
+        }
         self.cep.flyouts(drawn.menus, drawn.chosen);
         if self.cep.waiting() {
             view.egui_ctx
@@ -3391,7 +3539,8 @@ impl Shell {
             .clone()
     }
 
-    /// Idle time for AE plug-ins that asked for it (AEGP idle hooks), with
+    /// What the AE plug-ins that stay go by ([`bae_aex::stay`]), and
+    /// idle time for effects that asked for it (AEGP idle hooks), with
     /// the active comp and the project's revision; the scripts they run
     /// (AEGP_ExecuteScript) run in ExtendScript's main engine, as in AE.
     /// A plug-in busy rendering gets it on a later tick.
@@ -3405,12 +3554,30 @@ impl Shell {
         let facts = active
             .as_ref()
             .and_then(|c| bae_render::eval::comp_facts(self.document.stage(), c));
+        if self.smoke.is_none()
+            && let Some(view) = &self.view
+            && let Some(owner) = self.owner_window()
+        {
+            let front = view.window.has_focus()
+                || self.floats.borrow().any_focused()
+                || bae_platform::process::is_in_front();
+            bae_aex::stay::tell(owner, front, facts.as_ref(), stamp);
+        }
         let mut changed = false;
-        bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, source| {
-            let inv = Invocation::with_params(
-                bae_script::RUN_SCRIPT,
-                serde_json::json!({ "session": "main", "source": source, "name": plugin }),
-            );
+        bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, asked| {
+            let mut source = asked.source.clone();
+            if let Some(step) = asked.step.as_ref().filter(|step| !step.name.is_empty()) {
+                // (It names the step the user undoes.)
+                let name = serde_json::json!(step.name);
+                source.insert_str(0, &format!("app.beginUndoGroup({name}); "));
+            }
+            let mut params =
+                serde_json::json!({ "session": "main", "source": source, "name": plugin });
+            if let Some(step) = &asked.step {
+                let group = bae_aex::effect::scripts::undo_group(plugin, step);
+                params[bae_model::UNDO_GROUP] = serde_json::json!(group);
+            }
+            let inv = Invocation::with_params(bae_script::RUN_SCRIPT, params);
             let (outcome, output) = self.document.run_with_output(&inv);
             changed |= matches!(outcome, Outcome::Changed);
             let stamp = self.document.stage().revision();
@@ -3892,6 +4059,16 @@ impl Shell {
             self.view = Some(view);
             return;
         }
+        // Windows took the device away, and gives no other while anything in this process
+        // holds it. Taken down under the threads that work with it BAE crashes, before
+        // anything is saved: so nothing is touched, and what is not saved comes first.
+        #[cfg(windows)]
+        if self.smoke.is_none()
+            && let Some(reason) = view.gpu.removed_reason()
+        {
+            self.view = Some(view);
+            end_as_it_is(&reason);
+        }
         self.recoveries += 1;
         let info = view.gpu.lost_info();
         tracing::warn!(
@@ -3900,8 +4077,7 @@ impl Shell {
             self.recoveries
         );
         if self.recoveries > MAX_DEVICE_RECOVERIES {
-            let _ = crash::run_emergency_saves();
-            self.fail(
+            self.end_without_gpu(
                 event_loop,
                 &anyhow::anyhow!("the GPU device was lost repeatedly; giving up"),
             );
@@ -3921,7 +4097,15 @@ impl Shell {
         let mut view = view;
         let accesskit = view.egui_state.accesskit.take();
         drop(view); // Release every resource of the dead device first.
-        match self.create_view(window) {
+        let gone = self.debug_lose_card.as_ref().is_some_and(|file| {
+            std::fs::read_to_string(file).is_ok_and(|text| text.contains("gone"))
+        });
+        let made = if gone {
+            Err(anyhow::anyhow!("no graphics card ({DEBUG_LOSE_CARD})"))
+        } else {
+            self.create_view(window)
+        };
+        match made {
             Ok(mut view) => {
                 view.egui_state.accesskit = accesskit;
                 if self.accesskit_active {
@@ -3937,8 +4121,25 @@ impl Shell {
                     )));
                 }
             }
-            Err(error) => self.fail(event_loop, &error),
+            Err(error) => self.end_without_gpu(event_loop, &error),
         }
+    }
+
+    /// Ends BAE because there is no GPU to go on with. What is not saved is kept as
+    /// after a crash, and the next launch offers it; once the windows are gone the
+    /// system's message box says so ([`run`]).
+    fn end_without_gpu(&mut self, event_loop: &ActiveEventLoop, error: &anyhow::Error) {
+        if self.smoke.is_none() {
+            #[cfg(windows)]
+            end_as_it_is(&format!("{error:#}"));
+            #[cfg(not(windows))]
+            {
+                let outcomes =
+                    crash::report_fatal(&format!("{}: {error:#}", crate::emergency::CARD_GONE));
+                self.last_words = Some(last_words(&outcomes));
+            }
+        }
+        self.fail(event_loop, error);
     }
 
     /// Draws and presents the floating windows' passes with the main
@@ -4162,6 +4363,7 @@ impl Shell {
         }
         let heard = self.heard.take();
         let before_ui = Instant::now();
+        bae_ui::keymap::note_presses(&view.egui_ctx, &input.events);
         let output = view.egui_ctx.run_ui(input, |ui| {
             invocations = workspace.ui(ui, status, document, resources);
             // A project dropped where no panel took it opens (#866).
@@ -4489,6 +4691,12 @@ impl Shell {
         }
 
         if presented {
+            if self.last_present.is_none()
+                && let Some(card) = crate::graphics_card::started()
+            {
+                self.editing_notice_at = None;
+                (view.status).say(tr(CARD_NOTICE).replace("{card}", &card));
+            }
             self.last_present = Some(Instant::now());
             if let Some(updates) = &mut self.workspace.updates {
                 updates.window_shown(Instant::now());
@@ -4554,6 +4762,12 @@ impl Shell {
             // Playback paces its own frames; this only keeps looking.
             let look = Instant::now() + Duration::from_millis(200);
             self.repaint_at = Some(self.repaint_at.map_or(look, |at| at.min(look)));
+        }
+        if self.recoveries == 0
+            && let Some(file) = &self.debug_lose_card
+            && file.exists()
+        {
+            view.gpu.remove_device();
         }
         if presented && let Some(smoke) = &mut self.smoke {
             smoke.rendered += 1;
@@ -4907,7 +5121,7 @@ fn feed_event(
     // Numpad keys are their own keys in AE's shortcuts (#261).
     if let WindowEvent::KeyboardInput { event: key, .. } = event
         && let winit::keyboard::PhysicalKey::Code(code) = key.physical_key
-        && let Some(pad) = numpad::key(code, &key.logical_key)
+        && let Some(pad) = numpad::key(code, &key.logical_key, numpad::insert_is_the_pads(held))
     {
         // egui-winit sends no event for numpad `*`: the modifiers held now.
         numpad::rewrite(
@@ -4918,6 +5132,14 @@ fn feed_event(
             key.repeat,
             held.now,
         );
+    }
+    // egui-winit leaves this to egui (`bae_ui::keymap::note_presses`).
+    if let WindowEvent::KeyboardInput { event: key, .. } = event {
+        for event in state.egui_input_mut().events.iter_mut().skip(before) {
+            if let egui::Event::Key { repeat, .. } = event {
+                *repeat = key.repeat;
+            }
+        }
     }
     (response, before)
 }
@@ -5152,7 +5374,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                         .current()
                         .bool("startup_repair.show_system_compatibility_issues")
                 {
-                    self.set_notice(tr("BAE is using software rendering. Check that a hardware GPU driver is available.").to_owned());
+                    self.set_notice(tr("BAE found no graphics card it can use: the processor draws, which is much slower. If this computer has one, update its driver.").to_owned());
                 }
                 if self.menu.is_none() {
                     self.menu_lang = bae_ui::i18n::lang();
@@ -5177,7 +5399,12 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.offer_left_copy(kept.as_deref(), true);
                 }
             }
-            Err(error) => self.fail(event_loop, &error),
+            Err(error) => {
+                if self.smoke.is_none() {
+                    self.last_words = Some(format!("{}\n\n{error:#}", tr(NO_CARD)));
+                }
+                self.fail(event_loop, &error);
+            }
         }
     }
 
@@ -5243,7 +5470,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         {
             self.pressed_in = state.is_pressed().then_some(id);
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let WindowEvent::MouseInput {
             state: winit::event::ElementState::Pressed,
             ..

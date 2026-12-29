@@ -20,6 +20,7 @@ mod cold_sort;
 mod command;
 pub mod commands;
 pub mod compose;
+mod crossed;
 pub mod data;
 pub mod durable;
 pub mod effect;
@@ -46,6 +47,7 @@ mod sublayer;
 mod text;
 mod time;
 mod value;
+mod whole;
 
 pub use asset::{AssetFile, AssetResolver, PathMapping, Resolution};
 pub use attr::{AttrSpec, Ease, Expression, Interpolation, Keyframe, KeyframeFlags};
@@ -58,6 +60,7 @@ pub use command::{
     take_undo_group, take_undo_label,
 };
 pub use compose::{Opinion, PrimView};
+pub use crossed::{name_literals, rename_literals};
 pub use effect::{
     EffectDef, EffectParamDef, EffectRegistry, EffectStatus, ParamFlags, ParamKind, PluginRef,
 };

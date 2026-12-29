@@ -33,6 +33,9 @@ pub struct StatusInfo {
     pub notice_at: Option<std::time::Instant>,
     /// The notice's action, a link after its text ([`edit_notice_action`]).
     pub notice_action: Option<NoticeAction>,
+    /// Optional secondary dismiss action (for example, closing a persistent
+    /// waiting plug-in notice in the lower-left corner).
+    pub notice_dismiss: Option<NoticeAction>,
     /// The notice stays until another comes: it is true for as long as it is there.
     pub notice_stays: bool,
     /// The notice waits for whoever it is for, who may be away (a render that ends): its few
@@ -59,6 +62,7 @@ impl StatusInfo {
         self.notice_at = (!notice.is_empty()).then(std::time::Instant::now);
         self.notice = notice;
         self.notice_action = None;
+        self.notice_dismiss = None;
         self.notice_stays = false;
         self.notice_kept = false;
         new
@@ -87,12 +91,14 @@ impl StatusInfo {
 
     /// Says what a plug-in waits for, when nothing else is said; `None`: nothing, any more.
     /// True: something else is, ask again soon.
-    pub fn say_waiting(&mut self, waits: Option<(String, NoticeAction)>) -> bool {
+    pub fn say_waiting(&mut self, waits: Option<(String, NoticeAction, NoticeAction)>) -> bool {
         match waits {
-            Some((text, action)) if self.is_free() => {
+            Some((text, action, dismiss)) if self.is_free() => {
                 if !self.notice_stays || self.notice != text {
                     self.say(text);
-                    (self.notice_action, self.notice_stays) = (Some(action), true);
+                    self.notice_action = Some(action);
+                    self.notice_dismiss = Some(dismiss);
+                    self.notice_stays = true;
                 }
                 false
             }
@@ -198,7 +204,7 @@ pub fn failure_notice(error: &bae_model::CommandError) -> String {
 /// it, or that a stronger sublayer hides their edit. Empty when it says
 /// nothing.
 pub fn edit_notice(stage: &bae_model::Stage, notes: &[bae_model::EditNote]) -> String {
-    use bae_model::EditNote;
+    use bae_model::{EditNote, PrimPath, PrimType};
     let name = |path, attr| bae_ui_motion::attr_display_name(stage, path, attr);
     // Notes of one kind about proposals: the first one named, the rest counted.
     let about_proposal = |pick: fn(&EditNote) -> bool, one: &str, more: &str| {
@@ -216,7 +222,7 @@ pub fn edit_notice(stage: &bae_model::Stage, notes: &[bae_model::EditNote]) -> S
                     attr,
                     proposal,
                 } => Some((path, attr, proposal)),
-                EditNote::Hidden { .. } | EditNote::Adjusted { .. } => None,
+                _ => None,
             })
             .collect();
         let (path, attr, proposal) = picked.first()?;
@@ -261,8 +267,39 @@ pub fn edit_notice(stage: &bae_model::Stage, notes: &[bae_model::EditNote]) -> S
                 .replace("{count}", &(hidden.len() - 1).to_string()),
         )
     };
-    taken.or_else(kept).or_else(hidden).unwrap_or_default()
+    let stayed = || {
+        let (holds, used) = notes.iter().find_map(|n| match n {
+            EditNote::Stayed { holds, used, .. } => Some((holds, used)),
+            _ => None,
+        })?;
+        let are = |paths: &[PrimPath], t: &PrimType| {
+            let prims = paths.iter().filter_map(|p| stage.prim(p));
+            prims.filter(|v| v.is_a(t)).count()
+        };
+        let in_comps = are(holds, &PrimType::COMP);
+        let (text, count) = if in_comps > 0 {
+            (STAYED[0], in_comps)
+        } else if !holds.is_empty() {
+            (STAYED[1], holds.len())
+        } else {
+            (STAYED[2], used.len())
+        };
+        Some(tr(text).replace("{count}", &count.to_string()))
+    };
+    taken
+        .or_else(kept)
+        .or_else(stayed)
+        .or_else(hidden)
+        .unwrap_or_default()
 }
+
+/// What stays of a rejected proposal: comps with something of the user's in them,
+/// layers they changed, what they use.
+pub(crate) const STAYED: [&str; 3] = [
+    "Comps kept, since something of yours is in them: {count}",
+    "Layers kept, since you changed them: {count}",
+    "Items kept, since you use them: {count}",
+];
 
 /// The action of [`edit_notice`]'s text when it says edits are hidden under
 /// other sublayers and the user may write them: “Edit in That Layer” moves
@@ -276,7 +313,10 @@ pub fn edit_notice_action(
 ) -> Option<NoticeAction> {
     use bae_model::EditNote;
     // The notice names a take-over or a kept value first; then this is not it.
-    let other = |n: &EditNote| !matches!(n, EditNote::Hidden { .. } | EditNote::Adjusted { .. });
+    let other = |n: &EditNote| {
+        use EditNote::{Adjusted, Animated, Hidden};
+        !matches!(n, Hidden { .. } | Adjusted { .. } | Animated { .. })
+    };
     if !writable || notes.iter().any(other) {
         return None;
     }
@@ -430,6 +470,8 @@ pub struct Workspace {
     /// Preferences (app resource `Arc<PrefsStore>`; in memory when absent).
     prefs: Arc<bae_prefs::PrefsStore>,
     settings: bae_ui::settings::SettingsDialog,
+    /// The names of the graphics cards, and that of the one in use.
+    graphics_cards: (Vec<String>, String),
     audio_page_visible: bool,
     /// AE's Crash Repair Options at the launch after a crash.
     crash_repair: Option<super::crash_repair::CrashRepair>,
@@ -457,6 +499,10 @@ pub struct Workspace {
     aep_query: bool,
     /// The page Preferences showed last.
     settings_page: Option<&'static str>,
+    /// The first start with performance levels asks for one.
+    first_level: Option<super::performance::FirstLevel>,
+    /// Who has the graphics card's memory, on Preferences' page of it.
+    card_memory: super::card_memory::CardMemory,
     /// AE-style alerts in turn (the first shows), over everything else.
     alerts: std::collections::VecDeque<PendingAlert>,
     /// New versions of BAE; none in tests and where nobody looks.
@@ -516,6 +562,7 @@ impl Workspace {
             home: false,
             audio_page_visible: false,
             crash_repair: None,
+            graphics_cards: Default::default(),
             start_after_crash_repair: false,
             home_rows: None,
             ae_to_offer: None,
@@ -527,6 +574,8 @@ impl Workspace {
             host_requests: Vec::new(),
             aep_query: false,
             settings_page: None,
+            first_level: None,
+            card_memory: Default::default(),
             alerts: std::collections::VecDeque::new(),
             updates: None,
             busy: None,
@@ -581,11 +630,27 @@ impl Workspace {
         state.show(&mut self.settings);
     }
 
+    /// The graphics cards Preferences offer.
+    pub fn set_graphics_cards(&mut self, gpu: &bae_gpu::GpuContext) {
+        let mut names: Vec<String> = Vec::new();
+        for card in gpu.available_adapters() {
+            let software = card.device_type == bae_gpu::wgpu::DeviceType::Cpu;
+            if !software && !names.contains(&card.name) {
+                names.push(card.name.clone());
+            }
+        }
+        self.graphics_cards = (names, gpu.adapter_info().name.clone());
+    }
+
     /// Opens Preferences (macOS: Settings) on `page` (`general`, …).
     pub fn show_settings(&mut self, page: Option<&str>) {
         let current = self.prefs.current();
-        self.settings
-            .set_gpu_memory(bae_media::gpu_memory().map(|m| (m.budget, m.total)));
+        self.settings.set_levels(bae_ui::settings::Levels {
+            automatic: bae_gpu::level::automatic().key(),
+            details: bae_host::prefs::level_details,
+        });
+        let (cards, used) = &self.graphics_cards;
+        self.settings.set_graphics_cards(cards.clone(), used);
         self.settings.open(page, &current);
         // The default app for .aep files may have changed meanwhile.
         self.aep_query = true;
@@ -903,10 +968,43 @@ impl Workspace {
         self.clear_cache = Some(super::clear_cache::ClearCache::new(purge, false));
     }
 
+    /// BAE starts for its user, with a window: the performance level is asked for if it never
+    /// was.
+    pub fn offer_performance_level(&mut self) {
+        self.first_level = super::performance::FirstLevel::new(&self.prefs.current());
+    }
+
+    /// Whether that window is there: it waits for whatever else asks something.
+    fn asks_for_level(&self) -> bool {
+        self.first_level.is_some()
+            && bae_gpu::level::machine().is_some()
+            && self.crash_repair.is_none()
+            && self.alerts.is_empty()
+            && self.clear_cache.is_none()
+            && self.ae_import.is_none()
+            && !self.settings.is_open()
+    }
+
+    fn show_first_level(&mut self, ctx: &egui::Context) -> Option<Invocation> {
+        if !self.asks_for_level() {
+            return None;
+        }
+        let machine = bae_gpu::level::machine()?;
+        let window = self.first_level.as_mut()?;
+        if !window.show(ctx, &self.graphics_cards.1, machine) {
+            return None;
+        }
+        let window = self.first_level.take()?;
+        let mut prefs = (*self.prefs.current()).clone();
+        window.answer(&mut prefs);
+        let error = self.prefs.set(prefs).err()?;
+        Some(bae_ui::panel::settings_not_saved(&error))
+    }
+
     /// The last session crashed: show Crash Repair Options (`copy`: the
-    /// recovery copy it wrote, when still on disk).
-    pub fn offer_crash_repair(&mut self, copy: Option<std::path::PathBuf>) {
-        self.crash_repair = Some(super::crash_repair::CrashRepair::new(copy));
+    /// recovery copy it wrote, when still on disk; `card`: it had no graphics card any more).
+    pub fn offer_crash_repair(&mut self, copy: Option<std::path::PathBuf>, card: bool) {
+        self.crash_repair = Some(super::crash_repair::CrashRepair::new(copy, card));
     }
 
     /// A project starts opening or importing (File > Open / New / Import, a
@@ -955,8 +1053,10 @@ impl Workspace {
         if self.home {
             self.home = false;
             // Native events can arrive before another frame refreshes the workbench.
+            let asks_for_level = self.asks_for_level();
             self.workbench.set_external_modal(
-                self.settings.is_open()
+                asks_for_level
+                    || self.settings.is_open()
                     || !self.alerts.is_empty()
                     || self.crash_repair.is_some()
                     || self.clear_cache.is_some()
@@ -1049,6 +1149,13 @@ impl Workspace {
             for (placeholder, value) in updates.infos() {
                 self.settings.set_info(placeholder, value);
             }
+        }
+        if self.settings.is_open() && self.settings.page() == super::card_memory::PAGE {
+            let media = resources.get::<Arc<bae_media::MediaLibrary>>();
+            let bar = self.card_memory.bar(ui.ctx(), media.map(|m| &**m));
+            self.settings.set_memory_bar(bar);
+        } else {
+            self.card_memory.closed();
         }
         let mut out = self.frame_ui(ui, status, doc, resources);
         out.extend(answered);
@@ -1152,6 +1259,7 @@ impl Workspace {
                 session.refresh_output_devices();
             }
             self.audio_page_visible = audio_page;
+            session.keep_sound();
             let mut s = session.lock();
             s.sync_playback(doc.stage());
             let now = std::time::Instant::now();
@@ -1216,8 +1324,10 @@ impl Workspace {
                 bae_ui::PanelId::new("composition"),
             );
         }
+        let asks_for_level = self.asks_for_level();
         self.workbench.set_external_modal(
-            self.settings.is_open()
+            asks_for_level
+                || self.settings.is_open()
                 || !self.alerts.is_empty()
                 || self.crash_repair.is_some()
                 || self.clear_cache.is_some()
@@ -1237,8 +1347,9 @@ impl Workspace {
                 self.dismiss_home();
             }
         }
-        self.workbench
-            .set_notice_clickable(status.notice_action.is_some());
+        self.workbench.set_notice_clickable(
+            status.notice_action.is_some() || status.notice_dismiss.is_some(),
+        );
         let mut clicked = None;
         // Home covers the panels and what floats over them, not what somebody waits for.
         let over_page = self.home && status.notice_stays;
@@ -1337,6 +1448,7 @@ impl Workspace {
                 out.extend(notice.inner);
             }
         }
+        out.extend(self.show_first_level(ui.ctx()));
         self.show_ae_import(ui.ctx(), resources);
         // Over Preferences when a button there opened it: drawn first, it
         // takes Enter and Esc before the Preferences window sees them.
@@ -1418,6 +1530,12 @@ impl Workspace {
                 false => self.ae_import_asked = true,
             }
             return None;
+        }
+        if inv.id == super::performance::LOWER {
+            let mut prefs = (*self.prefs.current()).clone();
+            super::performance::lower(&mut prefs);
+            let error = self.prefs.set(prefs).err()?;
+            return Some(bae_ui::panel::settings_not_saved(&error));
         }
         if self.workbench.handle(&inv, &cx) {
             return None;
@@ -1575,7 +1693,7 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
     if status.notice.is_empty() {
         return None;
     }
-    let linked = status.notice_action.is_some();
+    let linked = status.notice_action.is_some() || status.notice_dismiss.is_some();
     let (limit, hovered_at) = if linked {
         let hovered_at: Option<std::time::Instant> =
             ui.ctx().data(|d| d.get_temp(notice_hover_id()));
@@ -1613,13 +1731,29 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
                     )
                     .wrap_mode(egui::TextWrapMode::Extend),
                 );
-                let action = status.notice_action.as_ref()?;
-                let link = egui::Link::new(
-                    egui::RichText::new(&action.label)
-                        .size(11.5)
-                        .color(bae_ui::theme::color::ACCENT),
-                );
-                ui.add(link).clicked().then(|| action.invocation.clone())
+                let mut clicked = None;
+                if let Some(action) = status.notice_action.as_ref() {
+                    let link = egui::Link::new(
+                        egui::RichText::new(&action.label)
+                            .size(11.5)
+                            .color(bae_ui::theme::color::ACCENT),
+                    );
+                    if ui.add(link).clicked() {
+                        clicked = Some(action.invocation.clone());
+                    }
+                }
+                if let Some(dismiss) = status.notice_dismiss.as_ref() {
+                    ui.add_space(4.0);
+                    let link = egui::Link::new(
+                        egui::RichText::new(&dismiss.label)
+                            .size(11.5)
+                            .color(bae_ui::theme::color::TEXT_DIM),
+                    );
+                    if ui.add(link).clicked() {
+                        clicked = Some(dismiss.invocation.clone());
+                    }
+                }
+                clicked
             })
             .inner
         });

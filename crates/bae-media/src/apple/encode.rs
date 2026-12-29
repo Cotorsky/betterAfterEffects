@@ -56,7 +56,7 @@ use crate::export::{
     convert_frame_cow,
 };
 use crate::frame::{CpuFrame, PixelFormat};
-use crate::meta::{AlphaMode, ColorInfo, ColorPrimaries, MatrixCoefficients};
+use crate::meta::{AlphaMode, ColorInfo};
 use crate::source::MediaError;
 use crate::watched::{self, Progress, UNANSWERED};
 
@@ -159,7 +159,8 @@ fn movie_codec(settings: &EncodeSettings) -> bool {
         | VideoCodec::Animation
         | VideoCodec::Exr(_)
         | VideoCodec::Tiff(_)
-        | VideoCodec::Jpeg(_) => false,
+        | VideoCodec::Jpeg(_)
+        | VideoCodec::Targa { .. } => false,
     }
 }
 
@@ -541,7 +542,7 @@ impl AvWriterEncoder {
             bytes,
             source_stride,
             [width, height],
-            matrix_of(&self.settings.color),
+            self.settings.color.movie_matrix(),
             crate::yuv::Nv12 {
                 luma,
                 luma_stride,
@@ -739,19 +740,6 @@ fn color_string(
         .expect("CoreVideo knows BT.709")
 }
 
-/// The movie's matrix: it follows the primaries when `color` leaves it open
-/// (frames are RGB).
-fn matrix_of(color: &ColorInfo) -> MatrixCoefficients {
-    match color.matrix {
-        MatrixCoefficients::Identity | MatrixCoefficients::Unspecified => match color.primaries {
-            ColorPrimaries::Bt2020 => MatrixCoefficients::Bt2020Ncl,
-            ColorPrimaries::Bt601Pal | ColorPrimaries::Bt601Ntsc => MatrixCoefficients::Bt601,
-            _ => MatrixCoefficients::Bt709,
-        },
-        other => other,
-    }
-}
-
 /// The code points of a movie's colours as CoreVideo and AVFoundation name
 /// them.
 struct ColorTags {
@@ -762,7 +750,7 @@ struct ColorTags {
 
 impl ColorTags {
     fn of(color: &ColorInfo) -> Self {
-        let matrix = matrix_of(color);
+        let matrix = color.movie_matrix();
         ColorTags {
             primaries: color_string(
                 color.primaries.to_cicp(),
@@ -900,7 +888,8 @@ fn video_settings(
             | VideoCodec::Animation
             | VideoCodec::Exr(_)
             | VideoCodec::Tiff(_)
-            | VideoCodec::Jpeg(_) => None,
+            | VideoCodec::Jpeg(_)
+            | VideoCodec::Targa { .. } => None,
         }
         .expect("AVFoundation codec type");
         let width = NSNumber::new_u32(settings.width);

@@ -177,13 +177,16 @@ enum Drag {
         origin: f32,
         layers: Vec<PrimPath>,
     },
+    /// An end of the selected layers; `layer` is the one whose end was caught.
     TrimIn {
         origin: f32,
         layer: PrimPath,
+        layers: Vec<PrimPath>,
     },
     TrimOut {
         origin: f32,
         layer: PrimPath,
+        layers: Vec<PrimPath>,
     },
     WorkArea {
         origin: f32,
@@ -227,10 +230,10 @@ enum Drag {
     },
     /// A new comp marker dragged out of the marker bin.
     MarkerFromBin,
-    /// Slip edit of a layer with a time-based source.
+    /// Slip edit of the selected layers with a time-based source.
     Slip {
         origin: f32,
-        layer: PrimPath,
+        layers: Vec<PrimPath>,
     },
 }
 
@@ -616,6 +619,8 @@ pub struct TimelinePanel {
     /// In/Out/Duration/Stretch, Render Time), for tests.
     #[cfg(test)]
     pub(crate) last_panes: [Option<Rect>; 4],
+    #[cfg(test)]
+    pub(crate) last_mountains: Vec<Rect>,
     /// Group rows: id, twirl arrow, name.
     #[cfg(test)]
     pub(crate) last_groups: Vec<(String, Pos2, Pos2)>,
@@ -851,7 +856,7 @@ impl TimelinePanel {
             actions::ids::ZOOM_FRAMES => {
                 if self.zoom < 1.0 {
                     self.zoom = 1.0;
-                    self.zoom_step(0.0, &info, now);
+                    self.center_on(&info, now);
                 } else {
                     self.zoom = 0.0;
                     self.scroll = Time::ZERO;
@@ -869,9 +874,9 @@ impl TimelinePanel {
                     self.scroll = Time::ZERO;
                 }
             },
-            actions::ids::ZOOM_IN_TIME => self.zoom_step(0.1, &info, now),
-            actions::ids::ZOOM_OUT_TIME => self.zoom_step(-0.1, &info, now),
-            actions::ids::SCROLL_TO_NOW => self.zoom_step(0.0, &info, now),
+            actions::ids::ZOOM_IN_TIME => self.zoom_by(2.0, &info, now),
+            actions::ids::ZOOM_OUT_TIME => self.zoom_by(0.5, &info, now),
+            actions::ids::SCROLL_TO_NOW => self.center_on(&info, now),
             actions::ids::ZOOM_WORK_AREA => {
                 self.fit_span(&info, info.work_area.start, info.work_area.end, 1.0);
             }
@@ -973,6 +978,21 @@ impl TimelinePanel {
     }
 }
 
+/// The least time the Timeline shows.
+fn least_shown(info: &CompInfo) -> Time {
+    Time(info.frame_duration().0 * 10).min(info.duration)
+}
+
+/// The zoom at which it shows `span`, as nearly as it can ([`TimelinePanel::axis`]).
+fn zoom_showing(info: &CompInfo, span: Time) -> f32 {
+    let (least, full) = (least_shown(info), info.duration);
+    if full <= least {
+        return 0.0;
+    }
+    let share = (span.clamp(least, full) - least).0 as f64 / (full - least).0 as f64;
+    1.0 - share.cbrt() as f32
+}
+
 impl TimelinePanel {
     /// The field selection the language menu will replace (tests).
     #[cfg(test)]
@@ -982,7 +1002,7 @@ impl TimelinePanel {
 
     fn axis(&self, info: &CompInfo, left: f32, width: f32) -> TimeAxis {
         let full = info.duration;
-        let min = Time(info.frame_duration().0 * 10).min(full);
+        let min = least_shown(info);
         let f = (1.0 - self.zoom).clamp(0.0, 1.0) as f64;
         let span = Time((min.0 as f64 + (full.0 - min.0) as f64 * f * f * f) as i64).max(Time(1));
         let start = self.scroll.clamp(Time::ZERO, (full - span).max(Time::ZERO));
@@ -1391,11 +1411,32 @@ impl TimelinePanel {
         }
     }
 
-    /// Zoom keeping the current time in view.
-    fn zoom_step(&mut self, by: f32, info: &CompInfo, now: Time) {
-        self.zoom = (self.zoom + by).clamp(0.0, 1.0);
-        let axis = self.axis(info, 0.0, 1000.0);
-        self.scroll = now - Time(axis.span.0 / 2);
+    /// Scrolls so that `now` is in the middle.
+    fn center_on(&mut self, info: &CompInfo, now: Time) {
+        let span = self.axis(info, 0.0, 1000.0).span;
+        self.scroll = now - Time(span.0 / 2);
+    }
+
+    /// Shows `times` less time: 2 is a step in, ½ one out (AE 26.2.1, the keys and the
+    /// buttons alike).
+    fn zoom_by(&mut self, times: f64, info: &CompInfo, now: Time) {
+        let span = self.axis(info, 0.0, 1000.0).span;
+        let zoom = zoom_showing(info, Time((span.0 as f64 / times) as i64));
+        self.zoom_to(zoom, info, now);
+    }
+
+    /// The current time stays where it is on the screen meanwhile, or what is in the middle
+    /// when the current time is not in view (AE 26.2.1).
+    fn zoom_to(&mut self, zoom: f32, info: &CompInfo, now: Time) {
+        let before = self.axis(info, 0.0, 1000.0);
+        let share = |t: Time| (t - before.start).0 as f64 / before.span.0 as f64;
+        let stays = match (0.0..=1.0).contains(&share(now)) {
+            true => now,
+            false => before.start + Time(before.span.0 / 2),
+        };
+        self.zoom = zoom.clamp(0.0, 1.0);
+        let span = self.axis(info, 0.0, 1000.0).span;
+        self.scroll = stays - Time((span.0 as f64 * share(stays)) as i64);
     }
 
     /// Zoom and scroll so `[a, b]` (comp time) fills the time graph with a margin.
@@ -1405,17 +1446,7 @@ impl TimelinePanel {
 
     /// Zoom and scroll so `[a, b]` times `margin` fills the time graph.
     fn fit_span(&mut self, info: &CompInfo, a: Time, b: Time, margin: f64) {
-        let full = info.duration;
-        let min = Time(info.frame_duration().0 * 10).min(full);
-        let want = Time((((b - a).0 as f64) * margin) as i64)
-            .max(min)
-            .min(full);
-        let f = if full.0 > min.0 {
-            ((want.0 - min.0) as f64 / (full.0 - min.0) as f64).cbrt()
-        } else {
-            1.0
-        };
-        self.zoom = (1.0 - f as f32).clamp(0.0, 1.0);
+        self.zoom = zoom_showing(info, Time((((b - a).0 as f64) * margin) as i64));
         let span = self.axis(info, 0.0, 1000.0).span;
         self.scroll = Time((a.0 + b.0) / 2 - span.0 / 2);
     }
@@ -1672,6 +1703,8 @@ impl Panel for TimelinePanel {
                 self.run_queued(twirl_key(&action.params), cx.stage, &session);
                 true
             }
+            bae_ui::action::ids::CLOSE_PANEL => session.lock().close_shown_comp(false),
+            bae_ui::action::ids::CLOSE_SAME_KIND => session.lock().close_shown_comp(true),
             // Edit ▸ Find (Ctrl+F): the search field.
             "motion.file.find" => {
                 self.focus_search = true;
@@ -1725,7 +1758,7 @@ impl TimelinePanel {
         }
         self.expanded
             .extend(session.lock().reveal_style_groups.drain(..));
-        session.lock().sync(cx.stage);
+        common::sync_session(cx, &session);
         let stage = cx.stage;
         if let Some(track) = session.lock().reveal_tracker.take()
             && let Some(layer) = query::owning_layer(stage, &track)
@@ -1747,7 +1780,10 @@ impl TimelinePanel {
         session.lock().update_preview(cx, &info);
         self.graph_mode = session.lock().graph_editor;
         let graph_left = full.left() + cols.viewport + 2.0;
-        let graph_w = (full.right() - graph_left).max(40.0);
+        // AE: the time graph ends before the comp marker bin, so that nothing of the comp's
+        // last frame is under it.
+        let graph_right = full.right() - markers::BIN_WIDTH;
+        let graph_w = (graph_right - graph_left).max(40.0);
         let mut axis = self.axis(&info, graph_left, graph_w);
         // Zoom time: Alt + mouse wheel anywhere over the timeline (AE, every
         // platform; the rows do not scroll), and on macOS a pinch or smart
@@ -1859,7 +1895,7 @@ impl TimelinePanel {
         }
         let graph_body = Rect::from_min_max(
             pos2(graph_left, body.top()),
-            pos2(full.right(), body.bottom()),
+            pos2(graph_right, body.bottom()),
         );
 
         self.follow_ruler(ui, cx, &session, &info, &axis);
@@ -1990,7 +2026,8 @@ impl TimelinePanel {
             let visible_end = range.end;
             for i in range {
                 let row = &rows[i];
-                let (rect, _) = ui.allocate_exact_size(vec2(full.width(), ROW_H), Sense::hover());
+                let width = graph_right - full.left();
+                let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
                 if outline.rect_contains_pointer(rect.with_max_x(graph_left)) {
                     hovered_layer = Some(layers.paths[row.layer_index].clone());
                 }
@@ -2265,7 +2302,7 @@ impl TimelinePanel {
                 self.fit_time(&info, a, b);
             }
             if out.zoom_by != 0.0 {
-                self.zoom_step(out.zoom_by, &info, indicator);
+                self.zoom_to(self.zoom + out.zoom_by, &info, indicator);
             }
             cti_body.max.y -= crate::graph::BAR_H;
         }
@@ -2385,15 +2422,17 @@ fn select_layer(session: &SharedSession, stage: &Stage, layer: &PrimPath, mods: 
             s.selected_layers = vec![layer.clone()];
             return;
         };
-        let (lo, hi) = (a.min(b), a.max(b));
-        // The anchor stays first so the next Shift+click extends from it.
-        let mut range = vec![anchor.clone()];
-        range.extend(
-            order[lo..=hi]
-                .iter()
-                .filter(|l| **l != anchor && !query::is_locked(stage, l))
-                .cloned(),
-        );
+        // From the anchor to the layer clicked, as AE has them: what goes by the
+        // order of selection (Sequence Layers) begins with the anchor, and so
+        // does the next range.
+        let mut range: Vec<PrimPath> = order[a.min(b)..=a.max(b)]
+            .iter()
+            .filter(|l| **l == anchor || !query::is_locked(stage, l))
+            .cloned()
+            .collect();
+        if b < a {
+            range.reverse();
+        }
         s.selected_layers = range;
     } else if mods.command {
         if let Some(i) = s.selected_layers.iter().position(|p| p == layer) {
