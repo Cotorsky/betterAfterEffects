@@ -165,6 +165,10 @@ fn controllers_as_theirs(out: &mut [u8], files: Files<'_>) {
     }
 }
 
+/// Roto Brush. After Effects has a text of its own between the effect's name and
+/// the effect, and opens no file without one ("file data missing", AE 26.2.1).
+const ROTO: &str = "ADBE Samurai";
+
 /// `file` as AE opens it. What BAE wrote until 0.2 says of a list with more
 /// than 4 records that there is room for 4, and leaves a plug-in's sliders
 /// without a range: AE takes the file for damaged or incomplete. It leaves some of
@@ -179,6 +183,8 @@ fn controllers_as_theirs(out: &mut [u8], files: Files<'_>) {
 /// ends at Colorama's. A light does not look at its point of interest, as it
 /// does in BAE, and a layer parameter that starts on the effect's own layer is
 /// without it: AE has none then ([`with_its_layers`]).
+/// Until 0.2.9 a Roto Brush that was changed is without the text before it, and a
+/// text animator's font axis without the name after it.
 /// `None` when there is nothing to mend, as in every file of AE's.
 pub fn mended(file: &[u8]) -> Option<Vec<u8>> {
     let chunks = body(file).ok()?;
@@ -236,8 +242,8 @@ fn mend(raw: &[u8], out: &mut Vec<u8>, sliders: &[&[u8]], depth: usize, defines:
     let (mut at, mut mended, mut name) = (0, false, &[][..]);
     // The text last written to `out`: AE knows it by the numbers after it.
     let mut text = 0..0;
-    // Where the last name (`tdmn`) is in `out`.
-    let mut named = 0;
+    // Where the last name (`tdmn`) is in `out`, and whether it was just said.
+    let (mut named, mut just_named) = (0, false);
     while depth <= super::DEEPEST
         && let Some(len) = Fields(raw).u32(at + 4)
         && let start = at + 8
@@ -245,6 +251,17 @@ fn mend(raw: &[u8], out: &mut Vec<u8>, sliders: &[&[u8]], depth: usize, defines:
         && let Some(data) = raw.get(start..end)
     {
         let id = &raw[at..at + 4];
+        if id == b"LIST"
+            && just_named
+            && !defines
+            && data.starts_with(b"sspc")
+            && Fields(name).cstr(0, name.len()) == ROTO
+        {
+            // (Empty, as in one After Effects just added.)
+            out.extend_from_slice(b"Utf8\0\0\0\0");
+            mended = true;
+        }
+        just_named = id == b"tdmn";
         let from = out.len();
         out.extend_from_slice(&raw[at..start]);
         if id == b"LIST"
@@ -339,6 +356,14 @@ fn mend(raw: &[u8], out: &mut Vec<u8>, sliders: &[&[u8]], depth: usize, defines:
         at = (end + (len as usize & 1)).min(raw.len());
         out.extend_from_slice(&raw[end..at]);
         if id == b"LIST"
+            && data.starts_with(b"tdbs")
+            && name.starts_with(super::write::FONT_AXIS.as_bytes())
+            && !raw[at..].starts_with(b"vfdn")
+        {
+            out.extend(super::write::font_axis_name(axis_of(&data[4..])));
+            mended = true;
+        }
+        if id == b"LIST"
             && let Some(item) = data.strip_prefix(b"Item")
             && let Some(views) = missing_views(item, &raw[at..])
         {
@@ -348,6 +373,13 @@ fn mend(raw: &[u8], out: &mut Vec<u8>, sliders: &[&[u8]], depth: usize, defines:
     }
     out.extend_from_slice(&raw[at..]);
     mended
+}
+
+/// Which axis a font axis (`tdbs`) is of: the second number of its value.
+fn axis_of(property: &[u8]) -> Option<f64> {
+    let chunks = parse_chunks(property, 0).ok()?;
+    let value = chunks.iter().find(|c| c.is(b"cdat"))?;
+    Fields(value.data).f64(8)
 }
 
 /// The view records of `item` when it has to have some and there are none
