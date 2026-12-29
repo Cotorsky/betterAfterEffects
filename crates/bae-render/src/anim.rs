@@ -797,12 +797,14 @@ impl AnimEvaluator {
                     let s = &at.layers[i];
                     let mut changed = None;
                     if l.kind == LayerKind::Text {
-                        // Its text, the style with it, is that of the moment the shutter
-                        // opens: a counter shows one number (AE 26.2.1, issue 2832).
-                        let text = said[i].get_or_insert_with(|| s.text.clone());
-                        if s.text != *text {
+                        // It says what it says as the shutter opens: a counter shows one
+                        // number (AE 26.2.1, issue 2832).
+                        let first = said[i].get_or_insert_with(|| s.text.clone());
+                        if let (Some(text), Some(first)) = (&s.text, &*first)
+                            && text != first
+                        {
                             let mut then = s.clone();
-                            then.text = text.clone();
+                            then.text = Some(Box::new(text.saying(first)));
                             changed = Some(then);
                         }
                     }
