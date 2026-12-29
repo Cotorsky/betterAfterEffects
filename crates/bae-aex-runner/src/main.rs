@@ -41,6 +41,23 @@ fn failure(e: bae_aex_runner::host::Error) -> Reply {
     }
 }
 
+/// A computer with two graphics cards gives a program's OpenGL the slow one, unless its driver
+/// knows the program (it knows After Effects) or finds these in the program's file. Plug-ins
+/// that draw with OpenGL are made for the fast one, and not all of them draw on the other
+/// (Optical Flares, #2532: it named the slow one itself). With one card nobody reads these.
+/// (<https://docs.nvidia.com/gameworks/content/technologies/desktop/optimus.htm>,
+/// <https://gpuopen.com/learn/amdpowerxpressrequesthighperformance/>)
+#[cfg(windows)]
+#[allow(non_upper_case_globals)]
+mod fast_card {
+    #[used]
+    #[unsafe(no_mangle)]
+    pub static NvOptimusEnablement: u32 = 1;
+    #[used]
+    #[unsafe(no_mangle)]
+    pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
+}
+
 fn main() {
     // A crash says where it happened and what the plug-in was doing.
     bae_aex_runner::report_crashes();
@@ -703,6 +720,7 @@ fn scan_cli() -> u8 {
     let folders = bae_aex_host::scan::ae_folders();
     let bae_aex_host::scan::Found {
         effects: found,
+        others,
         skipped,
         unread,
         general,
@@ -730,6 +748,10 @@ fn scan_cli() -> u8 {
             e.path.display(),
             e.effect
         );
+    }
+    for e in &others {
+        let name = e.descriptor.match_name.as_str();
+        println!("another {name} {}", e.path.display());
     }
     for (f, _) in &unread {
         println!("says itself {}", f.display());

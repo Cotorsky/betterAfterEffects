@@ -112,12 +112,17 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Called over and over while BAE is in front, and not else; its scripts run in BAE; it is
-/// told when BAE ends.
+/// It is told that the program is AE. Called over and over while BAE is in front, and not else;
+/// its scripts run in BAE; it is told when BAE ends.
 #[test]
 fn it_is_called_while_bae_is_in_front() {
     let _alone = alone();
     let trial = Trial::start(0);
+    let program = bae_aex_host::scan::ae_program(2026);
+    trial.waits_for(&format!("program {}", program.display()));
+    if cfg!(windows) {
+        trial.waits_for("pixels of its own true");
+    }
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(trial.calls(), 0);
 
@@ -164,13 +169,18 @@ fn a_crash_ends_it() {
 }
 
 /// A window it opens is in front of BAE's and gets what is typed, and BAE's is in front again
-/// when it is gone. (On the desktop, with real keys.)
+/// when it is gone. What BAE's windows know of the keys stays as it is meanwhile: Windows has
+/// one table for both once that window is there. (On the desktop, with real keys.)
 #[cfg(windows)]
 #[test]
 fn its_window_gets_the_keys() {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse as keys;
     use windows_sys::Win32::UI::WindowsAndMessaging as ui;
+
+    /// To BAE's thread: a key nobody presses is down for it; whether it still is.
+    const DOWN: u32 = ui::WM_APP;
+    const STILL: u32 = ui::WM_APP + 1;
 
     fn key(key: u16, up: bool) {
         // SAFETY: one key, as the call wants it.
@@ -196,6 +206,7 @@ fn its_window_gets_the_keys() {
     let _alone = alone();
     // BAE's main window, on a thread that looks after it.
     let (made, main) = channel();
+    let (says, said) = channel();
     std::thread::spawn(move || {
         // SAFETY: a window of a class of Windows' own, and this thread's messages.
         unsafe {
@@ -217,6 +228,16 @@ fn its_window_gets_the_keys() {
             made.send(window as usize).unwrap();
             let mut message = std::mem::zeroed();
             while ui::GetMessageW(&mut message, none, 0, 0) > 0 {
+                if message.message == DOWN {
+                    let mut all = [0; 256];
+                    keys::GetKeyboardState(all.as_mut_ptr());
+                    all[usize::from(keys::VK_F24)] = 0x80;
+                    keys::SetKeyboardState(all.as_ptr());
+                }
+                if message.message == STILL {
+                    let down = keys::GetKeyState(i32::from(keys::VK_F24)) < 0;
+                    says.send(down).unwrap();
+                }
                 ui::DispatchMessageW(&message);
             }
         }
@@ -235,6 +256,14 @@ fn its_window_gets_the_keys() {
     let tell = || trial.front(front() as usize == main);
     tell();
     until("the first calls", || trial.calls() > 3);
+    // SAFETY: a message without data, to the window above.
+    let ask = |what| unsafe { ui::PostMessageW(main as HWND, what, 0, 0) };
+    ask(DOWN);
+    let calls = trial.calls();
+    until("ten more calls", || trial.calls() > calls + 10);
+    ask(STILL);
+    let down = said.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(down, "BAE's keys were changed");
     // (As long as a finger is on them: the plug-in looks thirty times a second.)
     key(keys::VK_CONTROL, false);
     key(keys::VK_SPACE, false);

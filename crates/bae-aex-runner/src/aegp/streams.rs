@@ -18,7 +18,7 @@ use bae_aex_host::ipc::{LayerDetail, LayerInfo, LayerKind, LayerStream, Marker, 
 
 use super::dynamic;
 use super::masks::{free_outline, mask, new_outline};
-use super::script::utf16_handle;
+use super::script::{text_handle, utf16_handle};
 use super::{
     STUB_SLOTS, Stub, bad, by_name, draws, fresh, is_now, layer_seconds, locked, ok, own_effect,
     scene,
@@ -1636,7 +1636,9 @@ unsafe extern "C" fn dispose_value(value: *mut ae::AEGP_StreamValue2) -> ae::A_E
     ) {
         // SAFETY: a marker value's member is `markerP`; one that is none is left alone.
         unsafe {
-            super::markers::free(v.val.markerP);
+            if !super::markers::free(v.val.markerP) {
+                super::markers::free_old(v.val.markerP.cast());
+            }
             v.val.markerP = std::ptr::null_mut();
         }
         return ok();
@@ -1787,8 +1789,9 @@ fn expression(frame: &FrameCall, s: StreamRef) -> Option<&str> {
         .as_deref()
 }
 
-/// AEGP_GetExpression: as a UTF-16 memory handle (empty without one).
-unsafe extern "C" fn get_expression(
+/// AEGP_GetExpression: as a memory handle (empty without one), in UTF-16 (`WIDE`,
+/// AEGP_StreamSuite5 on) or in the system's code page.
+unsafe extern "C" fn get_expression<const WIDE: bool>(
     _: ae::AEGP_PluginID,
     h: ae::AEGP_StreamRefH,
     out: *mut ae::AEGP_MemHandle,
@@ -1811,7 +1814,7 @@ unsafe extern "C" fn get_expression(
             }
         }
     };
-    *out = utf16_handle(&text);
+    *out = text_handle(&text, !WIDE);
     ok()
 }
 
@@ -1824,7 +1827,11 @@ unsafe fn change(s: Option<StreamRef>, body: &str) -> ae::A_Err {
     if draws() {
         return locked();
     }
-    match s.map(|s| on_stream(s, body)) {
+    let changed = s.map(|s| match s {
+        StreamRef::Of { effect, param } => super::idle_effects::change_param(effect, param, body),
+        _ => on_stream(s, body),
+    });
+    match changed {
         Some(Ok(_)) => ok(),
         Some(Err(e)) => e,
         None => bad(),
@@ -1832,7 +1839,7 @@ unsafe fn change(s: Option<StreamRef>, body: &str) -> ae::A_Err {
 }
 
 /// AEGP_SetStreamValue (AEGP_StreamSuite3 on).
-unsafe extern "C" fn set_stream_value(
+unsafe extern "C" fn set_stream_value<const OLD: bool>(
     _: ae::AEGP_PluginID,
     h: ae::AEGP_StreamRefH,
     value: *mut ae::AEGP_StreamValue2,
@@ -1854,7 +1861,7 @@ unsafe extern "C" fn set_stream_value(
     {
         // SAFETY: a value of that stream; called in a command or idle hook.
         return unsafe {
-            match super::keys_idle::literal_of(s, &v.val) {
+            match super::keys_idle::literal_of(s, &v.val, OLD) {
                 Some(value) => {
                     let value = super::keys_idle::within(&value);
                     change(s, &format!("p.setValue({value});"))
@@ -1978,6 +1985,16 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
             unsafe extern "C" fn(P, S, *const std::ffi::c_void) -> E
         )
     };
+    type SetValue = unsafe extern "C" fn(P, S, *mut ae::AEGP_StreamValue2) -> E;
+    let set_value = match version < ae::kAEGPStreamSuiteVersion3 as i32 {
+        true => slot!(set_stream_value::<true>, SetValue),
+        false => slot!(set_stream_value::<false>, SetValue),
+    };
+    type Expression = unsafe extern "C" fn(P, S, *mut ae::AEGP_MemHandle) -> E;
+    let expression = match wide {
+        true => slot!(get_expression::<true>, Expression),
+        false => slot!(get_expression::<false>, Expression),
+    };
     let given = [
         (
             "AEGP_IsStreamLegal",
@@ -2094,13 +2111,7 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
                 unsafe extern "C" fn(*mut ae::AEGP_StreamValue2) -> E
             ),
         ),
-        (
-            "AEGP_SetStreamValue",
-            slot!(
-                set_stream_value,
-                unsafe extern "C" fn(P, S, *mut ae::AEGP_StreamValue2) -> E
-            ),
-        ),
+        ("AEGP_SetStreamValue", set_value),
         (
             "AEGP_GetLayerStreamValue",
             slot!(
@@ -2130,13 +2141,7 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
                 unsafe extern "C" fn(P, S, ae::A_Boolean) -> E
             ),
         ),
-        (
-            "AEGP_GetExpression",
-            slot!(
-                get_expression,
-                unsafe extern "C" fn(P, S, *mut ae::AEGP_MemHandle) -> E
-            ),
-        ),
+        ("AEGP_GetExpression", expression),
         ("AEGP_SetExpression", set_expression),
         (
             "AEGP_DuplicateStreamRef",

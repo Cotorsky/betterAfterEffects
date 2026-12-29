@@ -13,6 +13,7 @@ mod library;
 mod log;
 mod markers;
 mod moments;
+mod old;
 mod pixels;
 mod project;
 mod queue;
@@ -34,6 +35,8 @@ const CASE: usize = 1;
 const DO: usize = 2;
 /// A layer nobody chooses.
 const LAYER: usize = 3;
+/// One of the layer's masks.
+const PATH: usize = 4;
 
 /// One call of the host's.
 pub struct Ask {
@@ -161,6 +164,10 @@ fn ask(a: &Ask) {
             queue::ask(a);
             return log::at("done");
         }
+        if a.is("USER_CHANGED_PARAM 27") {
+            old::ask(a);
+            return log::at("done");
+        }
         frames::ask(a);
         small::ask(a);
         markers::ask(a);
@@ -244,6 +251,20 @@ unsafe fn slider(i: &ae::PF_InData, id: usize, name: &CStr, flags: i32) {
     }
 }
 
+/// A parameter for one of the layer's masks.
+unsafe fn mask(i: &ae::PF_InData, id: usize, name: &CStr) {
+    // SAFETY: all-zero is a definition: no mask to begin with.
+    unsafe {
+        let mut def: ae::PF_ParamDef = std::mem::zeroed();
+        def.uu.id = id as _;
+        def.param_type = ae::PF_Param_PATH as _;
+        for (to, from) in def.name_do_not_use_directly.iter_mut().zip(name.to_bytes()) {
+            *to = *from as _;
+        }
+        i.inter.add_param.expect("a host has it")(i.effect_ref, -1, &mut def);
+    }
+}
+
 /// Slider `index` now.
 unsafe fn value(i: &ae::PF_InData, index: usize) -> i32 {
     // SAFETY: all-zero is a definition for the host to fill in; it is given back.
@@ -309,7 +330,8 @@ unsafe fn command(
                     *to = *from as _;
                 }
                 i.inter.add_param.expect("a host has it")(i.effect_ref, -1, &mut def);
-                o.num_params = 4;
+                mask(i, PATH, c"Path");
+                o.num_params = 5;
                 return 0;
             }
             c if c == ae::PF_Cmd_SEQUENCE_SETUP as u32 => "SEQUENCE_SETUP".to_owned(),

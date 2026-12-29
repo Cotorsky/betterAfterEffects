@@ -139,6 +139,11 @@ fn plugin_of(stage: &Stage, effect: &PrimPath) -> Option<Arc<AexEffect>> {
     find(prim.value("match_name")?.as_str()?)
 }
 
+/// What the plug-in of `effect` is called in the menu.
+pub fn plugin_name(stage: &Stage, effect: &PrimPath) -> Option<String> {
+    Some(plugin_of(stage, effect)?.def.name.clone())
+}
+
 /// Whether an AE plug-in renders effect `name` now, not BAE.
 pub fn renders(name: &str) -> bool {
     find(name).is_some()

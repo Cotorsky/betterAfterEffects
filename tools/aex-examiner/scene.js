@@ -106,6 +106,23 @@ for (var b = 0; b < 2; b += 1) {
     swift.position.setValueAtTime(0, [40, 90]);
     swift.position.setValueAtTime(2, [280, 90]);
 }
+// A shape with a mask, which a parameter of the effect has. (Half as large the second time.)
+var shaped = comp("shaped", 25, 4);
+var drawn = shaped.layers.addShape();
+drawn.name = "a shape";
+var vectors = drawn.property("ADBE Root Vectors Group");
+vectors.addProperty("ADBE Vector Shape - Rect").property("ADBE Vector Rect Size").setValue([W, H]);
+vectors.addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue([0, 0, 0.5, 1]);
+var outline = new Shape();
+outline.vertices = [[-60, -40], [70, -30], [50, 45], [-80, 30]];
+outline.inTangents = [[0, 20], [-20, 0], [0, -20], [20, 0]];
+outline.outTangents = [[20, 0], [0, 20], [-20, 0], [0, -20]];
+outline.closed = true;
+drawn.property("ADBE Mask Parade").addProperty("ADBE Mask Atom").property("ADBE Mask Shape").setValue(outline);
+var along = drawn.property("ADBE Effect Parade");
+try { along.addProperty("BAE Examiner"); } catch (e) { say(e.message); }
+along.property(1).property(1).setValue(6);
+try { along.property(1).property("Path").setValue(1); } catch (e) { say("the path: " + e.message); }
 
 DRAW("drop", drop, [0.5]);
 first.openInViewer();
@@ -221,7 +238,11 @@ function SELECT(selector) {
 }
 for (var j = 0; j < selectors.length; j += 1) SELECT(selectors[j]);
 CHANGE(fx, 26);
+CHANGE(fx, 27);
 drop.dropFrame = true;
 DRAW("first", first, [0, 1]);
 DRAW("moving", moving, [1]);
 DRAW("blurred", blurred, [1]);
+DRAW("shaped", shaped, [0.5]);
+shaped.resolutionFactor = [2, 2];
+DRAW("small", shaped, [1]);

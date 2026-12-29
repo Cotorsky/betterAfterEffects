@@ -4,11 +4,18 @@
 //!
 //! An effect's handle stays the same while others come and go above it. ([`super::idle`] has
 //! the comps and layers.)
+//!
+//! **More than AE does:** with several layers selected AE has no active layer, so that a tool
+//! that knows of the active one only (FX Console) does nothing. For a plug-in that stays
+//! ([`crate::stay`]) the first of them is the active one here, and an effect it puts on that
+//! one goes on the others too; what it changes of it then, it changes of all. A plug-in that
+//! asks for the selected layers itself does as it likes with them: it is told what AE tells.
 
 // SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
 #![allow(clippy::unnecessary_cast)]
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use after_effects_sys as ae;
 
@@ -22,6 +29,34 @@ struct Placed {
     /// Its place among the layer's effects, from 1; 0 once it is gone.
     place: u32,
     match_name: String,
+    /// Those put on the other selected layers with it: a layer's id and the place there.
+    others: Vec<(u32, u32)>,
+}
+
+/// The first of several selected layers `s` that takes effects (ExtendScript).
+pub(super) const FIRST_OF_SEVERAL: &str = "(function () { \
+    for (var i = 0; i < s.length; i++) \
+    if (!s[i].locked && s[i].property('ADBE Effect Parade') && \
+    !(s[i] instanceof CameraLayer || s[i] instanceof LightLayer)) return s[i]; return null; })()";
+
+static FOR_SEVERAL: AtomicBool = AtomicBool::new(false);
+/// The id of the layer it was told is the active one.
+static ACTIVE: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the first of several selected layers is the active one, for the others too: in the
+/// process of a plug-in that stays, until it asks for the selected ones itself.
+pub(crate) fn answers_for_several(on: bool) {
+    FOR_SEVERAL.store(on, Ordering::Relaxed);
+}
+
+pub(super) fn leads() -> bool {
+    FOR_SEVERAL.load(Ordering::Relaxed)
+}
+
+/// The plug-in is told that `layer` is the active one (null: none).
+pub(super) fn given(layer: ae::AEGP_LayerH) {
+    let id = idle::layer(layer).map_or(0, |l| l.when.layer.id);
+    ACTIVE.store(id, Ordering::Relaxed);
 }
 
 /// They go by their number here; a handle is one's address (boxed: it stays where it is).
@@ -55,42 +90,76 @@ fn handle(layer: u32, place: u32, match_name: &str) -> ae::AEGP_EffectRefH {
             layer,
             place,
             match_name: match_name.to_owned(),
+            others: Vec::new(),
         }));
         all.len() - 1
     });
     (&raw mut *all[at]).cast()
 }
 
-/// The statements that make `e` effect `number` and `l` its layer.
-fn of_effect(number: u32) -> Result<String, ae::A_Err> {
-    let all = all();
-    let e = all.get(number as usize).ok_or_else(bad)?;
-    if e.place == 0 {
-        return Err(refused());
-    }
-    let (layer, place, name) = (e.layer, e.place, quoted(&e.match_name));
-    Ok(format!(
-        "{TO_JSON} var l = app.project.layerByID({layer}); \
+/// The function that makes `e` the effect `name` at `place` of layer `layer`, `l` that layer
+/// and `g` its effects, and does `body`.
+fn with_effect(layer: u32, place: u32, name: &str, body: &str) -> String {
+    let name = quoted(name);
+    format!(
+        "(function () {{ {TO_JSON} var l = app.project.layerByID({layer}); \
          if (!l) throw new Error('the layer is gone'); \
          var g = l.property('ADBE Effect Parade'); \
          var e = g.numProperties >= {place} ? g.property({place}) : null; \
-         if (!e || e.matchName !== {name}) throw new Error('the effect is gone');"
-    ))
+         if (!e || e.matchName !== {name}) throw new Error('the effect is gone'); {body} }})()"
+    )
 }
 
 /// Runs the ExtendScript `body` (a function body; `e` the effect, `g` the layer's effects,
 /// `l` the layer): what it returns.
 pub(super) fn on_effect(number: u32, body: &str) -> Result<String, ae::A_Err> {
-    let effect = of_effect(number)?;
-    idle::run(&format!("(function () {{ {effect} {body} }})()"))
+    let source = {
+        let all = all();
+        let e = all.get(number as usize).ok_or_else(bad)?;
+        if e.place == 0 {
+            return Err(refused());
+        }
+        with_effect(e.layer, e.place, &e.match_name, body)
+    };
+    idle::run(&source)
+}
+
+/// [`on_effect`] for a change, which those put on with it get too. (One script: one step to
+/// undo.)
+fn change_effect(number: u32, body: &str) -> Result<String, ae::A_Err> {
+    let source = {
+        let all = all();
+        let e = all.get(number as usize).ok_or_else(bad)?;
+        if e.place == 0 {
+            return Err(refused());
+        }
+        let own = with_effect(e.layer, e.place, &e.match_name, body);
+        if e.others.is_empty() {
+            own
+        } else {
+            let others = e.others.iter().map(|(layer, place)| {
+                let other = with_effect(*layer, *place, &e.match_name, body);
+                format!("try {{ {other}; }} catch (gone) {{}} ")
+            });
+            let others: String = others.collect();
+            format!("(function () {{ var own = {own}; {others} return own; }})()")
+        }
+    };
+    idle::run(&source)
+}
+
+fn param_body(param: u32, body: &str) -> String {
+    format!("var p = e.property({param}); if (!p) throw new Error('no such parameter'); {body}")
 }
 
 /// [`on_effect`] with `p` the effect's parameter `param`.
 pub(super) fn on_param(number: u32, param: u32, body: &str) -> Result<String, ae::A_Err> {
-    let body = format!(
-        "var p = e.property({param}); if (!p) throw new Error('no such parameter'); {body}"
-    );
-    on_effect(number, &body)
+    on_effect(number, &param_body(param, body))
+}
+
+/// [`change_effect`] with `p` the effect's parameter `param`.
+pub(super) fn change_param(number: u32, param: u32, body: &str) -> Result<String, ae::A_Err> {
+    change_effect(number, &param_body(param, body))
 }
 
 /// A number a script gave.
@@ -98,18 +167,48 @@ fn count(text: Result<String, ae::A_Err>) -> Result<u32, ae::A_Err> {
     text?.trim().parse().map_err(|_| refused())
 }
 
-/// AEGP_ApplyEffect: the effect with match name `name` at the end of the layer's.
+/// AEGP_ApplyEffect: the effect with match name `name` at the end of the layer's; if that is
+/// the first of several, of the others' too.
 pub(super) fn apply(layer: ae::AEGP_LayerH, name: &str) -> Result<ae::AEGP_EffectRefH, ae::A_Err> {
     let l = idle::layer(layer).ok_or_else(bad)?;
+    let id = l.when.layer.id;
+    let others = match leads() && ACTIVE.load(Ordering::Relaxed) == id {
+        true => ON_THE_OTHERS,
+        false => "",
+    };
+    // (AE calls the step so too, unless the plug-in names it: `Apply Effect`, 应用效果.)
     let body = format!(
-        "var g = l.property('ADBE Effect Parade'), n = {}; \
+        "var g = l.property('ADBE Effect Parade'), n = {}, put = []; \
          if (!g || !g.canAddProperty(n)) throw new Error('the layer does not take ' + n); \
-         g.addProperty(n); return String(g.numProperties);",
+         app.beginUndoGroup('Apply Effect'); try {{ \
+         g.addProperty(n); put.push(g.numProperties); {others} }} \
+         finally {{ app.endUndoGroup(); }} return put.join(',');",
         quoted(name)
     );
-    let place = count(idle::change_layer(layer, &body))?;
-    Ok(handle(l.when.layer.id, place, name))
+    let put = idle::change_layer(layer, &body)?;
+    let put: Result<Vec<u32>, _> = put.split(',').map(|n| n.trim().parse()).collect();
+    let put = put.map_err(|_| refused())?;
+    let (place, others) = put.split_first().ok_or_else(refused)?;
+    let made = handle(id, *place, name);
+    let (others, _) = others.as_chunks::<2>();
+    let others = others.iter().map(|[layer, place]| (*layer, *place));
+    if let Some(n) = number(made)
+        && let Some(e) = all().get_mut(n as usize)
+    {
+        e.others = others.collect();
+    }
+    Ok(made)
 }
+
+/// After an effect `n` was put on `l`: on the other selected layers of comp `c` that take it.
+/// Each layer's id and the place there go into `put`.
+const ON_THE_OTHERS: &str = "var s = c.selectedLayers, own = false; \
+    for (var i = 0; i < s.length; i++) own = own || s[i].id === l.id; \
+    for (var i = 0; own && i < s.length; i++) { \
+    if (s[i].id === l.id || s[i].locked || s[i] instanceof CameraLayer || \
+    s[i] instanceof LightLayer) continue; \
+    var h = s[i].property('ADBE Effect Parade'); \
+    if (h && h.canAddProperty(n)) { h.addProperty(n); put.push(s[i].id, h.numProperties); } }";
 
 /// AEGP_GetLayerNumEffects.
 pub(super) fn number_on(layer: &idle::IdleLayer) -> Result<u32, ae::A_Err> {
@@ -160,7 +259,7 @@ fn place(number: u32) -> Result<u32, ae::A_Err> {
 /// AEGP_DeleteLayerEffect.
 pub(super) fn delete(number: u32) -> Result<(), ae::A_Err> {
     let gone = place(number)?;
-    on_effect(number, "e.remove();")?;
+    change_effect(number, "e.remove();")?;
     moved(number, |p| match p.cmp(&gone) {
         std::cmp::Ordering::Less => p,
         std::cmp::Ordering::Equal => 0,
@@ -202,7 +301,7 @@ pub(super) fn is_on(number: u32) -> Result<bool, ae::A_Err> {
 }
 
 pub(super) fn turn(number: u32, on: bool) -> Result<(), ae::A_Err> {
-    on_effect(number, &format!("e.enabled = {on};")).map(drop)
+    change_effect(number, &format!("e.enabled = {on};")).map(drop)
 }
 
 /// The number of the mask the effect is limited to (Compositing Options), 0 for none.
@@ -397,7 +496,7 @@ pub(super) fn set(number: u32, param: u32, v: &ae::AEGP_StreamVal2) -> Result<()
             return Err(crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err));
         }
     };
-    on_param(number, param, &format!("p.setValue({value});")).map(drop)
+    change_param(number, param, &format!("p.setValue({value});")).map(drop)
 }
 
 /// Writes `result` to the plug-in's out value.
@@ -429,7 +528,8 @@ mod tests {
     use crate::aegp::script::{item_handle, with_idle};
 
     /// In idle time a plug-in puts an effect on a layer, sets a parameter of it, reads it
-    /// back, moves the effect and takes it away: every step a script BAE runs.
+    /// back, moves the effect and takes it away: every step a script BAE runs. With several
+    /// layers selected the others get it too, and what is changed of it.
     #[test]
     fn effects_are_put_on_and_set_through_bae() {
         let _one = crate::host::ONE_CALL
@@ -440,6 +540,7 @@ mod tests {
         let mut script = |source: &str| {
             sent.push(source.to_owned());
             let answers = [
+                ("i < s.length; i++) own", "2,77,3"),
                 ("g.addProperty(n)", "2"),
                 ("return String(n + 1)", "4"),
                 ("p.propertyValueType", "5"),
@@ -467,6 +568,8 @@ mod tests {
                 ));
                 let mut layer = std::ptr::null_mut();
                 assert_eq!(first(item_handle(9).cast(), 0, &mut layer), ok());
+                answers_for_several(true);
+                given(layer);
 
                 let effects = |name| {
                     let version = ae::kAEGPEffectSuiteVersion5 as i32;
@@ -541,6 +644,7 @@ mod tests {
                 assert_eq!(v.val.one_d, 12.5);
                 v.val.one_d = 7.0;
                 assert_eq!(set(1, amount, &mut v), ok());
+                answers_for_several(false);
 
                 type Copied = unsafe extern "C" fn(
                     ae::AEGP_EffectRefH,
@@ -558,10 +662,14 @@ mod tests {
             }
         });
         let ran = |part: &str| sent.iter().any(|s| s.contains(part));
-        assert!(ran(r#"n = "BAE Idle Test";"#), "{sent:#?}");
+        assert!(ran(r#"n = "BAE Idle Test", put"#), "{sent:#?}");
         assert!(ran("p = e.property(2);"), "{sent:#?}");
         assert!(ran("p.valueAtTime(2, false)"), "{sent:#?}");
-        assert!(ran("p.setValue(7);"), "{sent:#?}");
+        let set = sent.iter().find(|s| s.contains("p.setValue(7);"));
+        let set = set.expect("it was set");
+        assert_eq!(set.matches("p.setValue(7);").count(), 2, "{set}");
+        assert!(set.contains("layerByID(77)"), "{set}");
+        assert!(set.contains("g.property(3)"), "{set}");
         assert!(ran("e.remove();"), "{sent:#?}");
     }
 }

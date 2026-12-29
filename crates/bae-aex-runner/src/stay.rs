@@ -26,6 +26,7 @@ mod app;
 #[cfg(windows)]
 #[path = "stay/windows.rs"]
 mod app;
+pub(crate) mod program;
 
 /// Between two calls of the idle hooks: AE's come 20 to 50 times a second.
 const EVERY: Duration = Duration::from_millis(33);
@@ -82,6 +83,7 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
         std::thread::sleep(ENDS_WITHIN);
         end(1);
     });
+    aegp::answers_for_several(true);
     let started = general::stay(plugin);
     let reply = match started {
         Ok(()) => Reply::Stays(Stays {
