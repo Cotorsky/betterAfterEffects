@@ -203,6 +203,55 @@ fn a_panel_and_a_window_work_after_their_script_ended() {
     assert!(all.iter().all(|shown| *shown == all[0]));
 }
 
+/// What `onDraw` draws goes with the control, drawn again when the pointer comes and presses;
+/// listeners hear where that was.
+#[test]
+fn a_script_draws_its_controls() {
+    let source = r#"var w = new Window("palette", "T"), b = w.add("button", undefined, "Go"), said = [];
+        b.preferredSize = [90, 30];
+        b.onDraw = function (state) {
+            with (this) {
+                graphics.newPath(); graphics.rectPath(0, 0, size[0], size[1]);
+                graphics.fillPath(graphics.newBrush(graphics.BrushType.SOLID_COLOR, state.mouseOver ? [1, 0, 0, 1] : [0, 0, 1]));
+                graphics.newPath(); graphics.moveTo(5, 5); graphics.lineTo(10, 15);
+                graphics.strokePath(graphics.newPen(graphics.PenType.SOLID_COLOR, [1, 1, 1, 0.5], 2));
+                if (state.leftButtonPressed) graphics.drawOSControl();
+                graphics.drawString(text, graphics.newPen(graphics.PenType.SOLID_COLOR, [1, 1, 1, 1], 1), 8, 6, ScriptUI.newFont("Arial", "BOLD", 14));
+            }
+        };
+        b.addEventListener("mousedown", function (e) { said.push(e.type + e.clientX + "," + e.clientY); });
+        b.addEventListener("mouseup", function (e) { said.push(e.type); });
+        b.onClick = function () { alert(said.join() + " " + String(this.graphics.measureString("Go")[1] > 10)); };
+        var broken = w.add("group"); broken.onDraw = function () { nothing.at.all; };
+        w.show();"#;
+    let mut desk = Desk::new(false);
+    let opened = desk.run(json!({"source": source, "interactive": true}));
+    assert_eq!(opened.error, None);
+    let button = desk.control("button");
+    let blue = json!({"path": [["rectPath", 0, 0, 90, 30]], "fill": [0, 0, 1, 1]});
+    let line =
+        json!({"path": [["moveTo", 5, 5], ["lineTo", 10, 15]], "line": [1, 1, 1, 0.5], "width": 2});
+    let text = json!({"text": "Go", "color": [1, 1, 1, 1], "at": [8, 6], "font": 14, "bold": true});
+    assert_eq!(button["draw"], json!([blue, line, text]));
+    assert_eq!(
+        (&button["hover"], &button["presses"]),
+        (&json!(true), &json!(true))
+    );
+    let id = button["id"].clone();
+    desk.event(&id, "mouseover", json!([1, 1]));
+    assert_eq!(
+        desk.control("button")["draw"][0]["fill"],
+        json!([1, 0, 0, 1])
+    );
+    desk.event(&id, "mousedown", json!([12, 7]));
+    assert_eq!(desk.control("button")["draw"][2], json!({"os": true}));
+    let window = desk.windows.windows().remove(0);
+    let event = json!({"id": id, "kind": "onClick", "value": null});
+    let clicked = desk.run(json!({"window": window.id, "event": event}));
+    assert_eq!(clicked.alerts, ["mousedown12,7,mouseup true"]);
+    assert_eq!(desk.control("button")["draw"].as_array().unwrap().len(), 3);
+}
+
 /// A task calls the functions of the script that scheduled it, as in AE, where
 /// all of them are in one engine: with a window or a panel, after it was
 /// closed, and without one.

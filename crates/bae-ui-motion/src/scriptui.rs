@@ -658,6 +658,172 @@ fn inside(
     }
 }
 
+/// `tell`s the script's listeners when the pointer comes over `rect` and goes, and with `presses`
+/// when its button goes down there and up again, with the place in the control.
+fn follow(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    presses: bool,
+    clicked: bool,
+    mut tell: impl FnMut(&str, Value),
+) {
+    let key = ui.id().with("scriptui follow");
+    let (was, held) = ui
+        .ctx()
+        .data(|d| d.get_temp::<(bool, bool)>(key))
+        .unwrap_or_default();
+    let over = ui.rect_contains_pointer(rect);
+    let (down, up, at) = ui.input(|i| {
+        let pointer = &i.pointer;
+        (
+            pointer.primary_pressed(),
+            pointer.primary_released(),
+            pointer.interact_pos(),
+        )
+    });
+    let at = at.map(|p| p - rect.min).unwrap_or_default();
+    let place = || json!([at.x.round(), at.y.round()]);
+    let mut now = (over, held);
+    if over != was {
+        tell(if over { "mouseover" } else { "mouseout" }, place());
+    }
+    if presses && over && down {
+        now.1 = true;
+        tell("mousedown", place());
+    }
+    if now.1 && up {
+        now.1 = false;
+        // (A click says so, too, and may close the window.)
+        if !clicked {
+            tell("mouseup", place());
+        }
+    }
+    if now != (was, held) {
+        ui.ctx().data_mut(|d| d.insert_temp(key, now));
+    }
+}
+
+/// The outlines of a path a script drew, each with whether it is closed.
+fn outlines(steps: &Value, from: egui::Pos2) -> Vec<(Vec<egui::Pos2>, bool)> {
+    let mut all: Vec<(Vec<egui::Pos2>, bool)> = Vec::new();
+    for step in steps.as_array().into_iter().flatten() {
+        let n = |i: usize| step[i].as_f64().unwrap_or_default() as f32;
+        let at = from + egui::vec2(n(1), n(2));
+        let (w, h) = (n(3), n(4));
+        match step[0].as_str().unwrap_or_default() {
+            "moveTo" => all.push((vec![at], false)),
+            "lineTo" => match all.last_mut() {
+                Some((points, false)) => points.push(at),
+                _ => all.push((vec![at], false)),
+            },
+            "rectPath" => {
+                let corners = [(0., 0.), (w, 0.), (w, h), (0., h)];
+                let points = corners.map(|(x, y)| at + egui::vec2(x, y));
+                all.push((points.to_vec(), true));
+            }
+            "ellipsePath" => {
+                let middle = at + egui::vec2(w, h) / 2.;
+                let point = |i: u16| {
+                    let (sin, cos) = (f32::from(i) / 48. * std::f32::consts::TAU).sin_cos();
+                    middle + egui::vec2(cos * w, sin * h) / 2.
+                };
+                all.push(((0..48).map(point).collect(), true));
+            }
+            "closePath" => all
+                .iter_mut()
+                .rev()
+                .take(1)
+                .for_each(|(_, closed)| *closed = true),
+            _ => {}
+        }
+    }
+    all
+}
+
+/// `points` filled. What is not convex is cut into triangles, one corner after the other.
+fn area(points: Vec<egui::Pos2>, fill: egui::Color32) -> egui::Shape {
+    let turn = |a: egui::Pos2, b: egui::Pos2, c: egui::Pos2| (b - a).rot90().dot(c - b);
+    let size = points.len();
+    let turns = (0..size).map(|i| turn(points[i], points[(i + 1) % size], points[(i + 2) % size]));
+    let (mut left, mut right) = (false, false);
+    turns.for_each(|t| {
+        left |= t > 0.;
+        right |= t < 0.;
+    });
+    if !(left && right) {
+        return egui::Shape::convex_polygon(points, fill, egui::Stroke::NONE);
+    }
+    let around: f32 = (0..size)
+        .map(|i| {
+            points[i]
+                .to_vec2()
+                .rot90()
+                .dot(points[(i + 1) % size].to_vec2())
+        })
+        .sum();
+    let mut mesh = egui::Mesh::default();
+    points.iter().for_each(|p| mesh.colored_vertex(*p, fill));
+    let mut rest: Vec<usize> = (0..size).collect();
+    while rest.len() > 2 {
+        let n = rest.len();
+        let ear = (0..n).find(|i| {
+            let [a, b, c] = [0, 1, 2].map(|k| rest[(i + k) % n]);
+            let inside = |p: usize| {
+                let sides = [(a, b), (b, c), (c, a)];
+                sides
+                    .iter()
+                    .all(|(s, e)| turn(points[*s], points[*e], points[p]) * around >= 0.)
+            };
+            turn(points[a], points[b], points[c]) * around > 0.
+                && !rest.iter().any(|p| ![a, b, c].contains(p) && inside(*p))
+        });
+        let at = ear.unwrap_or(0);
+        let [a, b, c] = [0, 1, 2].map(|k| rest[(at + k) % n] as u32);
+        mesh.add_triangle(a, b, c);
+        rest.remove((at + 1) % n);
+    }
+    egui::Shape::mesh(mesh)
+}
+
+/// What a control's `onDraw` drew ([`Value`]s of scriptui.js), over `rect`.
+fn paint(ui: &egui::Ui, window: &ScriptWindow, rect: egui::Rect, drawn: &[Value]) {
+    let painter = ui
+        .painter()
+        .with_clip_rect(ui.clip_rect().intersect(rect.expand(1.)));
+    for what in drawn {
+        let at = rect.min + pair(&what["at"]).unwrap_or_default();
+        if let Some(fill) = color(&what["fill"]) {
+            for (points, _) in outlines(&what["path"], rect.min) {
+                if points.len() > 2 {
+                    painter.add(area(points, fill));
+                }
+            }
+        } else if let Some(line) = color(&what["line"]) {
+            let stroke = egui::Stroke::new(what["width"].as_f64().unwrap_or(1.) as f32, line);
+            for (points, closed) in outlines(&what["path"], rect.min) {
+                painter.add(match closed {
+                    true => egui::Shape::closed_line(points, stroke),
+                    false => egui::Shape::line(points, stroke),
+                });
+            }
+        } else if let Some(text) = what["text"].as_str() {
+            let font = egui::FontId::proportional(what["font"].as_f64().unwrap_or(12.) as f32);
+            let ink = color(&what["color"]).unwrap_or_else(|| ui.visuals().text_color());
+            let bold = what["bold"] == true;
+            painter.text(at, egui::Align2::LEFT_TOP, text, font.clone(), ink);
+            if bold {
+                let at = at + egui::vec2(0.5, 0.);
+                painter.text(at, egui::Align2::LEFT_TOP, text, font, ink);
+            }
+        } else if let Some(texture) = what["image"].as_u64().and_then(|n| image(ui, window, n)) {
+            let size = pair(&what["size"]).unwrap_or_else(|| texture.size_vec2());
+            let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
+            let rect = egui::Rect::from_min_size(at, size);
+            painter.image(texture.id(), rect, uv, egui::Color32::WHITE);
+        }
+    }
+}
+
 fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, node: &Value) {
     let id = node["id"].as_u64().unwrap_or_default();
     ui.push_id((window.id, id), |ui| {
@@ -680,7 +846,24 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
             let size = pair(&node["size"]);
             let fixed = size.filter(|s| s.x > 0. && s.y > 0.);
             let mut response = None;
+            let place = egui::Rect::from_min_size(ui.max_rect().min, size.unwrap_or_default());
+            let own = node["draw"].as_array();
+            let as_usual = own.is_none_or(|all| all.iter().any(|what| what["os"] == true));
             match node["type"].as_str().unwrap_or_default() {
+                // Drawn by the script (`onDraw`), a button is no less one.
+                "button" | "iconbutton" | "image" | "statictext" if !as_usual => {
+                    let presses = node["type"] == "button" || node["type"] == "iconbutton";
+                    let sense = if presses {
+                        egui::Sense::click()
+                    } else {
+                        egui::Sense::hover()
+                    };
+                    let r = ui.allocate_rect(place, sense);
+                    if r.clicked() {
+                        event(cx, "onClick", Value::Null);
+                    }
+                    response = Some(r);
+                }
                 "tabbedpanel" => {
                     let (rect, _) =
                         ui.allocate_exact_size(size.unwrap_or_default(), egui::Sense::hover());
@@ -726,8 +909,16 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     let mut frame = rect;
                     frame.min.y = (rect.top() + top).min(rect.bottom());
                     let title = if titled { rich(text) } else { rich("") };
-                    panel_frame(ui, frame, title.into(), fill, stroke);
+                    if as_usual {
+                        panel_frame(ui, frame, title.into(), fill, stroke);
+                    }
+                    paint(ui, window, rect, own.map_or(&[][..], Vec::as_slice));
                     inside(ui, cx, window, node, rect, from);
+                    if node["hover"] == true || node["presses"] == true {
+                        follow(ui, rect, node["presses"] == true, false, |kind, at| {
+                            event(cx, kind, at)
+                        });
+                    }
                     return;
                 }
                 "button" => {
@@ -968,23 +1159,64 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                 }
                 _ => {}
             }
+            paint(ui, window, place, own.map_or(&[][..], Vec::as_slice));
+            if enabled && (node["hover"] == true || node["presses"] == true) {
+                let rect = response.as_ref().map_or(place, |r| r.rect);
+                let clicked = response.as_ref().is_some_and(egui::Response::clicked);
+                follow(ui, rect, node["presses"] == true, clicked, |kind, at| {
+                    event(cx, kind, at)
+                });
+            }
             let Some(r) = response else {
                 return;
             };
-            // mouseover / mouseout to the script's listeners, as the pointer
-            // comes and goes.
-            if node["hover"] == true {
-                let key = egui::Id::new(("scriptui over", window.id, id));
-                let was = ui.ctx().data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
-                let now = r.hovered();
-                if now != was {
-                    ui.ctx().data_mut(|d| d.insert_temp(key, now));
-                    event(cx, if now { "mouseover" } else { "mouseout" }, Value::Null);
-                }
-            }
             if let Some(tip) = node["tip"].as_str().filter(|t| !t.is_empty()) {
                 r.on_hover_text(tip);
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A path a script fills is filled where it is not convex, too, and nowhere else.
+    #[test]
+    fn a_drawn_path_is_filled_as_it_is() {
+        // An arrow: 10 × 4 of shaft, a head of 12 × 6, and a notch behind.
+        let steps = json!([
+            ["moveTo", 2, 3],
+            ["lineTo", 0, 0],
+            ["lineTo", 10, 0],
+            ["lineTo", 10, -3],
+            ["lineTo", 16, 3],
+            ["lineTo", 10, 9],
+            ["lineTo", 10, 6],
+            ["lineTo", 0, 6],
+            ["closePath"]
+        ]);
+        let all = outlines(&steps, egui::pos2(100., 50.));
+        assert_eq!((all.len(), all[0].0.len(), all[0].1), (1, 8, true));
+        let area_of = |p: &[egui::Pos2]| {
+            let cross = |i: usize| p[i].to_vec2().rot90().dot(p[(i + 1) % p.len()].to_vec2());
+            ((0..p.len()).map(cross).sum::<f32>() / 2.).abs()
+        };
+        let whole = area_of(&all[0].0);
+        let egui::Shape::Mesh(mesh) = area(all[0].0.clone(), egui::Color32::RED) else {
+            panic!("not cut into triangles");
+        };
+        let corner = |i: &u32| mesh.vertices[*i as usize].pos;
+        let cut = mesh
+            .indices
+            .chunks(3)
+            .map(|t| area_of(&t.iter().map(corner).collect::<Vec<_>>()));
+        assert!((cut.sum::<f32>() - whole).abs() < 0.01);
+        let square = outlines(&json!([["rectPath", 1, 2, 3, 4]]), egui::Pos2::ZERO);
+        assert_eq!(square[0].0[2], egui::pos2(4., 6.));
+        assert!(matches!(
+            area(square[0].0.clone(), egui::Color32::RED),
+            egui::Shape::Path(_)
+        ));
+    }
 }
