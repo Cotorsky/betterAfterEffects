@@ -138,7 +138,8 @@ struct Source {
     /// The frame the reader's next sample is due at, at the earliest.
     next: Option<i64>,
     times: Times,
-    /// How much of `start` the first picture is late by its sample table.
+    /// How much of `start` the first picture is late, by its sample table or ([`Self::place`]) by
+    /// the first sample.
     late: i64,
     /// Only the current decoder output. Released before asking for another
     /// sample of evenly spaced ones; half/full requests for its frames share
@@ -740,7 +741,8 @@ impl Source {
             }
             self.placed = sample.is_some() || flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0;
             if let Some(sample) = sample {
-                self.start = self.start.max(time + self.wait);
+                self.late = (time + self.wait - self.start).max(0);
+                self.start += self.late;
                 self.ahead = Some((0, sample));
                 self.next = Some(1);
             }
@@ -831,9 +833,15 @@ impl Source {
             if let Some(target) = seek {
                 timing::note(timing::Event::Seek);
                 (last, self.ahead) = (None, None);
+                // Fragments are looked for by when their samples are decoded, which is that much
+                // earlier: the last pictures would be beyond the end.
+                let early = match self.times {
+                    Times::Unknown => self.late,
+                    Times::Even | Times::Uneven => 0,
+                };
                 self.reader.SetCurrentPosition(
                     &GUID::zeroed(),
-                    &(self.start + timestamp(target, self.rate)).into(),
+                    &(self.start - early + timestamp(target, self.rate)).into(),
                 )?;
             }
             loop {
