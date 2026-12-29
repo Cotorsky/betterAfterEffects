@@ -1267,12 +1267,15 @@ impl SharedSession {
         }
     }
 
-    /// Every frame: the device of a preview that plays went away (a headset switched off,
-    /// another one plugged in). It is opened again, and the sound comes back by itself.
+    /// Every frame: the device of a preview that plays went away (a headset switched off or
+    /// taken by a phone, another one plugged in). It is opened again, and the sound comes back by itself.
     pub fn keep_sound(&self) {
         let gone = {
             let s = self.lock();
-            let lost = bae_media::playback::AudioOutput::device_lost;
+            let lost = |output: &bae_media::playback::AudioOutput| {
+                output.watch();
+                output.device_lost()
+            };
             // (Without any device there is nothing to try every two seconds.)
             s.is_playing()
                 && s.output
