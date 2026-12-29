@@ -67,6 +67,8 @@ fn both_languages_have_their_names() {
         false,
         &["“Dots”", "locales/zh-CN.toml", "`[plugin]`"],
     );
+    // (The plug-in and its effect are called the same.)
+    assert_eq!(none[0].text.matches("“Dots”").count(), 1);
     let half = advice(&manifest, "[plugin]\nname = \"网点\"\n", "{}");
     one(&half, false, &["`[effect.dots]`", "name = \"...\""]);
     let chinese = manifest.replacen("name = \"Dots\"", "name = \"网点\"", 1);

@@ -69,9 +69,12 @@ fn said(text: &'static str, with: &[(&str, &str)], for_market: bool) -> Option<A
     Some(Advice { text, for_market })
 }
 
-/// `“Glow”, “Blur”`: the first few, and how many more there are.
+/// `“Glow”, “Blur”`: the first few, and how many more there are. (A plug-in and its one effect are
+/// often called the same: once is enough.)
 fn listed(names: &[String]) -> String {
     const MOST: usize = 5;
+    let mut seen = BTreeSet::new();
+    let names: Vec<&String> = names.iter().filter(|name| seen.insert(*name)).collect();
     let comma = if lang() == Lang::Zh { "、" } else { ", " };
     let shown: Vec<String> = names.iter().take(MOST).map(|n| format!("“{n}”")).collect();
     let shown = shown.join(comma);
