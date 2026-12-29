@@ -196,10 +196,10 @@ impl TimelinePanel {
                         color::TEXT,
                     );
                 }
-                // AE: a click on the swatch opens Edit ▸ Label (Select Label
-                // Group, the colors) for the layer.
+                // AE: a click on the swatch, with either button, opens Edit ▸
+                // Label (Select Label Group, the colors) for the layer.
                 if cols.visible(Column::Label) {
-                    let swatch = ui
+                    let mut swatch = ui
                         .interact(
                             // (All of its column: beside it is an empty place.)
                             cols.cell(Column::Label, rect),
@@ -210,6 +210,9 @@ impl TimelinePanel {
                             egui::WidgetType::Button,
                             &bae_ui::a11y::context(&[&layer_ctx, tr("Label")]),
                         );
+                    if swatch.secondary_clicked() {
+                        swatch.flags |= egui::response::Flags::FAKE_PRIMARY_CLICKED;
+                    }
                     if swatch.clicked() && !session.lock().selected_layers.contains(layer) {
                         select_layer(session, stage, layer, egui::Modifiers::NONE);
                     }
@@ -394,7 +397,6 @@ impl TimelinePanel {
                             layer,
                             ui.input(|i| i.modifiers.alt),
                             crate::tools::shared(cx.resources).current(),
-                            &mut self.eval,
                         );
                     }
                     if resp.drag_started_by(egui::PointerButton::Primary) && !locked {
@@ -1277,10 +1279,10 @@ impl TimelinePanel {
                     json!({"path": path, "attr": attr, "source": source}),
                 );
             } else {
-                cx.invoke_with(
-                    "attr.set_animated",
-                    json!({"path": path, "attr": attr, "animated": !animated, "time": key_now}),
-                );
+                // AE: one of several selected layers answers for all of them.
+                let peers = common::edit_peers(stage, session, path, attr);
+                let paths = std::iter::once(path).chain(&peers);
+                common::set_stopwatches(cx, paths, attr, !animated, now);
             }
         }
         let name_color = if spec.expression.is_some() {

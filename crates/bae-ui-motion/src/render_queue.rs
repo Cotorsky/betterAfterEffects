@@ -37,6 +37,7 @@ mod claims;
 mod filenames;
 mod item_menu;
 pub(crate) use filenames::add as add_to_queue;
+pub mod ae_templates;
 pub(crate) mod scripting;
 pub(crate) mod templates;
 use item_menu::{ItemAction, LogMode, RenderLog};
@@ -49,6 +50,7 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::Png,
     ExportFormat::Tiff,
     ExportFormat::Jpeg,
+    ExportFormat::Targa,
     ExportFormat::Exr,
     ExportFormat::H264,
     ExportFormat::Hevc,
@@ -56,10 +58,12 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::QuickTimeH264,
     #[cfg(any(windows, target_os = "macos"))]
     ExportFormat::QuickTimeHevc,
-    #[cfg(target_os = "macos")]
     ExportFormat::ProRes422,
     ExportFormat::ProRes,
+    ExportFormat::ProResLt,
+    ExportFormat::ProResProxy,
     ExportFormat::ProRes4444,
+    ExportFormat::ProRes4444Xq,
     ExportFormat::QuickTimeAnimation,
     ExportFormat::Wav,
 ];
@@ -390,9 +394,11 @@ pub fn format_available(format: ExportFormat) -> bool {
     if let Some(codec) = mf_codec(format) {
         return bae_media::media_foundation::encoder_available(codec);
     }
-    // Animation movies are written by BAE itself on every platform.
+    // Animation movies are written by BAE itself on every platform, ProRes where the system
+    // has no encoder.
     format == ExportFormat::Wav
         || format == ExportFormat::QuickTimeAnimation
+        || format.is_prores()
         || format.is_image()
         || cfg!(target_os = "macos")
 }
@@ -467,6 +473,16 @@ pub fn fixed_straight(format: ExportFormat, channels: Channels) -> Option<bool> 
     }
 }
 
+/// After Effects takes the movie for one with straight colour (nothing in it says which), so
+/// that soft edges come out dark there: ProRes 4444 as its own template writes it.
+pub fn read_as_straight(format: ExportFormat, channels: Channels, straight: bool) -> bool {
+    matches!(
+        format,
+        ExportFormat::ProRes4444 | ExportFormat::ProRes4444Xq
+    ) && channels == Channels::RgbAlpha
+        && !straight
+}
+
 /// AE's OpenEXR compressions: (name in its menu, `bae render` name); Piz is
 /// the default.
 pub const EXR_COMPRESSIONS: [(&str, &str); 10] = [
@@ -506,7 +522,7 @@ pub fn supports_alpha(format: ExportFormat) -> bool {
 /// with Alpha" template.
 pub fn default_channels(format: ExportFormat) -> Channels {
     match format {
-        ExportFormat::ProRes4444 => Channels::RgbAlpha,
+        ExportFormat::ProRes4444 | ExportFormat::ProRes4444Xq => Channels::RgbAlpha,
         _ => Channels::Rgb,
     }
 }
@@ -832,8 +848,8 @@ pub struct QueueOutput {
     /// Color: Straight (Unmatted) instead of Premultiplied (Matted); some
     /// formats fix it ([`fixed_straight`]).
     pub straight: bool,
-    /// TIFF `lzw`, an OpenEXR compression ([`EXR_COMPRESSIONS`]); `None`:
-    /// the format's default (TIFF uncompressed, EXR Piz).
+    /// TIFF `lzw`, Targa `rle`, an OpenEXR compression ([`EXR_COMPRESSIONS`]); `None`:
+    /// the format's default (TIFF and Targa uncompressed, EXR Piz).
     pub compression: Option<String>,
     /// Starting # of an image sequence; `None`: Use Comp Frame Number.
     pub start_number: Option<i64>,
@@ -908,7 +924,7 @@ pub const AUDIO_BITS: [u16; 3] = [8, 16, 32];
 /// without PCM) takes fewer (Windows' encoder only 44.1 and 48 kHz).
 pub fn audio_rates(format: ExportFormat, pcm_audio: bool) -> &'static [u32] {
     let aac = matches!(format, ExportFormat::H264 | ExportFormat::Hevc)
-        || (format.is_quicktime() && format != ExportFormat::QuickTimeAnimation && !pcm_audio);
+        || (format.is_quicktime() && !format.only_pcm() && !pcm_audio);
     if aac && cfg!(windows) {
         &[44_100, 48_000]
     } else if aac {
@@ -1861,6 +1877,7 @@ fn export_settings(
     }
     settings.compression = match job.format {
         ExportFormat::Tiff => job.compression.clone().filter(|c| c == "lzw"),
+        ExportFormat::Targa => job.compression.clone().filter(|c| c == "rle"),
         ExportFormat::Jpeg => jpeg_quality(job.compression.as_deref())
             .map(|quality| (quality * 10).max(1).to_string()),
         ExportFormat::Exr => Some(
@@ -2282,6 +2299,8 @@ const BARS_MISSING: &str =
     "The file of “{file}” is missing: colour bars were rendered (layer {layers}, frames {frames})";
 const BARS_UNREADABLE: &str = "“{file}” could not be read: colour bars were rendered (layer {layers}, frames {frames}): {why}";
 
+const WITHOUT_OWN_BLUR: &str = "Effect “{effect}” was drawn without the motion blur it makes itself (frames {frames}): the plug-in stopped when it drew it. How the layer moves is blurred as before";
+
 /// The warning for an effect left out of frames.
 fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
     if failed.message == bae_render::TOO_MANY_SHAPES {
@@ -2306,6 +2325,14 @@ fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
 /// settings ask for.
 fn short_effect(stage: &Stage, short: &bae_render::ShortEffect) -> String {
     let shortage = &short.shortage;
+    if shortage.own_blur {
+        return tr(WITHOUT_OWN_BLUR)
+            .replace(
+                "{effect}",
+                &crate::effects::instance_name(stage, &shortage.path),
+            )
+            .replace("{frames}", &bae_render::frame_spans(&short.frames));
+    }
     tr("Effect “{effect}” used {used} of the {asked} pictures its settings ask for (frames {frames}): GPU memory has no room for more")
         .replace("{effect}", &crate::effects::instance_name(stage, &shortage.path))
         .replace("{used}", &shortage.used.to_string())
@@ -4149,15 +4176,19 @@ pub(crate) fn format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Png => "PNG Sequence",
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
+        ExportFormat::Targa => "Targa Sequence",
         ExportFormat::Wav => "Waveform Audio (WAV)",
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::H264 => "H.264",
         ExportFormat::Hevc => "HEVC",
         ExportFormat::QuickTimeH264 => "QuickTime (H.264)",
         ExportFormat::QuickTimeHevc => "QuickTime (HEVC)",
+        ExportFormat::ProResProxy => "QuickTime (Apple ProRes 422 Proxy)",
+        ExportFormat::ProResLt => "QuickTime (Apple ProRes 422 LT)",
         ExportFormat::ProRes422 => "QuickTime (Apple ProRes 422)",
         ExportFormat::ProRes => "QuickTime (Apple ProRes 422 HQ)",
         ExportFormat::ProRes4444 => "QuickTime (Apple ProRes 4444)",
+        ExportFormat::ProRes4444Xq => "QuickTime (Apple ProRes 4444 XQ)",
         ExportFormat::QuickTimeAnimation => "QuickTime (Animation)",
     }
 }
@@ -4282,6 +4313,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Done", "完成"),
     ("Done (with Warnings)", "完成（有警告）"),
     (
+        WITHOUT_OWN_BLUR,
+        "效果“{effect}”没有画它自己的运动模糊（第 {frames} 帧）：插件画那层模糊时出错停了。图层移动的模糊照旧",
+    ),
+    (
         "Effect “{effect}” used {used} of the {asked} pictures its settings ask for (frames {frames}): GPU memory has no room for more",
         "效果“{effect}”需要 {asked} 幅画面，显存放不下，只用了 {used} 幅（第 {frames} 帧）",
     ),
@@ -4326,14 +4361,13 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "This format has no alpha channel.",
         "此格式没有 Alpha 通道。",
     ),
-    ("ProRes export requires macOS.", "ProRes 导出需要 macOS。"),
     (
         "BAE cannot yet decode H.264 4:2:2 10-bit on Windows. Convert the footage to ProRes or H.264 4:2:0 first.",
         "Windows 版 BAE 暂时无法解码 H.264 4:2:2 10 位素材。可以先转成 ProRes 或 H.264 4:2:0。",
     ),
     (
-        "HEVC decoding is unsupported. Check that Windows HEVC Video Extensions are installed.",
-        "系统不支持此 HEVC 视频。请检查是否已安装 Windows「HEVC 视频扩展」。",
+        "This H.265 (HEVC) video needs a decoder that this computer does not have.",
+        "这台电脑没有 H.265（HEVC）的解码器。",
     ),
     (
         "A hardware HEVC encoder is required.",
@@ -5692,6 +5726,7 @@ mod tests {
                 format_available(f),
                 f == ExportFormat::Wav
                     || f == ExportFormat::QuickTimeAnimation
+                    || f.is_prores()
                     || f.is_image()
                     || cfg!(target_os = "macos"),
                 "{f:?}"
@@ -5795,6 +5830,16 @@ mod tests {
         let mut straight = module(ExportFormat::QuickTimeAnimation, Channels::RgbAlpha);
         straight.straight = true;
         assert_eq!(map(&straight).alpha, ExportAlpha::Straight);
+        // Only ProRes 4444 with premultiplied alpha is told of.
+        for format in FORMATS.iter().copied() {
+            let deep = matches!(
+                format,
+                ExportFormat::ProRes4444 | ExportFormat::ProRes4444Xq
+            );
+            assert_eq!(read_as_straight(format, Channels::RgbAlpha, false), deep);
+            assert!(!read_as_straight(format, Channels::RgbAlpha, true));
+            assert!(!read_as_straight(format, Channels::Rgb, false));
+        }
         let mut exr = module(ExportFormat::Exr, Channels::RgbAlpha);
         exr.straight = true;
         assert_eq!(map(&exr).alpha, ExportAlpha::Premultiplied);
@@ -5858,7 +5903,6 @@ mod tests {
         let formats: Vec<_> = [
             ExportFormat::H264,
             ExportFormat::ProRes4444,
-            #[cfg(target_os = "macos")]
             ExportFormat::ProRes422,
             #[cfg(any(windows, target_os = "macos"))]
             ExportFormat::QuickTimeH264,
@@ -6144,6 +6188,9 @@ mod tests {
         add("unmatted.tif", ExportFormat::Tiff, 0, &|m| {
             (m.straight, m.compression) = (true, Some("lzw".into()));
         });
+        add("matted.tga", ExportFormat::Targa, 0, &|m| {
+            (m.channels, m.compression) = (Channels::RgbAlpha, Some("rle".into()));
+        });
         add("float.tif", ExportFormat::Tiff, 0, &|m| {
             (m.channels, m.bits) = (Channels::RgbAlpha, 32);
         });
@@ -6222,6 +6269,14 @@ mod tests {
             decode("unmatted.tif").pixel_f32(2, 2),
             [1.0, 0.0, 0.0, 1.0],
             "unmatted",
+        );
+        // Targa: 32 bits, run-length coded, the first row at the top.
+        let tga = bytes("matted.tga");
+        assert_eq!((tga[2], tga[16], tga[17]), (10, 32, 0x28));
+        near(
+            decode("matted.tga").pixel_f32(2, 2),
+            [0.5, 0.0, 0.0, 0.5],
+            "targa",
         );
         // Floating Point+, premultiplied (associated) alpha, uncompressed.
         let tif = bytes("float.tif");
