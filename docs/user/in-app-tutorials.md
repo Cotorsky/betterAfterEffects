@@ -25,7 +25,7 @@ BAE 还没装的，先看[下载和第一次打开](install.md)。截图是 Wind
 
 ① 名称写“日出”。② 别的都不用改，默认就是 1920×1080、每秒 30 帧、10 秒，点**确定**。
 
-<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-01-comp-1.webp" alt="“合成设置”窗口：名称写着“日出”，下面是默认的 1920×1080、30 帧、10 秒" width="640">
+<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-01-comp-2.webp" alt="“合成设置”窗口：名称写着“日出”，下面是默认的 1920×1080、30 帧、10 秒" width="640">
 
 合成是一块带时间的画布，图片和文字都放在它里面。
 
@@ -33,7 +33,7 @@ BAE 还没装的，先看[下载和第一次打开](install.md)。截图是 Wind
 
 按 **Ctrl+I**（文件 ▸ 导入 ▸ 文件…），打开练习包里的“素材”文件夹，六张图全选，点**导入**。它们会列在左边的“项目”面板里。
 
-<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-02-import-1.webp" alt="“项目”面板里列着合成“日出”和六张图：树林、近山、中山、远山、太阳、天空" width="760">
+<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-02-import-2.webp" alt="“项目”面板里列着合成“日出”和六张图：树林、近山、中山、远山、太阳、天空" width="680">
 
 ### 3. 拖进时间轴
 
@@ -59,7 +59,7 @@ BAE 还没装的，先看[下载和第一次打开](install.md)。截图是 Wind
 
 ① 点左上角的蓝色时间，输入 `600`，按回车，就到了第 6 秒。② 把刚才的 `700` 改成 `420`。③ 第二个关键帧自己出来了。
 
-<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-05-sun6-1.webp" alt="时间在 6 秒，位置的第二个数字是 420，太阳升到了山顶上，时间轴里有两个关键帧" width="100%">
+<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-05-sun6-2.webp" alt="时间在 6 秒，位置的第二个数字是 420，太阳升到了山顶上，时间轴里有两个关键帧" width="100%">
 
 左右拖一下时间轴上的蓝色指示器，太阳会跟着升降。中间的每一帧，BAE 都替你算好了。
 
@@ -69,7 +69,7 @@ BAE 还没装的，先看[下载和第一次打开](install.md)。截图是 Wind
 
 <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-06-ease-1.webp" alt="时间轴里太阳的两个关键帧变成了沙漏形" width="820">
 
-这叫**缓动**。没有它，太阳像坐电梯，说走就走，说停就停。
+这叫**缓动**。没有它，太阳像被人一把拽上去的，说走就走，说停就停。
 
 ### 7. 给太阳加光
 
@@ -113,7 +113,7 @@ BAE 还没装的，先看[下载和第一次打开](install.md)。截图是 Wind
 
 ① 回到 0 秒。点“1-树林”，按住 Shift 再点“4-远山”，按 **Alt+Shift+P**，四层的位置一起打上关键帧。② 按 **F2** 取消选中，按 **End** 跳到最后一帧。③ 四个“位置”的第一个数，从上到下改成 `820`、`870`、`910`、`940`。
 
-<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-11-drift-1.webp" alt="最后一帧：树林、近山、中山、远山的位置分别是 820、870、910、940，每层都有两个关键帧" width="100%">
+<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-11-drift-2.webp" alt="最后一帧：树林、近山、中山、远山的位置分别是 820、870、910、940，每层都有两个关键帧" width="100%">
 
 时间轴放不下的话，把它上面那条分隔线往上拖。
 
@@ -121,9 +121,9 @@ BAE 还没装的，先看[下载和第一次打开](install.md)。截图是 Wind
 
 ### 12. 写字
 
-① 到第 6 秒，按 **Ctrl+T**，在画面上方点一下，输入“山那边，天亮了”。② 点工具栏左边的箭头，退出打字。③ 右边的“属性”面板里：字体选**微软雅黑**（Mac 上选苹方），大小 `96`，字距 `200`，点**居中对齐**，位置改成 `960`、`220`。
+① 到第 6 秒，按 **Ctrl+T**，在画面上方点一下，输入“山那边，天亮了”，再点工具栏左边的箭头，打字就结束了。② 右边的“属性”面板里：字体选**微软雅黑**（Mac 上选苹方），大小 `96`，字距 `200`，点**居中对齐**，位置改成 `960`、`220`。
 
-<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-12-title-1.webp" alt="画面上方是标题“山那边，天亮了”，右边“属性”面板里是它的字体、大小、字距、对齐和位置" width="100%">
+<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-12-title-2.webp" alt="画面上方是标题“山那边，天亮了”，右边“属性”面板里是它的字体、大小、字距、对齐和位置" width="100%">
 
 ### 13. 一个字一个字出现
 
@@ -137,7 +137,9 @@ BAE 还没装的，先看[下载和第一次打开](install.md)。截图是 Wind
 
 ### 14. 看一遍，存一下
 
-按**空格**播放，再按一次停下。第一遍要边画边放，会慢一点；时间轴上的绿条铺满以后，就是正常速度。
+按**空格**播放，再按一次停下。第一遍要边画边放，会慢一点。① 时间轴上的绿条铺满以后，就是正常速度。
+
+<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-14-play-1.webp" alt="做好的短片：画面里太阳升到山顶，标题完整，时间轴上的绿条铺满了" width="100%">
 
 按 **Ctrl+S** 保存。平时也多按几下。
 

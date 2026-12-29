@@ -102,7 +102,7 @@
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/docs-render-1.webp" alt="渲染队列正在导出“日出”，进度条走到一半" width="100%">
+<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/docs-render-2.webp" alt="渲染队列正在导出“日出”，进度条走到一半" width="100%">
 
 ### 预览和导出
 
