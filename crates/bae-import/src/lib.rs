@@ -57,10 +57,21 @@ pub fn is_photoshop(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("psd") || e.eq_ignore_ascii_case("psb"))
 }
 
+const VECTOR: [&str; 2] = ["ai", "pdf"];
+
 /// Illustrator and PDF files, imported as vector footage.
 pub fn is_vector(path: &Path) -> bool {
     path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("ai") || e.eq_ignore_ascii_case("pdf"))
+        .is_some_and(|e| VECTOR.iter().any(|known| e.eq_ignore_ascii_case(known)))
+}
+
+/// The extensions of the files [`probe_file`] reads that [`formats`] do not name (nor
+/// [`bae_media::audio::AUDIO_EXTENSIONS`]): 3D models, data, drawings.
+pub fn other_extensions() -> impl Iterator<Item = &'static str> {
+    let data = bae_model::data::DataFormat::ALL.map(|format| format.token());
+    (bae_render::model::EXTENSIONS.into_iter())
+        .chain(data)
+        .chain(VECTOR)
 }
 
 pub fn file_name(path: &Path) -> String {

@@ -72,6 +72,7 @@ pub fn acceptable_extensions(formats: &MediaFormats) -> Vec<String> {
             .iter()
             .map(|s| s.to_string()),
     );
+    all.extend(bae_ui_motion::import::other_extensions().map(str::to_owned));
     all.sort();
     all.dedup();
     all
@@ -172,7 +173,8 @@ mod tests {
         let all = acceptable_extensions(&MediaFormats::builtin());
         for ext in [
             "png", "jpg", "tif", "exr", "webp", "psd", "mpg", "vob", "flv", "dv", "ac3", "ape",
-            "w64", "caf", "ogv", "amr", "dts",
+            "w64", "caf", "ogv", "amr", "dts", "fbx", "obj", "glb", "gltf", "json", "csv", "tsv",
+            "mgjson", "ai", "pdf", "aep",
         ] {
             assert!(all.iter().any(|e| e == ext), "{ext} in {all:?}");
         }

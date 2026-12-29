@@ -291,6 +291,11 @@ fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed
     verify::report(cx, tr("Import File"), probed);
 }
 
+/// The extensions of what File > Import takes beside pictures, films and sounds.
+pub fn other_extensions() -> impl Iterator<Item = &'static str> {
+    bae_import::other_extensions().chain([bae_interop_ae::AEP_EXTENSION])
+}
+
 /// Where File > Import puts the items: the folder selected in the Project
 /// panel, else the default (the assets folder).
 fn import_folder(cx: &PanelContext<'_>, session: &SharedSession) -> Option<PrimPath> {
