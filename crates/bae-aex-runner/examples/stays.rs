@@ -75,6 +75,8 @@ unsafe extern "C" fn idle(
 ) -> ae::A_Err {
     static DOWN: AtomicBool = AtomicBool::new(false);
     say("idle");
+    #[cfg(windows)]
+    window::made();
     let down = window::keys_down();
     if down && !DOWN.swap(true, Ordering::Relaxed) && window::ae_in_front() {
         window::open();
@@ -297,8 +299,8 @@ mod window {
         GetKeyState, SetFocus, VK_CONTROL, VK_SPACE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, RegisterClassW,
-        SW_SHOW, SetForegroundWindow, ShowWindow, WM_CHAR, WNDCLASSW, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, GetForegroundWindow, RegisterClassW, SW_HIDE, SW_SHOW,
+        SetForegroundWindow, ShowWindow, WM_CHAR, WNDCLASSW, WS_POPUP,
     };
 
     pub fn keys_down() -> bool {
@@ -339,7 +341,7 @@ mod window {
         if what == WM_CHAR {
             if super::typed(char::from_u32(w as u32).unwrap_or('?')) {
                 // SAFETY: the window of this message.
-                unsafe { DestroyWindow(window) };
+                unsafe { ShowWindow(window, SW_HIDE) };
                 super::say("closed");
             }
             return 0;
@@ -348,33 +350,35 @@ mod window {
         unsafe { DefWindowProcW(window, what, w, l) }
     }
 
-    pub fn open() {
+    /// Its window, there from the first call on and not seen until it opens: as FX Console's,
+    /// over the host's main one all the time.
+    pub fn made() -> HWND {
+        static WINDOW: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
         let name = windows_sys::core::w!("BaeTestStays");
         // SAFETY: a class and a window of it, over the host's main window.
-        unsafe {
+        let window = WINDOW.get_or_init(|| unsafe {
             let mut class: WNDCLASSW = std::mem::zeroed();
             class.lpfnWndProc = Some(told);
             class.lpszClassName = name;
             RegisterClassW(&class);
             let none = std::ptr::null_mut();
-            let window = CreateWindowExW(
-                0,
-                name,
-                name,
-                WS_POPUP,
-                100,
-                100,
-                300,
-                40,
-                main(),
-                none,
-                none,
-                std::ptr::null(),
-            );
+            let (over, nothing) = (main(), std::ptr::null());
+            let how = WS_POPUP;
+            CreateWindowExW(
+                0, name, name, how, 100, 100, 300, 40, over, none, none, nothing,
+            ) as usize
+        });
+        *window as HWND
+    }
+
+    pub fn open() {
+        let window = made();
+        // SAFETY: the window above.
+        unsafe {
             ShowWindow(window, SW_SHOW);
             SetForegroundWindow(window);
             SetFocus(window);
-            super::say("window");
         }
+        super::say("window");
     }
 }
