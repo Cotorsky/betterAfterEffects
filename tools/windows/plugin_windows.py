@@ -48,8 +48,9 @@ class Front(threading.Thread):
         while True:
             window = U.GetForegroundWindow()
             now = about(window)
-            # (The console of GitHub's own service comes to the front after a while: out of the way, and not a window of a plug-in's.)
-            if now[1].endswith("hosted-compute-agent"):
+            # (GitHub's machines bring windows of their own to the front after a while, the console of a service and a word on the page file:
+            # out of the way, and not a window of a plug-in's.)
+            if now[1].endswith("hosted-compute-agent") or (now[1] == "System Properties" and "GITHUB_ACTIONS" in os.environ):
                 U.ShowWindow(W.HWND(window), 6)
                 time.sleep(0.002)
                 continue
