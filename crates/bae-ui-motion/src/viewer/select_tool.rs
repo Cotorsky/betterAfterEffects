@@ -1621,8 +1621,10 @@ pub(super) fn frame(
         if let Some(d) = state.drag.take()
             && d.changed()
         {
-            let edits = d.commit(stage, time);
+            let keys = session.lock().selected_keys.clone();
+            let edits = crate::common::with_selected_keys(stage, &keys, d.commit(stage, time));
             if !edits.is_empty() {
+                crate::common::keep_selected(stage, session, &edits);
                 // Timeline ▸ Enable Auto-keyframe: the moved properties get keys.
                 let auto_key = session.lock().auto_key;
                 cx.invoke_with(
