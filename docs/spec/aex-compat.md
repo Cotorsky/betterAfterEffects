@@ -452,7 +452,7 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面�
 - 空闲时间里可以加效果、删、复制、排序、开关（`AEGP_ApplyEffect` 等），读写效果的参数和表达式：都经 BAE 的脚本，能撤销。它自己的窗口在响应按键时也算空闲时间。
 - 菜单命令（`AEGP_InsertMenuCommand`，`aegp/menus.rs`）：BAE 在插件说的那个菜单里显示它，位置按“最上面、最下面、按字母、某一条后面”。当前合成、选中的图层、工程有变化时，插件的 `AEGP_RegisterUpdateMenuHook` 跟着跑一次，说哪些现在能点、哪些打勾；所以打开菜单不用等插件。点一下，按登记的先后叫它的 `AEGP_RegisterCommandHook`，前面有人处理过没有也照 AE 告诉后面的。只有命令、不要空闲时间的插件不留下：命令记在 `aex-stays.json` 里，第一次点的时候才启动。
 - 面板（`AEGP Workspace Panel Suite`，`aegp/panels.rs`）：插件在另一个进程里，停靠不进 BAE 的窗口，所以是一个浮在 BAE 上面的窗口，第一次要显示时才建；BAE 和插件都不在最前面时不挡别的程序。插件拿到的是真的 `NSView`、`HWND`，自己往里面画。
-- 要 BAE 画一帧（`AEGP_RenderAndCheckoutFrame`，`aegp/pictures.rs`）：空闲时、用户在点插件时、菜单命令里都行；画帧的时候拒绝，和 AE 一样。大小、区域、位数、通道的次序按插件要的给。素材项还不行。
+- 要 BAE 画一帧（`AEGP_RenderAndCheckoutFrame`、`AEGP_RenderAndCheckoutLayerFrame`，`aegp/pictures.rs`）：空闲时、用户在点插件时、菜单命令里都行；画帧的时候拒绝，和 AE 一样（图层的除外，那时按 3.13 的办法随帧送来）。合成、素材、单个图层（在图层自己的坐标里，带蒙版和前几个效果）都给；大小、区域、位数、通道的次序按插件要的给。只要一块区域时，画面就是那一块的大小，上下边对齐到整张画面的双数行，和 AE 一样；AE 手里正好有整帧的时候会给整帧，BAE 总是只给那一块。区域伸到画面外面，AE 26.2.1 会崩，BAE 截到画面的边。
 - 读写工程，不画帧的时候都行（空闲时、菜单命令里、用户在点插件的控件或改它的参数时）；画帧时只能读，要改的一律拒绝，和 AE 一样。
   - 项目面板的每一项、素材怎么解释、合成、图层的开关和时间、关键帧、渲染队列：一个函数一句 BAE 的脚本（`aegp/idle.rs`、`items.rs`、`library.rs`、`footage.rs`、`keys_idle.rs`、`queue.rs`），都能撤销。
   - 图层的属性树、蒙版、文字、镜头和图层的矩阵：问到哪个合成，就向 BAE 要一次那个合成（隐藏的脚本函数 `CompItem.__scene`，`bae_aex::effect::scene`），内容和画帧时发给效果的一模一样，回答也走同一段代码（`host/scene.rs`、`aegp/scene.rs`）。改过工程就重新要。
