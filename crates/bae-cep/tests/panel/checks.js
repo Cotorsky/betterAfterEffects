@@ -332,6 +332,14 @@ cU+HVbjocCNZJwXhVQIDAQAB
       require("querystring").unescapeBuffer("a%20%e5").toString("hex")],
     punycode: () => { const p = require("punycode"); return [p.toASCII("mañana.com"), p.toUnicode("xn--maana-pta.com"), p.encode("北京大学"), p.decode("1lq90ic7f1rc"), p.ucs2.decode("😀")]; },
     vm: () => { const vm = require("vm"), box = { x: 2 }; return [vm.runInNewContext("x * 3", box), vm.runInContext("y = x + 1; y", vm.createContext(box)), box.y, vm.isContext(box)]; },
+    // As `depd` asks, without which express does not load.
+    "who calls": () => {
+      const before = Error.prepareStackTrace, object = {};
+      Error.prepareStackTrace = (of, sites) => sites;
+      const whoAsks = () => { Error.captureStackTrace(object); return object.stack; };
+      try { const [first, second] = whoAsks(); return [path.basename(first.getFileName()), first.getFunctionName(), first.getLineNumber() === second.getLineNumber() - 1, first.isEval()]; }
+      finally { Error.prepareStackTrace = before; }
+    },
     modules: () => ["sys", "constants", "async_hooks", "timers/promises", "readline", "dns", "tls", "v8"].map(name => typeof require(name)),
     assert: async () => {
       const assert = require("assert");

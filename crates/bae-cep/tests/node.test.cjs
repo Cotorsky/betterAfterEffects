@@ -553,6 +553,30 @@ test("loaders make modules of their own", () => {
   assert.equal(new Script("", { cachedData: new Uint8Array(9) }).cachedDataRejected, true);
 });
 
+// What express and many more ask as they load (`depd`): who called? WebKit says it in a text only.
+test("callers are known where the engine has them as text", () => {
+  class Told extends Error {
+    constructor(text) {
+      super(text);
+      this.stack = ["calls@user-script:2:1:1", "captureStackTrace@user-script:2:9:9", "asks@file:///CEP/a%20b/depd.js:3:5",
+        "@file:///CEP/index.js:7:9", "global code@file:///CEP/index.html:1:2"].join("\n");
+    }
+  }
+  Told.captureStackTrace = Told.prepareStackTrace = undefined;
+  page("darwin", "/CEP", { Error: Told });
+  const taken = {};
+  Told.captureStackTrace(taken);
+  assert.match(taken.stack, /^asks@/);
+  Told.prepareStackTrace = (object, sites) => sites;
+  Told.captureStackTrace(taken);
+  const about = Array.from(taken.stack, s => [s.getFileName(), s.getLineNumber(), s.getColumnNumber(), s.getFunctionName(), s.isEval()]);
+  assert.deepEqual(about, [["/CEP/a b/depd.js", 3, 5, "asks", false], ["/CEP/index.js", 7, 9, null, false], ["/CEP/index.html", 1, 2, null, false]]);
+  assert.equal(String(taken.stack[0]), "asks (/CEP/a b/depd.js:3:5)");
+  const asks = { name: "asks" };
+  Told.captureStackTrace(taken, asks);
+  assert.equal(taken.stack[0].getFileName(), "/CEP/index.js");
+});
+
 // What a page calls and BAE has not is named, once, in BAE's log: the error alone may be kept
 // by the page, or say no more than "o[...] is not a function".
 test("what is missing is named", () => {
