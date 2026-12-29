@@ -1540,7 +1540,9 @@ unsafe extern "C" fn dispose_value(value: *mut ae::AEGP_StreamValue2) -> ae::A_E
     ) {
         // SAFETY: a marker value's member is `markerP`; one that is none is left alone.
         unsafe {
-            super::markers::free(v.val.markerP);
+            if !super::markers::free(v.val.markerP) {
+                super::markers::free_old(v.val.markerP.cast());
+            }
             v.val.markerP = std::ptr::null_mut();
         }
         return ok();

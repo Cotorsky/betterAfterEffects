@@ -659,6 +659,8 @@ unsafe fn tell<T>(to: *mut T, value: T) -> ae::A_Err {
 macro_rules! slot {
     ($f:expr, $ty:ty) => {{
         let f: $ty = $f;
+        #[cfg(test)]
+        crate::shape::put::<$ty>(f as *const () as usize);
         // SAFETY: the slot is called with this function's signature; the
         // table only stores it.
         unsafe { std::mem::transmute::<$ty, Stub>(f) }
@@ -1134,11 +1136,23 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             (&raw const *render::OPTIONS_SUITE2).cast()
         }
         n if n == ae::kAEGPRenderOptionsSuite => comp_frame::options_suite(version)?,
+        n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion1) => {
+            (&raw const *render::RENDER_SUITE1).cast()
+        }
+        n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion2) => {
+            (&raw const *render::RENDER_SUITE2).cast()
+        }
+        n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion3) => {
+            (&raw const *render::RENDER_SUITE3).cast()
+        }
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion4) => {
             (&raw const *render::RENDER_SUITE4).cast()
         }
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion5) => {
             (&raw const *render::RENDER_SUITE5).cast()
+        }
+        n if n == ae::kAEGPWorldSuite && v(ae::kAEGPWorldSuiteVersion1) => {
+            (&raw const *render::WORLD_SUITE1).cast()
         }
         n if n == ae::kAEGPWorldSuite && v(ae::kAEGPWorldSuiteVersion2) => {
             (&raw const *render::WORLD_SUITE2).cast()
