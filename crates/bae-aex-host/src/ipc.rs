@@ -422,16 +422,17 @@ pub struct Moment {
 }
 
 /// A comp of the project while nothing of it is drawn, for a plug-in that asks in idle time:
-/// what the script `CompItem.__scene(time)` gives, as JSON.
+/// what the script `CompItem.__scene(time, whole, only)` gives, as JSON.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Scene {
     /// The comp itself.
     pub comp: CompInfo,
     /// Comp time, seconds.
     pub time: f64,
-    /// Its layers with all there is of them, the top one first.
+    /// Its layers, the top one first, or those of them that were asked for: the ones to be
+    /// told whole with all there is of them, the others with what they are.
     pub layers: Vec<CompLayer>,
-    /// The masks of those that have any, by the layer's id.
+    /// The masks of those that are told whole and have any, by the layer's id.
     pub masks: Vec<(u32, Vec<SceneMask>)>,
 }
 
