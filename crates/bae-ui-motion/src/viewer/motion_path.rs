@@ -695,7 +695,9 @@ pub(crate) fn frame(
     for (pi, d) in &drawn {
         let c = paths[*pi].color;
         if d.dots.len() >= 2 {
-            painter.add(egui::Shape::line(d.dots.clone(), Stroke::new(1.0, c)));
+            // Fine and dark between the dots: AE 26.2.1 has it at about a third of them.
+            let dim = Stroke::new(1.0, c.gamma_multiply(0.3));
+            painter.add(egui::Shape::line(d.dots.clone(), dim));
         }
         for p in &d.dots {
             painter.circle_filled(*p, 1.5, c);
@@ -1317,14 +1319,18 @@ mod tests {
         let h = H::new();
         let dots = h.drawn().dots.clone();
         assert!(dots.len() >= 2);
-        let has_line = h.shapes.iter().any(|s| match &s.shape {
-            egui::Shape::Path(path) => !path.closed && path.points == dots,
-            _ => false,
+        let line = h.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Path(path) if !path.closed && path.points == dots => Some(&path.stroke),
+            _ => None,
         });
-        assert!(
-            has_line,
-            "motion path should paint a connecting polyline through its frame dots"
-        );
+        let dot = h.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Circle(c) if c.center == dots[1] => Some(c.fill),
+            _ => None,
+        });
+        let (line, dot) = (line.expect("a line through the dots"), dot.expect("a dot"));
+        // (Darker than the dots, as in AE.)
+        let dim = dot.gamma_multiply(0.3);
+        assert!(matches!(line.color, egui::epaint::ColorMode::Solid(c) if c == dim));
     }
 
     #[test]
@@ -1386,6 +1392,69 @@ mod tests {
             h.key_pos(SEC).distance(preview_pos) < 1.0,
             "expected key at 1s near {preview_pos:?} during key_preview, got {:?}",
             h.key_pos(SEC)
+        );
+    }
+
+    /// How long a frame of the window takes with 1000 keyframes on the path, all of them shown:
+    /// at rest, a keyframe dragged, the layer dragged on one. Run with
+    /// `cargo test --release -p bae-ui-motion a_path_of_1000_keyframes_costs -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "benchmark"]
+    fn a_path_of_1000_keyframes_costs() {
+        let mut h = H::new();
+        let mut prefs = bae_prefs::Preferences::default();
+        prefs.set(bae_prefs::keys::MOTION_PATH_MODE, "all_keyframes");
+        h.resources
+            .insert(Arc::new(bae_prefs::PrefsStore::new(prefs)));
+        // One every other frame, around the picture.
+        let step = SEC / 15;
+        let place = |i: i64| {
+            let (sin, cos) = (i as f64 * 0.05).sin_cos();
+            [
+                320.0 + (100.0 + i as f64 * 0.1) * cos,
+                180.0 + (60.0 + i as f64 * 0.08) * sin,
+                0.0,
+            ]
+        };
+        let edits: Vec<Json> = (0..1000)
+            .map(|i| {
+                let value = json!({"type": "vec3", "value": place(i)});
+                json!({"path": h.layer, "attr": POSITION, "time": i * step, "value": value})
+            })
+            .collect();
+        h.run("attr.set_many", json!({"edits": edits, "auto_key": true}));
+        h.frame(Vec::new(), Modifiers::NONE);
+        let middle = |h: &mut H, event: &dyn Fn(i32) -> Vec<Event>| {
+            let mut times: Vec<f64> = (0..61)
+                .map(|i| {
+                    let begun = std::time::Instant::now();
+                    h.frame(event(i), Modifiers::NONE);
+                    begun.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            times[30]
+        };
+        let rest = middle(&mut h, &|_| Vec::new());
+        let drag = |h: &mut H, at: Pos2| {
+            h.frame(vec![Event::PointerMoved(at)], Modifiers::NONE);
+            h.button(at, true, Modifiers::NONE);
+            let to = |i: i32| vec![Event::PointerMoved(at + vec2(10.0 + i as f32 * 0.5, 8.0))];
+            let time = middle(h, &to);
+            h.button(at + vec2(40.0, 8.0), false, Modifiers::NONE);
+            time
+        };
+        let at = h.key_pos(700 * step);
+        let key = drag(&mut h, at);
+        let comp = query::comps(&h.stage)[0].clone();
+        let info = query::comp_info(&h.stage, &comp).unwrap();
+        h.session().lock().set_time(&info, Time(300 * step));
+        h.frame(Vec::new(), Modifiers::NONE);
+        let at = h.key_pos(300 * step);
+        let layer = drag(&mut h, at);
+        eprintln!(
+            "PERF 1000 keyframes, {} dots: at rest {rest:.2} ms, a keyframe dragged {key:.2} ms, the layer dragged {layer:.2} ms",
+            h.drawn().dots.len()
         );
     }
 }
