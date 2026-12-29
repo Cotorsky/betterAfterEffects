@@ -38,7 +38,6 @@ AEGP Layer Suite AEGP_SetLayerFlag 0x2000 	looking at a point of interest: of ca
 AEGP Stream Suite a camera: ADBE Camera Aperture at 	AE's new camera has 25.3093, which it shows as 25.3; BAE's has 25.3
 in_data downsample_[xy] .*RENDER 1 1.000	in AE the plug-in's own half frame (21) runs through it, too; BAE draws that one afterwards
 extra checkout_(output|param|layer_pixels) .*RENDER 1 1.000	the same
-AEGP (Footage|Item|Keyframe|Render Options) Suite .*\[USER_CHANGED_PARAM 2\d\]	what is outside of the frame: not there yet
 extra checkout_layer_pixels of the input .*RENDER [36] 	AE says a pixel aspect of 0/0 for a part of the layer
 PF Path Data Suite PF_PathGetName 	the name as BAE writes it in the project; AE's is in the program's language
 AEGP Render Suite AEGP_IsItemWorthwhileToRender 	AE without a window has no frames to keep, and says error 1
@@ -48,3 +47,5 @@ AEGP Dynamic Stream Suite masked ADBE Effect Parade\[0\]: ADBE Gaussian Blur 2-	
 AEGP Layer Suite words: its masked bounds 	another font, where the one of the scene is missing
 AEGP Layer Suite shapes: its masked bounds at 0 s	nothing is drawn of a path trimmed to nothing: AE says where it would begin
 AEGP (Dynamic )?Stream Suite words .*ADBE Text Expressible 	BAE gives a new expression selector the expression AE's menu does, by script too
+AEGP Item Suite 5 AEGP_GetNextItem 	the folder of solids has its name in the program's language, which puts it elsewhere among the others
+AEGP Layer Mask Suite 5 AEGP_SetMaskName "" 	a mask of no name is called what it is, in the program's language
