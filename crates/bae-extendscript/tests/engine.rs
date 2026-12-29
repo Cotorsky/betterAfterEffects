@@ -1436,3 +1436,28 @@ fn objects_that_are_called() {
         "ReferenceError: Function Object is undefined"
     );
 }
+
+/// The scripts BAE comes with, its bridges and its tools say the same to After Effects and to
+/// who reads them by the standard: with the parentheses written.
+#[test]
+fn our_own_scripts_read_the_same_either_way() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut open: Vec<_> = ["plugins", "bridges", "tools"]
+        .map(|dir| root.join(dir))
+        .into();
+    let mut read = 0;
+    while let Some(dir) = open.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                open.push(path);
+            } else if path.extension().is_some_and(|e| e == "jsx" || e == "js") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                let otherwise = bae_extendscript::read_otherwise(&source);
+                assert_eq!(otherwise, [], "{}", path.display());
+                read += 1;
+            }
+        }
+    }
+    assert!(read > 30, "{read}");
+}

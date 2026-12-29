@@ -31,6 +31,19 @@ impl From<LexError> for SyntaxError {
 
 type R<T> = Result<T, SyntaxError>;
 
+/// How tightly an operator binds in the standard that AE has at one level
+/// with others.
+fn standard(op: &str) -> Option<(Mixed, u8)> {
+    Some(match op {
+        "||" => (Mixed::Logic, 1),
+        "&&" => (Mixed::Logic, 2),
+        "|" => (Mixed::Bits, 3),
+        "^" => (Mixed::Bits, 4),
+        "&" => (Mixed::Bits, 5),
+        _ => return None,
+    })
+}
+
 /// Parses a whole script.
 pub fn parse(src: &str) -> R<Script> {
     crate::with_stack(|| parse_here(src, false))
@@ -79,19 +92,6 @@ fn parse_here(src: &str, host: bool) -> R<Script> {
         file: None,
         host,
         deep: p.deepest > DEEP,
-    })
-}
-
-/// How tightly an operator binds in the standard that AE has at one level
-/// with others.
-fn standard(op: &str) -> Option<(Mixed, u8)> {
-    Some(match op {
-        "||" => (Mixed::Logic, 1),
-        "&&" => (Mixed::Logic, 2),
-        "|" => (Mixed::Bits, 3),
-        "^" => (Mixed::Bits, 4),
-        "&" => (Mixed::Bits, 5),
-        _ => return None,
     })
 }
 
