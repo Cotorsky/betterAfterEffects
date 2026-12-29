@@ -198,10 +198,28 @@ pub fn first<T>(
 /// versions for trying are never that one, and unlike its API it may be asked at any time);
 /// another place has a file there with the version in it.
 pub(crate) fn latest(releases: &str) -> Result<Version, Problem> {
-    let answer = curl(releases)
+    let mut url = format!("{releases}/latest");
+    // (Where the repository has another name now, its old address leads to the new one first.)
+    for _ in 0..4 {
+        match says(&url)? {
+            Says::Version(version) => return Ok(version),
+            Says::Elsewhere(there) => url = there,
+        }
+    }
+    Err(Problem::NoRelease)
+}
+
+enum Says {
+    Version(Version),
+    Elsewhere(String),
+}
+
+/// One answer to [`latest`].
+fn says(url: &str) -> Result<Says, Problem> {
+    let answer = curl(url)
         .args(["--write-out", "\n%{redirect_url}", "--max-time", "60"])
         .args(["--max-filesize", "65536"])
-        .arg(format!("{releases}/latest"))
+        .arg(url)
         .output()
         .map_err(|e| Problem::NoConnection(e.to_string()))?;
     if !answer.status.success() {
@@ -214,11 +232,12 @@ pub(crate) fn latest(releases: &str) -> Result<Version, Problem> {
     let (file, page) = said.rsplit_once('\n').unwrap_or_default();
     let version = match page.trim() {
         "" => Version::parse(file.trim().trim_start_matches('v')),
+        page if page.ends_with("/releases/latest") => return Ok(Says::Elsewhere(page.to_owned())),
         page => page
             .rsplit_once("/releases/tag/")
             .and_then(|(_, tag)| Version::of_tag(tag)),
     };
-    version.ok_or(Problem::NoRelease)
+    version.map(Says::Version).ok_or(Problem::NoRelease)
 }
 
 /// The file at `url` as text, of at most `limit` bytes. For something small: it has a minute.
