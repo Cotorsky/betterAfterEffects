@@ -392,6 +392,7 @@ mod tests {
         let suite = super::super::masks::mask_suite(ae::kAEGPMaskSuiteVersion6 as i32).unwrap();
         // SAFETY: that version of the suite; every pointer is a local.
         let suite = unsafe { &*suite.cast::<ae::AEGP_MaskSuite6>() };
+        // SAFETY: as above; the handles are the suite's.
         with_idle(None, 1, &mut script, || unsafe {
             let layer = idle::layer_handle(None, "app.project.layerByID(7)").unwrap();
             let mut many = 0;

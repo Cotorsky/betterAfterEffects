@@ -423,8 +423,9 @@ unsafe extern "C" fn can_add(
         "return String(!!p.canAddProperty({}));",
         idle::quoted(&name)
     );
-    // SAFETY: the plug-in's stream and out value.
+    // SAFETY: the plug-in's stream.
     match unsafe { on(group, &body) } {
+        // SAFETY: the plug-in's out value.
         Ok(text) => unsafe { put(out, (text.trim() == "true").into()) },
         Err(e) => e,
     }
@@ -580,14 +581,11 @@ unsafe extern "C" fn separates<const PART: bool>(
 /// `h` is null or a stream the plug-in has; called in a command or an idle hook.
 unsafe fn parts(h: ae::AEGP_StreamRefH) -> Option<(u32, [u32; 3])> {
     // SAFETY: as the caller accepts.
-    let layer = match unsafe { stream(h) }? {
+    let (stream, node) = unsafe { (stream(h)?, node(h)) };
+    let place = node.is_some_and(|(e, ..)| e.match_name == *"ADBE Position");
+    let layer = match stream {
         StreamRef::Layer { layer, which: 1 } => layer,
-        // SAFETY: as the caller accepts.
-        StreamRef::Tree { layer, .. }
-            if unsafe { node(h) }.is_some_and(|(e, ..)| e.match_name == *"ADBE Position") =>
-        {
-            layer
-        }
+        StreamRef::Tree { layer, .. } if place => layer,
         _ => return None,
     };
     // SAFETY: as the caller accepts.
