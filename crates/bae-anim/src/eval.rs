@@ -1615,6 +1615,10 @@ fn compile_layer(
             .map(|f| stage.children(&f))
             .unwrap_or_default()
     };
+    // The mask a text goes along, in a project from before its own mode counted: None.
+    let along = (kind == LayerKind::Text && !setting_bool(v, lt, l::TEXT_PATH_MASK_MODE))
+        .then(|| setting_ref(v, l::TEXT_PATH))
+        .flatten();
     let masks = child_prims(l::MASKS)
         .into_iter()
         .filter_map(|mp| {
@@ -1630,7 +1634,10 @@ fn compile_layer(
                     .and_then(Value::as_str)
                     .unwrap_or(mv.name())
                     .to_owned(),
-                mode: setting_str(&mv, mt, mk::MODE).unwrap_or_else(|| "add".into()),
+                mode: match along.as_ref() == Some(&mp) {
+                    true => "none".into(),
+                    false => setting_str(&mv, mt, mk::MODE).unwrap_or_else(|| "add".into()),
+                },
                 inverted: setting_bool(&mv, mt, mk::INVERTED),
                 shape: Prop::read(
                     &mv,
