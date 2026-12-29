@@ -332,13 +332,24 @@ impl MarketPanel {
     pub(crate) fn place_button(&mut self, ui: &mut Ui, place: &Place) {
         let button = &place.button;
         let ready = !button.wants_layers || self.has_layers;
-        let resp = dialog::pill(ui, tr(button.text), false, ready);
+        let mut resp = dialog::pill(ui, tr(button.text), false, ready);
+        if !ready {
+            // (A click on it is answered, and is none on what is behind it.)
+            resp = resp.interact(Sense::click());
+        }
         let label = format!("{} {}", tr(button.text), place.name);
         let resp = resp.labeled(egui::WidgetType::Button, &label);
+        let first = tr("Select a layer first.");
         if resp.clicked() {
-            self.wanted.push(button.does.clone());
+            self.wanted.push(match ready {
+                true => button.does.clone(),
+                false => bae_ui::Invocation::with_params(
+                    bae_ui::action::ids::NOTICE,
+                    serde_json::json!({ "text": first }),
+                ),
+            });
         } else if !ready {
-            resp.on_hover_text(tr("Select a layer first."));
+            resp.on_hover_text(first);
         }
     }
 

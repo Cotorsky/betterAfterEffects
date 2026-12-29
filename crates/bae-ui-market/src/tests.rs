@@ -89,11 +89,17 @@ impl App {
 
 /// The market with two of our own plug-ins: one with code, one without.
 fn open(root: &Path) -> Harness<'static, App> {
-    open_with(root, false)
+    open_with(root, false, false)
 }
 
-/// The same; `shipped`: it is what BAE came with, and nobody has one on the net yet.
-fn open_with(root: &Path, shipped: bool) -> Harness<'static, App> {
+/// Where BAE has the one of the two that is `built_in`.
+const OURS: &str = "app/market/built-in/org.bae.halftone";
+/// Its package, where BAE did not unpack it yet.
+const PACKED: &str = "app/market/packages/org.bae.halftone-1.0.0.baeplugin";
+
+/// The same; `shipped`: it is what BAE came with, and nobody has one on the net yet; `built_in`:
+/// the one without code is there without being installed.
+fn open_with(root: &Path, shipped: bool, built_in: bool) -> Harness<'static, App> {
     let market = root.join("market");
     let author = Store::new(&AppDirs::under_root(root.join("author")));
     for name in ["halftone", "stagger"] {
@@ -113,6 +119,15 @@ fn open_with(root: &Path, shipped: bool) -> Harness<'static, App> {
         fs::rename(&market, app.join("market")).unwrap();
         fs::remove_dir_all(app.join("market/pictures")).unwrap();
         fs::create_dir_all(market.join("entries")).unwrap();
+    }
+    // (Before there is a window: it looks at once.)
+    if built_in {
+        let staged = author.stage(&root.join(PACKED)).unwrap();
+        let ours = root.join(OURS);
+        fs::create_dir_all(ours.parent().unwrap()).unwrap();
+        (author.install(staged, bae_market::Origin::File, None)).unwrap();
+        fs::rename(author.get("org.bae.halftone").unwrap().path, &ours).unwrap();
+        fs::remove_file(root.join(PACKED)).unwrap();
     }
     let site = serve(market.clone());
     repository(&author, root, &market);
@@ -286,7 +301,7 @@ fn one_click_installs_and_what_carries_code_is_asked_about() {
 #[test]
 fn without_a_connection_there_is_what_bae_came_with() {
     let root = tempfile::tempdir().unwrap();
-    let mut h = open_with(root.path(), true);
+    let mut h = open_with(root.path(), true, false);
     until(&mut h, "how old it is", |h| {
         h.query_by_label_contains("This is the list of 2026-12-28.")
             .is_some()
@@ -337,20 +352,7 @@ fn without_a_connection_there_is_what_bae_came_with() {
 #[test]
 fn what_comes_with_bae_says_where_it_is() {
     let root = tempfile::tempdir().unwrap();
-    let mut h = open_with(root.path(), true);
-    let app = root.path().join("app/market");
-    let ours = app.join("built-in/org.bae.halftone");
-    let author = Store::new(&AppDirs::under_root(root.path().join("author")));
-    let staged = author.stage(&app.join("packages/org.bae.halftone-1.0.0.baeplugin"));
-    fs::create_dir_all(app.join("built-in")).unwrap();
-    author
-        .install(staged.unwrap(), bae_market::Origin::File, None)
-        .unwrap();
-    fs::rename(author.get("org.bae.halftone").unwrap().path, &ours).unwrap();
-    let package = app.join("packages/org.bae.halftone-1.0.0.baeplugin");
-    let packed = fs::read(&package).unwrap();
-    fs::remove_file(&package).unwrap();
-
+    let mut h = open_with(root.path(), true, true);
     until(&mut h, "the catalog", |h| {
         h.query_by_label("Halftone").is_some()
     });
@@ -368,7 +370,8 @@ fn what_comes_with_bae_says_where_it_is() {
         matches!(picture, crate::service::Picture::Ready(..))
     });
     // (Where BAE was unpacked over an older one, the package that one came with is still there.)
-    fs::write(&package, packed).unwrap();
+    let packed = root.path().join("halftone.baeplugin");
+    fs::copy(packed, root.path().join(PACKED)).unwrap();
     service.check_now();
     until(&mut h, "another look", |h| {
         !h.state().service.state().looking
@@ -379,9 +382,11 @@ fn what_comes_with_bae_says_where_it_is() {
     let asked = h.state_mut().asked.pop().unwrap();
     assert_eq!(asked.id, "window.panel");
     assert_eq!(asked.params["search"], "Halftone");
-    // (No layer is selected.)
+    // (No layer is selected: that is all that is said.)
     click(&mut h, "Add to Layer Halftone");
-    assert!(h.state().asked.is_empty());
+    let asked = h.state_mut().asked.pop().unwrap();
+    assert_eq!(asked.params["text"], "Select a layer first.");
+    assert!(h.query_by_label("Report a Problem").is_none());
 
     // It is switched off and on, and never removed.
     click(&mut h, "Halftone");
@@ -393,7 +398,7 @@ fn what_comes_with_bae_says_where_it_is() {
     until(&mut h, "switched off", |h| {
         h.query_by_label("Effect > Stylize").is_none()
     });
-    assert!(ours.is_dir());
+    assert!(root.path().join(OURS).is_dir());
     click(&mut h, "Back");
     click(&mut h, "Enable Halftone");
     until(&mut h, "on again", |h| {
