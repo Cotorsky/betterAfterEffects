@@ -226,6 +226,16 @@ pub(super) fn unlinked(t: &PrimTree, key: &str) -> bool {
     flag(t, &format!("{key}{}", super::super::UNLINKED), false)
 }
 
+/// The name of the font axis `axis`, for after it: without one After Effects 26.2.1 says that the whole
+/// file is damaged. (The number is the axis' four letters.)
+pub(in crate::aep) fn font_axis_name(axis: Option<f64>) -> Vec<u8> {
+    let axis = axis.and_then(|n| String::from_utf8((n as u32).to_be_bytes().into()).ok());
+    let (mut name, mut out) = (Chunks::default(), Chunks::default());
+    name.text(&format!("Font Axis {}", axis.unwrap_or_default()));
+    out.leaf(b"vfdn", &name.0);
+    out.0
+}
+
 impl Chunks {
     /// Turns Constrain Proportions off on the property written from `start`
     /// (its `tdmn`, then its `tdbs` whose `tdsb` comes first): bit 13.
@@ -769,6 +779,14 @@ impl Chunks {
         self.subgroup(mesh::MATERIALS, all);
         Ok(())
     }
+    fn font_axis_name(&mut self, a: &AttrSpec) {
+        let value = a.value.iter().chain(a.keyframes.values().map(|k| &k.value));
+        let axis = value.into_iter().find_map(|v| match v {
+            Value::Vec2([_, axis]) => Some(*axis),
+            _ => None,
+        });
+        self.0.extend(font_axis_name(axis));
+    }
 
     pub(super) fn attributes(
         &mut self,
@@ -819,6 +837,9 @@ impl Chunks {
                 }
                 let start = self.0.len();
                 self.property(mn, a, timing, [1.; 3])?;
+                if mn.starts_with(property::FONT_AXIS) {
+                    self.font_axis_name(a);
+                }
                 if unlinked(t, k) {
                     self.unlink(start);
                 }
