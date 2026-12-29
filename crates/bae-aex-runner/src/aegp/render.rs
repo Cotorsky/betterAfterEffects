@@ -745,7 +745,7 @@ type Region = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::A_LRect) -> 
 /// The Render suite from version 4 (AEGP_RenderSuite4) on: version 5 put
 /// the asynchronous render and its cancel after RenderAndCheckoutLayerFrame.
 fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
-    let [frame, has_changed, worthwhile] = super::pictures::render_slots();
+    let [frame, enough, has_changed, worthwhile] = super::pictures::render_slots();
     table(
         stubs_of(ae::kAEGPRenderSuite),
         &[
@@ -770,6 +770,7 @@ fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
             (2 + async_slots, slot!(checkin, Checkin)),
             (3 + async_slots, slot!(receipt_world, ReceiptWorld)),
             (4 + async_slots, slot!(rendered_region, Region)),
+            (5 + async_slots, enough),
             (
                 7 + async_slots,
                 slot!(super::script::current_timestamp, Stamp),
@@ -784,12 +785,13 @@ fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
 /// The Render suite up to version 3: frames of comps alone. (The time a project is at came with
 /// version 2, the ids of frames with version 3.)
 fn old_render_table(version: u32) -> [Stub; STUB_SLOTS] {
-    let [frame, has_changed, worthwhile] = super::pictures::render_slots();
+    let [frame, enough, has_changed, worthwhile] = super::pictures::render_slots();
     let mut slots = vec![
         (0, frame),
         (1, slot!(checkin, Checkin)),
         (2, slot!(receipt_world, ReceiptWorld)),
         (3, slot!(rendered_region, Region)),
+        (4, enough),
     ];
     if version >= 2 {
         slots.push((6, slot!(super::script::current_timestamp, Stamp)));
