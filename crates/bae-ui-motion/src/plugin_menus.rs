@@ -99,7 +99,7 @@ fn place(nodes: &'static [Node], after: i32, nth: i32) -> MenuPos {
 /// while nobody runs it: called `name`, and where it is.
 fn stands_for(nodes: &'static [Node], name: &str) -> Option<MenuPos> {
     places_in(nodes).find_map(|(node, place)| match node {
-        Node::Item(it) if it.title == name && it.owner == catalog::Owner::Adobe => {
+        Node::Item(it) if it.title == name && it.status == catalog::Status::Adobe => {
             Some(if it.sorted { place.sorted() } else { place })
         }
         _ => None,
