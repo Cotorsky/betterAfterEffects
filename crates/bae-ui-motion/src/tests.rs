@@ -28,11 +28,13 @@ mod playback_expressions;
 mod playback_movies;
 mod playback_sequence;
 mod playback_survey;
+mod playback_views;
 mod playback_worker;
 mod project_columns;
 mod project_rows;
 mod says_why;
 mod track_survey;
+mod unread_sounds;
 mod viewer_frames;
 
 /// When a test gives up waiting for a picture: it only ends a hang. On a

@@ -158,6 +158,19 @@ pub fn bring_forward(pid: u32, window: usize) {
     let _ = (pid, window);
 }
 
+/// `window` (an HWND of this program's) takes the mouse and the keys again. A window of another
+/// process that was to be answered first kept it from that, and ended without a word. Windows
+/// only.
+pub fn take_input_again(window: usize) {
+    #[cfg(windows)]
+    // SAFETY: a window that may be gone.
+    unsafe {
+        windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(window as _, 1);
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
 /// Sends the process `pid` a signal of Unix' (0: none, only whether it runs). Windows
 /// knows only two: 0, and every other ends it.
 pub fn signal(pid: u32, signal: i32) -> std::io::Result<()> {

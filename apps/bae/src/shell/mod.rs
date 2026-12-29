@@ -60,6 +60,8 @@ mod win_keys;
 mod win_menu_colors;
 #[cfg(windows)]
 mod win_save;
+#[cfg(windows)]
+mod win_stuck;
 mod window_state;
 
 // The menu acceptance tests check the same labels as the native menu.
@@ -3340,6 +3342,14 @@ impl Shell {
             &pages,
             &wake,
         );
+        #[cfg(windows)]
+        {
+            let ended = self.cep.take_ended();
+            if !ended.is_empty() {
+                view.window.request_redraw();
+            }
+            frame.set_ended(ended, &open);
+        }
         self.cep.flyouts(drawn.menus, drawn.chosen);
         if self.cep.waiting() {
             view.egui_ctx
@@ -4181,6 +4191,7 @@ impl Shell {
         }
         let heard = self.heard.take();
         let before_ui = Instant::now();
+        bae_ui::keymap::note_presses(&view.egui_ctx, &input.events);
         let output = view.egui_ctx.run_ui(input, |ui| {
             invocations = workspace.ui(ui, status, document, resources);
             // A project dropped where no panel took it opens (#866).
@@ -4937,6 +4948,14 @@ fn feed_event(
             key.repeat,
             held.now,
         );
+    }
+    // egui-winit leaves this to egui (`bae_ui::keymap::note_presses`).
+    if let WindowEvent::KeyboardInput { event: key, .. } = event {
+        for event in state.egui_input_mut().events.iter_mut().skip(before) {
+            if let egui::Event::Key { repeat, .. } = event {
+                *repeat = key.repeat;
+            }
+        }
     }
     (response, before)
 }

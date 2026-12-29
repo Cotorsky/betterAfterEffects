@@ -54,10 +54,17 @@ pub fn key(code: KeyCode, logical: &winit::keyboard::Key, insert: bool) -> Optio
 /// selected text press Ctrl+Insert, Copy, for the user, and leave out that Insert has a scan
 /// code of its own: as Ctrl+numpad 0 it asked where to save the preview. The key itself says
 /// Insert with NumLock off, or while Shift is held (Windows lets go of Shift for it,
-/// [`restore_shift`]), and no program presses it (`sent`).
+/// [`restore_shift`]), and no program presses it with Ctrl or Shift (`sent`, [`copies`]).
 #[cfg_attr(not(windows), allow(dead_code))]
 fn can_be_insert(num_lock: bool, sent: bool, shift_up: Option<std::time::Instant>) -> bool {
     !(num_lock || sent) || just_up(shift_up)
+}
+
+/// Whether Insert copies or pastes with these held. Without them it is the pad's where a
+/// program sends it, too: one that brings the keys of another computer.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn copies(held: egui::Modifiers) -> bool {
+    held.ctrl || held.shift
 }
 
 /// [`can_be_insert`] for the press that is being handled.
@@ -75,7 +82,7 @@ pub fn insert_is_the_pads(_held: &Held) -> bool {
             (state & 1 != 0, GetCurrentInputMessageSource(&mut source))
         };
         let sent = known.is_ok() && source.originId == IMO_INJECTED;
-        can_be_insert(num_lock, sent, _held.shift_up)
+        can_be_insert(num_lock, sent && copies(_held.now), _held.shift_up)
     }
     #[cfg(not(windows))]
     true
@@ -271,6 +278,8 @@ mod tests {
         assert!(!can_be_insert(true, false, None) && !can_be_insert(true, false, long_ago));
         assert!(!can_be_insert(false, true, None));
         assert!(can_be_insert(true, false, Some(now)) && can_be_insert(false, false, None));
+        assert!(copies(egui::Modifiers::CTRL) && copies(egui::Modifiers::SHIFT));
+        assert!(!copies(egui::Modifiers::NONE) && !copies(egui::Modifiers::ALT));
     }
 
     /// The numpad Enter keeps Enter as its key (text fields, dialogs) and gets

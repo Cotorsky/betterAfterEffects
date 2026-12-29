@@ -5,6 +5,7 @@
 Two extension panels, one green and one blue, are opened as a person does. They float in BAE's window, the
 second over the first. What is to be seen of each is counted on the screen, and each counts the clicks it
 gets: a click where the other one lies is the other one's, and none reaches a page while a dialog is open.
+Pages whose processes end come back.
 See bae_window.py: only for a computer nobody uses.
 """
 
@@ -187,6 +188,14 @@ def look(bae, results, folder):
     click(*at)
     time.sleep(2)
     results.add(clicks("green") == counted[0] + 1, "and takes them again without it")
+
+    # The system's processes behind the pages end, as when they crash: a black hole stayed in the window, where
+    # the page had been, wherever its panel went. The pages are opened again.
+    before = {n: screen.of(n)[1] for n in COLORS}
+    os.system("taskkill /F /IM msedgewebview2.exe")
+    back = until(lambda: all(Screen().of(n)[1] >= before[n] * 0.95 for n in COLORS), 60, None)
+    seen("the pages' processes ended")
+    results.add(bool(back), f"the pages are there again after their processes ended: { {n: Screen().of(n)[1] for n in COLORS} } of {before}")
 
 
 def green_top(screen):

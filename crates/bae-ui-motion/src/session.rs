@@ -151,6 +151,13 @@ pub struct Playback {
     options: Option<Box<PreviewOptions>>,
 }
 
+/// How a preview plays ([`Session::run`]).
+#[derive(Clone, Debug)]
+pub(crate) struct Run {
+    shortcut: PreviewShortcut,
+    options: PreviewOptions,
+}
+
 /// Longest the clock waits for playback's first frame (a cold start).
 const PREROLL_MAX: Duration = Duration::from_millis(250);
 
@@ -1115,6 +1122,10 @@ impl SharedSession {
                     output.set_gain(10.0_f32.powf(s.master_db / 20.0));
                     let previous = s.output.replace(output);
                     s.mix_revision = None;
+                    if let Some(pb) = &mut s.playback {
+                        // (What it says of the sound is of the other device.)
+                        pb.sound = None;
+                    }
                     s.retry_audio_after = None;
                     s.no_sound_said = false;
                     drop(s);
@@ -1263,12 +1274,15 @@ impl SharedSession {
         }
     }
 
-    /// Every frame: the device of a preview that plays went away (a headset switched off,
-    /// another one plugged in). It is opened again, and the sound comes back by itself.
+    /// Every frame: the device of a preview that plays went away (a headset switched off or
+    /// taken by a phone, another one plugged in). It is opened again, and the sound comes back by itself.
     pub fn keep_sound(&self) {
         let gone = {
             let s = self.lock();
-            let lost = bae_media::playback::AudioOutput::device_lost;
+            let lost = |output: &bae_media::playback::AudioOutput| {
+                output.watch();
+                output.device_lost()
+            };
             // (Without any device there is nothing to try every two seconds.)
             s.is_playing()
                 && s.output
@@ -2079,6 +2093,29 @@ impl Session {
         self.playback.is_some()
     }
 
+    /// How the preview that plays does it, to go on with it later ([`Self::play_on`]).
+    pub(crate) fn run(&self) -> Option<Run> {
+        let shortcut = self.playback.as_ref()?.shortcut;
+        let options = self.preview_options().clone();
+        Some(Run { shortcut, options })
+    }
+
+    /// Plays from the current time as `run` did, unless something plays.
+    pub(crate) fn play_on(&mut self, cx: &bae_ui::PanelContext<'_>, info: &CompInfo, run: Run) {
+        if self.is_playing() {
+            return;
+        }
+        let selected = std::mem::replace(&mut self.preview.selected, run.shortcut);
+        self.next_options = Some(PreviewOptions {
+            from_current: true,
+            cache_before: false,
+            ..run.options
+        });
+        self.preview(cx, info);
+        self.next_options = None;
+        self.preview.selected = selected;
+    }
+
     /// While playing: up to which frame, counted from the first and across
     /// loops, the pictures have reached the window.
     pub fn preview_pictures(&self) -> Option<u64> {
@@ -2566,7 +2603,10 @@ impl Session {
     /// the device played the range to its end.
     fn follow_sound(&mut self, now: Instant) -> bool {
         let repeat = self.preview_options().repeat;
-        let (Some(output), Some(pb)) = (&self.output, self.playback.as_mut()) else {
+        // One that went away says it is at the end: the clock goes on without it, until
+        // [`SharedSession::keep_sound`] has another one.
+        let output = self.output.as_ref().filter(|o| !o.device_lost());
+        let (Some(output), Some(pb)) = (output, self.playback.as_mut()) else {
             return false;
         };
         let clock = pb.clock(now);

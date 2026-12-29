@@ -11,9 +11,10 @@ use bae_model::{Time, TimeRange};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use rtrb::{Consumer, RingBuffer};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 const BLOCK_FRAMES: usize = 512;
 struct Block {
@@ -54,6 +55,25 @@ struct Monitor {
     routing: AtomicU32,
     /// The last device buffer carried preview samples.
     audible: AtomicBool,
+    /// How often the device has asked for sound: all the time, also where it gets silence.
+    asks: AtomicU64,
+}
+
+/// A device that has not asked for this long does not play any more.
+const QUIET: Duration = Duration::from_secs(3);
+
+/// How often a device had asked, and since when it has not again.
+#[derive(Clone, Copy, Debug)]
+struct Asked(u64, Instant);
+
+impl Asked {
+    /// Looks again at `now`: whether it has been quiet for too long.
+    fn quiet(&mut self, asks: u64, now: Instant) -> bool {
+        if self.0 != asks {
+            *self = Self(asks, now);
+        }
+        now.saturating_duration_since(self.1) > QUIET
+    }
 }
 
 struct Sink {
@@ -66,6 +86,7 @@ struct Sink {
 impl Sink {
     fn pull<T: Sample + FromSample<f32>>(&mut self, data: &mut [T], channels: usize, nanos: u64) {
         data.fill(T::EQUILIBRIUM);
+        self.monitor.asks.fetch_add(1, Ordering::Relaxed);
         let epoch = self.monitor.epoch.load(Ordering::Acquire);
         if epoch != self.epoch {
             self.epoch = epoch;
@@ -218,6 +239,7 @@ pub struct AudioOutput {
     channels: u16,
     buffer_frames: Option<u32>,
     by_name: Option<cpal::DeviceId>,
+    asked: Mutex<Asked>,
 }
 impl std::fmt::Debug for AudioOutput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -339,6 +361,7 @@ impl AudioOutput {
             channels,
             buffer_frames,
             by_name: None,
+            asked: Mutex::new(Asked(0, Instant::now())),
         })
     }
 
@@ -411,6 +434,16 @@ impl AudioOutput {
         let routing = u32::from(left_to_second) | (u32::from(right_to_first) << 1);
         self.monitor.routing.store(routing, Ordering::Relaxed);
     }
+    /// Looks whether the device still asks for sound, again and again while it should play. One
+    /// can go without a word (a headset that plays a phone's sound now): it is lost then, too.
+    pub fn watch(&self) {
+        let asks = self.monitor.asks.load(Ordering::Relaxed);
+        let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        if asked.quiet(asks, Instant::now()) && !self.monitor.failed.swap(true, Ordering::Relaxed) {
+            tracing::warn!("The audio device does not ask for sound any more");
+        }
+    }
+
     /// The operating system invalidated the audio stream.
     pub fn device_lost(&self) -> bool {
         self.monitor.failed.load(Ordering::Relaxed)
@@ -523,6 +556,18 @@ fn stream<T: SizedSample + FromSample<f32>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_that_does_not_ask_any_more_is_quiet() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut asked = Asked(0, start);
+        assert!(!asked.quiet(0, at(2)), "it may take a moment to begin");
+        assert!(!asked.quiet(7, at(20)), "nobody looked for a while");
+        assert!(!asked.quiet(7, at(23)));
+        assert!(asked.quiet(7, at(24)));
+        assert!(!asked.quiet(8, at(60)), "it goes on");
+    }
 
     #[test]
     fn seek_discards_queued_audio_and_underruns_hold_the_dac_clock() {

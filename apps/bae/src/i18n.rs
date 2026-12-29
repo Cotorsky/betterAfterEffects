@@ -236,6 +236,10 @@ const ZH: &[(&str, &str)] = &[
         crate::mcp_cli::LOST,
         "工程里还有没存的改动，随这次运行一起丢掉了。脚本可以存盘：app.project.save(new File(路径))。",
     ),
+    (
+        crate::cep::ENDED,
+        "这个面板的网页自己退出了好几次，不再打开。关掉面板再打开，可以重试。",
+    ),
     ("Plug-in dialog failed.", "插件对话框调用失败。"),
     ("Opening plug-in dialog…", "正在打开插件窗口…"),
     (
@@ -247,6 +251,10 @@ const ZH: &[(&str, &str)] = &[
         "无法获取插件对话框的父窗口。",
     ),
     ("The plug-in returned no changes.", "插件未返回修改。"),
+    (
+        "The window of the plug-in “{name}” does not respond, and BAE cannot be used while it is open.\n\nEnd the plug-in? What you changed in its window is lost. Your project stays as it is and can be saved.",
+        "插件“{name}”的窗口没有响应，它开着的时候 BAE 也用不了。\n\n要结束这个插件吗？在它窗口里改的会丢掉，工程不受影响，可以接着保存。",
+    ),
     (
         "“{layer}” has too many shapes to be drawn: it is missing in the picture.",
         "“{layer}”的图形太多，画不出来，画面里没有这一层。",

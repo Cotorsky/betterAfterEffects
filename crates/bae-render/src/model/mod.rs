@@ -562,15 +562,13 @@ pub fn probe(path: &Path, pictures: Option<&Path>) -> Result<Probe, String> {
     }
 }
 
+/// The extensions of the model files this module reads.
+pub const EXTENSIONS: [&str; 4] = ["glb", "gltf", "obj", "fbx"];
+
 /// Whether `path` names a model file this module reads.
 pub fn is_model_file(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("glb" | "gltf" | "obj" | "fbx")
-    )
+    path.extension()
+        .is_some_and(|e| EXTENSIONS.iter().any(|known| e.eq_ignore_ascii_case(known)))
 }
 
 /// Reads a model file (blocking).
