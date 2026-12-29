@@ -299,7 +299,7 @@ pub(super) fn layer_at(comp: u32, index: i32) -> Result<ae::AEGP_LayerH, ae::A_E
         return one();
     };
     let of = Some((super::script::turn(), stamp.now, comp));
-    let next = {
+    let (next, back) = {
         let mut row = ROW.lock().unwrap_or_else(|e| e.into_inner());
         if row.of != of {
             *row = Row {
@@ -313,14 +313,24 @@ pub(super) fn layer_at(comp: u32, index: i32) -> Result<ae::AEGP_LayerH, ae::A_E
         }
         let next = row.next;
         row.next = (next * 2).min(MOST);
-        next
+        (next, row.handles.contains_key(&index.saturating_add(1)))
     };
     if next == 1 {
-        return one();
+        let layer = one()?;
+        let mut row = ROW.lock().unwrap_or_else(|e| e.into_inner());
+        if row.of == of && !layer.is_null() {
+            row.handles.insert(index, layer as usize);
+        }
+        return Ok(layer);
     }
+    // (Some begin with the lowest layer.)
+    let (from, to) = match back {
+        true => ((index + 1 - next).max(0), index + 1),
+        false => (index, index.saturating_add(next)),
+    };
     let source = format!(
         "(function () {{ {TO_JSON} var c = {}, o = [], i; if (!(c instanceof CompItem)) return ''; \
-         for (i = {index} + 1; i <= Math.min(c.numLayers, {index} + {next}); i++) o.push(({FACTS})(c.layer(i))); \
+         for (i = {from} + 1; i <= Math.min(c.numLayers, {to}); i++) o.push(({FACTS})(c.layer(i))); \
          return '[' + o.join(',') + ']'; }})()",
         comp_expr(comp)
     );
@@ -335,7 +345,7 @@ pub(super) fn layer_at(comp: u32, index: i32) -> Result<ae::AEGP_LayerH, ae::A_E
     let all: Vec<Vec<Json>> = serde_json::from_str(&text).map_err(|_| odd())?;
     let mut row = ROW.lock().unwrap_or_else(|e| e.into_inner());
     let mut layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
-    for (facts, at) in all.iter().zip(index..) {
+    for (facts, at) in all.iter().zip(from..) {
         let handle = layers.keep(read(facts).ok_or_else(odd)?);
         row.handles.insert(at, handle as usize);
     }
@@ -646,4 +656,62 @@ pub(super) fn source_of(l: &IdleLayer) -> Result<Option<bae_aex_host::ipc::Sourc
         comment: text_at(11),
         footage: None,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::with_idle;
+    use super::*;
+
+    /// A plug-in that gets the layers of a comp one after the other, from the first or from the
+    /// last, has the same handles, and BAE is asked for some at a time.
+    #[test]
+    fn the_layers_of_a_comp_come_some_at_a_time() {
+        const LAYERS: i32 = 200;
+        let mut asked = 0;
+        let mut script = |source: &str| {
+            asked += 1;
+            let after = |what: &str| -> Option<i32> {
+                let (_, rest) = source.split_once(what)?;
+                rest.split(|c: char| !c.is_ascii_digit())
+                    .next()?
+                    .parse()
+                    .ok()
+            };
+            let facts = |i: i32| {
+                let id = 6000 + i;
+                format!(
+                    "[{id},9,{i},0,0,10,100,false,false,100,100,\"av\",1,25,[0,0,0],true,false,false,false,false,false,4212,1]"
+                )
+            };
+            Ok(
+                match (after("for (i = "), after("Math.min(c.numLayers, ")) {
+                    (Some(from), Some(to)) => {
+                        let some: Vec<_> = (from + 1..=to.min(LAYERS)).map(facts).collect();
+                        format!("[{}]", some.join(","))
+                    }
+                    _ => {
+                        let one = after("(c.layer(").filter(|i| *i <= LAYERS);
+                        one.map(facts).unwrap_or_default()
+                    }
+                },
+            )
+        };
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut walk = |stamp, places: &mut dyn Iterator<Item = i32>| -> Vec<usize> {
+            let mut all = Vec::new();
+            with_idle(None, stamp, &mut script, || {
+                all = places.map(|i| layer_at(9, i).unwrap() as usize).collect();
+            });
+            all
+        };
+        let down = walk(21, &mut (0..LAYERS));
+        let mut up = walk(22, &mut (0..LAYERS).rev());
+        up.reverse();
+        assert!(!down.contains(&0) && down == up);
+        assert_eq!(walk(23, &mut (LAYERS..LAYERS + 2)), [0, 0]);
+        assert!(asked < 30, "{asked}");
+    }
 }

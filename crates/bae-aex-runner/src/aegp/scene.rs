@@ -88,8 +88,11 @@ pub(super) fn comp_of<'a>(layer: u32) -> Option<&'a mut FrameCall> {
         let Some(comp) = k.frame.still_comp() else {
             return There::No;
         };
-        let ids = k.frame.still_layers().skip_while(|id| *id != layer);
-        let ids = ids.filter(|id| !k.whole.contains(id)).take(k.next);
+        // The next ones, or those before it: some begin with the lowest layer.
+        let all: Vec<u32> = k.frame.still_layers().collect();
+        let (before, from) = all.split_at(all.iter().position(|id| *id == layer).unwrap_or(0));
+        let near = from.iter().chain(before.iter().rev()).copied();
+        let ids = near.filter(|id| !k.whole.contains(id)).take(k.next);
         let ids: Vec<u32> = ids.collect();
         k.next = (k.next * 2).min(MOST_AT_ONCE);
         There::Part(comp, k.frame.when.comp_seconds(), ids)
@@ -617,8 +620,10 @@ mod tests {
     /// done at once: BAE is asked for ever more layers at a time, and says each once.
     #[test]
     fn a_large_comp_is_walked_in_no_time() {
-        const LAYERS: u32 = 1000;
+        const LAYERS: usize = 1000;
         const EACH: u32 = 100;
+        // (No other test has these.)
+        let ids = 5001..5001 + LAYERS as u32;
         let tree = |id: u32| {
             let leaf = |i: u32| node(&format!("Part {i}"), StreamGroup::Leaf, Vec::new());
             let group = |g: u32| {
@@ -631,56 +636,63 @@ mod tests {
                 (0..EACH / 10).map(group).collect(),
             )
         };
-        let mut asked: Vec<usize> = Vec::new();
-        let mut script = |source: &str| {
-            let list = |text: &str| -> Vec<u32> {
-                let ids = text.split_once('[').and_then(|(_, t)| t.split_once(']'));
-                let ids = ids.map_or("", |(ids, _)| ids).split(", ");
-                ids.filter_map(|id| id.parse().ok()).collect()
-            };
-            let Some((_, rest)) = source.split_once(ASKS) else {
-                return Ok(String::new());
-            };
-            let (whole, only) = (list(rest), rest.contains("true)"));
-            asked.push(whole.len());
-            let layers = (1..=LAYERS).filter(|id| !only || whole.contains(id));
-            let layers = layers.map(|id| layer(id, whole.contains(&id).then(|| tree(id))));
-            let said = Scene {
-                layers: layers.collect(),
-                masks: Vec::new(),
-                ..scene()
-            };
-            Ok(serde_json::to_string(&said).unwrap())
-        };
         let _one = crate::host::ONE_CALL
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        COMPS.with_borrow_mut(Vec::clear);
-        let mut held = Vec::new();
-        let began = std::time::Instant::now();
-        with_idle(None, 7, &mut script, || {
-            for id in 1..=LAYERS {
-                let many = comp_of(id).unwrap().slot(id).unwrap().entries().len() as u32;
-                assert!(many > EACH, "{many}");
-                for index in 1..many {
-                    let node = super::node(id, index).unwrap();
-                    assert_eq!(found(node), Some((id, index)));
-                    held.push(node);
-                }
+        for up in [false, true] {
+            let mut order: Vec<u32> = ids.clone().collect();
+            if up {
+                order.reverse();
             }
-        });
-        let took = began.elapsed();
-        println!(
-            "{} properties of {LAYERS} layers in {took:?}, asked {asked:?}",
-            held.len()
-        );
-        assert_eq!(asked.iter().sum::<usize>(), LAYERS as usize, "each once");
-        assert!(asked.len() < 30 && asked[0] == 1, "{asked:?}");
-        assert_eq!(nodes().numbers.len(), LAYERS as usize);
-        assert!(took.as_secs() < 30, "{took:?}");
-        // Given back they are nowhere any more.
-        held.into_iter().for_each(release);
-        assert!(nodes().all.is_empty() && nodes().numbers.is_empty());
+            let mut asked: Vec<usize> = Vec::new();
+            let mut script = |source: &str| {
+                let list = |text: &str| -> Vec<u32> {
+                    let ids = text.split_once('[').and_then(|(_, t)| t.split_once(']'));
+                    let ids = ids.map_or("", |(ids, _)| ids).split(", ");
+                    ids.filter_map(|id| id.parse().ok()).collect()
+                };
+                let Some((_, rest)) = source.split_once(ASKS) else {
+                    return Ok(String::new());
+                };
+                let (whole, only) = (list(rest), rest.contains("true)"));
+                asked.push(whole.len());
+                let layers = ids.clone().filter(|id| !only || whole.contains(id));
+                let layers = layers.map(|id| layer(id, whole.contains(&id).then(|| tree(id))));
+                let said = Scene {
+                    layers: layers.collect(),
+                    masks: Vec::new(),
+                    ..scene()
+                };
+                Ok(serde_json::to_string(&said).unwrap())
+            };
+            COMPS.with_borrow_mut(Vec::clear);
+            let mut held = Vec::new();
+            let began = std::time::Instant::now();
+            with_idle(None, 7, &mut script, || {
+                for id in order {
+                    let many = comp_of(id).unwrap().slot(id).unwrap().entries().len() as u32;
+                    assert!(many > EACH, "{many}");
+                    for index in 1..many {
+                        let node = super::node(id, index).unwrap();
+                        assert_eq!(found(node), Some((id, index)));
+                        held.push(node);
+                    }
+                }
+            });
+            let took = began.elapsed();
+            println!(
+                "{} properties of {LAYERS} layers in {took:?}, asked {asked:?}",
+                held.len()
+            );
+            assert_eq!(asked.iter().sum::<usize>(), LAYERS, "each once");
+            assert!(asked.len() < 30 && asked[0] == 1, "{asked:?}");
+            let kept = || nodes().numbers.keys().filter(|id| ids.contains(id)).count();
+            assert_eq!(kept(), LAYERS);
+            assert!(took.as_secs() < 30, "{took:?}");
+            // Given back they are nowhere any more.
+            held.into_iter().for_each(release);
+            assert_eq!(kept(), 0);
+        }
     }
 
     /// What plug-ins hold of a layer is forgotten with the layer.
