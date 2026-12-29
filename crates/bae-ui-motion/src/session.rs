@@ -1114,6 +1114,10 @@ impl SharedSession {
                     output.set_gain(10.0_f32.powf(s.master_db / 20.0));
                     let previous = s.output.replace(output);
                     s.mix_revision = None;
+                    if let Some(pb) = &mut s.playback {
+                        // (What it says of the sound is of the other device.)
+                        pb.sound = None;
+                    }
                     s.retry_audio_after = None;
                     s.no_sound_said = false;
                     drop(s);
@@ -2544,7 +2548,10 @@ impl Session {
     /// the device played the range to its end.
     fn follow_sound(&mut self, now: Instant) -> bool {
         let repeat = self.preview_options().repeat;
-        let (Some(output), Some(pb)) = (&self.output, self.playback.as_mut()) else {
+        // One that went away says it is at the end: the clock goes on without it, until
+        // [`SharedSession::keep_sound`] has another one.
+        let output = self.output.as_ref().filter(|o| !o.device_lost());
+        let (Some(output), Some(pb)) = (output, self.playback.as_mut()) else {
             return false;
         };
         let clock = pb.clock(now);
