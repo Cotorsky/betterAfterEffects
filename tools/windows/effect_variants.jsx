@@ -1,5 +1,5 @@
 // One effect in many ways: as it comes, with every value moved, and once with each entry of each of its menus and switches.
-// NAME (the effect's matchName), OUT (a folder), AT (seconds), FROM and MANY (which pictures: a script may only run for 30 seconds)
+// NAME (the effect's matchName), OUT (a folder), AT (seconds), STEP (how far values are moved, 1 or less), FROM and MANY (which pictures: a script may only run for 30 seconds)
 // are set before it runs. Returns a line "file<TAB>what" for each picture; "MORE" as the last one when there are more.
 var W = 160, H = 120, told = [], MOST = 60, nth = 0;
 function item(name) { for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name === name) return app.project.item(i); return null; }
@@ -36,8 +36,8 @@ function moved(e) {
   every(e, function (p) {
     try {
       var v = p.value, t = p.propertyValueType, r;
-      if (t === PropertyValueType.OneD && !menu(p)) { r = p.hasMin && p.hasMax ? p.maxValue - p.minValue : 1e9; if (/Threshold/.test(p.name)) r = r > 1 ? 10 : 0.05; r = r > 400 ? Math.max(12, Math.abs(v) * 0.5) : r > 1 ? r * 0.3 : r * 0.4; p.setValue(p.hasMax && v + r > p.maxValue ? Math.max(p.minValue, v - r) : v + r); }
-      else if (t === PropertyValueType.TwoD_SPATIAL || t === PropertyValueType.TwoD) p.setValue([v[0] * 0.8 - 5, v[1] + 11]);
+      if (t === PropertyValueType.OneD && !menu(p)) { r = p.hasMin && p.hasMax ? p.maxValue - p.minValue : 1e9; if (/Threshold/.test(p.name)) r = r > 1 ? 10 : 0.05; r = STEP * (r > 400 ? Math.max(12, Math.abs(v) * 0.5) : r > 1 ? r * 0.3 : r * 0.4); p.setValue(p.hasMax && v + r > p.maxValue ? Math.max(p.minValue, v - r) : v + r); }
+      else if (t === PropertyValueType.TwoD_SPATIAL || t === PropertyValueType.TwoD) p.setValue([v[0] - (v[0] * 0.2 + 5) * STEP, v[1] + 11 * STEP]);
       else if (t === PropertyValueType.COLOR) p.setValue([1 - v[0] * 0.7, 0.4 + 0.3 * v[1], 0.05 + 0.1 * v[2], 1]);
     } catch (x) {}
   });
