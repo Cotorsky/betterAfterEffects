@@ -1878,7 +1878,8 @@ fn a_dragged_layer_scrolls_the_list_and_lands_where_it_is_dropped() {
     let shown = tl.last_bars.len();
     assert!(shown < 80, "they do not all fit");
     let from = name(&tl, 0.0);
-    let last = name(&tl, shown as f32 - 1.2);
+    // (Five points above the foot: the last row may be cut there.)
+    let last = pos2(from.x, 800.0 - crate::timeline::FOOT_H - 5.0);
     h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
     h.frame(
         &mut tl,
@@ -1904,6 +1905,7 @@ fn a_dragged_layer_scrolls_the_list_and_lands_where_it_is_dropped() {
     );
     h.apply(&r);
     let place = order(&h).iter().position(|l| *l == before[0]).unwrap() as f32;
-    let expected = shown as f32 - 2.0 + rows;
+    // The line is between two rows; the layer was above them.
+    let expected = (last.y - from.y) / crate::timeline::ROW_H + rows - 0.5;
     assert!((place - expected).abs() <= 2.0, "{place}, not {expected}");
 }

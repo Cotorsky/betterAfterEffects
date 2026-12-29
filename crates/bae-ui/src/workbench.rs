@@ -2238,12 +2238,13 @@ mod tests {
         let ctx = crate::testing::ctx_with_fonts();
         let mut taken = Vec::new();
         for shown in [true, true, false, false] {
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 taken.push(crate::keymap::repeats_lines(ui.ctx()));
                 if shown {
                     crate::keymap::field_repeats_lines(ui);
                 }
             });
+            out.textures_delta.clear();
         }
         assert_eq!(taken, [false, true, true, false]);
     }
