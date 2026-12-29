@@ -1374,6 +1374,7 @@ dependencies = [
  "bae-model",
  "bae-platform",
  "bae-plugin",
+ "bae-script",
  "bae-ui",
  "bae-update",
  "egui",
