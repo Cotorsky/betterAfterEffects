@@ -244,14 +244,16 @@ pub fn report_outcomes(report: &str) -> Vec<EmergencyOutcome> {
 
 /// For an end that is no panic, as when the graphics card cannot be had again: what a
 /// crash does, the emergency saves and the report the next launch finds them by. The
-/// process goes on; the caller ends it.
+/// process goes on; the caller ends it, and can say what was saved.
 #[track_caller]
-pub fn report_fatal(message: &str) {
+pub fn report_fatal(message: &str) -> Vec<EmergencyOutcome> {
+    // (However short ago a crash saved: the process ends now.)
+    state().last_save_run = None;
     let l = panic::Location::caller();
     report_end(
         message,
         &format!("{}:{}:{}", l.file(), l.line(), l.column()),
-    );
+    )
 }
 
 fn handle_panic(info: &PanicHookInfo<'_>) {
