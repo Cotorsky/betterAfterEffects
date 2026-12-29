@@ -179,8 +179,14 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
             )
         })
     };
-    if e == ok() {
-        window.show(true);
+    match e == ok() {
+        true => window.show(true),
+        // (Asked for again it is tried again.)
+        false => {
+            if let Some(p) = all().iter_mut().find(|p| p.name == name) {
+                p.window = None;
+            }
+        }
     }
     e
 }

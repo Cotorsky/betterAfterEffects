@@ -5,17 +5,17 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bae_aex_host::ipc::Reply;
-use windows_sys::Win32::Foundation::{HWND, LPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows_sys::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetActiveWindow, GetAsyncKeyState, GetKeyState, IsWindowEnabled,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumThreadWindows,
-    GWL_EXSTYLE, GetForegroundWindow, GetMessageW, GetWindowLongW, GetWindowThreadProcessId,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumThreadWindows, GWL_EXSTYLE,
+    GetForegroundWindow, GetMessageW, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
     IDC_ARROW, IsWindowVisible, KillTimer, LoadCursorW, MSG, PM_NOREMOVE, PeekMessageW,
     PostThreadMessageW, RegisterClassW, SW_HIDE, SW_SHOW, SetForegroundWindow, SetTimer,
     SetWindowTextW, ShowWindow, TranslateMessage, WM_CLOSE, WM_NULL, WNDCLASSW, WS_CAPTION,
@@ -180,7 +180,17 @@ impl Window {
     pub(crate) fn new(title: &str) -> Option<Window> {
         static CLASS: std::sync::Once = std::sync::Once::new();
         let (class, title) = (wide("BAEPluginPanel"), wide(title));
-        let [width, height] = PANEL;
+        let owner = dialog::owner().unwrap_or(std::ptr::null_mut());
+        // In the middle of BAE's window, as large as its screen's points are.
+        let mut over = RECT::default();
+        // SAFETY: a window or none, and room for its place.
+        let dots = unsafe {
+            GetWindowRect(owner, &mut over);
+            GetDpiForWindow(owner).max(96) as i32
+        };
+        let [width, height] = PANEL.map(|size| size * dots / 96);
+        let x = over.left + ((over.right - over.left - width) / 2).max(0);
+        let y = over.top + ((over.bottom - over.top - height) / 2).max(0);
         // SAFETY: on the main thread. The class and the window have texts that end in NUL.
         unsafe {
             CLASS.call_once(|| {
@@ -199,11 +209,11 @@ impl Window {
                 class.as_ptr(),
                 title.as_ptr(),
                 WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_CLIPCHILDREN,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
+                x,
+                y,
                 width,
                 height,
-                dialog::owner().unwrap_or(std::ptr::null_mut()).cast(),
+                owner,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 std::ptr::null(),
