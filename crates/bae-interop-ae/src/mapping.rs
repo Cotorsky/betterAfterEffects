@@ -114,17 +114,20 @@ impl Conv {
             ..key.clone()
         };
         if matches!(self, Conv::Sides) {
-            key.ease_in.reverse();
-            key.ease_out.reverse();
+            for ease in [&mut key.ease_in, &mut key.ease_out] {
+                if ease.len() > 1 {
+                    ease.swap(0, 1);
+                }
+            }
         }
         key
     }
 }
 
-/// A pair the other way round.
+/// A pair the other way round. (What is read of a file has a third number.)
 fn sides(v: &Value) -> Option<Value> {
     match v {
-        Value::Vec2([a, b]) => Some(Value::Vec2([*b, *a])),
+        Value::Vec2([a, b]) | Value::Vec3([a, b, _]) => Some(Value::Vec2([*b, *a])),
         _ => None,
     }
 }
@@ -2346,6 +2349,8 @@ mod tests {
         assert_eq!(conv, Sides);
         let ours = conv.import(&Value::Vec2([0.0, -48.0])).unwrap();
         assert_eq!(ours, Value::Vec2([-48.0, 0.0]));
+        let read = conv.import(&Value::Vec3([0.0, -48.0, 0.0])).unwrap();
+        assert_eq!(read, ours, "as a project or a preset is read");
         let ease = |influence| bae_model::Ease {
             speed: 0.0,
             influence,
