@@ -82,6 +82,14 @@ pub(crate) fn session(resources: &Resources) -> SharedSession {
         })
 }
 
+/// [`crate::session::Session::sync`] with what the preferences say of the comps' times.
+pub(crate) fn sync_session(cx: &PanelContext<'_>, session: &SharedSession) {
+    let prefs = crate::prefs::current(cx.resources);
+    let mut s = session.lock();
+    s.go_together(prefs.bool("composition.synchronize_time_all_related_items"));
+    s.sync(cx.stage);
+}
+
 /// A panel evaluator that invalidates only the compositions touched by an edit.
 #[derive(Default)]
 pub(crate) struct EvalCache {

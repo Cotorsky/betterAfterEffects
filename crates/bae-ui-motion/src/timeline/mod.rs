@@ -1730,7 +1730,7 @@ impl TimelinePanel {
         }
         self.expanded
             .extend(session.lock().reveal_style_groups.drain(..));
-        session.lock().sync(cx.stage);
+        common::sync_session(cx, &session);
         let stage = cx.stage;
         if let Some(track) = session.lock().reveal_tracker.take()
             && let Some(layer) = query::owning_layer(stage, &track)
