@@ -215,8 +215,12 @@ impl Source {
         let audio_index = audio.map(|(index, _)| index);
         // What brings the sound's times to the picture's: the reader may give each track so much
         // later as its own edits are long.
-        let sound_after =
-            self.unedited.unwrap_or(0) - edits::late(&self.platform, path, &moov, Track::Sound);
+        let late = self.unedited.unwrap_or(0);
+        let sound_after = match edits::late(&self.platform, path, &moov, Track::Sound) {
+            Some(sound) => late - sound,
+            None if late == 0 || audio_index.is_none() => 0,
+            None => return Err(unsure("the times of the sound")),
+        };
 
         let mut frames = 0_u64;
         // How long before the picture the copied sound starts.

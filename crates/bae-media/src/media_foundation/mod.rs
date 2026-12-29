@@ -425,7 +425,7 @@ impl Source {
                 wait,
                 placed: fragments.is_none(),
                 unedited: (moov.as_deref())
-                    .is_none_or(|moov| crate::mp4::edited(moov, Track::Picture).is_none())
+                    .is_none_or(|moov| !crate::mp4::is_edited(moov, Track::Picture))
                     .then_some(0),
                 length,
                 next: Some(0),
@@ -741,9 +741,9 @@ impl Source {
             return late;
         }
         let path = &self.info.path;
-        let late = crate::mp4::read_moov(path).map_or(0, |moov| {
-            edits::late(&self.platform, path, &moov, Track::Picture)
-        });
+        let late = crate::mp4::read_moov(path)
+            .and_then(|moov| edits::late(&self.platform, path, &moov, Track::Picture))
+            .unwrap_or(0);
         self.start += late;
         if late > 0 && self.length.is_none() {
             // Its times go on after the end of the movie, but it is not sent there.

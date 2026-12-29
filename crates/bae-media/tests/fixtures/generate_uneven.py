@@ -159,6 +159,21 @@ def cut(name, source, count, at):
     return " ".join([name, *gone, *times])
 
 
+def hide(name, source, count, at):
+    """`source`, whose `count` pictures come as they are encoded, from the picture `at` on: all of it is still there, only the edit
+    is changed (as QuickTime trims)."""
+    data = bytearray(source.read_bytes())
+    left = (count - at) * 1000 // 30
+    edit = data.index(b"elst") + 12
+    assert struct.unpack_from(">II", data, edit)[1] == 0
+    struct.pack_into(">II", data, edit, left, at * 3000)
+    struct.pack_into(">I", data, data.index(b"tkhd") + 24, left)
+    struct.pack_into(">I", data, data.index(b"mvhd") + 20, left)
+    path = OUT / f"{name}.mp4"
+    path.write_bytes(data)
+    return " ".join([path.name, *(str(3000 * (i - at)) for i in range(count))])
+
+
 def clicks():
     """tests/edited_movies.rs: 100 pictures, 25 a second, and with every tenth a click; whole, and cut at the picture 25."""
     sound = bytearray(2 * 48000 * 4)
@@ -189,6 +204,9 @@ def main():
     lines.append(cut("cut", OUT / "plain.mp4", 40, 25))
     long = make("long", even(100, 3000), None, ["-bf", "2", "-g", "250"])
     lines.append(cut("cut-far", long, 100, 70))
+    long.unlink()
+    long = make("long", even(60, 3000), None, ["-bf", "0", "-g", "10"])
+    lines.append(hide("cut-plain", long, 60, 27))
     long.unlink()
     (OUT / "times.txt").write_text("\n".join(lines) + "\n")
     clicks()

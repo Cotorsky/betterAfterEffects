@@ -129,8 +129,8 @@ fn after_the_picture(platform: &Platform, path: &Path) -> Option<i64> {
         reader.SetStreamSelection(VIDEO, true).ok()?;
         reader.SetStreamSelection(AUDIO, true).ok()?;
     }
-    let picture = packet(&reader, VIDEO)?;
-    Some(packet(&reader, AUDIO)? - picture)
+    let (picture, _) = packet(&reader, VIDEO)?;
+    Some(packet(&reader, AUDIO)?.0 - picture)
 }
 
 impl Decoder {
