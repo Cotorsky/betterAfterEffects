@@ -11,6 +11,7 @@ pub(crate) mod step_notice;
 mod workspace;
 
 pub use renderer::{UiOutput, UiRenderer};
+pub(crate) use workspace::STAYED;
 #[cfg(test)]
 pub use workspace::ShortcutRow;
 #[cfg(test)]

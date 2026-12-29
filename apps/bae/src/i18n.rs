@@ -267,6 +267,12 @@ const ZH: &[(&str, &str)] = &[
     ),
     // A user's edit of what an agent proposed (`EditNote`, status bar).
     (
+        crate::ui::STAYED[0],
+        "有 {count} 个合成里有你做的东西，留下来了",
+    ),
+    (crate::ui::STAYED[1], "有 {count} 个图层你改过，留下来了"),
+    (crate::ui::STAYED[2], "有 {count} 样东西你正在用，留下来了"),
+    (
         "Took over {agent}’s proposal for “{property}”",
         "已接手 {agent} 对“{property}”的提议",
     ),
@@ -1081,6 +1087,22 @@ mod tests {
         );
         assert!(two.contains("and 1 more"), "{two}");
         assert!(crate::ui::edit_notice(&stage, &[]).is_empty());
+        let stayed = |holds: &[&PrimPath], used: &[&PrimPath]| EditNote::Stayed {
+            proposal: SublayerId::new("agent/claude").unwrap(),
+            holds: holds.iter().map(|p| (*p).clone()).collect(),
+            used: used.iter().map(|p| (*p).clone()).collect(),
+        };
+        let said = |holds: &[&PrimPath], used: &[&PrimPath]| {
+            crate::ui::edit_notice(&stage, &[stayed(holds, used)])
+        };
+        assert_eq!(
+            said(&[&path, &path], &[]),
+            "Layers kept, since you changed them: 2"
+        );
+        assert_eq!(said(&[], &[&path]), "Items kept, since you use them: 1");
+        for key in crate::ui::STAYED {
+            assert!(ZH.iter().any(|(k, _)| *k == key), "{key}");
+        }
         for key in [
             "Took over {agent}’s proposal for “{property}”",
             "Took over {agent}’s proposal for “{property}” and {count} more",

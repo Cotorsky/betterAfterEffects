@@ -13,6 +13,7 @@ use crate::attr::{Expression, Keyframe};
 use crate::child_order::Place;
 use crate::command::{Command, CommandError, CommandRegistry};
 use crate::error::ModelError;
+use crate::event::EditNote;
 use crate::ids::SublayerId;
 use crate::op::Op;
 use crate::path::PrimPath;
@@ -405,9 +406,18 @@ impl Command for SetAttr {
         tx.ensure_spec(&p.path)?;
         tx.apply(Op::SetValue {
             path: p.path.clone(),
-            attr: p.attr,
+            attr: p.attr.clone(),
             value: Some(p.value),
         })?;
+        let shown = tx.stage().prim(&p.path);
+        let keyframes = shown.and_then(|v| Some(v.attr(&p.attr)?.keyframes.len()));
+        if let Some(keyframes) = keyframes.filter(|n| *n > 0) {
+            tx.note(EditNote::Animated {
+                path: p.path.clone(),
+                attr: p.attr,
+                keyframes,
+            });
+        }
         let follower = RENAME_FOLLOWER
             .read()
             .unwrap_or_else(|e| e.into_inner())

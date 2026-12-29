@@ -198,7 +198,7 @@ pub fn failure_notice(error: &bae_model::CommandError) -> String {
 /// it, or that a stronger sublayer hides their edit. Empty when it says
 /// nothing.
 pub fn edit_notice(stage: &bae_model::Stage, notes: &[bae_model::EditNote]) -> String {
-    use bae_model::EditNote;
+    use bae_model::{EditNote, PrimPath, PrimType};
     let name = |path, attr| bae_ui_motion::attr_display_name(stage, path, attr);
     // Notes of one kind about proposals: the first one named, the rest counted.
     let about_proposal = |pick: fn(&EditNote) -> bool, one: &str, more: &str| {
@@ -216,7 +216,7 @@ pub fn edit_notice(stage: &bae_model::Stage, notes: &[bae_model::EditNote]) -> S
                     attr,
                     proposal,
                 } => Some((path, attr, proposal)),
-                EditNote::Hidden { .. } | EditNote::Adjusted { .. } => None,
+                _ => None,
             })
             .collect();
         let (path, attr, proposal) = picked.first()?;
@@ -261,8 +261,39 @@ pub fn edit_notice(stage: &bae_model::Stage, notes: &[bae_model::EditNote]) -> S
                 .replace("{count}", &(hidden.len() - 1).to_string()),
         )
     };
-    taken.or_else(kept).or_else(hidden).unwrap_or_default()
+    let stayed = || {
+        let (holds, used) = notes.iter().find_map(|n| match n {
+            EditNote::Stayed { holds, used, .. } => Some((holds, used)),
+            _ => None,
+        })?;
+        let are = |paths: &[PrimPath], t: &PrimType| {
+            let prims = paths.iter().filter_map(|p| stage.prim(p));
+            prims.filter(|v| v.is_a(t)).count()
+        };
+        let in_comps = are(holds, &PrimType::COMP);
+        let (text, count) = if in_comps > 0 {
+            (STAYED[0], in_comps)
+        } else if !holds.is_empty() {
+            (STAYED[1], holds.len())
+        } else {
+            (STAYED[2], used.len())
+        };
+        Some(tr(text).replace("{count}", &count.to_string()))
+    };
+    taken
+        .or_else(kept)
+        .or_else(stayed)
+        .or_else(hidden)
+        .unwrap_or_default()
 }
+
+/// What stays of a rejected proposal: comps with something of the user's in them,
+/// layers they changed, what they use.
+pub(crate) const STAYED: [&str; 3] = [
+    "Comps kept, since something of yours is in them: {count}",
+    "Layers kept, since you changed them: {count}",
+    "Items kept, since you use them: {count}",
+];
 
 /// The action of [`edit_notice`]'s text when it says edits are hidden under
 /// other sublayers and the user may write them: “Edit in That Layer” moves
@@ -276,7 +307,10 @@ pub fn edit_notice_action(
 ) -> Option<NoticeAction> {
     use bae_model::EditNote;
     // The notice names a take-over or a kept value first; then this is not it.
-    let other = |n: &EditNote| !matches!(n, EditNote::Hidden { .. } | EditNote::Adjusted { .. });
+    let other = |n: &EditNote| {
+        use EditNote::{Adjusted, Animated, Hidden};
+        !matches!(n, Hidden { .. } | Adjusted { .. } | Animated { .. })
+    };
     if !writable || notes.iter().any(other) {
         return None;
     }

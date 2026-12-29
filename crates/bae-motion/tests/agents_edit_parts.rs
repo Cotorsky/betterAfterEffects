@@ -202,6 +202,15 @@ fn an_agent_and_a_person_see_the_same_after_the_same_command() {
             expression(layer, ROT, "time"),
         ),
         (
+            "several expressions at once",
+            "attr.set_expressions",
+            json!({"items": [
+                expression(layer, POS, "value"),
+                expression(layer, OPACITY, "value / 2"),
+                expression(blur, "param:0001", "value * 3"),
+            ]}),
+        ),
+        (
             "an expression turned off",
             "attr.set_expression",
             json!({"path": layer, "attr": ROT, "source": "value + 1", "enabled": false}),
