@@ -208,7 +208,7 @@ BAE 自带 MCP 接口。动图是 Claude 写的 MCP 调用从空工程一步步�
 - 声音　`.wav` `.aif` `.mp3` `.m4a` `.aac` `.flac`
 - 数据　`.json` `.csv`
 
-导出：MP4 和 MOV（H.264、HEVC，Mac 上还有 ProRes）、PNG / JPEG / TIFF / EXR 序列、WAV，另外能导出 AE 脚本 `.jsx` 和 Lottie `.json`。
+导出：MP4 和 MOV（H.264、HEVC、ProRes）、PNG / JPEG / TIFF / EXR 序列、WAV，另外能导出 AE 脚本 `.jsx` 和 Lottie `.json`。
 
 ## 安装
 
