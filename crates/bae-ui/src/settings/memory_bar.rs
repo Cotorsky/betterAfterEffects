@@ -79,7 +79,7 @@ impl MemoryBar {
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
-            ui.add_space((left - 5.0).max(0.0));
+            ui.add_space(left);
             for (i, (name, bytes, _)) in self.parts.iter().enumerate() {
                 let (mark, _) = ui.allocate_exact_size(vec2(8.0, row), Sense::hover());
                 let mark = Rect::from_center_size(mark.center(), vec2(8.0, 8.0));

@@ -1583,16 +1583,15 @@ impl Panel for CompositionViewer {
         // The performance level plays a large comp smaller, unless Preview ▸ Resolution says
         // how large it is.
         let mut reduced = None;
-        let by_level = {
+        let (plays, by_level) = {
             let s = session.lock();
-            s.is_playing() && s.preview_options().resolution.is_none()
+            (s.is_playing(), s.preview_options().resolution.is_none())
         };
-        if by_level {
-            let n = bae_gpu::level::now().play_factor(info.width, info.height);
-            if n > resolution[0].min(resolution[1]) {
-                resolution = resolution.map(|r| r.max(n));
-                reduced = Some((n, "While Playing"));
-            }
+        let smaller = bae_gpu::level::now().play_factor(info.width, info.height);
+        let plays_smaller = by_level && smaller > resolution[0].min(resolution[1]);
+        if plays && plays_smaller {
+            resolution = resolution.map(|r| r.max(smaller));
+            reduced = Some((smaller, "While Playing"));
         }
         // Fast Previews while something is dragged.
         let interacting = resp.dragged() || self.select.busy() || session.lock().scrub.is_some();
@@ -1909,7 +1908,9 @@ impl Panel for CompositionViewer {
                 let source_focused = cx
                     .focused_panel
                     .is_some_and(|id| matches!(id.kind(), "footage" | "layer"));
+                // (Frames of the viewer's own size would not be played.)
                 if playback.is_none()
+                    && !plays_smaller
                     && !source_focused
                     && prefs.bool(bae_prefs::keys::CACHE_FRAMES_WHEN_IDLE)
                     && !crate::render_queue::rendering(cx.resources)
@@ -2010,6 +2011,9 @@ impl Panel for CompositionViewer {
                         "   {result}  {} / {}",
                         report.retained, report.requested
                     ));
+                }
+                if let Some((n, why)) = reduced {
+                    label.insert_str(0, &format!("{}: 1/{n}   ", tr(why)));
                 }
                 label
             };
