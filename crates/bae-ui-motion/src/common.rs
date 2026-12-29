@@ -619,15 +619,6 @@ fn suffix(attr: &str) -> &'static str {
     }
 }
 
-/// How much a value changes a point it is dragged (AE 26.2.1).
-fn speed(attr: &str) -> f64 {
-    match attr {
-        LEVELS | "opacity" | "points" | "rotation" => 1.0,
-        _ if attr.starts_with("transform:") => 1.0,
-        _ => 0.5,
-    }
-}
-
 fn decimals(attr: &str) -> usize {
     match attr {
         "transform:opacity" | "opacity" | "points" => 0,
@@ -738,7 +729,6 @@ pub(crate) fn number(
             let mut hot = HotNumber::new(&mut v)
                 .tint(tint)
                 .decimals(places)
-                .speed(speed(attr))
                 .suffix(suffix)
                 .label(name);
             if style.trim || style.plus || mixed || levels {
