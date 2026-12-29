@@ -906,6 +906,20 @@ pub(crate) fn value_editor(
     )
 }
 
+/// The numbers `v` with number `i` at `x`. `linked` (Constrain Proportions): the others in
+/// proportion, and what was the same stays the same, from 0 as well.
+fn with_number(mut v: [f64; 3], i: usize, x: f64, linked: bool) -> [f64; 3] {
+    let from = v[i];
+    for (j, v) in v.iter_mut().enumerate() {
+        if j == i || linked && *v == from {
+            *v = x;
+        } else if linked && from != 0.0 {
+            *v *= x / from;
+        }
+    }
+    v
+}
+
 /// [`value_editor`] drawing its numbers in `style`; in fields, the
 /// components start at the cursor, each `step` on from the last, and
 /// rotation's "0x+0°" shares one field.
@@ -932,6 +946,14 @@ pub(crate) fn value_editor_styled(
     let fields = style.field.is_some();
     let shown = numbers(value).unwrap_or_default();
     let own = under.and_then(numbers);
+    // Numbers of a proportion keep the one they have as the drag of one of them begins: of
+    // each other's last values there is none left once they come to 0.
+    let linked = (attr.ends_with("scale") || attr == "size") && !style.unlinked;
+    let begun = id.with("begun");
+    let start = ui
+        .data(|d| d.get_temp::<[f64; 3]>(begun))
+        .filter(|_| linked);
+    let start = start.unwrap_or(shown);
     let tint = if under.is_some() {
         EXPRESSION_VALUE
     } else {
@@ -947,8 +969,8 @@ pub(crate) fn value_editor_styled(
                 out = Edit::Typing;
             }
         }
-        Num::Live(v) => out = Edit::Live(f(shown, v)),
-        Num::Commit(v) => out = Edit::Commit(f(shown, v)),
+        Num::Live(v) => out = Edit::Live(f(start, v)),
+        Num::Commit(v) => out = Edit::Commit(f(start, v)),
         Num::Typed(v) => out = Edit::Commit(f(own.unwrap_or(shown), v)),
     };
     ui.spacing_mut().item_spacing.x = 4.0;
@@ -1076,7 +1098,6 @@ pub(crate) fn value_editor_styled(
         {
             let v = [v[0], v[1]];
             let deep = matches!(value, Value::Vec3(_));
-            let linked = (attr.ends_with("scale") || attr == "size") && !style.unlinked;
             for i in 0..2 {
                 column(ui, i);
                 let n = number(
@@ -1089,17 +1110,9 @@ pub(crate) fn value_editor_styled(
                     tint,
                     component(style, i, own),
                 );
-                apply(n, &|v, x| {
-                    let mut w = v;
-                    if linked && v[i] != 0.0 {
-                        w = v.map(|v| v * x / w[i]);
-                    }
-                    w[i] = x;
-                    if deep {
-                        Value::Vec3(w)
-                    } else {
-                        Value::Vec2([w[0], w[1]])
-                    }
+                apply(n, &|v, x| match with_number(v, i, x, linked) {
+                    w if deep => Value::Vec3(w),
+                    w => Value::Vec2([w[0], w[1]]),
                 });
                 if i == 0 && !fields {
                     comma(ui);
@@ -1108,7 +1121,6 @@ pub(crate) fn value_editor_styled(
         }
         Value::Vec3(v) => {
             let v = *v;
-            let linked = attr.ends_with("scale") && !style.unlinked;
             // Orientation: each angle with its degree sign, 0.0°,0.0°,0.0° (AE).
             let each = attr.ends_with("orientation");
             for i in 0..3 {
@@ -1127,14 +1139,7 @@ pub(crate) fn value_editor_styled(
                     tint,
                     component(style, i, own),
                 );
-                apply(n, &|v, x| {
-                    let mut w = v;
-                    if linked && v[i] != 0.0 {
-                        w = v.map(|v| v * x / w[i]);
-                    }
-                    w[i] = x;
-                    Value::Vec3(w)
-                });
+                apply(n, &|v, x| Value::Vec3(with_number(v, i, x, linked)));
                 if i < 2 && !fields {
                     comma(ui);
                 }
@@ -1192,6 +1197,10 @@ pub(crate) fn value_editor_styled(
         }
         _ => {}
     }
+    ui.data_mut(|d| match &out {
+        Edit::Live(_) if linked => d.insert_temp(begun, start),
+        _ => d.remove::<[f64; 3]>(begun),
+    });
     out
 }
 
