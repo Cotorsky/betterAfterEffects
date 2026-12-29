@@ -1161,6 +1161,35 @@ pub(crate) fn apply_edit_with(
     }
 }
 
+/// A click on the stopwatch of `attr` for every one of `paths`: on, a first
+/// keyframe now; off, no keyframes. One undo step, called as AE calls it.
+pub(crate) fn set_stopwatches<'p>(
+    cx: &mut PanelContext<'_>,
+    paths: impl IntoIterator<Item = &'p PrimPath>,
+    attr: &str,
+    on: bool,
+    now: Time,
+) {
+    let stage = cx.stage;
+    cx.one_step_named(stopwatch_step(on), |cx| {
+        for p in paths {
+            let time = query::to_key_time(stage, p, now);
+            cx.invoke_with(
+                "attr.set_animated",
+                json!({"path": p, "attr": attr, "animated": on, "time": time}),
+            );
+        }
+    });
+}
+
+/// What AE calls the step a stopwatch makes (26.2.1).
+pub(crate) fn stopwatch_step(on: bool) -> &'static str {
+    match on {
+        true => "Enable Stop Watch(es)",
+        false => "Disable Stop Watch(es)",
+    }
+}
+
 /// The same property as `attr` of `path` elsewhere in the selection, which an
 /// edit of it changes too (AE): on the other selected layers when `path`'s
 /// layer is one of several selected, and the same property selected on other
@@ -1782,7 +1811,23 @@ pub(crate) fn popup_menu(resp: &egui::Response, add: &mut dyn FnMut(&mut Ui)) {
 
 /// `widgets::menu_button(ui, title, add)` (a submenu inside a menu).
 pub(crate) fn submenu(ui: &mut Ui, title: &str, add: &mut dyn FnMut(&mut Ui)) {
-    widgets::menu_button(ui, title, |ui| add(ui));
+    // The lines begin as those of the menu it opens from, which can have room for marks.
+    let room = ui.spacing().button_padding.x;
+    widgets::menu_button(ui, title, |ui| {
+        ui.spacing_mut().button_padding.x = room;
+        add(ui);
+    });
+}
+
+/// [`submenu`] for a list that may be longer than the window: it scrolls then.
+pub(crate) fn long_submenu(ui: &mut Ui, title: &str, add: &mut dyn FnMut(&mut Ui)) {
+    submenu(ui, title, &mut |ui| {
+        let margin = ui.spacing().menu_margin.sum().y;
+        let room = ui.ctx().content_rect().height() - margin - 16.0;
+        egui::ScrollArea::vertical()
+            .max_height(room.max(80.0))
+            .show(ui, |ui| add(ui));
+    });
 }
 
 /// Values displayed by the three text panels over the viewer selection.

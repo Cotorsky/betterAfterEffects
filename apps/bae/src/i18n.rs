@@ -98,8 +98,8 @@ const ZH: &[(&str, &str)] = &[
         "显卡停止了响应。BAE 已重新连接显卡；工程没有改动，缓存的帧已清空。",
     ),
     (
-        "BAE ran out of GPU memory. Cached frames were dropped so you can keep working. If this happens again, lower Maximum GPU Memory Usage in Preferences > Memory & CPU, or quit other applications that use the GPU.",
-        "BAE 的显存已用完。已丢弃缓存的帧，以便继续工作。如果再次出现，请在“首选项 > 内存和 CPU”中调低“最大显存占用”，或退出其他使用显卡的应用程序。",
+        "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.",
+        "显存不足：分几次画，会慢一些；画不出来的停在上一帧。工程没有受影响，可以照常保存。",
     ),
     (
         "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.",
@@ -123,12 +123,22 @@ const ZH: &[(&str, &str)] = &[
     (crate::autosave::SILENT, "项目所在的文件夹没有响应。"),
     (
         crate::autosave::ON_THIS_COMPUTER,
-        "无法访问项目所在的文件夹。自动保存已把副本存到这台电脑：{path}",
+        "{error}自动保存已把副本存到这台电脑：{path}",
     ),
     (
         crate::autosave::LEFT_COPY,
-        "上次无法访问这个项目所在的文件夹时，那段时间的改动存在这台电脑的一份副本里：\n\n{path}\n\n要打开这份副本吗？项目本身不会改变。",
+        "上次写不进这个项目所在的文件夹，那段时间的改动存在这台电脑的一份副本里：\n\n{path}\n\n要打开这份副本吗？项目本身不会改变。",
     ),
+    (
+        crate::autosave::UNSAVED_COPY,
+        "BAE 上次没有正常退出。没保存的修改在 {time} 存的一份副本里：\n\n{path}\n\n要打开这份副本吗？打开后是一个还没保存过的项目，不会覆盖任何文件。",
+    ),
+    (
+        crate::autosave::UNSAVED_PROJECT,
+        "BAE 上次没有正常退出，“{name}”还有没保存的修改：\n\n{path}\n\n打开这个项目就能恢复，现在打开吗？",
+    ),
+    (crate::autosave::NOT_NEEDED, "不用了"),
+    ("{name} (recovered)", "{name}（恢复）"),
     ("Open Copy", "打开副本"),
     ("Not Now", "以后再说"),
     (
@@ -336,6 +346,10 @@ const ZH: &[(&str, &str)] = &[
         "The last action failed: {reason}",
         "上一个操作失败：{reason}",
     ),
+    (
+        crate::ui::step_notice::MORE_LEFT,
+        "{first}另外还有 {count} 个没有改。",
+    ),
     // Plug-ins and scripts where BAE does not look for them
     (
         crate::misplaced::BESIDE_PLUG_INS,
@@ -372,13 +386,60 @@ const ZH: &[(&str, &str)] = &[
     ),
     (
         crate::plugin_failures::GAVE_UP,
-        "BAE 每次读取它的效果时它都崩溃，所以不再载入。更新这个插件或更新 BAE 后会再试。",
+        "BAE 每次读取它的效果时它都崩溃，所以不再载入。更新这个插件或更新 BAE 后会再试；也可以到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
     ),
     (
         crate::plugin_failures::LACKS,
         "它没能启动。它要用 After Effects 的这些接口，BAE 还没有：{suites}。更新这个插件或更新 BAE 后会再试。",
     ),
-    (crate::plugin_failures::MORE, "另外还有 {n} 个。"),
+    (
+        crate::plugin_failures::RUNNER,
+        "BAE 自己用来运行插件的程序（bae-aex-runner）没能启动，可能被杀毒软件删掉或拦住了。请在杀毒软件里允许它，重新解压一次 BAE，再打开。",
+    ),
+    (
+        crate::plugin_failures::RUNTIME,
+        "这台电脑上没有它要用的微软运行库：{files}。请到微软网站下载安装“Microsoft Visual C++ Redistributable”（x64），然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::FILES,
+        "它要用的这些文件不在：{files}。如果插件是拷过来的，把原来和它放在一起的文件也拷过来，或者用它的安装程序装。然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::OUTDATED,
+        "它要用的一个运行库太旧。请安装最新的“Microsoft Visual C++ Redistributable”（x64），并更新 Windows，然后重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::OTHER_COMPUTER,
+        "它是给别的电脑用的：32 位系统，或者另一种处理器。请安装适合这台电脑的版本。",
+    ),
+    (
+        crate::plugin_failures::FORBIDDEN,
+        "Windows 或杀毒软件不让它运行。请在那里允许它（Windows 11 还要看“智能应用控制”），然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::NO_ACCESS,
+        "BAE 没有权限读取它。请给你的账户读取这个文件或文件夹的权限，然后到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
+    ),
+    (
+        crate::plugin_failures::CLOSED,
+        "它自己的窗口（例如登录、授权）还没完成就关掉了。想让它再问一次，到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
+    ),
+    (
+        crate::plugin_failures::REFUSED,
+        "它没能启动，说的是：{says}。请看它在 After Effects 里能不能用、有没有激活，或者用它的安装程序重新装一次。然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::REFUSED_WITH,
+        "它没能启动，也没说原因（错误 {says}）。请看它在 After Effects 里能不能用、有没有激活，或者用它的安装程序重新装一次。然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+    ),
+    (
+        crate::plugin_failures::NO_EFFECT,
+        "里面没有 BAE 能用的效果：可能是作别的用途的，或者文件坏了。",
+    ),
+    (
+        crate::plugin_failures::MORE,
+        "另外还有 {n} 个，全部列在“首选项 > 插件和脚本文件夹”里。",
+    ),
     (
         crate::plugin_waits::ASKS,
         "插件 {plugin} 在等你回答：{says}",
@@ -504,6 +565,11 @@ const ZH: &[(&str, &str)] = &[
         "Plugin {plugin} stopped working and was disabled for this session: {detail}",
         "插件 {plugin} 多次出错，本次运行中已停用：{detail}",
     ),
+    ("{plugin} says: {detail}", "{plugin} 说：{detail}"),
+    (
+        "{plugin} stopped while it drew the motion blur it makes itself. It is drawn without that blur until BAE is started again; how the layer moves is blurred as before.",
+        "{plugin} 画自己的运动模糊时出错停了。这次运行里不画这层模糊，图层移动的模糊照旧。",
+    ),
     (
         "{plugin} took {detail} of memory and was stopped before the computer ran out: try smaller settings.",
         "{plugin} 占了 {detail} 内存，为了不拖垮电脑已被结束。请把参数改小再试。",
@@ -524,6 +590,7 @@ pub fn register_tables() {
     bae_host::register_words();
     i18n::register(crate::collab::ZH);
     i18n::register(crate::updates::ZH);
+    i18n::register(crate::ui::about::ZH);
     i18n::register(crate::ui::downloads::ZH);
     bae_update::register_words();
     i18n::register(bae_ui_collab::ZH);
@@ -617,12 +684,17 @@ mod tests {
                 "Untitled Project",
                 "Layer “{name}” is locked. Unlock it first.",
                 "The last action failed: {reason}",
+                crate::ui::step_notice::MORE_LEFT,
                 crate::autosave::FAILED,
                 crate::autosave::FAILED_AGAIN,
                 crate::autosave::WORKS_AGAIN,
                 crate::autosave::SILENT,
                 crate::autosave::ON_THIS_COMPUTER,
                 crate::autosave::LEFT_COPY,
+                crate::autosave::UNSAVED_COPY,
+                crate::autosave::UNSAVED_PROJECT,
+                crate::autosave::NOT_NEEDED,
+                "{name} (recovered)",
                 "Open Copy",
                 "Not Now",
                 crate::autosave::IN_USE,
@@ -659,6 +731,8 @@ mod tests {
                 bae_plugin::NoticeKind::Crashed,
                 bae_plugin::NoticeKind::Disabled,
                 bae_plugin::NoticeKind::TooMuchMemory,
+                bae_plugin::NoticeKind::Says,
+                bae_plugin::NoticeKind::NoOwnBlur,
             ]
             .map(|kind| crate::ui::plugin_notice_template(kind).to_owned()),
         );
@@ -673,6 +747,17 @@ mod tests {
                 p::CRASHED,
                 p::GAVE_UP,
                 p::LACKS,
+                p::RUNNER,
+                p::RUNTIME,
+                p::FILES,
+                p::OUTDATED,
+                p::OTHER_COMPUTER,
+                p::FORBIDDEN,
+                p::NO_ACCESS,
+                p::CLOSED,
+                p::REFUSED,
+                p::REFUSED_WITH,
+                p::NO_EFFECT,
                 p::MORE,
             ];
             strings.extend(texts.map(String::from));

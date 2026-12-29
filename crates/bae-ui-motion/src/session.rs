@@ -19,9 +19,12 @@ use bae_motion::query::{self, CompInfo};
 /// What the timeline reveals under a layer (AE U / UU / P S R T A).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reveal {
-    /// U: properties with keyframes or expressions.
+    /// U: properties with keyframes.
+    Keyframed,
+    /// Animation ▸ Reveal Properties with Animation: keyframes or expressions.
     Animated,
-    /// UU: properties whose value differs from the default.
+    /// UU: properties with keyframes, an expression or another value than a
+    /// new layer, mask or effect has.
     Modified,
     /// P, S, R, T, A (Shift adds): exactly these layer attributes.
     Attrs(Vec<String>),
@@ -678,6 +681,8 @@ pub struct Session {
     opening_audio: bool,
     audio_clock: bool,
     mute_slow_preview: bool,
+    /// Nobody sees BAE's windows ([`Session::set_window_seen`]).
+    unwatched: bool,
     last_scrub: Option<Time>,
     /// The composition, the edit and the scan of the footage it was made of.
     mix_revision: Option<(PrimPath, u64, u64)>,
@@ -729,6 +734,9 @@ pub struct Session {
     /// Animation ▸ Browse Presets…: the Effects & Presets panel shows
     /// * Animation Presets next frame (AE opens them in Bridge).
     pub(crate) browse_presets: bool,
+    /// What was dropped on Effects & Presets, for Save Animation Preset (the
+    /// selection otherwise).
+    pub(crate) preset_to_save: Option<crate::presets::save::ToSave>,
     /// Text the Project panel's search takes next frame (Find Missing Footage).
     pub(crate) project_search: Option<String>,
     /// File ▸ Interpret Footage ▸ Remember Interpretation: `footage.interpret`
@@ -738,10 +746,16 @@ pub struct Session {
     /// stage revision, cached spans.
     pub(crate) cached_preview: Option<(PrimPath, u64, Vec<TimeRange>)>,
     pub reveal: HashMap<PrimPath, Reveal>,
+    /// The properties whose expression text the Timeline shows (AE keeps it
+    /// under an arrow of the property, closed until asked for).
+    pub(crate) open_expressions: HashSet<(PrimPath, String)>,
     /// The project revision and selection sizes [`Session::sync`] last
     /// checked the selections against (each panel syncs every frame).
     validated: Option<(u64, [usize; 7])>,
     pub(crate) reveal_style_groups: Vec<String>,
+    /// Layers a key has closed (U, P … a second time): the Timeline twirls them
+    /// closed next frame, also those that were open before it (AE).
+    pub(crate) close_layers: Vec<PrimPath>,
     pub scrub: Option<Scrub>,
     /// The layers being dragged in a viewer, by the viewers drawn in this UI
     /// pass ([`Session::animate_peers`] empties it before).
@@ -874,6 +888,7 @@ impl Session {
             opening_audio,
             no_sound_said,
             mute_slow_preview,
+            unwatched,
             // How the user works, whichever project is open.
             preview,
             mini_flow_options,
@@ -959,11 +974,14 @@ impl Session {
             rename_item: _,
             reveal_in_project: _,
             browse_presets: _,
+            preset_to_save: _,
             project_search: _,
             cached_preview: _,
             reveal: _,
+            open_expressions: _,
             validated: _,
             reveal_style_groups: _,
+            close_layers: _,
             scrub: _,
             moving_layers: _,
             remote_drags: _,
@@ -1010,6 +1028,7 @@ impl Session {
             opening_audio,
             no_sound_said,
             mute_slow_preview,
+            unwatched,
             preview,
             mini_flow_options,
             last_effect,
@@ -1267,6 +1286,13 @@ impl Session {
             || !self.expression_clipboard.is_empty()
     }
 
+    /// Starts writing an expression: the Timeline shows its text and focuses it.
+    pub(crate) fn edit_expression(&mut self, path: &PrimPath, attr: &str) {
+        let property = (path.clone(), attr.to_owned());
+        self.open_expressions.insert(property.clone());
+        self.focus_expression = Some((property.0, property.1, Instant::now()));
+    }
+
     /// Puts expressions on the clipboard; the other clipboards empty, so Paste
     /// pastes them (the last copy wins).
     pub(crate) fn set_expression_clipboard(&mut self, clip: Vec<crate::expr::CopiedExpression>) {
@@ -1282,6 +1308,16 @@ impl Session {
     pub(crate) fn copied_items(&mut self, items: Vec<bae_motion::items::CopiedItem>) {
         self.set_expression_clipboard(Vec::new());
         self.item_clipboard = items;
+    }
+
+    /// Edit ▸ Deselect All, and a click on an empty place: the layers and all
+    /// that is selected in them. Selected Project items stay.
+    pub(crate) fn deselect_all(&mut self) {
+        self.selected_layers.clear();
+        self.selected_keys.clear();
+        self.selected_props.clear();
+        self.selected_groups.clear();
+        self.selected_effects.clear();
     }
 
     /// Select effects the way AE does from Effect Controls, the Flowchart or
@@ -1881,6 +1917,7 @@ impl Session {
             })
             .collect();
         self.reveal.retain(|l, _| stage.has_prim(l));
+        self.open_expressions.retain(|(p, _)| stage.has_prim(p));
         self.selected_props
             .retain(|(p, _)| stage.has_prim(p) && query::locked_layer_of(stage, p).is_none());
         self.graph_set.retain(|(p, _)| stage.has_prim(p));
@@ -2440,6 +2477,22 @@ impl Session {
         }
     }
 
+    /// Whether anybody sees BAE's windows: minimized, or behind those of another program,
+    /// they are not drawn. Playback goes on all the same, as in AE, by the clock alone: no
+    /// picture comes to the screen it could wait for.
+    pub fn set_window_seen(&mut self, seen: bool) {
+        if std::mem::replace(&mut self.unwatched, !seen) != seen {
+            return;
+        }
+        let Some(pb) = self.playback.as_mut().filter(|_| seen) else {
+            return;
+        };
+        // From here on every picture is shown again. Those nobody saw are no drops.
+        let stats = &mut self.playback_stats;
+        stats.next_source = stats.next_source.max(pb.ordinal);
+        (stats.sample, stats.frames) = (Some(Instant::now()), 0);
+    }
+
     pub fn playback_deadline(&self) -> Option<Instant> {
         self.playback
             .as_ref()
@@ -2512,7 +2565,7 @@ impl Session {
         }
         pb.unseen += 1;
         // A viewer draws the comp after each tick, if one shows it.
-        let each_picture = video && skip == 0 && pb.unseen <= UNSEEN_MAX;
+        let each_picture = video && skip == 0 && pb.unseen <= UNSEEN_MAX && !self.unwatched;
         let frozen = pb.frozen.is_some();
         let finished = self.audio_clock && !frozen && self.follow_sound(now);
         let Some(pb) = self.playback.as_mut() else {
@@ -2837,6 +2890,40 @@ mod tests {
         assert_eq!(s.playback_stats.dropped, 0);
     }
 
+    /// Minimized, or behind another program's window: nothing comes to the screen, and
+    /// playback goes on. Seen again it waits for each picture as before.
+    #[test]
+    fn playback_goes_on_where_nobody_sees_it() {
+        let i = info();
+        let mut s = Session::default();
+        s.play(&i);
+        let start = s.playback.as_ref().unwrap().started;
+        let at = |frame: u32| start + Duration::from_secs_f64((f64::from(frame) + 0.5) / 30.0);
+        let time = |frame: i64| i.frame_rate.frame_to_time(frame);
+        s.drew_preview(time(0));
+        s.frame_presented(at(0));
+        s.tick(at(1));
+        // A viewer draws it, the window does not show it: it waits.
+        s.drew_preview(time(1));
+        s.tick(at(10));
+        assert_eq!(s.time(&i.path), time(1));
+        s.set_window_seen(false);
+        for frame in [12, 15, 30] {
+            s.tick(at(frame));
+            assert_eq!(s.time(&i.path), time(i64::from(frame)));
+            s.drew_preview(time(i64::from(frame)));
+            assert!(s.playback_deadline().is_some());
+        }
+        s.set_window_seen(true);
+        s.tick(at(40));
+        assert_eq!(s.time(&i.path), time(30), "this one was not shown yet");
+        s.drew_preview(time(30));
+        s.frame_presented(at(40));
+        assert_eq!(s.playback_stats.dropped, 0);
+        s.tick(at(41));
+        assert_eq!(s.time(&i.path), time(31));
+    }
+
     #[test]
     fn fifo_at_the_preview_rate_needs_no_second_timer() {
         let mut i = info();
@@ -3138,6 +3225,7 @@ mod tests {
             s.master_db = -12.0;
             s.retry_audio_after = Some(Instant::now());
             (s.mute_slow_preview, s.no_sound_said) = (true, true);
+            s.unwatched = true;
             // The user's.
             s.preview.favor_active_camera = false;
             s.mini_flow_options.left_to_right ^= true;
@@ -3201,6 +3289,7 @@ mod tests {
             "retry_audio_after",
             "no_sound_said",
             "mute_slow_preview",
+            "unwatched",
             "preview",
             "mini_flow_options",
             "last_effect",
