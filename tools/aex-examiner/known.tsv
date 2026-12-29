@@ -42,3 +42,8 @@ extra checkout_layer_pixels of the input .*RENDER [36] 	AE says a pixel aspect o
 PF Path Data Suite PF_PathGetName 	the name as BAE writes it in the project; AE's is in the program's language
 AEGP Render Suite AEGP_IsItemWorthwhileToRender 	AE without a window has no frames to keep, and says error 1
 AEGP Comp Suite (\d+ AEGP_GetNewCollectionFromCompSelection|26 the selection after \d+) 	in BAE the comp that is open has a selection, no other
+AEGP Dynamic Stream Suite \w+: ADBE (Layer Sets|Data Group) 	AE has these two in its own language only, whatever is asked for
+AEGP Dynamic Stream Suite masked ADBE Effect Parade\[0\]: ADBE Gaussian Blur 2-	an effect's parameters are in the program's language
+AEGP Layer Suite words: its masked bounds 	another font, where the one of the scene is missing
+AEGP Layer Suite shapes: its masked bounds at 0 s	nothing is drawn of a path trimmed to nothing: AE says where it would begin
+AEGP (Dynamic )?Stream Suite words .*ADBE Text Expressible 	BAE gives a new expression selector the expression AE's menu does, by script too

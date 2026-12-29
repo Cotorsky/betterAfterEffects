@@ -616,7 +616,11 @@ unsafe extern "C" fn num_segments(
     // SAFETY: the plug-in's outline and out value.
     match unsafe { (outline(o), fresh(count)) } {
         (Some(m), Some(out)) => {
-            *out = segments(m) as ae::A_long;
+            // (One of no points, which is open, has one less: AE 26.2.1.)
+            *out = match m.vertices.is_empty() && !m.closed {
+                true => -1,
+                false => segments(m) as ae::A_long,
+            };
             ok()
         }
         _ => bad(),
