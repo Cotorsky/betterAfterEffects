@@ -7890,6 +7890,7 @@ dependencies = [
  "bae-delta",
  "ed25519-compact",
  "png",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.1",
