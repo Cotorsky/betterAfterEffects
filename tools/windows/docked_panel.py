@@ -151,6 +151,21 @@ def openers(mouse, bae):
     ]
 
 
+def reaches_past(before, now, page):
+    """Whether what came over `page` ends beside it on every side: its edge is there, as long as the page.
+    (What is inside it can be as dark as the panels it covers.)"""
+    left, top, right, bottom = page
+    beside = 40
+    sides = [(max(left - beside, 0), top, left, bottom), (right, top, min(right + beside, before.width), bottom),
+             (left, max(top - beside, 0), right, top), (left, bottom, right, min(bottom + 4 * beside, before.height))]
+    for n, side in enumerate(sides):
+        at = changed(before, now, side)[0]
+        along = 1 if n < 2 else 0
+        if at is None or at[along + 2] - at[along] < 0.8 * (side[along + 2] - side[along]):
+            return False
+    return True
+
+
 def one(results, mouse, bae, pages, side, window, table):
     name, opens, closes = window
     docked = [n for n in ("green", "blue") if n in pages.at]
@@ -180,9 +195,9 @@ def one(results, mouse, bae, pages, side, window, table):
     for page in docked:
         at, count, whole = changed(before, now, pages.at[page])
         hole = (at[2] - at[0]) * (at[3] - at[1]) if at else 0
-        # A window is a rectangle: the page misses all of one, or nothing.
-        # (The system's window is as large as it likes.)
-        is_whole = count == 0 or count >= hole * 0.9 and (count < whole * 0.98 or "system" in name)
+        # A window is a rectangle: the page misses all of one, or nothing. All of the page is missing only
+        # under a window that reaches past it on every side.
+        is_whole = count == 0 or count >= hole * 0.9 and (count < whole * 0.98 or reaches_past(before, now, pages.at[page]))
         good &= is_whole
         row[page] = "untouched" if count == 0 else f"{100 * count / whole:.0f} % covered" + ("" if is_whole else ", MORE than what is over it")
     closes()
