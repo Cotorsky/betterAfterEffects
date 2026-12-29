@@ -4,6 +4,7 @@
 //! ([`bae_aex::stay`]).
 
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bae_app::{Owner, Registry};
@@ -40,11 +41,11 @@ fn path_of(menu: i32) -> &'static [&'static str] {
     }
 }
 
-/// The entries of the menu at `path`, and the places of the menus on the way.
+/// The entries of the menu at `path`, and the places of the submenus on the way.
 fn menu_at(path: &[&str]) -> Option<(&'static [Node], Vec<MenuPos>)> {
     let (top, below) = path.split_first()?;
     let mut nodes = catalog::menus().iter().find(|(t, _)| t == top)?.1;
-    let mut places = vec![MenuPos::new(i32::MAX, i32::MAX)];
+    let mut places = Vec::new();
     for title in below {
         let (sub, place) = places_in(nodes).find_map(|(node, place)| match node {
             Node::Submenu(sub) if sub.title == *title && sub.platform.current() => {
@@ -94,18 +95,35 @@ fn place(nodes: &'static [Node], after: i32, nth: i32) -> MenuPos {
     }
 }
 
-fn items(menus: &[bae_aex::stay::Menu]) -> Vec<(String, MenuItemSpec)> {
-    let mut out = Vec::new();
+/// The entry of `nodes` that stands for a command of a plug-in AE comes with (Mocha's), greyed
+/// while nobody runs it: called `name`, and where it is.
+fn stands_for(nodes: &'static [Node], name: &str) -> Option<MenuPos> {
+    places_in(nodes).find_map(|(node, place)| match node {
+        Node::Item(it) if it.title == name && it.owner == catalog::Owner::Adobe => {
+            Some(if it.sorted { place.sorted() } else { place })
+        }
+        _ => None,
+    })
+}
+
+/// The commands of `menus`, and the ids of the entries that stood for them.
+fn items(menus: &[bae_aex::stay::Menu]) -> (Vec<(String, MenuItemSpec)>, Vec<String>) {
+    let (mut out, mut taken) = (Vec::new(), Vec::new());
     for (of, menu) in menus.iter().enumerate() {
         for (nth, c) in menu.commands.iter().enumerate() {
             let path = path_of(c.menu);
             let Some((nodes, mut at)) = menu_at(path) else {
                 continue;
             };
-            at.push(place(nodes, c.after, nth as i32));
+            let name = c.name.trim();
+            let own = stands_for(nodes, name);
+            at.push(own.unwrap_or_else(|| place(nodes, c.after, nth as i32)));
+            if own.is_some() {
+                taken.push(crate::menus::item_id(path, name));
+            }
             let (plugin, id) = (menu.plugin.clone(), c.id);
             let checked = plugin.clone();
-            let spec = MenuItemSpec::new(path, c.name.trim(), CHOOSE)
+            let spec = MenuItemSpec::new(path, name, CHOOSE)
                 .params(json!({ "plugin": menu.plugin, "id": id }))
                 .workspace(crate::menus::WORKSPACE)
                 .at(at)
@@ -115,7 +133,7 @@ fn items(menus: &[bae_aex::stay::Menu]) -> Vec<(String, MenuItemSpec)> {
             out.push((format!("{ITEM}{of}.{nth}"), spec));
         }
     }
-    out
+    (out, taken)
 }
 
 /// Has `menu` show the commands plug-ins have now, if they are others than last time.
@@ -126,14 +144,29 @@ pub fn refresh(menu: &Registry<MenuItemSpec>, owner: &Owner) {
     }
     let (number, menus) = bae_aex::stay::menus();
     SHOWN.store(number, Ordering::Relaxed);
+    put(menu, owner, &menus);
+}
+
+/// Has `menu` show the commands of `menus`, and no others of plug-ins.
+fn put(menu: &Registry<MenuItemSpec>, owner: &Owner, menus: &[bae_aex::stay::Menu]) {
+    /// The entries that are not there while a plug-in has them.
+    static TAKEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let old = menu.snapshot();
     let old = old.iter().map(|e| e.id().to_string());
     let old: Vec<String> = old.filter(|id| id.starts_with(ITEM)).collect();
+    let (new, taken) = items(menus);
+    let before = std::mem::replace(&mut *TAKEN.lock().unwrap(), taken.clone());
+    // (Those whose plug-in is gone come back.)
+    let mut back = Vec::new();
+    if before.iter().any(|id| !taken.contains(id)) {
+        back = crate::menus::items();
+        back.retain(|(id, _)| before.contains(id) && !taken.contains(id));
+    }
     menu.batch(|tx| {
-        for id in &old {
+        for id in old.iter().chain(&taken) {
             tx.unregister(id);
         }
-        for (id, spec) in items(&menus) {
+        for (id, spec) in back.into_iter().chain(new) {
             let _ = tx.register(owner.clone(), id, spec);
         }
     });
@@ -192,11 +225,12 @@ mod tests {
                 command(6, "Six", 99, -1),
             ],
         }];
-        let all = items(&menus);
+        let (all, taken) = items(&menus);
+        assert!(taken.is_empty(), "{taken:?}");
         let of = |nth: usize| &all[nth].1;
         assert_eq!(all.len(), 6);
         assert_eq!(of(0).path, ["Window"]);
-        assert!(of(0).levels[1].sorted);
+        assert!(of(0).levels[0].sorted);
         let (nodes, _) = menu_at(&["Window"]).unwrap();
         let info = places_in(nodes)
             .find(|(n, _)| matches!(n, Node::Item(it) if it.title == "Info"))
@@ -206,9 +240,84 @@ mod tests {
         assert_eq!(of(2).path, ["Edit"]);
         assert!(of(2).order > 1000 && of(3).order < 0);
         assert_eq!(of(4).path, ["File", "Import"]);
-        assert_eq!(of(4).levels.len(), 3);
+        assert_eq!(of(4).levels.len(), 2);
         assert_eq!(of(5).path, ["Window"]);
         let path = menus[0].plugin.to_str();
         assert_eq!(of(0).params["plugin"].as_str(), path);
+    }
+
+    /// The names in the menu at `path`, as the menu bar shows them.
+    fn shown(menu: &Registry<MenuItemSpec>, path: &[&str]) -> Vec<String> {
+        use bae_ui::menu::{MenuEntry, build_menus_localized};
+        let tree = build_menus_localized(&menu.snapshot(), "motion", &str::to_owned);
+        let top = tree.menus.into_iter().find(|(top, _)| top == path[0]);
+        let mut entries = top.unwrap().1;
+        for sub in &path[1..] {
+            let mut all = entries.into_iter();
+            entries = all
+                .find_map(|e| match e {
+                    MenuEntry::Submenu { title, entries } if title == *sub => Some(entries),
+                    _ => None,
+                })
+                .unwrap();
+        }
+        let names = entries.into_iter().map(|e| match e {
+            MenuEntry::Item { id, spec } if id.starts_with(ITEM) => format!("* {}", spec.title),
+            MenuEntry::Item { spec, .. } => spec.title.clone(),
+            MenuEntry::Separator => "-".into(),
+            MenuEntry::Submenu { title, .. } => title,
+        });
+        names.collect()
+    }
+
+    /// They come up at the top, at the bottom, by their names and below another; Mocha's
+    /// instead of the grey one that stands there without it, which comes back.
+    #[test]
+    fn the_menu_bar_shows_them_there() {
+        let menu = Registry::<MenuItemSpec>::default();
+        let owner = Owner::plugin("test");
+        for (id, spec) in crate::menus::items() {
+            let _ = menu.register(owner.clone(), id, spec);
+        }
+        let before = shown(&menu, &["Animation"]);
+        let command = |name: &str, menu, after| MenuCommand {
+            name: name.into(),
+            menu,
+            after,
+            ..Default::default()
+        };
+        let one = bae_aex::stay::Menu {
+            plugin: PathBuf::from("/x/One.plugin"),
+            commands: vec![
+                command("At the Top", 5, 0),
+                command("At the Bottom", 5, -1),
+                command("Infos", 7, -2),
+                command("Below", 3, 196_644),
+                command("Below Too", 3, 196_644),
+                command("An Import", 10, -1),
+                command("Track in Boris FX Mocha", 14, -2),
+            ],
+        };
+        put(&menu, &owner, &[one]);
+        let layer = shown(&menu, &["Layer"]);
+        assert_eq!(layer[0], "* At the Top");
+        assert_eq!(layer.last().unwrap(), "* At the Bottom");
+        assert_ne!(layer[layer.len() - 2], "-");
+        let follows = |all: &[String], name: &str| {
+            let at = all.iter().position(|n| n == name).unwrap();
+            all[at + 1].clone()
+        };
+        assert_eq!(follows(&shown(&menu, &["Window"]), "Info"), "* Infos");
+        let edit = shown(&menu, &["Edit"]);
+        assert_eq!(follows(&edit, "Paste Mocha Mask"), "* Below");
+        assert_eq!(follows(&edit, "* Below"), "* Below Too");
+        let import = shown(&menu, &["File", "Import"]);
+        assert_eq!(import.last().unwrap(), "* An Import");
+        let animation = shown(&menu, &["Animation"]);
+        let taken = |n: &String| n.trim_start_matches("* ").to_owned();
+        assert_eq!(animation.iter().map(taken).collect::<Vec<_>>(), before);
+        assert!(animation.contains(&"* Track in Boris FX Mocha".to_owned()));
+        put(&menu, &owner, &[]);
+        assert_eq!(shown(&menu, &["Animation"]), before);
     }
 }
