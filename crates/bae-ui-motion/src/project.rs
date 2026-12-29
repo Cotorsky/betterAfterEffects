@@ -212,27 +212,6 @@ fn matching_search_filters(query_text: &str, include_all: bool) -> Vec<&'static 
         .collect()
 }
 
-/// Items referenced as a layer source (or Essential Graphics media replacement)
-/// by any composition in the project.
-fn used_items(stage: &Stage) -> HashSet<PrimPath> {
-    let mut used = HashSet::new();
-    for comp in query::comps(stage) {
-        for layer in query::comp_layers(stage, &comp) {
-            if let Some(source) = stage
-                .prim(&layer)
-                .and_then(|v| query::static_value(&v, "source"))
-                .and_then(|v| v.as_prim_ref().cloned())
-            {
-                used.insert(source);
-            }
-            for (_, item) in bae_model::essential::replaced_media(stage, &layer) {
-                used.insert(item);
-            }
-        }
-    }
-    used
-}
-
 /// Whether `item` has a proxy: `Some(true)` while it is used.
 fn proxy_state(stage: &Stage, item: &PrimPath) -> Option<bool> {
     bae_model::asset::proxy_of(stage, item)?;
@@ -452,13 +431,11 @@ impl ProjectPanel {
         let missing_footage = is_search(&needle, MISSING_FOOTAGE);
         let unused_only = is_search(&needle, UNUSED);
         let used_only = is_search(&needle, USED);
-        // The Find Missing and Used/Unused searches look at files, effects or
-        // layer references inside comps: never cached by top-level changes alone.
+        let by_use = unused_only || used_only;
+        // The Find Missing searches look at files and effects: never cached.
         let cacheable = !missing_footage
             && !is_search(&needle, MISSING_EFFECTS)
-            && !is_search(&needle, MISSING_FONTS)
-            && !unused_only
-            && !used_only;
+            && !is_search(&needle, MISSING_FONTS);
         // Nothing in a comp shows here.
         let mut comp: Option<PrimPath> = None;
         let mut in_a_comp = |path: &PrimPath| {
@@ -473,7 +450,10 @@ impl ProjectPanel {
                 bae_model::Change::PrimMoved { from, .. } => Some(from),
                 _ => None,
             };
-            !in_a_comp(change.path()) || from.is_some_and(|p| !in_a_comp(p))
+            // (Used and Unused look at every layer: only again when one shows something else.)
+            by_use && bae_motion::cleanup::changes_use(change)
+                || !in_a_comp(change.path())
+                || from.is_some_and(|p| !in_a_comp(p))
         };
         if cacheable
             && let Some(c) = self.rows_cache.borrow_mut().as_mut()
@@ -493,7 +473,7 @@ impl ProjectPanel {
         } else {
             None
         };
-        let used = (unused_only || used_only).then(|| used_items(stage));
+        let used = by_use.then(|| bae_motion::cleanup::used_items(stage));
         let structured_filter = missing_footage || missing_comps.is_some() || used.is_some();
         let matches = |c: &PrimPath, name: &str| {
             if let Some(comps) = &missing_comps {
@@ -509,11 +489,7 @@ impl ProjectPanel {
                         .and_then(|v| bae_model::AssetFile::from_prim(&v))
                         .is_some()
             } else if let Some(used) = &used {
-                if unused_only {
-                    !used.contains(c)
-                } else {
-                    used.contains(c)
-                }
+                used.contains(c) == used_only
             } else {
                 needle.is_empty() || name.contains(&needle)
             }
