@@ -2155,7 +2155,7 @@ fn scripts_keep_things_in_the_projects_xmp() {
     "#;
     assert_eq!(
         fx.ok(ae),
-        json!([
+        norm(json!([
             "D",
             2,
             32,
@@ -2196,7 +2196,7 @@ fn scripts_keep_things_in_the_projects_xmp() {
                 ""
             ],
             "BetterEffects"
-        ])
+        ]))
     );
     let bad = fx.script("new ExternalObject('lib:SomethingElse')", json!({}));
     assert!(bad.error.unwrap().contains("“SomethingElse”"));
