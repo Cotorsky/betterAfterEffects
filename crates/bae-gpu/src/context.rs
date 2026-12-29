@@ -80,6 +80,9 @@ pub struct GpuContextDescriptor {
     pub panic_on_uncaptured_error: bool,
     /// [`GpuContext::loads_edge_texels`] whatever the adapter.
     pub load_edge_texels: Option<bool>,
+    /// Windows' shader compiler does not optimize: for tests of large
+    /// shaders that no package has. `WGPU_DEBUG` says it for every context.
+    pub shaders_as_written: bool,
 }
 
 impl Default for GpuContextDescriptor {
@@ -96,6 +99,7 @@ impl Default for GpuContextDescriptor {
             validation: cfg!(debug_assertions),
             panic_on_uncaptured_error: cfg!(debug_assertions),
             load_edge_texels: None,
+            shaders_as_written: false,
         }
     }
 }
@@ -983,7 +987,7 @@ fn create_instance(desc: &GpuContextDescriptor) -> wgpu::Instance {
     // With this flag, which builds with debug assertions have, Windows' shader compiler does
     // not optimize: tests drew what a package did not (#2246). WGPU_DEBUG=1 still asks for it.
     if cfg!(windows) {
-        flags.remove(wgpu::InstanceFlags::DEBUG);
+        flags.set(wgpu::InstanceFlags::DEBUG, desc.shaders_as_written);
     }
     let mut flags = flags.with_env();
     flags.set(wgpu::InstanceFlags::VALIDATION, desc.validation);
