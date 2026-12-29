@@ -1847,3 +1847,63 @@ fn the_arrow_of_one_of_several_selected_layers_answers_for_all() {
     assert_eq!(open(&tl), [false, false, false, true], "alone");
     assert_eq!(h.session().lock().selected_layers.len(), 3);
 }
+
+/// A dragged layer lands between the rows it is dropped between, also where more layers follow
+/// below the last row in sight; held at the edge, the rows go by (AE 26.2.1).
+#[test]
+fn a_dragged_layer_scrolls_the_list_and_lands_where_it_is_dropped() {
+    let mut h = H::new();
+    for _ in 1..80 {
+        h.run("layer.create", json!({"comp": h.comp, "kind": "null"}));
+    }
+    let order = |h: &H| query::comp_layers(&h.stage, &h.comp);
+    let before = order(&h);
+    let mut tl = TimelinePanel::default();
+    h.session().lock().graph_editor = false;
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let name = |tl: &TimelinePanel, row: f32| at_row(tl, row, crate::timeline::Column::Name, 40.0);
+    // A little up and dropped above itself: nothing moves.
+    let (from, to) = (name(&tl, 5.0), name(&tl, 4.55));
+    let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+    assert!(r.invocations.is_empty(), "{:?}", r.invocations);
+    // Below the row in the middle.
+    let (from, to) = (name(&tl, 5.0), name(&tl, 10.4));
+    let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(order(&h).iter().position(|l| *l == before[5]), Some(10));
+    h.undo();
+    // Held in the last row in sight: more rows come.
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let shown = tl.last_bars.len();
+    assert!(shown < 80, "they do not all fit");
+    let from = name(&tl, 0.0);
+    let last = name(&tl, shown as f32 - 1.2);
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+    h.frame(
+        &mut tl,
+        vec![button(from, true, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    let middle = from + (last - from) / 2.0;
+    h.frame(&mut tl, vec![Event::PointerMoved(middle)], Modifiers::NONE);
+    for _ in 0..10 {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    assert_eq!(tl.rows_offset, 0.0, "not in the middle");
+    h.frame(&mut tl, vec![Event::PointerMoved(last)], Modifiers::NONE);
+    for _ in 0..60 {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    let rows = tl.rows_offset / crate::timeline::ROW_H;
+    assert!((3.0..42.0).contains(&rows), "{rows} rows in a second");
+    let r = h.frame(
+        &mut tl,
+        vec![button(last, false, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    h.apply(&r);
+    let place = order(&h).iter().position(|l| *l == before[0]).unwrap() as f32;
+    let expected = shown as f32 - 2.0 + rows;
+    assert!((place - expected).abs() <= 2.0, "{place}, not {expected}");
+}
