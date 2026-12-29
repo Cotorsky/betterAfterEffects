@@ -210,6 +210,7 @@ impl Market {
                 old = true;
                 return Err(Fetching::NoRelease);
             }
+            tracing::info!("market: catalog {} from {folder}", catalog.number);
             Ok((catalog, text))
         });
         match (read, known) {
@@ -276,6 +277,7 @@ impl Market {
             };
             fetch::file(&url, &part, file.size, stop, at)?;
             if right(&part) {
+                tracing::info!("market: {url}");
                 return Ok(());
             }
             // Somebody else's file: nothing of it stays.

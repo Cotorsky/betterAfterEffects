@@ -144,6 +144,9 @@ impl Panel for MarketPanel {
             return;
         };
         service.shown();
+        if service.state().offline.is_some() {
+            ui.ctx().request_repaint_after(crate::service::AGAIN);
+        }
         if std::mem::take(&mut service.state().show_installed) {
             self.page = Page::Installed;
         }

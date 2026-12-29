@@ -15,6 +15,8 @@ use bae_plugin::PluginRuntime;
 
 /// A catalog that old is asked for again when the panel is shown.
 const FRESH: Duration = Duration::from_secs(30 * 60);
+/// The same while nobody answers: the net may be back.
+pub const AGAIN: Duration = Duration::from_secs(60);
 /// New versions are looked for by themselves this often.
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Pictures are fetched this many at a time.
@@ -200,7 +202,12 @@ impl Service {
     /// The panel is shown: asks for the catalog when there is none or an old one.
     pub fn shown(self: &Arc<Self>) {
         let state = self.state();
-        let fresh = state.looked.is_some_and(|t| t.elapsed() < FRESH);
+        let wait = if state.offline.is_some() {
+            AGAIN
+        } else {
+            FRESH
+        };
+        let fresh = state.looked.is_some_and(|t| t.elapsed() < wait);
         drop(state);
         if !fresh {
             self.look();
