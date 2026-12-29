@@ -156,3 +156,79 @@ fn a_column_is_dragged_in_a_slow_frame() {
         assert!((moved - 170.0).abs() < 1.0, "{what}: {moved}");
     }
 }
+
+/// Dragging a movable column header horizontally reorders both the header and
+/// row cells, persists in `save_state`, and keeps the fixed `Name` column first.
+#[test]
+fn column_headers_can_be_dragged_to_reorder() {
+    let mut h = Harness::new();
+    h.run(
+        "comp.create",
+        json!({"name": "Comp 1", "width": 640, "height": 360, "fps": 24.0}),
+    );
+    let mut panel = ProjectPanel::default();
+    drawn(&h, &mut panel, Vec::new());
+    let before = drawn(&h, &mut panel, Vec::new());
+
+    let type_rect = texts(&before, "Type")[0].1;
+    let size_rect = texts(&before, "Size")[0].1;
+    let fps_rect = texts(&before, "Frame Rate")[0].1;
+    assert!(type_rect.left() < size_rect.left());
+    assert!(size_rect.left() < fps_rect.left());
+
+    // Drag "Frame Rate" header to the left edge of "Type".
+    let from = fps_rect.center();
+    let to = pos2(type_rect.left() - 2.0, type_rect.center().y);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    drawn(&h, &mut panel, vec![Event::PointerMoved(from)]);
+    drawn(
+        &h,
+        &mut panel,
+        vec![Event::PointerMoved(from), button(from, true)],
+    );
+    for i in 1..=6 {
+        let p = from + (to - from) * (i as f32 / 6.0);
+        drawn(&h, &mut panel, vec![Event::PointerMoved(p)]);
+    }
+    drawn(
+        &h,
+        &mut panel,
+        vec![Event::PointerMoved(to), button(to, false)],
+    );
+
+    let after = drawn(&h, &mut panel, Vec::new());
+    let name_x = texts(&after, "Name")[0].1.left();
+    let fps_x = texts(&after, "Frame Rate")[0].1.left();
+    let type_x = texts(&after, "Type")[0].1.left();
+    let size_x = texts(&after, "Size")[0].1.left();
+    assert!(name_x < fps_x, "Name stays fixed first: {name_x} < {fps_x}");
+    assert!(
+        fps_x < type_x && type_x < size_x,
+        "Frame Rate should now precede Type and Size: fps={fps_x}, type={type_x}, size={size_x}"
+    );
+
+    // Row values moved with their columns: "24" (Frame Rate) now sits left of "Composition" (Type).
+    let fps_val_x = texts(&after, "24")[0].1.left();
+    let type_val_x = texts(&after, "Composition")[0].1.left();
+    assert!(
+        fps_val_x < type_val_x,
+        "row cells should follow reordered columns: 24@{fps_val_x} vs Composition@{type_val_x}"
+    );
+
+    // Persisted in save_state.
+    let saved = panel.save_state().unwrap();
+    let order: Vec<&str> = saved["order"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let fps_i = order.iter().position(|&t| t == "Frame Rate").unwrap();
+    let type_i = order.iter().position(|&t| t == "Type").unwrap();
+    assert!(fps_i < type_i, "{order:?}");
+}

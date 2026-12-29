@@ -126,10 +126,14 @@ pub struct ProjectPanel {
     collapsed: HashSet<PrimPath>,
     search: String,
     columns: Columns,
+    /// User-defined order of movable (non-fixed) columns by English title.
+    order: Vec<String>,
     /// Of the columns the user made wider or narrower.
     widths: std::collections::BTreeMap<String, f32>,
     /// While the edge of a column is dragged: how wide it was, and where it was taken.
     edge: Option<(f32, f32)>,
+    /// While a movable column header is dragged to reorder: `(title, grab_dx)`.
+    drag_column: Option<(&'static str, f32)>,
     thumbnail_grid: bool,
     /// Edit ▸ Find: focus the search field next frame.
     focus_search: bool,
@@ -388,6 +392,61 @@ pub(crate) fn is_container(path: &PrimPath) -> bool {
 }
 
 impl ProjectPanel {
+    /// Columns in display order: fixed columns first (`Name`), followed by
+    /// movable columns in `self.order` and any remaining default columns.
+    fn ordered_columns(&self) -> Vec<&'static Column> {
+        let mut out: Vec<&'static Column> = COLUMNS.iter().filter(|c| c.fixed).collect();
+        for name in &self.order {
+            if let Some(col) = COLUMNS.iter().find(|c| !c.fixed && c.title == name)
+                && !out.iter().any(|existing| existing.title == col.title)
+            {
+                out.push(col);
+            }
+        }
+        for col in COLUMNS.iter().filter(|c| !c.fixed) {
+            if !out.iter().any(|existing| existing.title == col.title) {
+                out.push(col);
+            }
+        }
+        out
+    }
+
+    /// Move `dragged` before the `insert_before`-th visible movable column
+    /// (or after all visible movable columns when `insert_before == visible.len()`).
+    fn move_column(
+        &mut self,
+        dragged: &'static str,
+        visible: &[&'static str],
+        insert_before: usize,
+    ) {
+        let mut movable: Vec<String> = self
+            .ordered_columns()
+            .into_iter()
+            .filter(|c| !c.fixed)
+            .map(|c| c.title.to_owned())
+            .collect();
+        let Some(from) = movable.iter().position(|t| t == dragged) else {
+            return;
+        };
+        let target_title = visible.get(insert_before).copied();
+        // Dropping immediately before or after the dragged column itself is a no-op.
+        if let Some(vis_from) = visible.iter().position(|&t| t == dragged)
+            && (insert_before == vis_from || insert_before == vis_from + 1)
+        {
+            return;
+        }
+        let item = movable.remove(from);
+        let dest = match target_title {
+            Some(title) => movable
+                .iter()
+                .position(|t| t == title)
+                .unwrap_or(movable.len()),
+            None => movable.len(),
+        };
+        movable.insert(dest, item);
+        self.order = movable;
+    }
+
     /// The rows shown, filtered by the latest background scan for Missing Footage.
     fn rows(&self, stage: &Stage, effects: Option<&crate::effects::EffectRegistries>) -> Vec<Row> {
         let needle = self.search.trim().to_lowercase();
@@ -908,7 +967,10 @@ impl Panel for ProjectPanel {
 
     fn save_state(&self) -> Option<serde_json::Value> {
         Some(json!({
-            "columns": self.columns, "widths": self.widths, "thumbnail_grid": self.thumbnail_grid,
+            "columns": self.columns,
+            "order": self.order,
+            "widths": self.widths,
+            "thumbnail_grid": self.thumbnail_grid,
         }))
     }
 
@@ -1001,7 +1063,7 @@ impl Panel for ProjectPanel {
         // 16 pt gutter for folder twirls comes first.
         let mut x = 16.0;
         let mut cells = Vec::new();
-        for col in COLUMNS {
+        for col in self.ordered_columns() {
             if self.columns.visible(col) {
                 let width = self.widths.get(col.title).copied().unwrap_or(col.width);
                 cells.push((col, x, width));
@@ -1013,14 +1075,21 @@ impl Panel for ProjectPanel {
         let (head, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
         ui.painter().hline(head.x_range(), head.top() + 0.5, egui::Stroke::new(1.0, color::FIELD));
         ui.painter().hline(head.x_range(), head.bottom() - 0.5, egui::Stroke::new(1.0, color::FIELD));
+        let mut drop_move: Option<(&'static str, usize)> = None;
         for &(col, x, width) in &cells {
             let r = Rect::from_min_size(pos2(head.left()+x, head.top()), vec2(width, head.height()));
+            let being_dragged = self.drag_column.is_some_and(|(t, _)| t == col.title);
+            if being_dragged {
+                ui.painter().rect_filled(r, 0.0, color::FIELD);
+            }
             // The divider at each column's left edge.
             ui.painter().vline(r.left() + 0.5, (r.top() + 5.0)..=(r.bottom() - 5.0), egui::Stroke::new(1.0, color::FIELD_BORDER));
+            let ink = if being_dragged { color::TEXT_DISABLED } else { color::TEXT };
+            let icon_ink = if being_dragged { color::ICON_DIM } else { color::ICON };
             if col.title == "Label" {
-                icons::paint(ui.painter(), Rect::from_center_size(r.center() + vec2(1.0, 0.0), vec2(13.0,13.0)), Icon::Tag, color::ICON);
+                icons::paint(ui.painter(), Rect::from_center_size(r.center() + vec2(1.0, 0.0), vec2(13.0,13.0)), Icon::Tag, icon_ink);
             } else {
-                widgets::clipped_text(ui.painter(), r.left_center()+vec2(7.0,0.0), tr(col.title), theme::small(), color::TEXT, width - 9.0);
+                widgets::clipped_text(ui.painter(), r.left_center()+vec2(7.0,0.0), tr(col.title), theme::small(), ink, width - 9.0);
             }
             // Sorted by name (AE's default): the arrow at the column's right.
             if col.title == "Name" {
@@ -1031,13 +1100,113 @@ impl Panel for ProjectPanel {
                     egui::Stroke::NONE,
                 ));
             }
-            let visible = r.intersect(ui.clip_rect()).intersect(panel_rect);
+            // Shrink movable column hit rect horizontally so the 7 pt column
+            // resize handles on both edges never compete with header drags.
+            let body = if col.fixed {
+                r
+            } else {
+                let inset = 4.0_f32.min((r.width() - 4.0).max(0.0) * 0.5);
+                Rect::from_min_max(pos2(r.left() + inset, r.top()), pos2(r.right() - inset, r.bottom()))
+            };
+            let visible = body.intersect(ui.clip_rect()).intersect(panel_rect);
             if visible.is_positive() {
                 let name = bae_ui::a11y::context(&[tr("Project Columns"), tr(col.title)]);
-                let resp = ui.interact(visible, ui.id().with(col.title), Sense::click())
+                let sense = if col.fixed { Sense::click() } else { Sense::click_and_drag() };
+                let resp = ui.interact(visible, ui.id().with(col.title), sense)
                     .labeled(egui::WidgetType::Button, &name);
+                if !col.fixed && resp.drag_started_by(egui::PointerButton::Primary) {
+                    let grab_dx = ui
+                        .input(|i| i.pointer.press_origin())
+                        .map_or(width * 0.5, |p| (p.x - r.left()).clamp(0.0, width));
+                    self.drag_column = Some((col.title, grab_dx));
+                }
                 common::context_menu(&resp, &mut |ui| self.columns.header_menu(ui, COLUMNS, col));
             }
+        }
+        // Active column reorder drag: draw insertion bar + floating header ghost,
+        // and commit the new order on pointer release.
+        if let Some((drag_title, grab_dx)) = self.drag_column {
+            let movable_cells: Vec<(&'static Column, f32, f32)> = cells
+                .iter()
+                .copied()
+                .filter(|(c, ..)| !c.fixed)
+                .collect();
+            if let Some(pointer) = ui.ctx().pointer_latest_pos()
+                && !movable_cells.is_empty()
+            {
+                let mut best_idx = 0usize;
+                let mut best_x = head.left() + movable_cells[0].1;
+                let mut best_dist = (pointer.x - best_x).abs();
+                for (i, &(_, cx_off, cw)) in movable_cells.iter().enumerate() {
+                    let edge_x = head.left() + cx_off + cw;
+                    let dist = (pointer.x - edge_x).abs();
+                    if dist < best_dist {
+                        best_dist = dist;
+                        best_idx = i + 1;
+                        best_x = edge_x;
+                    }
+                }
+                let overlay = ui.ctx().layer_painter(egui::LayerId::new(
+                    egui::Order::Foreground,
+                    ui.id().with("project_column_drag_overlay"),
+                ));
+                overlay.vline(
+                    best_x,
+                    head.y_range(),
+                    egui::Stroke::new(2.0, color::ACCENT),
+                );
+                overlay.circle_filled(pos2(best_x, head.top() + 2.0), 3.0, color::ACCENT);
+                let drag_w = movable_cells
+                    .iter()
+                    .find(|(c, ..)| c.title == drag_title)
+                    .map_or(72.0, |&(_, _, cw)| cw);
+                let ghost = Rect::from_min_size(
+                    pos2(pointer.x - grab_dx, head.top()),
+                    vec2(drag_w, head.height()),
+                );
+                overlay.rect_filled(
+                    ghost,
+                    2.0,
+                    egui::Color32::from_rgba_unmultiplied(0x28, 0x2c, 0x34, 220),
+                );
+                overlay.rect_stroke(
+                    ghost,
+                    2.0,
+                    egui::Stroke::new(1.0, color::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+                if drag_title == "Label" {
+                    icons::paint(
+                        &overlay,
+                        Rect::from_center_size(ghost.center() + vec2(1.0, 0.0), vec2(13.0, 13.0)),
+                        Icon::Tag,
+                        color::TEXT_STRONG,
+                    );
+                } else {
+                    widgets::clipped_text(
+                        &overlay,
+                        ghost.left_center() + vec2(7.0, 0.0),
+                        tr(drag_title),
+                        theme::small(),
+                        color::TEXT_STRONG,
+                        drag_w - 9.0,
+                    );
+                }
+                if !ui.input(|i| i.pointer.primary_down()) {
+                    drop_move = Some((drag_title, best_idx));
+                    self.drag_column = None;
+                }
+            } else if !ui.input(|i| i.pointer.primary_down()) {
+                self.drag_column = None;
+            }
+        }
+        if let Some((drag_title, insert_before)) = drop_move {
+            let visible: Vec<&'static str> = cells
+                .iter()
+                .filter(|(c, ..)| !c.fixed)
+                .map(|(c, ..)| c.title)
+                .collect();
+            self.move_column(drag_title, &visible, insert_before);
         }
         // Their right edges are dragged.
         for &(col, x, width) in &cells {
@@ -1774,6 +1943,7 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
             let mut panel = ProjectPanel::default();
             if let Some(s) = spawn.state {
                 panel.columns = serde_json::from_value(s["columns"].clone()).unwrap_or_default();
+                panel.order = serde_json::from_value(s["order"].clone()).unwrap_or_default();
                 panel.widths = serde_json::from_value(s["widths"].clone()).unwrap_or_default();
                 panel.thumbnail_grid = s["thumbnail_grid"].as_bool().unwrap_or_default();
             }
