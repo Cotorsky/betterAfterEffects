@@ -207,3 +207,60 @@ fn clicks_with_a_shaky_pointer_or_a_busy_frame() {
         }
     }
 }
+
+/// #2810: Space held down moves the picture under the mouse. The system sends the key again and
+/// again: the preview is as it was before, whether it played or not.
+#[test]
+fn space_held_to_pan_leaves_the_preview_as_it_was() {
+    let mut h = gui();
+    comp_with(&mut h, &["motion.layer.new.solid"]);
+    let space = |pressed, repeat| Event::Key {
+        key: Key::Space,
+        physical_key: Some(Key::Space),
+        pressed,
+        repeat,
+        modifiers: Modifiers::NONE,
+    };
+    for plays in [false, true] {
+        let c = screen(&h, W / 2.0, H / 2.0);
+        send(&mut h, Event::PointerMoved(c));
+        if plays {
+            key(&mut h, Modifiers::NONE, Key::Space);
+        }
+        let before = h.state().now();
+        assert_eq!(h.state().is_playing(), plays);
+        for repeat in [false, true, true] {
+            send(&mut h, space(true, repeat));
+            settle(&mut h);
+        }
+        assert_eq!(h.state().is_playing(), !plays, "one press, one change");
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        send(&mut h, button(c, true));
+        for step in 1..=3 {
+            send(&mut h, space(true, true));
+            send(
+                &mut h,
+                Event::PointerMoved(c + egui::vec2(-20.0 * step as f32, 5.0)),
+            );
+            settle(&mut h);
+            assert_eq!(h.state().is_playing(), plays, "while it is moved");
+        }
+        // Space goes up first, as it often does.
+        send(&mut h, space(false, false));
+        settle(&mut h);
+        send(&mut h, button(c + egui::vec2(-60.0, 5.0), false));
+        settle(&mut h);
+        assert_eq!(h.state().is_playing(), plays);
+        if !plays {
+            assert_eq!(h.state().now(), before);
+        }
+    }
+    // Pressed alone it still stops and plays.
+    key(&mut h, Modifiers::NONE, Key::Space);
+    assert!(!h.state().is_playing());
+}

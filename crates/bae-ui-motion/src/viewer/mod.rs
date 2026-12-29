@@ -446,10 +446,12 @@ pub struct CompositionViewer {
     /// A stroke is being drawn here with a tool of the Layer panel: on this
     /// layer, or beside every one.
     paint_drag: Option<Option<PrimPath>>,
-    /// Space is held over the viewer (temporary Hand tool): whether the comp was
-    /// playing and its time when Space went down, so a Space-drag that pans does
-    /// not leave the playback Space started behind.
-    space_hold: Option<(bool, Time)>,
+    /// Space is held over the viewer (temporary Hand tool): what played and the
+    /// comp's time when Space went down. That press started or stopped the
+    /// preview; when the mouse is pressed to pan, it goes on as it was.
+    space_hold: Option<(Option<crate::session::Run>, Time)>,
+    /// The mouse button was last pressed with Space held.
+    space_press: bool,
     /// A Hand-tool (or Space) drag is panning the view.
     panning: bool,
     /// A shape being drawn with a shape tool.
@@ -1655,9 +1657,12 @@ impl Panel for CompositionViewer {
         // while playing: the first click with the Type tool did nothing but
         // stop), and so does the Timeline asking to edit a layer's text.
         let pressed = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed());
-        if pressed
-            || resp.dragged()
-            || resp.clicked()
+        if pressed {
+            self.space_press = self.space_hold.is_some();
+        }
+        // (Not where the picture is moved with Space: the preview goes on, below.)
+        let used = pressed || resp.dragged() || resp.clicked();
+        if used && !self.space_press
             || crate::tools::shared(cx.resources)
                 .lock()
                 .edit_text_request
@@ -2576,7 +2581,7 @@ impl Panel for CompositionViewer {
             && !self.select.busy()
         {
             let s = session.lock();
-            self.space_hold = Some((s.is_playing(), s.time(&info.path)));
+            self.space_hold = Some((s.run(), s.time(&info.path)));
         }
         // Region of interest on without a region: a drag draws it, with any
         // tool (the tools wait).
@@ -2676,13 +2681,23 @@ impl Panel for CompositionViewer {
         }
         if hand && resp.drag_started_by(egui::PointerButton::Primary) {
             self.panning = true;
-            // Space started playback when pressed; a Space-drag only pans:
-            // back to the time before Space (the drag may already have
-            // stopped playback above, after it advanced).
-            if let Some((false, t0)) = self.space_hold {
-                let mut s = session.lock();
-                s.stop();
-                s.set_time(&info, t0);
+        }
+        if hand
+            && pressed
+            && self.space_press
+            && let Some((run, at)) = &self.space_hold
+        {
+            let mut s = session.lock();
+            match run {
+                Some(_) if s.is_playing() => {}
+                Some(run) => {
+                    s.set_time(&info, *at);
+                    s.play_on(cx, &info, run.clone());
+                }
+                None => {
+                    s.stop();
+                    s.set_time(&info, *at);
+                }
             }
         }
         if self.panning {
