@@ -42,8 +42,8 @@ pub(crate) const MODEL_ANIMATION: &str = "ae:modelAnimation";
 
 pub(crate) use write::is_model;
 pub use write::{
-    EffectDefs, NotWritable, Unwritable, encode, encode_edits, missing_ae_params, unread,
-    unwritable, with_ids, without_unwritable,
+    EffectDefs, NotWritable, Unwritable, encode, encode_edits, missing_ae_params,
+    only_first_frames, unread, unwritable, with_ids, without_unwritable,
 };
 pub(crate) mod arbitrary_map;
 mod color;
