@@ -261,7 +261,7 @@ fn a_window_hears_keys_and_is_asked_before_it_closes() {
         e.addEventListener("keydown", function (k) { if (k.keyName === "Up") this.text = String(Number(this.text) + (k.shiftKey ? 10 : 1)); });
         e.onEnterKey = function () { said.push("enter " + this.text); };
         e.onActivate = function () { said.push("active " + this.active); };
-        list.onDoubleClick = function () { said.push("double " + this.selection); };
+        list.onDoubleClick = function () { said.push("double " + this.selection.text); };
         w.onClose = function () { alert(said.join()); return ++asked > 1; };
         e.active = true;
         w.show();"#;
