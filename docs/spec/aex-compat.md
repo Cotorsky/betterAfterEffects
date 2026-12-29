@@ -219,7 +219,9 @@ ARCHITECTURE §15 要求 AE 插件优先进程外运行。19 的进程外模式�
 
 **安装位置**：Adobe 公共插件目录（与 Premiere、Media Encoder 共享；macOS 是 `/Library/Application Support/Adobe/Common/Plug-ins/7.0/MediaCore/`，Windows 从注册表读路径）和 AE 自己的 `Plug-ins` 目录。AE 最多向下扫描 10 层，跳过名字以括号结尾的目录（以及 macOS 上以 `¬`、Windows 上以 `~` 开头的目录）。BAE 让用户自己添加扫描目录，不默认扫描 AE 安装目录里的 Adobe 第一方插件（L-30）；扫描在后台进行，不阻塞启动，结果按（路径、大小、修改时间、内容哈希、架构）缓存。
 
-Windows 上 AE 的位置依次看：`Program Files\Adobe`，安装程序写的 `SOFTWARE\Adobe\After Effects\<版本>\InstallPath`，`App Paths\AfterFX.exe` 和 `.aep` 的打开命令（没有用安装程序装的 AE 可能只有这两样）；一个在用的都没有时，再看各个硬盘的根目录、`Adobe`、`Program Files`、`Program Files\Adobe`。AE 不跟随 Windows 的快捷方式（`.lnk`），BAE 也不；符号链接和目录联接两边都跟随。
+Windows 上 AE 的位置依次看：`Program Files\Adobe`，安装程序写的 `SOFTWARE\Adobe\After Effects\<版本>\InstallPath`，`App Paths\AfterFX.exe` 和 `.aep` 的打开命令（没有用安装程序装的 AE 可能只有这两样）；一个在用的都没有时，再看各个硬盘的根目录、`Adobe`、`Program Files`、`Program Files\Adobe`。Windows 的快捷方式（`.lnk`）BAE 不跟随，依据是 AE 的开发文档（[Where Installers Should Put Plug-ins](https://ae-plugins.docsforadobe.dev/intro/where-installers-should-put-plug-ins/)：“macOS aliases are traversed, but Windows shortcuts are not”），没有在 AE 里实测。符号链接和目录联接 BAE 跟随。
+
+Mac 上的替身（AE 26.2.1 实测）：指向一个插件的、指向文件夹的，AE 都跟；那个文件夹里再有替身，也跟；替身指向的是另一个替身文件，就不跟了。停用看替身自己的名字，指向的文件夹叫“(…)”照样用。替身绕回上级时不会没完。指向的磁盘没接上时直接略过，不去挂载。同一个插件有两条路，只算一次。BAE 照这些做（`bae_platform::alias`、`scan::follow`），解析时不弹窗、不挂载；已经接上又不回答的服务器，所有替身合起来最多等 5 秒。
 
 **没能启动的插件**：按文件记在 `aex-plugins.json` 里，下次启动排在最后再试一次，因为它缺的东西（运行库、旁边的 DLL、显卡驱动）那时可能有了。三种不自己再试，等用户点“重新查找”：缺的是 BAE 没有的 suite，用户关掉了插件自己的窗口（`GLOBAL_SETUP` 返回 512），上次占满了内存。连续三次启动都崩溃的也是。Windows 说找不到模块时，runner 读插件的导入表，逐个试，写明是哪几个 DLL。
 
@@ -450,6 +452,8 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面�
 - Windows 上的按键：插件问的 `GetKeyState` 只知道自己线程的窗口收到的键，而键都进了 BAE 的窗口。所以它自己导入表里的 `GetKeyState` 换成我们的函数：BAE 在最前面时答现在真的按着哪些键，别的时候答系统的。不能用 `SetKeyboardState` 写进它的线程：插件的窗口挂在 BAE 主窗口下面以后，Windows 给两个线程用同一份按键状态（2026-12-29 用两个小程序验证过），写进去等于改了 BAE 的，刚按下的 Ctrl 可能被旧的状态盖掉。macOS 上插件直接问系统，不用管。
 - “主程序在哪”：插件会问系统自己的进程是从哪个文件启动的，再从那里去找 AE 的文件夹（FX Console 找动画预设；它还从文件夹名里去掉前六个字，不够六个字就报错）。所以留下来的通用插件，自己那张导入表里问这件事的一项（Windows 的 `GetModuleFileNameW/A`，macOS 的 `_NSGetExecutablePath`）换成我们的函数，答本机最新的 AE；没装 AE 就答 AE 2026 平常装在哪。只换它自己的，效果插件、给效果提供接口的通用插件、插件进程自己和别的库问到的还是真的（`stay/program.rs`，来自 #2839）。
 - 空闲时间里可以加效果、删、复制、排序、开关（`AEGP_ApplyEffect` 等），读写效果的参数和表达式：都经 BAE 的脚本，能撤销。它自己的窗口在响应按键时也算空闲时间。
+- 语言和效果名：AE 26.2.1 中文版（Mac，用自己写的小插件读的原始字节）对 `PF_AppGetLanguage` 答 `zh_CN`，`AEGP_GetEffectName`、`AEGP_GetEffectCategory` 给中文名，编码是 GB 2312，不是 UTF-8。常驻的插件先问语言，再按它决定怎么读名字，所以三样要一起对：BAE 的界面是中文时，对常驻插件照 AE 中文版答；是英文时答 `en_US` 和英文名。BAE 在 Mac 上写出来的字节和 AE 的 795 个名字逐个相同；有字写不出来的名字（第三方插件）整个换成匹配名；类别，和连匹配名都写不出来的，只留 ASCII 的字。不出问号。AE 藏起来的旧效果在 `_Obsolete` 类里，BAE 也这样说，FX Console 靠它不列。效果插件不变，永远听到英文。没量过的：Windows 上的 AE 中文版，和日文、英文系统配中文版 AE。
+- **菜单里点的先做完，再回答插件**：Windows 上插件可以拿到主窗口的菜单栏，按名字找到一项，用 `SendMessage(WM_COMMAND)` 点它；在 AE 里消息一回来，这一项就做完了。FX Console 加效果就是这样：点“效果”菜单里的那一项，数图层上的效果，没多出来才自己调 `AEGP_ApplyEffect`。BAE 的菜单命令要排队，还要等下一帧才真正改工程，所以有插件的脚本在等时，`Shell::finish_for_plug_ins` 先把排着的做完，不等画面（2026-12-29；0.2.7 的英文界面因此一次加上两个效果，中文界面因为菜单里的名字对不上，正好没事）。macOS 版 FX Console 不点菜单。
 - 几个图层一起选中时，比 AE 多做一步：AE 对“当前图层”（`AEGP_GetActiveLayer`）答空，只问这一个函数的插件就什么都不做（FX Console 写“No layer is selected.”；AE 26.2.1 上用鼠标、键盘 8 种选法都试过）。BAE 对常驻的插件答最先选中、又能加效果的那个；它往这个图层加效果时，别的选中图层也加（摄像机、灯光、锁住的跳过），以后它改这份效果的参数、开关、删除，别的也跟着，都是一步撤销。插件自己问过选中的图层（`AEGP_GetNewCollectionFromCompSelection`）的，照 AE 答。效果插件问时永远照 AE。没跟着的：调次序、复制。
 - 屏幕缩放：它的进程和 AE 一样声明按每个屏幕自己的像素算（per-monitor v2），不然 Windows 把它说的大小再放大一次。只给常驻插件的进程开，别的插件进程还没有。
 - 它崩了只停它自己，状态栏提示一次，这次不再启动；连着三次启动都很快崩掉的，等它或 BAE 更新了再试。
