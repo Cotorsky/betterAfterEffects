@@ -17,6 +17,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bae_ui::action::ids;
 use bae_ui::menu::{APP_MENU, MenuContext, MenuEntry, MenuItemSpec, MenuPos, MenuTree};
@@ -131,6 +132,26 @@ pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
     None
 }
 
+/// Items picked that the shell has not heard of yet: the system says it at once, the event
+/// loop a little later.
+static ON_THE_WAY: AtomicUsize = AtomicUsize::new(0);
+
+/// An item was picked: its event is sent.
+pub fn picked() {
+    ON_THE_WAY.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The event of an item that was picked is here.
+pub fn arrived() {
+    ON_THE_WAY.fetch_sub(1, Ordering::Relaxed);
+}
+
+/// Whether the event of one is still to come.
+#[cfg(any(target_os = "macos", windows))]
+pub fn on_the_way() -> bool {
+    ON_THE_WAY.load(Ordering::Relaxed) > 0
+}
+
 /// The key press to hand to the UI instead of running the item: its key
 /// equivalent (`chord`) fired on a press with other modifiers (`keys`).
 pub fn key_press_for_ui(
@@ -214,9 +235,11 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
         ("shell.window.history", panel("history", "History", 1)),
         (
             "shell.window.plugin_market",
+            // Beside AE's Extensions (the third group, its sixth line): below all the panels
+            // it was off the end of a screen of 1080 lines at 125 %.
             MenuItemSpec::new(&["Window"], "Plug-in Market...", ids::OPEN_PANEL)
                 .params(Invocation::plugin_market().params)
-                .group(10)
+                .group(2)
                 .order(7),
         ),
         (
@@ -1634,6 +1657,11 @@ mod tests {
         assert_eq!(chord("shell.file.save").as_deref(), Some("Cmd+S"));
         assert_eq!(chord("shell.file.save_as").as_deref(), Some("Cmd+Shift+S"));
         let window = titles(menu("Window"));
+        let extensions = window.iter().position(|t| t == "Extensions ▸").unwrap();
+        assert_eq!(
+            window[extensions - 1..extensions + 3],
+            ["---", "Extensions ▸", "Plug-in Market...", "---"]
+        );
         assert_eq!(
             window[window.len() - 7..],
             [

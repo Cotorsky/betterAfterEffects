@@ -70,6 +70,9 @@ pub struct Limits {
     pub part: f64,
     /// What must never be submitted at a time: Windows waits for two seconds.
     pub longest: f64,
+    /// Whether an effect is tried where the processor draws, too: only tests want that. No card
+    /// can hang there, and everything is slow.
+    pub software: bool,
 }
 
 impl Default for Limits {
@@ -78,6 +81,7 @@ impl Default for Limits {
             slowest: 7_600.0,
             part: 200e6,
             longest: 1.5e9,
+            software: false,
         }
     }
 }

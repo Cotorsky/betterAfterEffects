@@ -140,6 +140,99 @@ pub fn is_in_front() -> bool {
     false
 }
 
+/// Whether the user is at this program: a window of its own or of a process it started, such as
+/// that of a plug-in, is in front. Where the system does not say, they are.
+pub fn is_active() -> bool {
+    #[cfg(any(windows, target_os = "macos"))]
+    return match in_front() {
+        Front::Own => true,
+        Front::Of(program) => is_ours(&program),
+        Front::Unknown => cfg!(target_os = "macos"),
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    true
+}
+
+/// Those BAE starts lie beside it.
+#[cfg(any(windows, target_os = "macos"))]
+fn is_ours(program: &std::path::Path) -> bool {
+    static OWN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let folder = |path: &std::path::Path| Some(path.parent()?.to_string_lossy().to_lowercase());
+    let own = OWN.get_or_init(|| folder(&std::env::current_exe().ok()?));
+    own.is_some() && *own == folder(program)
+}
+
+/// Whose window is in front.
+#[cfg(any(windows, target_os = "macos"))]
+enum Front {
+    /// This process's.
+    Own,
+    /// Another program's.
+    Of(std::path::PathBuf),
+    Unknown,
+}
+
+#[cfg(windows)]
+fn in_front() -> Front {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
+    let mut name = [0_u16; 1024];
+    let mut length = name.len() as u32;
+    // SAFETY: plain questions about a window and a process that may be gone, which then fail; the
+    // handle is closed, and `length` is the room in `name`.
+    let known = unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &raw mut id);
+        if id == std::process::id() {
+            return Front::Own;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if process.is_null() {
+            return Front::Unknown;
+        }
+        let known = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            name.as_mut_ptr(),
+            &raw mut length,
+        );
+        CloseHandle(process);
+        known
+    };
+    if known == 0 {
+        return Front::Unknown;
+    }
+    use std::os::windows::ffi::OsStringExt as _;
+    Front::Of(std::ffi::OsString::from_wide(&name[..length as usize]).into())
+}
+
+#[cfg(target_os = "macos")]
+fn in_front() -> Front {
+    let front = objc2::rc::autoreleasepool(|_| {
+        use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+        // SAFETY: plain getters of AppKit's for any thread.
+        unsafe {
+            let all: Option<Retained<AnyObject>> = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let front: Option<Retained<AnyObject>> = msg_send![&*all?, frontmostApplication];
+            let front = front?;
+            let id: i32 = msg_send![&*front, processIdentifier];
+            if id == std::process::id() as i32 {
+                return Some(Front::Own);
+            }
+            let file: Option<Retained<AnyObject>> = msg_send![&*front, executableURL];
+            let path: Option<Retained<objc2_foundation::NSString>> = msg_send![&*file?, path];
+            Some(Front::Of(path?.to_string().into()))
+        }
+    });
+    front.unwrap_or(Front::Unknown)
+}
+
 /// Puts `window` (an HWND) of the process `pid` before this program's, which has to be the
 /// one in front: no other may do that. Windows only.
 pub fn bring_forward(pid: u32, window: usize) {
@@ -586,7 +679,8 @@ mod tests {
     #[test]
     fn a_working_child_uses_cpu_time_and_a_waiting_one_does_not() {
         let mut busy = std::process::Command::new("/bin/sh")
-            .args(["-c", "while :; do :; done"])
+            // (It ends with this process, however that ends.)
+            .args(["-c", "while kill -0 $PPID 2>/dev/null; do :; done"])
             .spawn()
             .unwrap();
         let mut idle = std::process::Command::new("/bin/sleep")

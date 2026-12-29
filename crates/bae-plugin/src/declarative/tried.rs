@@ -58,9 +58,12 @@ impl New {
         let folder = tempfile::tempdir().unwrap();
         let settings = PluginSettings::file(folder.path());
         let notices = Notices::default();
+        let mut trials = Trials::new(settings.clone(), notices.clone());
+        // (The machines the tests run on have no card.)
+        trials.limits.software = true;
         Self {
             _folder: folder,
-            trials: Trials::new(settings.clone(), notices.clone()),
+            trials,
             settings,
             notices,
         }
@@ -179,6 +182,25 @@ fn what_it_takes_is_written_down_and_not_asked_again() {
     let program = work.program(&gpu, None, FORMAT).unwrap();
     assert_eq!(program.most.get(), Some(&7.0));
     assert_eq!(new.tried(), [written]);
+}
+
+/// Where the processor draws no card can hang, and what is slow there is no fault of the effect.
+#[test]
+fn without_a_graphics_card_nothing_is_too_slow() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut new = New::nothing();
+    new.trials.limits.slowest = 1e-6;
+    new.trials.limits.software = false;
+    let (work, new) = new.effect(&shader(COUNTS));
+    let done = work.prewarm(&gpu, FORMAT);
+    if gpu.is_software() {
+        done.unwrap();
+        assert!(new.tried().is_empty() && new.notices.take().is_empty());
+    } else {
+        assert!(done.is_err());
+    }
 }
 
 /// A card that is busy with something else when an effect is tried does not make it a slow one.

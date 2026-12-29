@@ -10,6 +10,28 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// `market/catalog.signed` is what was published last. BAE comes with it and with the packages
+/// beside it, so they have to belong together: whoever changes one of ours publishes it again.
+#[test]
+fn what_bae_comes_with_was_signed() {
+    let folder = repository().join("market");
+    let text = std::fs::read_to_string(folder.join("catalog.signed")).unwrap();
+    let keys = bae_market::Source::bae().keys;
+    let catalog = bae_market::Catalog::read(&text, &keys).expect("signed by whom BAE believes");
+    let mut ours = 0;
+    for plugin in &catalog.plugins {
+        let package = &plugin.versions[0].package;
+        if package.url.starts_with("https://") {
+            continue;
+        }
+        let is = bae_update::signature::measure(&folder.join(&package.url)).unwrap();
+        assert_eq!(is, (package.size, package.sha256.clone()), "{}", plugin.id);
+        ours += 1;
+    }
+    let entries = std::fs::read_dir(folder.join("entries")).unwrap().count();
+    assert_eq!(ours, entries, "all of ours are in it");
+}
+
 #[test]
 fn our_own_plug_ins_are_complete() {
     let root = tempfile::tempdir().unwrap();

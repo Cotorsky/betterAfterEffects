@@ -126,13 +126,20 @@ pub struct ProjectPanel {
     collapsed: HashSet<PrimPath>,
     search: String,
     columns: Columns,
+    /// User-defined order of movable (non-fixed) columns by English title.
+    order: Vec<String>,
     /// Of the columns the user made wider or narrower.
     widths: std::collections::BTreeMap<String, f32>,
     /// While the edge of a column is dragged: how wide it was, and where it was taken.
     edge: Option<(f32, f32)>,
+    /// While a movable column header is dragged to reorder: `(title, grab_dx)`.
+    drag_column: Option<(&'static str, f32)>,
     thumbnail_grid: bool,
     /// Edit ▸ Find: focus the search field next frame.
     focus_search: bool,
+    /// Keeps the search filter suggestion popup alive for one pointer click
+    /// when the search field loses focus to a suggestion row.
+    suggestions_open: bool,
     rename: Option<(PrimPath, String)>,
     picks: crate::pick::Picks<PrimPath>,
     /// The pictures at the top, of the items that were selected.
@@ -174,6 +181,40 @@ pub(crate) const MISSING_FOOTAGE: &str = "Missing Footage";
 /// effect BAE does not have, or a font that is not installed.
 pub(crate) const MISSING_EFFECTS: &str = "Missing Effects";
 pub(crate) const MISSING_FONTS: &str = "Missing Fonts";
+/// AE reserved search keywords for usage state in the Project panel.
+pub(crate) const UNUSED: &str = "Unused";
+pub(crate) const USED: &str = "Used";
+
+/// Reserved quick-filter terms suggested beneath the Project panel search field
+/// (AE: typing `missing`, `unused`, `used`, etc.).
+const SEARCH_FILTERS: &[&str] = &[
+    MISSING_FOOTAGE,
+    MISSING_FONTS,
+    MISSING_EFFECTS,
+    UNUSED,
+    USED,
+];
+
+/// Quick-filter terms suggested beneath the Project panel search field.
+/// When `include_all` is true (e.g. clicking the search bar's filter icon), all
+/// presets are listed; otherwise non-empty input matches by English or
+/// localized substring unless it already equals a preset exactly.
+fn matching_search_filters(query_text: &str, include_all: bool) -> Vec<&'static str> {
+    let needle = query_text.trim().to_lowercase();
+    if include_all {
+        return SEARCH_FILTERS.to_vec();
+    }
+    if needle.is_empty() || SEARCH_FILTERS.iter().any(|term| is_search(&needle, term)) {
+        return Vec::new();
+    }
+    SEARCH_FILTERS
+        .iter()
+        .copied()
+        .filter(|term| {
+            term.to_lowercase().contains(&needle) || tr(term).to_lowercase().contains(&needle)
+        })
+        .collect()
+}
 
 /// Whether `item` has a proxy: `Some(true)` while it is used.
 fn proxy_state(stage: &Stage, item: &PrimPath) -> Option<bool> {
@@ -388,10 +429,68 @@ pub(crate) fn is_container(path: &PrimPath) -> bool {
 }
 
 impl ProjectPanel {
+    /// Columns in display order: fixed columns first (`Name`), followed by
+    /// movable columns in `self.order` and any remaining default columns.
+    fn ordered_columns(&self) -> Vec<&'static Column> {
+        let mut out: Vec<&'static Column> = COLUMNS.iter().filter(|c| c.fixed).collect();
+        for name in &self.order {
+            if let Some(col) = COLUMNS.iter().find(|c| !c.fixed && c.title == name)
+                && !out.iter().any(|existing| existing.title == col.title)
+            {
+                out.push(col);
+            }
+        }
+        for col in COLUMNS.iter().filter(|c| !c.fixed) {
+            if !out.iter().any(|existing| existing.title == col.title) {
+                out.push(col);
+            }
+        }
+        out
+    }
+
+    /// Move `dragged` before the `insert_before`-th visible movable column
+    /// (or after all visible movable columns when `insert_before == visible.len()`).
+    fn move_column(
+        &mut self,
+        dragged: &'static str,
+        visible: &[&'static str],
+        insert_before: usize,
+    ) {
+        let mut movable: Vec<String> = self
+            .ordered_columns()
+            .into_iter()
+            .filter(|c| !c.fixed)
+            .map(|c| c.title.to_owned())
+            .collect();
+        let Some(from) = movable.iter().position(|t| t == dragged) else {
+            return;
+        };
+        let target_title = visible.get(insert_before).copied();
+        // Dropping immediately before or after the dragged column itself is a no-op.
+        if let Some(vis_from) = visible.iter().position(|&t| t == dragged)
+            && (insert_before == vis_from || insert_before == vis_from + 1)
+        {
+            return;
+        }
+        let item = movable.remove(from);
+        let dest = match target_title {
+            Some(title) => movable
+                .iter()
+                .position(|t| t == title)
+                .unwrap_or(movable.len()),
+            None => movable.len(),
+        };
+        movable.insert(dest, item);
+        self.order = movable;
+    }
+
     /// The rows shown, filtered by the latest background scan for Missing Footage.
     fn rows(&self, stage: &Stage, effects: Option<&crate::effects::EffectRegistries>) -> Vec<Row> {
         let needle = self.search.trim().to_lowercase();
         let missing_footage = is_search(&needle, MISSING_FOOTAGE);
+        let unused_only = is_search(&needle, UNUSED);
+        let used_only = is_search(&needle, USED);
+        let by_use = unused_only || used_only;
         // The Find Missing searches look at files and effects: never cached.
         let cacheable = !missing_footage
             && !is_search(&needle, MISSING_EFFECTS)
@@ -410,7 +509,10 @@ impl ProjectPanel {
                 bae_model::Change::PrimMoved { from, .. } => Some(from),
                 _ => None,
             };
-            !in_a_comp(change.path()) || from.is_some_and(|p| !in_a_comp(p))
+            // (Used and Unused look at every layer: only again when one shows something else.)
+            by_use && bae_motion::cleanup::changes_use(change)
+                || !in_a_comp(change.path())
+                || from.is_some_and(|p| !in_a_comp(p))
         };
         if cacheable
             && let Some(c) = self.rows_cache.borrow_mut().as_mut()
@@ -430,7 +532,8 @@ impl ProjectPanel {
         } else {
             None
         };
-        let missing_only = missing_footage || missing_comps.is_some();
+        let used = by_use.then(|| bae_motion::cleanup::used_items(stage));
+        let structured_filter = missing_footage || missing_comps.is_some() || used.is_some();
         let matches = |c: &PrimPath, name: &str| {
             if let Some(comps) = &missing_comps {
                 comps.contains(c)
@@ -444,11 +547,13 @@ impl ProjectPanel {
                         .prim(c)
                         .and_then(|v| bae_model::AssetFile::from_prim(&v))
                         .is_some()
+            } else if let Some(used) = &used {
+                used.contains(c) == used_only
             } else {
                 needle.is_empty() || name.contains(&needle)
             }
         };
-        let needle = if missing_only {
+        let needle = if structured_filter {
             "\u{0}".to_owned()
         } else {
             needle.clone()
@@ -581,7 +686,9 @@ impl ProjectPanel {
             1 => tr(", used 1 time").to_owned(),
             n => tr(", used @0 times").replace("@0", &n.to_string()),
         };
-        let lines = info_lines(&item, comp.as_ref(), facts);
+        let status = crate::footage_status::FootageStatus::shared(ui.ctx()).latest();
+        let silent = status.unread_sound(path);
+        let lines = info_lines(&item, comp.as_ref(), facts, silent);
         let mut y = rect.top() + 7.5;
         let first = std::iter::once((format!("{name}{uses}"), color::TEXT_STRONG));
         for (text, ink) in first.chain(lines.into_iter().map(|l| (l, color::TEXT))) {
@@ -615,6 +722,7 @@ fn info_lines(
     item: &bae_model::PrimView<'_>,
     comp: Option<&query::CompInfo>,
     facts: Option<&crate::thumbnails::Facts>,
+    silent: Option<&bae_media::UnreadSound>,
 ) -> Vec<String> {
     use bae_media::AlphaMode;
     let mut lines = Vec::new();
@@ -674,7 +782,9 @@ fn info_lines(
     if let Some(codec) = &facts.codec {
         lines.push(codec_name(codec));
     }
-    if let Some((rate, bits, channels)) = facts.sound {
+    if let Some(sound) = silent {
+        lines.push(crate::footage_status::describe_sound(sound));
+    } else if let Some((rate, bits, channels)) = facts.sound {
         let channels = match channels {
             1 => tr("Mono").to_owned(),
             2 => tr("Stereo").to_owned(),
@@ -704,6 +814,7 @@ fn codec_name(codec: &str) -> String {
         "photoshop" => "Photoshop",
         "exr" => "OpenEXR",
         "webp" => "WebP",
+        "tga" => "Targa",
         short if short.len() <= 5 => return with_more(&short.to_uppercase(), more),
         other => other,
     };
@@ -908,7 +1019,10 @@ impl Panel for ProjectPanel {
 
     fn save_state(&self) -> Option<serde_json::Value> {
         Some(json!({
-            "columns": self.columns, "widths": self.widths, "thumbnail_grid": self.thumbnail_grid,
+            "columns": self.columns,
+            "order": self.order,
+            "widths": self.widths,
+            "thumbnail_grid": self.thumbnail_grid,
         }))
     }
 
@@ -947,17 +1061,94 @@ impl Panel for ProjectPanel {
         let selected_first = session.lock().selected_items.first().cloned();
         self.info_area(ui, cx, selected_first.as_ref());
 
-        ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            let field = widgets::search_field(
-                ui,
-                &mut self.search,
-                (ui.available_width() - 12.0).max(60.0),
-            );
-            if std::mem::take(&mut self.focus_search) {
-                field.request_focus();
+        let (search_well, search_field) = ui
+            .horizontal(|ui| {
+                ui.add_space(6.0);
+                let left = ui.cursor().left();
+                let top = ui.cursor().top();
+                let w = (ui.available_width() - 12.0).max(60.0);
+                let field = widgets::search_field(ui, &mut self.search, w);
+                if std::mem::take(&mut self.focus_search) {
+                    field.request_focus();
+                }
+                (Rect::from_min_size(pos2(left, top), vec2(w, 20.0)), field)
+            })
+            .inner;
+        // Clicking the magnifying-glass / chevron button on the left of the
+        // search bar toggles the full AE quick-filter menu (Missing Footage /
+        // Fonts / Effects, Unused, Used).
+        let icon_btn = Rect::from_min_size(search_well.min, vec2(27.0, search_well.height()));
+        let icon_resp = ui
+            .interact(
+                icon_btn,
+                ui.id().with("project_search_filter_menu"),
+                Sense::click(),
+            )
+            .labeled(egui::WidgetType::Button, tr("Search Filters"));
+        if icon_resp.clicked() {
+            self.suggestions_open = !self.suggestions_open;
+        }
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if escape {
+            self.suggestions_open = false;
+        }
+        let by_menu = self.suggestions_open && self.search.trim().is_empty();
+        let suggestions = matching_search_filters(&self.search, by_menu);
+        if suggestions.is_empty() {
+            self.suggestions_open = false;
+        }
+        let show_suggestions = !suggestions.is_empty()
+            && !escape
+            && (search_field.has_focus() || self.suggestions_open);
+        if show_suggestions {
+            let popup_w = search_well.width().max(140.0);
+            let mut picked: Option<&'static str> = None;
+            let area = egui::Area::new(ui.id().with("project_search_suggestions"))
+                .order(egui::Order::Foreground)
+                .movable(false)
+                .fixed_pos(pos2(search_well.left(), search_well.bottom() + 2.0))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style())
+                        .fill(color::PANEL)
+                        .stroke(egui::Stroke::new(1.0, color::DIVIDER))
+                        .inner_margin(egui::Margin::symmetric(2, 2))
+                        .show(ui, |ui| {
+                            ui.set_min_width(popup_w - 6.0);
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            for term in &suggestions {
+                                let label = tr(term);
+                                let resp = ui
+                                    .add_sized(
+                                        vec2(popup_w - 6.0, 20.0),
+                                        egui::Button::new(label)
+                                            .fill(egui::Color32::TRANSPARENT)
+                                            .stroke(egui::Stroke::NONE),
+                                    )
+                                    .labeled(egui::WidgetType::Button, label);
+                                if resp.clicked() {
+                                    picked = Some(*term);
+                                }
+                            }
+                        });
+                });
+            if let Some(term) = picked {
+                self.search = tr(term).to_owned();
+                self.suggestions_open = false;
+            } else {
+                let pointer_in_popup = ui
+                    .ctx()
+                    .pointer_latest_pos()
+                    .is_some_and(|p| area.response.rect.contains(p));
+                let clicked_outside = ui.input(|i| {
+                    i.pointer.primary_clicked()
+                        && i.pointer.interact_pos().is_some_and(|p| {
+                            !search_well.contains(p) && !area.response.rect.contains(p)
+                        })
+                });
+                self.suggestions_open =
+                    !clicked_outside && (search_field.has_focus() || by_menu || pointer_in_popup);
             }
-        });
+        }
         ui.add_space(7.0);
 
         let width = ui.available_width();
@@ -1001,7 +1192,7 @@ impl Panel for ProjectPanel {
         // 16 pt gutter for folder twirls comes first.
         let mut x = 16.0;
         let mut cells = Vec::new();
-        for col in COLUMNS {
+        for col in self.ordered_columns() {
             if self.columns.visible(col) {
                 let width = self.widths.get(col.title).copied().unwrap_or(col.width);
                 cells.push((col, x, width));
@@ -1013,14 +1204,21 @@ impl Panel for ProjectPanel {
         let (head, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
         ui.painter().hline(head.x_range(), head.top() + 0.5, egui::Stroke::new(1.0, color::FIELD));
         ui.painter().hline(head.x_range(), head.bottom() - 0.5, egui::Stroke::new(1.0, color::FIELD));
+        let mut drop_move: Option<(&'static str, usize)> = None;
         for &(col, x, width) in &cells {
             let r = Rect::from_min_size(pos2(head.left()+x, head.top()), vec2(width, head.height()));
+            let being_dragged = self.drag_column.is_some_and(|(t, _)| t == col.title);
+            if being_dragged {
+                ui.painter().rect_filled(r, 0.0, color::FIELD);
+            }
             // The divider at each column's left edge.
             ui.painter().vline(r.left() + 0.5, (r.top() + 5.0)..=(r.bottom() - 5.0), egui::Stroke::new(1.0, color::FIELD_BORDER));
+            let ink = if being_dragged { color::TEXT_DISABLED } else { color::TEXT };
+            let icon_ink = if being_dragged { color::ICON_DIM } else { color::ICON };
             if col.title == "Label" {
-                icons::paint(ui.painter(), Rect::from_center_size(r.center() + vec2(1.0, 0.0), vec2(13.0,13.0)), Icon::Tag, color::ICON);
+                icons::paint(ui.painter(), Rect::from_center_size(r.center() + vec2(1.0, 0.0), vec2(13.0,13.0)), Icon::Tag, icon_ink);
             } else {
-                widgets::clipped_text(ui.painter(), r.left_center()+vec2(7.0,0.0), tr(col.title), theme::small(), color::TEXT, width - 9.0);
+                widgets::clipped_text(ui.painter(), r.left_center()+vec2(7.0,0.0), tr(col.title), theme::small(), ink, width - 9.0);
             }
             // Sorted by name (AE's default): the arrow at the column's right.
             if col.title == "Name" {
@@ -1031,13 +1229,119 @@ impl Panel for ProjectPanel {
                     egui::Stroke::NONE,
                 ));
             }
-            let visible = r.intersect(ui.clip_rect()).intersect(panel_rect);
+            // Shrink movable column hit rect horizontally so the 7 pt column
+            // resize handles on both edges never compete with header drags.
+            let body = if col.fixed {
+                r
+            } else {
+                let inset = 4.0_f32.min((r.width() - 4.0).max(0.0) * 0.5);
+                Rect::from_min_max(pos2(r.left() + inset, r.top()), pos2(r.right() - inset, r.bottom()))
+            };
+            let visible = body.intersect(ui.clip_rect()).intersect(panel_rect);
             if visible.is_positive() {
                 let name = bae_ui::a11y::context(&[tr("Project Columns"), tr(col.title)]);
-                let resp = ui.interact(visible, ui.id().with(col.title), Sense::click())
+                let sense = if col.fixed { Sense::click() } else { Sense::click_and_drag() };
+                let resp = ui.interact(visible, ui.id().with(col.title), sense)
                     .labeled(egui::WidgetType::Button, &name);
+                if !col.fixed && resp.drag_started_by(egui::PointerButton::Primary) {
+                    let grab_dx = ui
+                        .input(|i| i.pointer.press_origin())
+                        .map_or(width * 0.5, |p| (p.x - r.left()).clamp(0.0, width));
+                    self.drag_column = Some((col.title, grab_dx));
+                }
                 common::context_menu(&resp, &mut |ui| self.columns.header_menu(ui, COLUMNS, col));
             }
+        }
+        // Escape gives a column that is dragged back.
+        if self.drag_column.is_some()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.drag_column = None;
+        }
+        // Active column reorder drag: draw insertion bar + floating header ghost,
+        // and commit the new order on pointer release.
+        if let Some((drag_title, grab_dx)) = self.drag_column {
+            let movable_cells: Vec<(&'static Column, f32, f32)> = cells
+                .iter()
+                .copied()
+                .filter(|(c, ..)| !c.fixed)
+                .collect();
+            if let Some(pointer) = ui.ctx().pointer_latest_pos()
+                && !movable_cells.is_empty()
+            {
+                let mut best_idx = 0usize;
+                let mut best_x = head.left() + movable_cells[0].1;
+                let mut best_dist = (pointer.x - best_x).abs();
+                for (i, &(_, cx_off, cw)) in movable_cells.iter().enumerate() {
+                    let edge_x = head.left() + cx_off + cw;
+                    let dist = (pointer.x - edge_x).abs();
+                    if dist < best_dist {
+                        best_dist = dist;
+                        best_idx = i + 1;
+                        best_x = edge_x;
+                    }
+                }
+                let overlay = ui.ctx().layer_painter(egui::LayerId::new(
+                    egui::Order::Foreground,
+                    ui.id().with("project_column_drag_overlay"),
+                ));
+                overlay.vline(
+                    best_x,
+                    head.y_range(),
+                    egui::Stroke::new(2.0, color::ACCENT),
+                );
+                overlay.circle_filled(pos2(best_x, head.top() + 2.0), 3.0, color::ACCENT);
+                let drag_w = movable_cells
+                    .iter()
+                    .find(|(c, ..)| c.title == drag_title)
+                    .map_or(72.0, |&(_, _, cw)| cw);
+                let ghost = Rect::from_min_size(
+                    pos2(pointer.x - grab_dx, head.top()),
+                    vec2(drag_w, head.height()),
+                );
+                overlay.rect_filled(
+                    ghost,
+                    2.0,
+                    color::PANEL.gamma_multiply(0.86),
+                );
+                overlay.rect_stroke(
+                    ghost,
+                    2.0,
+                    egui::Stroke::new(1.0, color::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+                if drag_title == "Label" {
+                    icons::paint(
+                        &overlay,
+                        Rect::from_center_size(ghost.center() + vec2(1.0, 0.0), vec2(13.0, 13.0)),
+                        Icon::Tag,
+                        color::TEXT_STRONG,
+                    );
+                } else {
+                    widgets::clipped_text(
+                        &overlay,
+                        ghost.left_center() + vec2(7.0, 0.0),
+                        tr(drag_title),
+                        theme::small(),
+                        color::TEXT_STRONG,
+                        drag_w - 9.0,
+                    );
+                }
+                if !ui.input(|i| i.pointer.primary_down()) {
+                    drop_move = Some((drag_title, best_idx));
+                    self.drag_column = None;
+                }
+            } else if !ui.input(|i| i.pointer.primary_down()) {
+                self.drag_column = None;
+            }
+        }
+        if let Some((drag_title, insert_before)) = drop_move {
+            let visible: Vec<&'static str> = cells
+                .iter()
+                .filter(|(c, ..)| !c.fixed)
+                .map(|(c, ..)| c.title)
+                .collect();
+            self.move_column(drag_title, &visible, insert_before);
         }
         // Their right edges are dragged.
         for &(col, x, width) in &cells {
@@ -1214,10 +1518,14 @@ impl Panel for ProjectPanel {
                     // which folders it is in where they are deeper than the row shows.
                     let shown = whole && deep >= row.depth as f32 * 19.0;
                     let on_name = || ui.ctx().pointer_latest_pos().is_some_and(|at| column.contains(at));
-                    if resp.hovered() && (unavailable.is_some() || !shown && on_name()) {
+                    let silent = files.unread_sound(&row.path);
+                    let is_said = unavailable.is_some() || silent.is_some();
+                    if resp.hovered() && (is_said || !shown && on_name()) {
                         let place = (!shown).then(|| place_of(stage, &row.path));
                         let why = unavailable.map(crate::footage_status::Unavailable::describe);
-                        let lines: Vec<String> = place.into_iter().chain(why).collect();
+                        let silent = silent.map(crate::footage_status::describe_sound);
+                        let lines: Vec<String> =
+                            place.into_iter().chain(why).chain(silent).collect();
                         resp.clone().on_hover_text(lines.join("\n"));
                     }
                     for &(col, x, width) in &cells {
@@ -1556,6 +1864,11 @@ impl Panel for ProjectPanel {
             self.focus_search = true;
             return true;
         }
+        // File ▸ Close here is Close Project (AE), which asks first about what is not saved.
+        if action.id == bae_ui::action::ids::CLOSE_PANEL {
+            cx.invoke(bae_ui::action::ids::CLOSE_PROJECT);
+            return true;
+        }
         // Down / Up (with Shift, all up to there): the next / previous row; Right / Left: open
         // / close the selected folders (AE's Project panel).
         if matches!(
@@ -1703,6 +2016,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "BAE cannot read this file. Colour bars are shown instead.",
         "BAE 无法读取此文件，显示为彩条。",
     ),
+    ("Its sound cannot be read.", "声音读不了。"),
+    ("Its sound cannot be read: {kind}.", "声音读不了：{kind}。"),
+    ("The decoder component can read it.", "装上解码组件就能读。"),
+    ("Dolby Digital (AC-3)", "杜比（AC-3）"),
+    ("Dolby Digital Plus (E-AC-3)", "杜比（E-AC-3）"),
+    ("Apple Lossless (ALAC)", "Apple 无损（ALAC）"),
     // Footer: the project color depth button opens Project Settings.
     // Project panel
     ("Name", "名称"),
@@ -1748,19 +2067,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Hide This", "隐藏此项"),
     ("Rename This...", "重命名此项..."),
     ("Columns", "列数"),
-    // The lines beside the thumbnail (AE 26 zh_CN).
+    ("Unused", "未使用"),
+    ("Used", "已使用"),
+    ("Search Filters", "搜索筛选"),
+    // The lines beside the thumbnail (AE 26 zh_CN). (The depths, "Mono" and "Stereo": `dialogs/zh.rs`.)
     (", used 1 time", "，使用了 1 次"),
     (", used @0 times", "，使用了 @0 次"),
-    ("Millions of Colors", "数百万种颜色"),
-    ("Millions of Colors+", "数百万种以上颜色"),
-    ("Trillions of Colors", "数万亿种颜色"),
-    ("Trillions of Colors+", "数万亿种以上颜色"),
-    ("Floating Point", "浮点"),
-    ("Floating Point+", "浮点+"),
     (" (Straight)", "（直线）"),
     (" (Premultiplied)", "（预乘）"),
-    ("Mono", "单声道"),
-    ("Stereo", "立体声"),
     ("@0 bit", "@0 位"),
     ("@0 channels", "@0 声道"),
 ];
@@ -1775,10 +2089,258 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
             let mut panel = ProjectPanel::default();
             if let Some(s) = spawn.state {
                 panel.columns = serde_json::from_value(s["columns"].clone()).unwrap_or_default();
+                panel.order = serde_json::from_value(s["order"].clone()).unwrap_or_default();
                 panel.widths = serde_json::from_value(s["widths"].clone()).unwrap_or_default();
                 panel.thumbnail_grid = s["thumbnail_grid"].as_bool().unwrap_or_default();
             }
             Box::new(panel)
         }),
     );
+}
+
+#[cfg(test)]
+mod search_filter_tests {
+    use super::*;
+    use bae_app::Resources;
+    use bae_model::{AuthorId, CommandRegistry};
+    use bae_ui::{Panel, PanelContext, PanelId, PanelRequests};
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+
+    struct LocalHarness {
+        stage: Stage,
+        reg: CommandRegistry,
+        author: AuthorId,
+        resources: Resources,
+        ctx: egui::Context,
+    }
+
+    impl LocalHarness {
+        fn new() -> Self {
+            let mut reg = CommandRegistry::with_builtins();
+            bae_motion::register_commands(&mut reg);
+            let mut resources = Resources::new();
+            resources.insert(SharedSession::default());
+            let ctx = bae_ui::testing::ctx_with_fonts();
+            ctx.enable_accesskit();
+            Self {
+                stage: Stage::new(),
+                reg,
+                author: AuthorId::new("user:test").unwrap(),
+                resources,
+                ctx,
+            }
+        }
+
+        fn run(&mut self, id: &str, params: serde_json::Value) -> serde_json::Value {
+            self.reg
+                .execute(&mut self.stage, &self.author, id, params)
+                .unwrap_or_else(|e| panic!("{id}: {e}"))
+                .output
+        }
+    }
+
+    fn run_panel(
+        h: &LocalHarness,
+        panel: &mut ProjectPanel,
+        events: Vec<Event>,
+    ) -> egui::FullOutput {
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("project");
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420.0, 520.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = h.ctx.run_ui(raw, |ui| {
+            let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
+            let mut cx = PanelContext::new(&id, "project", stage, author, resources, &mut requests);
+            panel.ui(ui, &mut cx);
+        });
+        out.textures_delta.clear();
+        out
+    }
+
+    fn node_center(out: &egui::FullOutput, label: &str) -> Option<Pos2> {
+        let tree = out.platform_output.accesskit_update.as_ref()?;
+        tree.nodes.iter().find_map(|(_, n)| {
+            (n.label() == Some(label))
+                .then(|| {
+                    n.bounds()
+                        .map(|b| pos2(((b.x0 + b.x1) * 0.5) as f32, ((b.y0 + b.y1) * 0.5) as f32))
+                })
+                .flatten()
+        })
+    }
+
+    #[test]
+    fn project_search_filters_used_and_unused_items_live() {
+        let mut h = LocalHarness::new();
+        let dir = tempfile::tempdir().unwrap();
+        let used_file = dir.path().join("used.mov");
+        let unused_file = dir.path().join("unused.mov");
+        std::fs::write(&used_file, b"a").unwrap();
+        std::fs::write(&unused_file, b"b").unwrap();
+
+        let comp = PrimPath::new(
+            h.run(
+                "comp.create",
+                json!({"width": 320, "height": 180, "name": "Main"}),
+            )["path"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        let imported = h.run(
+            "item.import",
+            json!({"files": [{"path": used_file}, {"path": unused_file}]}),
+        );
+        let used_item = PrimPath::new(imported["items"][0].as_str().unwrap()).unwrap();
+        let unused_item = PrimPath::new(imported["items"][1].as_str().unwrap()).unwrap();
+
+        h.run(
+            "layer.create",
+            json!({"comp": comp, "kind": "footage", "source": used_item}),
+        );
+
+        let mut panel = ProjectPanel {
+            search: "unused".into(),
+            ..Default::default()
+        };
+        let unused_rows = panel.shown_items(&h.stage, None);
+        assert!(unused_rows.contains(&unused_item), "{unused_rows:?}");
+        assert!(unused_rows.contains(&comp), "{unused_rows:?}");
+        assert!(!unused_rows.contains(&used_item), "{unused_rows:?}");
+
+        panel.search = "Used".into();
+        let used_rows = panel.shown_items(&h.stage, None);
+        assert!(used_rows.contains(&used_item), "{used_rows:?}");
+        assert!(!used_rows.contains(&unused_item), "{used_rows:?}");
+        assert!(!used_rows.contains(&comp), "{used_rows:?}");
+
+        // Adding unused_item to the comp updates the filter immediately without stale cache.
+        h.run(
+            "layer.create",
+            json!({"comp": comp, "kind": "footage", "source": unused_item}),
+        );
+        panel.search = "Unused".into();
+        let unused_after = panel.shown_items(&h.stage, None);
+        assert!(!unused_after.contains(&unused_item), "{unused_after:?}");
+        panel.search = "Used".into();
+        let used_after = panel.shown_items(&h.stage, None);
+        assert!(used_after.contains(&unused_item), "{used_after:?}");
+
+        // Which items are used is worked out again when a layer comes, goes or shows something
+        // else, not on every step of a drag.
+        let used = |panel: &mut ProjectPanel, stage: &Stage| {
+            // (A row that is not there shows whether the rows were made anew.)
+            let mut kept = panel.rows_cache.borrow_mut();
+            kept.as_mut().unwrap().rows.clear();
+            drop(kept);
+            panel.shown_items(stage, None).len()
+        };
+        let layers = bae_motion::query::comp_layers(&h.stage, &comp);
+        let at = json!({"type": "vec3", "value": [1.0, 2.0, 0.0]});
+        let moved = json!({"path": layers[0], "attr": "transform:position", "value": at});
+        h.run("attr.set", moved);
+        assert_eq!(used(&mut panel, &h.stage), 0, "looked at every layer again");
+        h.run("layer.delete", json!({"layers": [layers[0]]}));
+        assert_eq!(used(&mut panel, &h.stage), 1);
+    }
+
+    #[test]
+    fn typing_missing_shows_filter_suggestions_and_clicking_applies_filter() {
+        let mut h = LocalHarness::new();
+        let dir = tempfile::tempdir().unwrap();
+        let present = dir.path().join("present.mov");
+        let missing = dir.path().join("gone.mov");
+        std::fs::write(&present, b"ok").unwrap();
+        std::fs::write(&missing, b"gone").unwrap();
+        let imported = h.run(
+            "item.import",
+            json!({"files": [{"path": present}, {"path": missing}]}),
+        );
+        let present_item = PrimPath::new(imported["items"][0].as_str().unwrap()).unwrap();
+        let missing_item = PrimPath::new(imported["items"][1].as_str().unwrap()).unwrap();
+        std::fs::remove_file(&missing).unwrap();
+
+        let mut panel = ProjectPanel {
+            focus_search: true,
+            ..Default::default()
+        };
+        // Focus the search field and type "missing".
+        let _ = run_panel(&h, &mut panel, Vec::new());
+        let _ = run_panel(&h, &mut panel, vec![Event::Text("missing".into())]);
+        // Settle the foreground popup's layout pass before reading widget bounds.
+        let out = run_panel(&h, &mut panel, Vec::new());
+        assert_eq!(panel.search, "missing");
+
+        let mf_pos = node_center(&out, MISSING_FOOTAGE).expect("Missing Footage suggestion");
+        assert!(node_center(&out, MISSING_FONTS).is_some());
+        assert!(node_center(&out, MISSING_EFFECTS).is_some());
+
+        // Clicking "Missing Footage" fills the search field and closes the popup.
+        let click = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = run_panel(&h, &mut panel, vec![Event::PointerMoved(mf_pos)]);
+        let _ = run_panel(
+            &h,
+            &mut panel,
+            vec![Event::PointerMoved(mf_pos), click(mf_pos, true)],
+        );
+        let _ = run_panel(
+            &h,
+            &mut panel,
+            vec![Event::PointerMoved(mf_pos), click(mf_pos, false)],
+        );
+        assert_eq!(panel.search, MISSING_FOOTAGE);
+        let after = run_panel(&h, &mut panel, Vec::new());
+        assert!(
+            node_center(&after, MISSING_FONTS).is_none(),
+            "suggestion popup should close once a filter is picked"
+        );
+
+        // Wait briefly for FootageStatus background check to report missing file.
+        let started = std::time::Instant::now();
+        let shown = loop {
+            let _ = run_panel(&h, &mut panel, Vec::new());
+            let items = panel.shown_items(&h.stage, None);
+            if items.contains(&missing_item) {
+                break items;
+            }
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(5),
+                "{items:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(shown.contains(&missing_item));
+        assert!(!shown.contains(&present_item));
+
+        // Clearing search and clicking the search bar's filter icon shows all 5 presets.
+        panel.search.clear();
+        let cleared = run_panel(&h, &mut panel, Vec::new());
+        let icon_pos = node_center(&cleared, "Search Filters").expect("Search Filters button");
+        let _ = run_panel(&h, &mut panel, vec![Event::PointerMoved(icon_pos)]);
+        let _ = run_panel(
+            &h,
+            &mut panel,
+            vec![Event::PointerMoved(icon_pos), click(icon_pos, true)],
+        );
+        let _ = run_panel(
+            &h,
+            &mut panel,
+            vec![Event::PointerMoved(icon_pos), click(icon_pos, false)],
+        );
+        let menu = run_panel(&h, &mut panel, Vec::new());
+        for preset in SEARCH_FILTERS {
+            assert!(
+                node_center(&menu, preset).is_some(),
+                "filter menu should list {preset}"
+            );
+        }
+    }
 }

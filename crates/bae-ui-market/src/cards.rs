@@ -129,9 +129,11 @@ impl MarketPanel {
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
         let ui = &mut ui;
         ui.add_space(12.0);
-        if let Some(problem) = &offline {
-            let date = catalog.as_ref().map(|c| c.published.as_str());
-            offline_ui(ui, service, problem, date);
+        if let Some(offline) = &offline {
+            match catalog.as_ref().map(|c| c.published.as_str()) {
+                Some(date) if offline.away => away_ui(ui, service, date),
+                date => offline_ui(ui, service, &offline.why, date),
+            }
         }
         let address = Address::parse(&self.search);
         let is_address = !matches!(address, Ok(None));
@@ -307,6 +309,20 @@ pub(crate) fn empty(ui: &Ui, text: &str) {
         theme::body(),
         color::TEXT_DIM,
     );
+}
+
+/// The market does not answer, and there is one to show: a line says of when it is.
+fn away_ui(ui: &mut Ui, service: &Arc<Service>, date: &str) {
+    let text = tr("GitHub cannot be reached now. This is the list of {date}.");
+    let text = egui::RichText::new(text.replace("{date}", date));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.label(text.font(theme::small()).color(color::TEXT_DIM));
+        if widgets::link(ui, tr("Try Again")).clicked() {
+            service.look();
+        }
+    });
+    ui.add_space(8.0);
 }
 
 /// The market does not answer: why, how old what is shown is, and trying again.

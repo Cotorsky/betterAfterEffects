@@ -144,7 +144,7 @@ fn signed(json: &str, number: u64, seed: [u8; 32]) -> Result<String> {
 }
 
 /// The number and the catalog in what was published before.
-fn read(text: &str) -> Option<(u64, Value)> {
+pub(crate) fn read(text: &str) -> Option<(u64, Value)> {
     let json = &text[text.find("\n{")? + 1..];
     let catalog: Value = serde_json::from_str(json).ok()?;
     Some((catalog["number"].as_u64()?, catalog))
@@ -202,7 +202,7 @@ fn entries(dir: &Path) -> Result<Vec<Value>> {
 }
 
 /// That a file kept in the folder is the one the entry speaks of.
-fn here(dir: &Path, remote: &Value) -> Result<()> {
+pub(crate) fn here(dir: &Path, remote: &Value) -> Result<()> {
     let url = remote["url"].as_str().context("a file without a url")?;
     if url.starts_with("https://") {
         return Ok(());

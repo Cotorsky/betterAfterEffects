@@ -15,6 +15,8 @@ use bae_plugin::PluginRuntime;
 
 /// A catalog that old is asked for again when the panel is shown.
 const FRESH: Duration = Duration::from_secs(30 * 60);
+/// The same while nobody answers: the net may be back.
+pub const AGAIN: Duration = Duration::from_secs(60);
 /// New versions are looked for by themselves this often.
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Pictures are fetched this many at a time.
@@ -64,13 +66,34 @@ pub struct Asked {
     job: String,
 }
 
+/// Why what is shown is not of now.
+#[derive(Clone)]
+pub struct Offline {
+    pub why: String,
+    /// Nobody has a newer one, and that is all: nothing is wrong with what is shown.
+    pub away: bool,
+}
+
+impl Offline {
+    fn of(problem: &Problem) -> Self {
+        use bae_update::Problem::NoConnection;
+        Self {
+            why: problem.sentence(),
+            away: matches!(
+                problem,
+                Problem::Fetching(NoConnection(_)) | Problem::NoCatalog
+            ),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     pub catalog: Option<Arc<Catalog>>,
     /// The catalog is being asked for.
     pub looking: bool,
     /// Why the one shown is an old one, or none.
-    pub offline: Option<String>,
+    pub offline: Option<Offline>,
     looked: Option<Instant>,
     pub installed: Arc<Vec<Installed>>,
     pub updates: Arc<Vec<Update>>,
@@ -179,7 +202,12 @@ impl Service {
     /// The panel is shown: asks for the catalog when there is none or an old one.
     pub fn shown(self: &Arc<Self>) {
         let state = self.state();
-        let fresh = state.looked.is_some_and(|t| t.elapsed() < FRESH);
+        let wait = if state.offline.is_some() {
+            AGAIN
+        } else {
+            FRESH
+        };
+        let fresh = state.looked.is_some_and(|t| t.elapsed() < wait);
         drop(state);
         if !fresh {
             self.look();
@@ -196,7 +224,7 @@ impl Service {
         drop(state);
         self.thread("bae-market-look", |me| {
             let problem = me.refresh();
-            me.state().offline = problem.map(|p| p.sentence());
+            me.state().offline = problem.as_ref().map(Offline::of);
             me.told();
         });
     }
@@ -233,7 +261,7 @@ impl Service {
         }
         self.thread("bae-market-look", |me| {
             let problem = me.refresh();
-            me.state().offline = problem.map(|p| p.sentence());
+            me.state().offline = problem.as_ref().map(Offline::of);
             me.told();
             if me.automatic.load(Ordering::Relaxed) {
                 me.bring_up_to_date();
