@@ -668,7 +668,9 @@ pub fn move_opinions(
         None => spec.attrs.keys().map(|n| n.to_string()).collect(),
     };
     for name in names {
-        let a = spec.attrs[&name].clone();
+        // (Only an expression, over a value there: with that value.)
+        let whole = tx.stage().made_whole(from, path, &name);
+        let a = whole.unwrap_or_else(|| spec.attrs[&name].clone());
         tx.apply_to(
             to,
             Op::SetAttr {

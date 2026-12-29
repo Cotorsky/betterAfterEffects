@@ -185,9 +185,10 @@ fn set_aside(
     else {
         return Ok(());
     };
+    let whole = tx.stage().made_whole(proposal, path, attr);
     let kept = Kept {
         into: into.clone(),
-        spec,
+        spec: whole.unwrap_or(spec),
     };
     tx.apply_to(
         proposal,
