@@ -260,6 +260,58 @@ fn a_package_its_author_has_is_found_beside_the_catalog_when_they_are_away() {
     assert_eq!(world.install(), Ok(Done::Installed));
 }
 
+/// The second address is for where the first does not answer or does not have something: nobody
+/// waits for it otherwise, whether it is away, keeps quiet or has other things there.
+#[test]
+fn a_second_address_that_is_away_holds_nothing_up() {
+    let world = World::new();
+    world.enter("1.0.0", false);
+    world.publish(1, "{}");
+    // Whoever connects to it gets no answer.
+    let quiet = TcpListener::bind("127.0.0.1:0").unwrap();
+    quiet.set_nonblocking(true).unwrap();
+    let port = quiet.local_addr().unwrap().port();
+    let user = |name: &str, second: String| {
+        let dirs = AppDirs::under_root(world.root.path().join(name));
+        dirs.create_all().unwrap();
+        let first = format!("{}/catalog.signed", world.server.url);
+        let source = Source {
+            name: "test".into(),
+            addresses: vec![first, format!("{second}/catalog.signed")],
+            keys: vec![public_key(SEED)],
+            github: "https://127.0.0.1:9".into(),
+        };
+        Market::new(&dirs, source)
+    };
+    let never = AtomicBool::new(false);
+    let began = std::time::Instant::now();
+    for (name, second) in [
+        ("quiet", format!("http://127.0.0.1:{port}")),
+        ("away", "http://127.0.0.1:9".into()),
+        ("other", format!("{}/other", world.server.url)),
+    ] {
+        let market = user(name, second);
+        let catalog = market.look().unwrap();
+        let listing = catalog.get(ID).unwrap();
+        (market.picture(listing.cover.as_ref().unwrap(), &never)).unwrap();
+        (market.fetch(listing, listing.newest().unwrap(), &never, &|_| {})).unwrap();
+    }
+    assert!(began.elapsed() < std::time::Duration::from_secs(8));
+    assert!(quiet.accept().is_err(), "nobody asked it");
+
+    // What the first does not have is asked for there, and what the first said is what is told.
+    let market = user("without", "http://127.0.0.1:9".into());
+    let catalog = market.look().unwrap();
+    let mut cover = catalog.get(ID).unwrap().cover.clone().unwrap();
+    cover.url = "pictures/none.png".into();
+    cover.sha256 = "0".repeat(64);
+    let said = market.picture(&cover, &never);
+    let Err(Problem::Fetching(problem)) = said else {
+        panic!("{said:?}");
+    };
+    assert_eq!(problem, bae_update::Problem::NoPackage);
+}
+
 #[test]
 fn what_is_not_what_was_listed_is_not_installed() {
     let world = World::new();

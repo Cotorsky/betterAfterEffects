@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use bae_platform::AppDirs;
+use bae_platform::links::REPOSITORY;
 use bae_platform::settings::write_atomic;
 use bae_update::signature::{from_hex, measure};
 use bae_update::{Problem as Fetching, fetch};
@@ -13,15 +14,18 @@ use crate::catalog::{Catalog, Listing, Release, Remote, Withdrawn, Words};
 use crate::github::Found;
 use crate::{Done, Installed, Level, Origin, Problem, Staged, Store};
 
-/// Where the catalog is. The next one is asked when one does not answer; all of them serve the
-/// same signed file. One more is one more line.
-pub const CATALOGS: &[&str] = &[
-    // (A branch of its own: nobody but the machines that publish write there. It cannot be called
-    // `market` while there are branches `market/…`.)
-    "https://raw.githubusercontent.com/FELIXDAD/betterAfterEffects/market-catalog/catalog.signed",
-    // For where GitHub does not answer. It has the packages of others, too.
-    "https://rimlight.studio/bae/market/catalog.signed",
-];
+/// Where the catalog is. The next one is asked only when one does not answer or does not have it;
+/// all of them serve the same signed file. One more is one more line.
+fn catalogs() -> Vec<String> {
+    let repository = REPOSITORY.trim_start_matches("https://github.com/");
+    vec![
+        // (A branch of its own: nobody but the machines that publish write there. It cannot be
+        // called `market` while there are branches `market/…`.)
+        format!("https://raw.githubusercontent.com/{repository}/market-catalog/catalog.signed"),
+        // For where GitHub does not answer. It has the packages of others, too.
+        "https://rimlight.studio/bae/market/catalog.signed".to_owned(),
+    ]
+}
 
 /// Whose catalogs count. The private half is with whoever publishes (`cargo xtask market`); it
 /// is another key than that of BAE's releases.
@@ -47,16 +51,14 @@ impl Source {
         // (Another only in a program that was compiled to try it, as in `bae_update`.)
         const ADDRESS: Option<&str> = option_env!("BAE_MARKET_CATALOG");
         const KEY: Option<&str> = option_env!("BAE_MARKET_KEY");
-        let (addresses, keys) = match (&ADDRESS, &KEY) {
-            (Some(address), Some(key)) => {
-                (std::slice::from_ref(address), std::slice::from_ref(key))
-            }
-            _ => (CATALOGS, KEYS),
+        let (addresses, keys) = match (ADDRESS, KEY) {
+            (Some(address), Some(key)) => (vec![address.to_owned()], vec![key]),
+            _ => (catalogs(), KEYS.to_vec()),
         };
         let key = |key: &&str| from_hex(key)?.try_into().ok();
         Self {
             name: "bae".into(),
-            addresses: addresses.iter().map(|a| (*a).to_owned()).collect(),
+            addresses,
             keys: keys.iter().filter_map(key).collect(),
             github: "https://github.com".into(),
         }
