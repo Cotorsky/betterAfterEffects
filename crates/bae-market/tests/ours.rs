@@ -15,9 +15,7 @@ fn repository() -> PathBuf {
 #[test]
 fn what_bae_comes_with_was_signed() {
     let folder = repository().join("market");
-    let Ok(text) = std::fs::read_to_string(folder.join("catalog.signed")) else {
-        return;
-    };
+    let text = std::fs::read_to_string(folder.join("catalog.signed")).unwrap();
     let keys = bae_market::Source::bae().keys;
     let catalog = bae_market::Catalog::read(&text, &keys).expect("signed by whom BAE believes");
     let mut ours = 0;
