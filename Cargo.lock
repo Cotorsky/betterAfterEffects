@@ -1233,6 +1233,7 @@ dependencies = [
  "bae-track",
  "bae-ui",
  "bae-ui-collab",
+ "bae-ui-market",
  "bae-ui-motion",
  "bae-update",
  "bae-vector",
@@ -1358,6 +1359,26 @@ dependencies = [
  "chrono",
  "egui",
  "serde_json",
+]
+
+[[package]]
+name = "bae-ui-market"
+version = "0.2.5"
+dependencies = [
+ "bae-app",
+ "bae-market",
+ "bae-media",
+ "bae-model",
+ "bae-platform",
+ "bae-plugin",
+ "bae-ui",
+ "bae-update",
+ "egui",
+ "egui_kittest",
+ "png",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
