@@ -746,7 +746,10 @@
       var event;
       // (A page's session has no windows.)
       try { event = JSON.parse(__uiWait(JSON.stringify(tree))); } catch (e) { return -1; }
-      if (event.color) return event.color.reduce(function (all, v) { return all * 256 + Math.round(v * 255); }, 0);
+      if (event.color) {
+        var c = event.color.map(function (v) { return Math.round(v * 255); });
+        return (c[0] * 256 + c[1]) * 256 + c[2];
+      }
       if (event.close && event.id === undefined) return -1;
       if (event.task !== undefined) try { (0, eval)(event.task); } catch (e) { __lib.host("log", { text: String(e) }); }
     }
