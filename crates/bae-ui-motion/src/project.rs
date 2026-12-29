@@ -133,6 +133,9 @@ pub struct ProjectPanel {
     thumbnail_grid: bool,
     /// Edit ▸ Find: focus the search field next frame.
     focus_search: bool,
+    /// Keeps the search filter suggestion popup alive for one pointer click
+    /// when the search field loses focus to a suggestion row.
+    suggestions_open: bool,
     rename: Option<(PrimPath, String)>,
     picks: crate::pick::Picks<PrimPath>,
     /// The pictures at the top, of the items that were selected.
@@ -174,6 +177,61 @@ pub(crate) const MISSING_FOOTAGE: &str = "Missing Footage";
 /// effect BAE does not have, or a font that is not installed.
 pub(crate) const MISSING_EFFECTS: &str = "Missing Effects";
 pub(crate) const MISSING_FONTS: &str = "Missing Fonts";
+/// AE reserved search keywords for usage state in the Project panel.
+pub(crate) const UNUSED: &str = "Unused";
+pub(crate) const USED: &str = "Used";
+
+/// Reserved quick-filter terms suggested beneath the Project panel search field
+/// (AE: typing `missing`, `unused`, `used`, etc.).
+const SEARCH_FILTERS: &[&str] = &[
+    MISSING_FOOTAGE,
+    MISSING_FONTS,
+    MISSING_EFFECTS,
+    UNUSED,
+    USED,
+];
+
+/// Quick-filter terms suggested beneath the Project panel search field.
+/// When `include_all` is true (e.g. clicking the search bar's filter icon), all
+/// presets are listed; otherwise non-empty input matches by English or
+/// localized substring unless it already equals a preset exactly.
+fn matching_search_filters(query_text: &str, include_all: bool) -> Vec<&'static str> {
+    let needle = query_text.trim().to_lowercase();
+    if include_all {
+        return SEARCH_FILTERS.to_vec();
+    }
+    if needle.is_empty() || SEARCH_FILTERS.iter().any(|term| is_search(&needle, term)) {
+        return Vec::new();
+    }
+    SEARCH_FILTERS
+        .iter()
+        .copied()
+        .filter(|term| {
+            term.to_lowercase().contains(&needle) || tr(term).to_lowercase().contains(&needle)
+        })
+        .collect()
+}
+
+/// Items referenced as a layer source (or Essential Graphics media replacement)
+/// by any composition in the project.
+fn used_items(stage: &Stage) -> HashSet<PrimPath> {
+    let mut used = HashSet::new();
+    for comp in query::comps(stage) {
+        for layer in query::comp_layers(stage, &comp) {
+            if let Some(source) = stage
+                .prim(&layer)
+                .and_then(|v| query::static_value(&v, "source"))
+                .and_then(|v| v.as_prim_ref().cloned())
+            {
+                used.insert(source);
+            }
+            for (_, item) in bae_model::essential::replaced_media(stage, &layer) {
+                used.insert(item);
+            }
+        }
+    }
+    used
+}
 
 /// Whether `item` has a proxy: `Some(true)` while it is used.
 fn proxy_state(stage: &Stage, item: &PrimPath) -> Option<bool> {
@@ -392,10 +450,15 @@ impl ProjectPanel {
     fn rows(&self, stage: &Stage, effects: Option<&crate::effects::EffectRegistries>) -> Vec<Row> {
         let needle = self.search.trim().to_lowercase();
         let missing_footage = is_search(&needle, MISSING_FOOTAGE);
-        // The Find Missing searches look at files and effects: never cached.
+        let unused_only = is_search(&needle, UNUSED);
+        let used_only = is_search(&needle, USED);
+        // The Find Missing and Used/Unused searches look at files, effects or
+        // layer references inside comps: never cached by top-level changes alone.
         let cacheable = !missing_footage
             && !is_search(&needle, MISSING_EFFECTS)
-            && !is_search(&needle, MISSING_FONTS);
+            && !is_search(&needle, MISSING_FONTS)
+            && !unused_only
+            && !used_only;
         // Nothing in a comp shows here.
         let mut comp: Option<PrimPath> = None;
         let mut in_a_comp = |path: &PrimPath| {
@@ -430,7 +493,8 @@ impl ProjectPanel {
         } else {
             None
         };
-        let missing_only = missing_footage || missing_comps.is_some();
+        let used = (unused_only || used_only).then(|| used_items(stage));
+        let structured_filter = missing_footage || missing_comps.is_some() || used.is_some();
         let matches = |c: &PrimPath, name: &str| {
             if let Some(comps) = &missing_comps {
                 comps.contains(c)
@@ -444,11 +508,17 @@ impl ProjectPanel {
                         .prim(c)
                         .and_then(|v| bae_model::AssetFile::from_prim(&v))
                         .is_some()
+            } else if let Some(used) = &used {
+                if unused_only {
+                    !used.contains(c)
+                } else {
+                    used.contains(c)
+                }
             } else {
                 needle.is_empty() || name.contains(&needle)
             }
         };
-        let needle = if missing_only {
+        let needle = if structured_filter {
             "\u{0}".to_owned()
         } else {
             needle.clone()
@@ -953,17 +1023,94 @@ impl Panel for ProjectPanel {
         let selected_first = session.lock().selected_items.first().cloned();
         self.info_area(ui, cx, selected_first.as_ref());
 
-        ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            let field = widgets::search_field(
-                ui,
-                &mut self.search,
-                (ui.available_width() - 12.0).max(60.0),
-            );
-            if std::mem::take(&mut self.focus_search) {
-                field.request_focus();
+        let (search_well, search_field) = ui
+            .horizontal(|ui| {
+                ui.add_space(6.0);
+                let left = ui.cursor().left();
+                let top = ui.cursor().top();
+                let w = (ui.available_width() - 12.0).max(60.0);
+                let field = widgets::search_field(ui, &mut self.search, w);
+                if std::mem::take(&mut self.focus_search) {
+                    field.request_focus();
+                }
+                (Rect::from_min_size(pos2(left, top), vec2(w, 20.0)), field)
+            })
+            .inner;
+        // Clicking the magnifying-glass / chevron button on the left of the
+        // search bar toggles the full AE quick-filter menu (Missing Footage /
+        // Fonts / Effects, Unused, Used).
+        let icon_btn = Rect::from_min_size(search_well.min, vec2(27.0, search_well.height()));
+        let icon_resp = ui
+            .interact(
+                icon_btn,
+                ui.id().with("project_search_filter_menu"),
+                Sense::click(),
+            )
+            .labeled(egui::WidgetType::Button, tr("Search Filters"));
+        if icon_resp.clicked() {
+            self.suggestions_open = !self.suggestions_open;
+        }
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if escape {
+            self.suggestions_open = false;
+        }
+        let by_menu = self.suggestions_open && self.search.trim().is_empty();
+        let suggestions = matching_search_filters(&self.search, by_menu);
+        if suggestions.is_empty() {
+            self.suggestions_open = false;
+        }
+        let show_suggestions = !suggestions.is_empty()
+            && !escape
+            && (search_field.has_focus() || self.suggestions_open);
+        if show_suggestions {
+            let popup_w = search_well.width().max(140.0);
+            let mut picked: Option<&'static str> = None;
+            let area = egui::Area::new(ui.id().with("project_search_suggestions"))
+                .order(egui::Order::Foreground)
+                .movable(false)
+                .fixed_pos(pos2(search_well.left(), search_well.bottom() + 2.0))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style())
+                        .fill(color::PANEL)
+                        .stroke(egui::Stroke::new(1.0, color::DIVIDER))
+                        .inner_margin(egui::Margin::symmetric(2, 2))
+                        .show(ui, |ui| {
+                            ui.set_min_width(popup_w - 6.0);
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            for term in &suggestions {
+                                let label = tr(term);
+                                let resp = ui
+                                    .add_sized(
+                                        vec2(popup_w - 6.0, 20.0),
+                                        egui::Button::new(label)
+                                            .fill(egui::Color32::TRANSPARENT)
+                                            .stroke(egui::Stroke::NONE),
+                                    )
+                                    .labeled(egui::WidgetType::Button, label);
+                                if resp.clicked() {
+                                    picked = Some(*term);
+                                }
+                            }
+                        });
+                });
+            if let Some(term) = picked {
+                self.search = tr(term).to_owned();
+                self.suggestions_open = false;
+            } else {
+                let pointer_in_popup = ui
+                    .ctx()
+                    .pointer_latest_pos()
+                    .is_some_and(|p| area.response.rect.contains(p));
+                let clicked_outside = ui.input(|i| {
+                    i.pointer.primary_clicked()
+                        && i.pointer.interact_pos().is_some_and(|p| {
+                            !search_well.contains(p) && !area.response.rect.contains(p)
+                        })
+                });
+                self.suggestions_open =
+                    !clicked_outside && (search_field.has_focus() || by_menu || pointer_in_popup);
             }
-        });
+        }
         ui.add_space(7.0);
 
         let width = ui.available_width();
@@ -1769,6 +1916,9 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Hide This", "隐藏此项"),
     ("Rename This...", "重命名此项..."),
     ("Columns", "列数"),
+    ("Unused", "未使用"),
+    ("Used", "已使用"),
+    ("Search Filters", "搜索筛选"),
     // The lines beside the thumbnail (AE 26 zh_CN). (The depths, "Mono" and "Stereo": `dialogs/zh.rs`.)
     (", used 1 time", "，使用了 1 次"),
     (", used @0 times", "，使用了 @0 次"),
@@ -1794,4 +1944,234 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
             Box::new(panel)
         }),
     );
+}
+
+#[cfg(test)]
+mod search_filter_tests {
+    use super::*;
+    use bae_app::Resources;
+    use bae_model::{AuthorId, CommandRegistry};
+    use bae_ui::{Panel, PanelContext, PanelId, PanelRequests};
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+
+    struct LocalHarness {
+        stage: Stage,
+        reg: CommandRegistry,
+        author: AuthorId,
+        resources: Resources,
+        ctx: egui::Context,
+    }
+
+    impl LocalHarness {
+        fn new() -> Self {
+            let mut reg = CommandRegistry::with_builtins();
+            bae_motion::register_commands(&mut reg);
+            let mut resources = Resources::new();
+            resources.insert(SharedSession::default());
+            let ctx = bae_ui::testing::ctx_with_fonts();
+            ctx.enable_accesskit();
+            Self {
+                stage: Stage::new(),
+                reg,
+                author: AuthorId::new("user:test").unwrap(),
+                resources,
+                ctx,
+            }
+        }
+
+        fn run(&mut self, id: &str, params: serde_json::Value) -> serde_json::Value {
+            self.reg
+                .execute(&mut self.stage, &self.author, id, params)
+                .unwrap_or_else(|e| panic!("{id}: {e}"))
+                .output
+        }
+    }
+
+    fn run_panel(
+        h: &LocalHarness,
+        panel: &mut ProjectPanel,
+        events: Vec<Event>,
+    ) -> egui::FullOutput {
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("project");
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(420.0, 520.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = h.ctx.run_ui(raw, |ui| {
+            let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
+            let mut cx = PanelContext::new(&id, "project", stage, author, resources, &mut requests);
+            panel.ui(ui, &mut cx);
+        });
+        out.textures_delta.clear();
+        out
+    }
+
+    fn node_center(out: &egui::FullOutput, label: &str) -> Option<Pos2> {
+        let tree = out.platform_output.accesskit_update.as_ref()?;
+        tree.nodes.iter().find_map(|(_, n)| {
+            (n.label() == Some(label))
+                .then(|| {
+                    n.bounds()
+                        .map(|b| pos2(((b.x0 + b.x1) * 0.5) as f32, ((b.y0 + b.y1) * 0.5) as f32))
+                })
+                .flatten()
+        })
+    }
+
+    #[test]
+    fn project_search_filters_used_and_unused_items_live() {
+        let mut h = LocalHarness::new();
+        let dir = tempfile::tempdir().unwrap();
+        let used_file = dir.path().join("used.mov");
+        let unused_file = dir.path().join("unused.mov");
+        std::fs::write(&used_file, b"a").unwrap();
+        std::fs::write(&unused_file, b"b").unwrap();
+
+        let comp = PrimPath::new(
+            h.run(
+                "comp.create",
+                json!({"width": 320, "height": 180, "name": "Main"}),
+            )["path"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        let imported = h.run(
+            "item.import",
+            json!({"files": [{"path": used_file}, {"path": unused_file}]}),
+        );
+        let used_item = PrimPath::new(imported["items"][0].as_str().unwrap()).unwrap();
+        let unused_item = PrimPath::new(imported["items"][1].as_str().unwrap()).unwrap();
+
+        h.run(
+            "layer.create",
+            json!({"comp": comp, "kind": "footage", "source": used_item}),
+        );
+
+        let mut panel = ProjectPanel {
+            search: "unused".into(),
+            ..Default::default()
+        };
+        let unused_rows = panel.shown_items(&h.stage, None);
+        assert!(unused_rows.contains(&unused_item), "{unused_rows:?}");
+        assert!(unused_rows.contains(&comp), "{unused_rows:?}");
+        assert!(!unused_rows.contains(&used_item), "{unused_rows:?}");
+
+        panel.search = "Used".into();
+        let used_rows = panel.shown_items(&h.stage, None);
+        assert!(used_rows.contains(&used_item), "{used_rows:?}");
+        assert!(!used_rows.contains(&unused_item), "{used_rows:?}");
+        assert!(!used_rows.contains(&comp), "{used_rows:?}");
+
+        // Adding unused_item to the comp updates the filter immediately without stale cache.
+        h.run(
+            "layer.create",
+            json!({"comp": comp, "kind": "footage", "source": unused_item}),
+        );
+        panel.search = "Unused".into();
+        let unused_after = panel.shown_items(&h.stage, None);
+        assert!(!unused_after.contains(&unused_item), "{unused_after:?}");
+        panel.search = "Used".into();
+        let used_after = panel.shown_items(&h.stage, None);
+        assert!(used_after.contains(&unused_item), "{used_after:?}");
+    }
+
+    #[test]
+    fn typing_missing_shows_filter_suggestions_and_clicking_applies_filter() {
+        let mut h = LocalHarness::new();
+        let dir = tempfile::tempdir().unwrap();
+        let present = dir.path().join("present.mov");
+        let missing = dir.path().join("gone.mov");
+        std::fs::write(&present, b"ok").unwrap();
+        std::fs::write(&missing, b"gone").unwrap();
+        let imported = h.run(
+            "item.import",
+            json!({"files": [{"path": present}, {"path": missing}]}),
+        );
+        let present_item = PrimPath::new(imported["items"][0].as_str().unwrap()).unwrap();
+        let missing_item = PrimPath::new(imported["items"][1].as_str().unwrap()).unwrap();
+        std::fs::remove_file(&missing).unwrap();
+
+        let mut panel = ProjectPanel {
+            focus_search: true,
+            ..Default::default()
+        };
+        // Focus the search field and type "missing".
+        let _ = run_panel(&h, &mut panel, Vec::new());
+        let _ = run_panel(&h, &mut panel, vec![Event::Text("missing".into())]);
+        // Settle the foreground popup's layout pass before reading widget bounds.
+        let out = run_panel(&h, &mut panel, Vec::new());
+        assert_eq!(panel.search, "missing");
+
+        let mf_pos = node_center(&out, MISSING_FOOTAGE).expect("Missing Footage suggestion");
+        assert!(node_center(&out, MISSING_FONTS).is_some());
+        assert!(node_center(&out, MISSING_EFFECTS).is_some());
+
+        // Clicking "Missing Footage" fills the search field and closes the popup.
+        let click = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let _ = run_panel(&h, &mut panel, vec![Event::PointerMoved(mf_pos)]);
+        let _ = run_panel(
+            &h,
+            &mut panel,
+            vec![Event::PointerMoved(mf_pos), click(mf_pos, true)],
+        );
+        let _ = run_panel(
+            &h,
+            &mut panel,
+            vec![Event::PointerMoved(mf_pos), click(mf_pos, false)],
+        );
+        assert_eq!(panel.search, MISSING_FOOTAGE);
+        let after = run_panel(&h, &mut panel, Vec::new());
+        assert!(
+            node_center(&after, MISSING_FONTS).is_none(),
+            "suggestion popup should close once a filter is picked"
+        );
+
+        // Wait briefly for FootageStatus background check to report missing file.
+        let started = std::time::Instant::now();
+        let shown = loop {
+            let _ = run_panel(&h, &mut panel, Vec::new());
+            let items = panel.shown_items(&h.stage, None);
+            if items.contains(&missing_item) {
+                break items;
+            }
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(5),
+                "{items:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(shown.contains(&missing_item));
+        assert!(!shown.contains(&present_item));
+
+        // Clearing search and clicking the search bar's filter icon shows all 5 presets.
+        panel.search.clear();
+        let cleared = run_panel(&h, &mut panel, Vec::new());
+        let icon_pos = node_center(&cleared, "Search Filters").expect("Search Filters button");
+        let _ = run_panel(&h, &mut panel, vec![Event::PointerMoved(icon_pos)]);
+        let _ = run_panel(
+            &h,
+            &mut panel,
+            vec![Event::PointerMoved(icon_pos), click(icon_pos, true)],
+        );
+        let _ = run_panel(
+            &h,
+            &mut panel,
+            vec![Event::PointerMoved(icon_pos), click(icon_pos, false)],
+        );
+        let menu = run_panel(&h, &mut panel, Vec::new());
+        for preset in SEARCH_FILTERS {
+            assert!(
+                node_center(&menu, preset).is_some(),
+                "filter menu should list {preset}"
+            );
+        }
+    }
 }
