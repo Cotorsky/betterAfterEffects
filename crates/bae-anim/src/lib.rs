@@ -65,7 +65,9 @@ pub use expr::{
 };
 pub use kept_camera::kept_camera;
 pub use reads::{ExprRead, FrameReads, ReadKind, reads_touched};
-pub use rename::{fix_expressions, fix_expressions_of_locked_too, follow_rename};
+pub use rename::{
+    expression_fails, fix_expressions, fix_expressions_of_locked_too, follow_rename,
+};
 pub use samples::{
     ImageSamples, LayerPixels, SAMPLE_ROUNDS, SampleKey, SampleRequests, SampleSource,
 };

@@ -6,7 +6,7 @@
 //! crate rename with [`rename`], never with a plain set.
 
 use bae_model::commands::{RenameFollower, SetAttr, SetAttrParams, set_rename_follower};
-use bae_model::{Command as _, CommandError, PrimPath, PrimType, Transaction, Value};
+use bae_model::{Command as _, CommandError, PrimPath, PrimType, Stage, Transaction, Value};
 
 use crate::query;
 use crate::util::set;
@@ -60,5 +60,9 @@ impl RenameFollower for Follow {
         }
         bae_anim::follow_rename(tx, path, old, new);
         Ok(())
+    }
+
+    fn fails(&self, stage: &Stage, path: &PrimPath, attr: &str) -> bool {
+        bae_anim::expression_fails(stage, path, attr)
     }
 }

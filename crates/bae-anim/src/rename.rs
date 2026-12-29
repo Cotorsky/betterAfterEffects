@@ -17,7 +17,10 @@
 
 use std::collections::BTreeSet;
 
-use bae_model::{Change, Expression, Op, PrimPath, PrimView, Stage, Time, Transaction};
+use bae_model::{
+    Change, Expression, Op, PrimPath, PrimView, Stage, Time, Transaction, name_literals,
+    rename_literals,
+};
 
 use crate::Evaluator;
 
@@ -100,7 +103,7 @@ fn fix(
         .collect();
     let mut fixed = Vec::new();
     for (path, attr, source) in broken {
-        let rewritten = replace_literals(&source, old, new);
+        let rewritten = rename_literals(&source, old, new);
         if rewritten == source {
             continue;
         }
@@ -119,6 +122,12 @@ fn fix(
         }
     }
     fixed
+}
+
+/// Whether an expression has an error at the start.
+pub fn expression_fails(stage: &Stage, path: &PrimPath, attr: &str) -> bool {
+    let error = Evaluator::new().expression_error(stage, path, attr, Time::ZERO);
+    error.is_some()
 }
 
 fn expression<'a>(view: &PrimView<'a>, attr: &str) -> Option<&'a Expression> {
@@ -174,7 +183,7 @@ impl WithExpressions {
 
     /// Every enabled expression with a literal of `old`: its prim, attribute and source.
     fn that_say(&self, stage: &Stage, old: &str) -> Vec<(PrimPath, String, String)> {
-        let literals = ['"', '\''].map(|q| quoted(old, q));
+        let literals = name_literals(old);
         let mut out = Vec::new();
         for path in &self.prims {
             let Some(view) = stage.prim(path) else {
@@ -193,35 +202,6 @@ impl WithExpressions {
     }
 }
 
-/// `name` as a JavaScript string literal in `quote`s.
-fn quoted(name: &str, quote: char) -> String {
-    let mut s = String::with_capacity(name.len() + 2);
-    s.push(quote);
-    for c in name.chars() {
-        match c {
-            '\\' => s.push_str("\\\\"),
-            '\n' => s.push_str("\\n"),
-            '\r' => s.push_str("\\r"),
-            c if c == quote => {
-                s.push('\\');
-                s.push(c);
-            }
-            c => s.push(c),
-        }
-    }
-    s.push(quote);
-    s
-}
-
-/// `source` with every literal of `old` made one of `new`, in its quotes.
-fn replace_literals(source: &str, old: &str, new: &str) -> String {
-    let mut out = source.to_owned();
-    for q in ['"', '\''] {
-        out = out.replace(&quoted(old, q), &quoted(new, q));
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,10 +214,10 @@ mod tests {
         let src = r#"// thisComp.layer("ctrl")
 thisComp.layer('ctrl') + thisComp.layer("ctrlbox")"#;
         assert_eq!(
-            replace_literals(src, "ctrl", r#"q"uote"#),
+            rename_literals(src, "ctrl", r#"q"uote"#),
             r#"// thisComp.layer("q\"uote")
 thisComp.layer('q"uote') + thisComp.layer("ctrlbox")"#
         );
-        assert_eq!(quoted(r"a\b", '"'), r#""a\\b""#);
+        assert_eq!(name_literals(r"a\b")[0], r#""a\\b""#);
     }
 }

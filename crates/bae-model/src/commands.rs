@@ -362,6 +362,9 @@ pub trait RenameFollower: Send + Sync {
         old: &str,
         new: &str,
     ) -> Result<(), CommandError>;
+
+    /// Whether the expression of an attribute has an error.
+    fn fails(&self, stage: &crate::Stage, path: &PrimPath, attr: &str) -> bool;
 }
 
 static RENAME_FOLLOWER: std::sync::RwLock<Option<std::sync::Arc<dyn RenameFollower>>> =
@@ -370,6 +373,11 @@ static RENAME_FOLLOWER: std::sync::RwLock<Option<std::sync::Arc<dyn RenameFollow
 /// Installs what follows a rename (process-wide).
 pub fn set_rename_follower(follower: std::sync::Arc<dyn RenameFollower>) {
     *RENAME_FOLLOWER.write().unwrap_or_else(|e| e.into_inner()) = Some(follower);
+}
+
+pub(crate) fn rename_follower() -> Option<std::sync::Arc<dyn RenameFollower>> {
+    let follower = RENAME_FOLLOWER.read().unwrap_or_else(|e| e.into_inner());
+    follower.clone()
 }
 
 /// A prim's name as expressions see it: its `name`, else its path name.
@@ -388,11 +396,7 @@ fn renamed(
     old: &str,
     new: &str,
 ) -> Result<(), CommandError> {
-    let follower = RENAME_FOLLOWER
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    match follower {
+    match rename_follower() {
         Some(follower) if old != new => follower.renamed(tx, path, old, new),
         _ => Ok(()),
     }
