@@ -24,8 +24,11 @@ use crate::common;
 #[derive(Default)]
 pub struct EffectsPanel {
     search: String,
-    /// Expanded categories (English names); a search expands every match.
+    /// Expanded categories when browsing without a search.
     open: HashSet<String>,
+    /// Matches start expanded. A disclosure click applies to this query only.
+    last_query: String,
+    search_closed: HashSet<String>,
     options: Options,
     selection: Option<Selection>,
     /// Selectable rows as last drawn, in order, with the category each is in.
@@ -125,24 +128,85 @@ fn project_depth(stage: &bae_model::Stage) -> u8 {
 }
 
 impl EffectsPanel {
+    fn search_field(&mut self, ui: &mut Ui, scanning: bool) {
+        ui.horizontal(|ui| {
+            let label = scanning.then(|| {
+                ui.painter().layout_no_wrap(
+                    tr("Scanning…").to_owned(),
+                    egui::TextStyle::Small.resolve(ui.style()),
+                    color::ACCENT_HOVER,
+                )
+            });
+            let width = ui.available_width();
+            let gap = ui.spacing().item_spacing.x;
+            // Keep enough room to type even in a narrow dock.
+            let compact = label
+                .as_ref()
+                .is_some_and(|text| width < 90.0 + gap + text.size().x);
+            let reserved = label
+                .as_ref()
+                .map_or(0.0, |text| gap + if compact { 10.0 } else { text.size().x });
+            ui.add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .hint_text(tr("Search"))
+                    .desired_width((width - reserved).max(0.0)),
+            );
+            if let Some(text) = label {
+                let status = if compact {
+                    let (rect, response) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                    ui.painter()
+                        .circle_filled(rect.center(), 3.0, color::ACCENT_HOVER);
+                    response
+                } else {
+                    ui.label(text)
+                };
+                status.on_hover_text(tr("Scanning plug-ins. More effects may appear."));
+            }
+        });
+    }
+
+    fn begin_query(&mut self, query: &str) {
+        if query != self.last_query {
+            self.search_closed.clear();
+            query.clone_into(&mut self.last_query);
+        }
+    }
+
+    fn expanded(&self, key: &str) -> bool {
+        if self.last_query.is_empty() {
+            self.open.contains(key)
+        } else {
+            !self.search_closed.contains(key)
+        }
+    }
+
+    fn set_expanded(&mut self, key: &str, open: bool) {
+        let (folders, add) = if self.last_query.is_empty() {
+            (&mut self.open, open)
+        } else {
+            (&mut self.search_closed, !open)
+        };
+        if add {
+            folders.insert(key.to_owned());
+        } else {
+            folders.remove(key);
+        }
+    }
+
     /// A folder's row, `label` as shown; whether what is in it is drawn.
-    fn preset_folder(&mut self, ui: &mut Ui, key: &str, label: &str, searching: bool) -> bool {
-        let mut open = searching || self.open.contains(key);
+    fn preset_folder(&mut self, ui: &mut Ui, key: &str, label: &str) -> bool {
+        let mut open = self.expanded(key);
         ui.horizontal(|ui| {
             let toggle = widgets::disclosure(ui, &mut open).clicked();
             let label = ui.selectable_label(false, label).clicked();
             if label {
                 open = !open;
             }
-            if !searching && (toggle || label) {
-                if open {
-                    self.open.insert(key.to_owned());
-                } else {
-                    self.open.remove(key);
-                }
+            if toggle || label {
+                self.set_expanded(key, open);
             }
         });
-        searching || open
+        open
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -170,12 +234,7 @@ impl EffectsPanel {
             {
                 continue;
             }
-            if self.preset_folder(
-                ui,
-                &format!("presets/{path}"),
-                tr(folder),
-                !query.is_empty(),
-            ) {
+            if self.preset_folder(ui, &format!("presets/{path}"), tr(folder)) {
                 ui.indent(&path, |ui| {
                     if group[0].folder != path {
                         self.builtin_folders(ui, group, &format!("{path}/"), query, apply, rows);
@@ -229,7 +288,7 @@ impl EffectsPanel {
             let name = folder(&group[0]);
             let path = format!("{}{name}", &group[0].folder[..start]);
             let id = format!("{key}/{path}");
-            if self.preset_folder(ui, &id, &name, !query.is_empty()) {
+            if self.preset_folder(ui, &id, &name) {
                 ui.indent(&id, |ui| {
                     self.preset_files(ui, key, group, &path, query, apply, rows);
                 });
@@ -302,11 +361,7 @@ impl EffectsPanel {
         if self.fold != 0
             && let Some(category) = at.and_then(|i| self.rows[i].1.clone())
         {
-            if self.fold > 0 {
-                self.open.insert(category);
-            } else {
-                self.open.remove(&category);
-            }
+            self.set_expanded(&category, self.fold > 0);
         }
         (self.step, self.fold) = (0, 0);
     }
@@ -507,13 +562,11 @@ impl Panel for EffectsPanel {
             self.options.show_presets = true;
             self.open.insert(PRESETS.to_owned());
         }
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text(tr("Search"))
-                    .desired_width(f32::INFINITY),
-            );
-        });
+        let scanning = cx
+            .resources
+            .get::<bae_aex::Again>()
+            .is_some_and(bae_aex::Again::scanning);
+        self.search_field(ui, scanning);
         ui.add_space(4.0);
         let list_area = ui.available_rect_before_wrap();
         let registries = super::registries(cx.resources);
@@ -538,6 +591,7 @@ impl Panel for EffectsPanel {
             rows.extend(registry_rows(&r.defs));
         }
         let query = self.search.trim().to_lowercase();
+        self.begin_query(&query);
         let depth = project_depth(cx.stage);
         rows.retain(|r| r.matches(&query) && self.options.accepts(r.capabilities, depth));
         let (presets, ae) = cx
@@ -572,7 +626,6 @@ impl Panel for EffectsPanel {
                 .1
                 .push(row);
         }
-        let searching = !query.is_empty();
         let mut apply: Option<String> = None;
         let mut apply_preset = None;
         let mut market = false;
@@ -584,14 +637,14 @@ impl Panel for EffectsPanel {
         scroll
             .show(ui, |ui| {
                 // * Animation Presets first, as in AE.
-                if self.options.show_presets && self.preset_folder(ui, PRESETS, tr(PRESETS), searching) {
+                if self.options.show_presets && self.preset_folder(ui, PRESETS, tr(PRESETS)) {
                     ui.indent(PRESETS, |ui| {
                         // The presets that come with the After Effects
                         // installed here, in its folders.
                         for ae in ae.iter() {
                             let key = format!("presets/ae/{}", ae.app);
                             if ae.entries.iter().any(|e| preset_matches(e, &query))
-                                && self.preset_folder(ui, &key, &ae.app, searching)
+                                && self.preset_folder(ui, &key, &ae.app)
                             {
                                 ui.indent(&key, |ui| {
                                     self.preset_files(ui, &key, &ae.entries, "", &query, &mut apply_preset, &mut list);
@@ -599,7 +652,7 @@ impl Panel for EffectsPanel {
                             }
                         }
                         self.builtin_folders(ui, crate::presets::builtins::LIBRARY, "", &query, &mut apply_preset, &mut list);
-                        if self.preset_folder(ui, "presets/user", tr("User Presets"), searching) {
+                        if self.preset_folder(ui, "presets/user", tr("User Presets")) {
                             ui.indent("presets/user", |ui| {
                                 self.preset_files(ui, "presets/user", &presets, "", &query, &mut apply_preset, &mut list);
                             });
@@ -608,14 +661,10 @@ impl Panel for EffectsPanel {
                 }
                 for (shown, (category, mut effects)) in by_category {
                     if self.options.grouping != Grouping::Alphabetical {
-                        let mut open = searching || self.open.contains(&category);
+                        let mut open = self.expanded(&category);
                         ui.horizontal(|ui| {
-                            if widgets::disclosure(ui, &mut open).clicked() && !searching {
-                                if open {
-                                    self.open.insert(category.clone());
-                                } else {
-                                    self.open.remove(&category);
-                                }
+                            if widgets::disclosure(ui, &mut open).clicked() {
+                                self.set_expanded(&category, open);
                             }
                             ui.label(&shown);
                         });
@@ -791,6 +840,58 @@ mod tests {
         panel.navigate();
         assert!(!panel.open.contains("Blur & Sharpen"));
     }
+    #[test]
+    fn scanning_hint_fits_the_dock_and_leaves_the_query_alone() {
+        let ctx = egui::Context::default();
+        let mut panel = EffectsPanel {
+            search: "element".into(),
+            ..Default::default()
+        };
+        for (width, scanning, visible) in [
+            (240.0, false, false),
+            (240.0, true, true),
+            (80.0, true, false),
+            (240.0, false, false),
+        ] {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(width);
+                panel.search_field(ui, scanning);
+                assert!(ui.min_rect().width() <= width + 1.0);
+            });
+            output.textures_delta.clear();
+            let has_label = output.shapes.iter().any(
+                |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == tr("Scanning…")),
+            );
+            assert_eq!(has_label, visible, "width {width}, scanning {scanning}");
+            let has_dot = output.shapes.iter().any(
+                |s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill == color::ACCENT_HOVER),
+            );
+            assert_eq!(has_dot, scanning && !visible);
+            assert_eq!(panel.search, "element");
+        }
+    }
+
+    #[test]
+    fn search_folds_last_for_the_query_and_leave_browsing_untouched() {
+        let mut panel = EffectsPanel::default();
+        panel.set_expanded(PRESETS, true);
+        let folder = "presets/Shapes/Elements";
+        panel.begin_query("element");
+        assert!(panel.expanded(folder));
+        panel.set_expanded(folder, false);
+        panel.set_expanded(PRESETS, false);
+        panel.begin_query("element");
+        assert!(!panel.expanded(PRESETS));
+        panel.set_expanded(PRESETS, true);
+        assert!(!panel.expanded(folder));
+        panel.begin_query("elements");
+        assert!(panel.expanded(folder));
+        panel.set_expanded(PRESETS, false);
+        panel.begin_query("");
+        assert!(panel.expanded(PRESETS));
+        assert!(!panel.expanded(folder));
+    }
+
     #[test]
     fn depth_and_gpu_filters_combine_and_persist() {
         let options = Options {
