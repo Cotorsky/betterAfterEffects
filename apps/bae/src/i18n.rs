@@ -916,6 +916,8 @@ mod tests {
     #[test]
     fn file_menu_and_dialog_strings_have_chinese() {
         register_tables();
+        // (Its module brings them to the program.)
+        bae_ui_market::register_words();
         let mut strings: Vec<String> = crate::shell::file_menu_titles();
         strings.extend(
             [
