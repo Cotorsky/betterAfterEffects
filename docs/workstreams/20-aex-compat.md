@@ -445,6 +445,7 @@
   - 空闲时的效果（`aegp/idle_effects.rs`）：句柄按“图层 + 第几个 + match name”认，删掉、移动别的效果时跟着改。参数按 AE 的序号（0 是图层本身）。
   - 撤销组：`AEGP_StartUndoGroup` 到 `EndUndoGroup` 之间的脚本带同一个 `UndoGroup`，用户撤销一次就都没了。
   - 测试插件 `examples/stays.rs` 做的事和 FX Console 一样（自己看键盘、开窗口、按名字加效果）。`tests/stays.rs`：叫不叫、脚本、崩溃、结束；Windows 上另有真窗口真按键的一条。
+  - 真的 FX Console 1.0.7 在 BAE 里走过（2026-12-29，Mac）：弹出、打字、回车加到选中的图层、一次撤消、换合成、播放中加、设置窗口、图库、随 BAE 退出，都对。按住 40 毫秒的快按 10 次都认得，所以每 33 毫秒叫一次够用。同一份插件放进 AE 26.2.1 对过：选中两个图层时它自己写“No layer is selected.”；按下快捷键后约 0.3 秒起打的字才进它的窗口，BAE 里也是。
   - 还没做：菜单命令、面板、写关键帧、渲染一帧（FX Console 的截图）、`AEGP_CauseIdleRoutinesToBeCalled`。
 - [ ] 之后：自定义界面（PF_Cmd_EVENT）；.aep 导入时还原为插件效果；按 5090 统计的用量逐个测真实插件（Mocha、BSKLQRLHT、Deep Glow、Unmult、rg shadow）。
 
