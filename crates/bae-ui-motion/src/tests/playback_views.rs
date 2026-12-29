@@ -359,16 +359,34 @@ fn an_edit_reaches_the_frames_that_are_not_on_screen() {
         ),
     ];
     for (what, edit, [in_a, in_b]) in edits {
-        v.colors.clear();
+        let before = std::mem::take(&mut v.colors);
         edit(&mut v);
         let drawn = v.check(&views, what);
         eprintln!("{what}: {drawn:?} of {FRAMES} drawn again");
-        if v.colors.len() == 1 {
+        // (What they changed under in the step before is drawn again in this one.)
+        if before.union(&v.colors).count() == 1 {
             let most = [in_a, in_a, in_a, in_b, in_b];
-            // (The frame on screen can be drawn twice.)
-            let few = drawn.iter().zip(most).all(|(&n, most)| n <= most + 1);
+            // (The frame on screen can be drawn twice, and once more for its copy in RAM.)
+            let few = drawn.iter().zip(most).all(|(&n, most)| n <= most + 2);
             assert!(few, "{what}: {drawn:?} drawn again, {most:?} changed");
         }
+    }
+}
+
+/// An edit that comes between the frame on screen and its copy in RAM leaves it on the GPU
+/// alone. The cache is filled all the same: it waited for that one frame for ever.
+#[test]
+fn the_frame_on_screen_gets_into_ram_too() {
+    let Some(mut v) = Viewer::new() else {
+        return;
+    };
+    let (a, _) = v.comp("A", [1., 0., 0., 1.]);
+    v.fill((&a, 1));
+    v.picture((&a, 1), 0);
+    v.worker.lose_from_ram(RATE.frame_to_time(0));
+    let drawn = v.fill((&a, 1));
+    if v.colors.len() == 1 {
+        assert_eq!(drawn, 1);
     }
 }
 
@@ -517,4 +535,70 @@ fn a_preview_at_a_resolution_of_its_own_is_there_when_it_plays_again() {
     v.set(&square, "transform:opacity", Value::Float(40.));
     v.picture((&a, 1), 5);
     assert_eq!(v.fill((&a, 4)), FRAMES as u64);
+}
+
+/// BAE is behind another program that takes the memory: nobody asks for a frame, and what is
+/// kept of other views goes all the same, then what is on screen.
+#[test]
+fn memory_goes_back_while_the_interface_rests() {
+    let Some(mut v) = Viewer::new() else {
+        return;
+    };
+    let (a, _) = v.comp("A", [1., 0., 0., 1.]);
+    let (b, _) = v.comp("B", [0., 1., 0., 1.]);
+    v.fill((&b, 1));
+    v.fill((&a, 1));
+    let all = v.worker.ram_bytes_of_all();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(v.worker.ram_bytes_of_all(), all, "there is enough");
+    for frames in [FRAMES + 3, 4] {
+        let most = frames as u64 * BYTES;
+        v.worker.set_ram_budget(most);
+        let mut patience = super::Patience::new(0);
+        while v.worker.ram_bytes_of_all() > most {
+            patience.check(v.worker.ram_bytes_of_all(), "the memory back");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let shown = v.worker.ram_bytes();
+        assert_eq!(shown, most.min(FRAMES as u64 * BYTES), "{frames} frames");
+    }
+}
+
+/// Who looks something up in another program and comes back after five seconds finds every
+/// frame; after half a minute with little memory left, that program has got it.
+#[test]
+fn a_short_look_at_another_program_costs_no_frame() {
+    let Some(mut v) = Viewer::new() else {
+        return;
+    };
+    let (a, _) = v.comp("A", [1., 0., 0., 1.]);
+    let (b, _) = v.comp("B", [0., 1., 0., 1.]);
+    v.fill((&b, 1));
+    v.fill((&a, 1));
+    let all = v.worker.ram_bytes_of_all();
+    let little = 2 << 30;
+    v.worker.go_behind(Duration::from_secs(5), little);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(v.worker.ram_bytes_of_all(), all);
+    v.worker.go_behind(Duration::from_secs(30), little);
+    let mut patience = super::Patience::new(0);
+    while v.worker.ram_bytes_of_all() > 0 {
+        patience.check(v.worker.ram_bytes_of_all(), "the memory back");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// What a look at the memory costs, once a second for each viewer.
+#[test]
+#[ignore = "timing"]
+fn a_look_at_the_memory_is_cheap() {
+    let Some(v) = Viewer::new() else {
+        return;
+    };
+    v.worker.set_ram_budget(0);
+    let start = std::time::Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(v.worker.ask_the_system());
+    }
+    eprintln!("a look at the memory: {:?}", start.elapsed() / 1000);
 }
