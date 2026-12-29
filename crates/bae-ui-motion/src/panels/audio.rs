@@ -185,7 +185,8 @@ impl Panel for AudioPanel {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
         let (peaks, monitoring, now, layer) = {
-            let s = session.lock();
+            let mut s = session.lock();
+            s.sync(cx.stage);
             // (One layer that sounds: with several selected AE's sliders are gray.)
             let layer = match s.selected_layers.as_slice() {
                 [one] => bae_media::audio::layer_footage(cx.stage, one).map(|_| one.clone()),
