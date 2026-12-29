@@ -114,6 +114,17 @@ fn kind(s: StreamRef) -> Result<i64, E> {
     })
 }
 
+/// Whether `s`, a property of a layer's tree, may have keyframes.
+fn varies(s: StreamRef) -> bool {
+    let StreamRef::Tree { layer, index } = s else {
+        return false;
+    };
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let frame = unsafe { super::scene::frame_of(layer) };
+    let entry = frame.and_then(|f| super::dynamic::entry(f, layer, index));
+    entry.is_some_and(|e| e.varies)
+}
+
 fn is_place(kind: i64) -> bool {
     kind == ae::AEGP_StreamType_TwoD_SPATIAL as i64
         || kind == ae::AEGP_StreamType_ThreeD_SPATIAL as i64
@@ -329,7 +340,8 @@ pub(super) fn count(s: StreamRef, out: &mut ae::A_long) -> E {
         Err(e) => return e,
     };
     if kind == ae::AEGP_StreamType_NO_DATA as i64 {
-        *out = -1;
+        // (One that may have keyframes has none.)
+        *out = if varies(s) { 0 } else { -1 };
         return ok();
     }
     match on(s, "return String(p.numKeys);").and_then(|n| json::<ae::A_long>(n.trim())) {

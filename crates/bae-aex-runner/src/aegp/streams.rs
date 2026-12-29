@@ -838,7 +838,19 @@ pub(super) fn value_at(
             Ok(value)
         }
         StreamRef::Tree { layer, index } => {
-            if super::dynamic::entry(frame, layer, index).is_some_and(|e| e.animated) {
+            let e = super::dynamic::entry(frame, layer, index).ok_or("that property")?;
+            let (moves, of) = (e.animated, e.stream);
+            // What moves and is a stream of the layer, too, is what that is then: it knows of
+            // expressions.
+            let sent = |which: &i32| {
+                let streams = layer_streams(frame, layer);
+                streams.is_some_and(|all| all.iter().any(|s| s.which == *which && s.animated))
+            };
+            if let Some(which) = of.filter(sent) {
+                let stream = StreamRef::Layer { layer, which };
+                return value_at(frame, stream, mode, t, pre_expression);
+            }
+            if moves {
                 frame.tells_of_now();
             }
             let e = super::dynamic::entry(frame, layer, index).ok_or("that property")?;
@@ -1392,10 +1404,18 @@ unsafe extern "C" fn properties(
                     range: Some((f, least, most)),
                     ..
                 }) => {
-                    let limits = ae::AEGP_StreamFlag_HAS_MIN | ae::AEGP_StreamFlag_HAS_MAX;
-                    let limited = f & limits as u32 != 0;
-                    let limits = limited.then_some((*least, *most));
-                    (*f as ae::AEGP_StreamFlags, limits)
+                    // (Some have a least only.)
+                    let has = |flag| f & flag as u32 != 0;
+                    // SAFETY: the plug-in's optional out values.
+                    unsafe {
+                        if let Some(m) = min.as_mut().filter(|_| has(ae::AEGP_StreamFlag_HAS_MIN)) {
+                            *m = *least;
+                        }
+                        if let Some(m) = max.as_mut().filter(|_| has(ae::AEGP_StreamFlag_HAS_MAX)) {
+                            *m = *most;
+                        }
+                    }
+                    (*f as ae::AEGP_StreamFlags, None)
                 }
                 Some(e)
                     if matches!(e.kind, StreamKind::TwoDSpatial | StreamKind::ThreeDSpatial) =>

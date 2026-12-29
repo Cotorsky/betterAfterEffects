@@ -3,7 +3,8 @@
 # of layer, what every effect ends with, and a mask; "= name": the group as in [av].
 # depth, match name, English name, grouping (0 property, 1 named, 2 indexed), stream
 # type, flags, units, varies over time, interpolations, layer stream, range (its flags,
-# least and most), value (none: it is not a number, or goes by the layer's size).
+# least and most), value (none: it is not a number, or goes by the layer's size), and
+# whether it is one AE always calls modified, or never for its value.
 [av]
 0	ADBE Marker	Marker	0	8	0x1		1	0x4	6
 0	ADBE Time Remapping	Time Remap	0	5	0x3	seconds	1	0xffff	7	0x3 0 0	0
@@ -166,7 +167,7 @@
 0	ADBE Layer Overrides		2	-	0x3		-	-
 0	ADBE Layer Sets		2	-	0x23		-	-
 0	ADBE Source Options Group		1	-	0x1003		-	-
-1	ADBE Layer Source Alternate	Item Cache Entry	0	0	0x1003		1	0x4
+1	ADBE Layer Source Alternate	Item Cache Entry	0	0	0x1003		1	0x4				changed
 [text]
 0	ADBE Marker	Marker	0	8	0x1		1	0x4	6
 0	ADBE Text Properties		1	-	0x1		-	-
@@ -208,10 +209,10 @@
 0	ADBE Marker	Marker	0	8	0x1		1	0x4	6
 0	ADBE Transform Group		1	-	0x10001		-	-
 1	ADBE Anchor Point	Anchor Point	0	1	0x1	pixels	1	0xffff	0	0x4 0 0
-1	ADBE Position	Position	0	1	0x1	pixels	1	0xffff	1	0x4 0 0
+1	ADBE Position	Position	0	1	0x1	pixels	1	0xffff	1	0x4 0 0		changed
 1	ADBE Position_0	X Position	0	5	0x3	pixels	1	0xffff			0
 1	ADBE Position_1	Y Position	0	5	0x3	pixels	1	0xffff			0
-1	ADBE Position_2	Z Position	0	5	0x3	pixels	1	0xffff			0
+1	ADBE Position_2	Z Position	0	5	0x3	pixels	1	0xffff			0	changed
 1	ADBE Scale	Scale	0	2	0x3	percent	1	0xffff	2		100 100 100
 1	ADBE Orientation	Orientation	0	1	0x1	degrees	1	0x7	10	0x4 0 0	0 0 0
 1	ADBE Rotate X	X Rotation	0	5	0x1	degrees	1	0xffff	8		0
@@ -222,8 +223,8 @@
 0	ADBE Camera Options Group		1	-	0x10001		-	-
 1	ADBE Camera Zoom	Zoom	0	5	0x1	pixels	1	0xffff	11	0x1 1 0	444.444
 1	ADBE Camera Depth of Field	Depth of Field	0	5	0x1		1	0x4	12		0
-1	ADBE Camera Focus Distance	Focus Distance	0	5	0x1	pixels	1	0xffff	13	0x1 0 0	444.444
-1	ADBE Camera Aperture	Aperture	0	5	0x1	pixels	1	0xffff	14	0x1 0 0	25.3093
+1	ADBE Camera Focus Distance	Focus Distance	0	5	0x1	pixels	1	0xffff	13	0x1 0 0	444.444	as made
+1	ADBE Camera Aperture	Aperture	0	5	0x1	pixels	1	0xffff	14	0x1 0 0	25.3093	as made
 1	ADBE Camera Blur Level	Blur Level	0	5	0x1	percent	1	0xffff	15	0x1 0 0	100
 1	ADBE Iris Shape	Iris Shape	0	5	0x1		1	0x4	32	0x3 1 10	1
 1	ADBE Iris Rotation	Iris Rotation	0	5	0x1	degrees	1	0xffff	33		0
@@ -237,10 +238,10 @@
 0	ADBE Marker	Marker	0	8	0x1		1	0x4	6
 0	ADBE Transform Group		1	-	0x10001		-	-
 1	ADBE Anchor Point	Anchor Point	0	1	0x1	pixels	1	0xffff	0	0x4 0 0
-1	ADBE Position	Position	0	1	0x1	pixels	1	0xffff	1	0x4 0 0
+1	ADBE Position	Position	0	1	0x1	pixels	1	0xffff	1	0x4 0 0		changed
 1	ADBE Position_0	X Position	0	5	0x3	pixels	1	0xffff			0
 1	ADBE Position_1	Y Position	0	5	0x3	pixels	1	0xffff			0
-1	ADBE Position_2	Z Position	0	5	0x3	pixels	1	0xffff			0
+1	ADBE Position_2	Z Position	0	5	0x3	pixels	1	0xffff			0	changed
 1	ADBE Scale	Scale	0	2	0x3	percent	1	0xffff	2		100 100 100
 1	ADBE Orientation	Orientation	0	1	0x1	degrees	1	0x7	10	0x4 0 0	0 0 0
 1	ADBE Rotate X	X Rotation	0	5	0x1	degrees	1	0xffff	8		0

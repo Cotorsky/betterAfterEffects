@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use bae_aex_host::definitions::{each, param_streams};
 use bae_aex_host::ipc::{MASK_MODES, Scene, SceneMask};
 use bae_model::{PrimPath, PrimType, Stage, Time, Value};
 use bae_plugin::AppEffectRegistries;
@@ -46,7 +47,11 @@ pub fn of(
         }
     }
     let facts = frames.comp_facts(comp).ok_or("no such composition")?;
-    let told = told_layers(REGISTRIES.get(), 1.0, &layers, true);
+    let mut told = told_layers(REGISTRIES.get(), 1.0, &layers, true);
+    // (Who asks may not have been told of them in a frame.)
+    each(&mut told, &mut |d| {
+        d.params = d.effect.as_deref().map(param_streams);
+    });
     let masks = told.iter().zip(&layers);
     let masks = masks.map(|(told, l)| (told.id, masks_of(stage, &l.path)));
     let masks = masks.filter(|(_, masks)| !masks.is_empty()).collect();

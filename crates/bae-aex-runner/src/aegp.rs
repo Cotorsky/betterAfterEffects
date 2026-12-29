@@ -1311,20 +1311,30 @@ fn masks_bounds(masks: &[bae_aex_host::ipc::MaskPath]) -> Option<[f64; 4]> {
 /// masks cover when it has some.
 unsafe extern "C" fn layer_masked_bounds(
     layer: ae::AEGP_LayerH,
-    _: ae::AEGP_LTimeMode,
-    _: *const ae::A_Time,
+    mode: ae::AEGP_LTimeMode,
+    time: *const ae::A_Time,
     bounds: *mut ae::A_FloatRect,
 ) -> ae::A_Err {
     // SAFETY: the layer handle is a `When` from `effect_layer`; `bounds` is
     // the plug-in's out value.
     match unsafe { (layer.cast::<When>().as_ref(), fresh(bounds)) } {
         (Some(when), Some(out)) if idle::layer(layer).is_some() => {
-            let all = idle::layer(layer).map_or(when.layer.bounds, |l| l.when.layer.bounds);
+            let its = idle::layer(layer).map(|l| l.when.layer);
+            let its = its.unwrap_or(when.layer);
             let id = when.layer.id;
-            // SAFETY: called while the plug-in runs a command or an idle hook.
-            let frame = unsafe { scene::frame_of(id) };
-            let masks = frame.map_or_else(Vec::new, |f| f.masks_of(id));
-            let bounds = masks_bounds(&masks).unwrap_or(all);
+            // SAFETY: the plug-in's time.
+            let then = unsafe { time.as_ref() }.map(|t| {
+                let seconds = f64::from(t.value) / f64::from(t.scale.max(1));
+                match in_comp(mode) {
+                    true => seconds,
+                    false => its.to_comp(seconds),
+                }
+            });
+            let bounds = scene::masks_at(id, then).and_then(|m| masks_bounds(&m));
+            let drawn = matches!(its.kind, LayerKind::Text | LayerKind::Shape);
+            let bounds = bounds
+                .or_else(|| then.filter(|_| drawn).and_then(|t| scene::drawn_at(id, t)))
+                .unwrap_or(its.bounds);
             let [left, top, right, bottom] = bounds;
             *out = ae::A_FloatRect {
                 left,

@@ -618,10 +618,12 @@ fn known(lines: &mut std::iter::Peekable<impl Iterator<Item = &'static str>>) ->
     let mut node = Known {
         name: column(1).into(),
         english: column(2).into(),
-        start: match column(1) {
+        start: match (column(12), column(1)) {
+            ("changed", _) => Start::Never,
+            ("as made", _) => Start::Place,
             // (AE says so of these two.)
-            "ADBE Position_0" | "ADBE Position_1" => Start::Never,
-            "ADBE Anchor Point" | "ADBE Position" => Start::Place,
+            (_, "ADBE Position_0" | "ADBE Position_1") => Start::Never,
+            (_, "ADBE Anchor Point" | "ADBE Position") => Start::Place,
             _ => Start::Value,
         },
         group: match column(3) {
