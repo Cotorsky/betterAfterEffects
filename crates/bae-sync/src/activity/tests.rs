@@ -546,7 +546,16 @@ fn what_holds_the_first_one_was_not_added() {
     let own = SublayerId::new("agent/claude").unwrap();
     stage.create_sublayer(own.clone(), 0).unwrap();
     stage.set_edit_target(&own).unwrap();
-    let up = vec![set("/comps/C/layers/A", "opacity", 50.0)];
+    let way = ["/comps", "/comps/C", "/comps/C/layers", "/comps/C/layers/A"];
+    let mut up: Vec<Op> = (way.iter())
+        .map(|path| Op::CreatePrim {
+            path: p(path),
+            specifier: Specifier::Over,
+            prim_type: None,
+            index: None,
+        })
+        .collect();
+    up.push(set("/comps/C/layers/A", "opacity", 50.0));
     edit(&mut stage, &agent, "Opacity", up);
 
     let mut activity = Activity::new();

@@ -201,15 +201,9 @@ mod tests {
     /// shown as the program writes it.
     #[test]
     fn every_attribute_has_a_name_in_chinese() {
-        let words = crate::i18n::all();
-        let chinese = |name: &str| {
-            let own = |table: &[(&str, &str)]| table.iter().any(|(en, _)| *en == name);
-            own(&words)
-                || own(super::ZH)
-                || own(crate::catalog::menu_zh())
-                || own(crate::ae_panels::ZH)
-                || bae_ui::i18n::has_translation(name)
-        };
+        // With every table of the app's: they are where the words are first used.
+        let mut app = bae_app::AppBuilder::new();
+        app.add_module(crate::MotionUiModule);
         // (Storyboards and edits: in no window yet.)
         const LATER: [&str; 7] = [
             "Artboard", "Board", "Panel", "Shot", "Sequence", "Track", "Clip",
@@ -221,7 +215,7 @@ mod tests {
             }
             for a in schema::attr_defs(&s.prim_type) {
                 let name = crate::attr_name_of(Some(&s.prim_type), None, a.name);
-                if !chinese(&name) && name != "RotoBezier" {
+                if !bae_ui::i18n::has_translation(&name) && name != "RotoBezier" {
                     raw.push(format!("{} {}: {name}", s.prim_type, a.name));
                 }
             }
