@@ -245,17 +245,15 @@ fn looping() -> (Nest, PrimPath, Vec<PrimPath>) {
     for _ in 0..10 {
         let inner = n.comp(25);
         let layer = n.show(&outer, &inner, 0);
-        n.set(&layer, "time_remap_enabled", Value::Bool(true));
-        for (at, shows) in [(0, 0), (2, 1)] {
-            let value = json!({"type": "time", "value": shows * ONE});
-            let key =
-                json!({"path": layer, "attr": "time_remap", "time": at * ONE, "value": value});
-            if at == 0 {
-                let on = json!({"path": layer, "attr": "time_remap", "animated": true, "time": 0});
-                n.h.run("attr.set_animated", on);
-            }
-            n.h.run("attr.set_at", key);
-        }
+        // From 0 to 1 s in the first two seconds; no key at the end.
+        let on = json!({"layers": [layer], "enabled": true});
+        n.h.run("layer.time_remap", on);
+        let value = json!({"type": "time", "value": ONE});
+        let key = json!({"path": layer, "attr": "time_remap", "time": 2 * ONE, "value": value});
+        n.h.run("attr.set_at", key);
+        let end = query::comp_info(&n.h.stage, &inner).unwrap().duration;
+        let last = json!({"path": layer, "attr": "time_remap", "time": end});
+        n.h.run("key.delete", json!({"keys": [last]}));
         n.h.run(
             "attr.set_expression",
             json!({"path": layer, "attr": "time_remap", "source": "loopOut()"}),
