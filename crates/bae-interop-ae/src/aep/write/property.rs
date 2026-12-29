@@ -64,7 +64,7 @@ pub(super) const PAINT_SPAN: u8 = 0x87;
 
 /// What the match names of a text animator's font axes begin with (AE 26): two numbers, the axis'
 /// and which axis it is. BAE keeps them.
-pub(super) const FONT_AXIS: &str = "ADBE Text VF Axis";
+pub(in crate::aep) const FONT_AXIS: &str = "ADBE Text VF Axis";
 
 /// An effect parameter's (or a layer style property's) kind, slider range
 /// and its layer's aspect (`Chunks::numeric_as`).
