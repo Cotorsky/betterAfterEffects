@@ -434,6 +434,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::CStr;
     use std::sync::Arc;
 
     use super::super::streams::tests::with_frame;
@@ -508,10 +509,11 @@ mod tests {
             }
             let at = |t, v: [f64; 3]| (Time::from_seconds(t), Keyframe::linear(Value::Vec3(v)));
             let mark = |t| {
-                let marker = bae_aex_host::ipc::Marker {
+                let mut marker = bae_aex_host::ipc::Marker {
                     time: Time::from_seconds(t),
                     ..Default::default()
                 };
+                marker.texts[0] = format!("at {t}");
                 let text = serde_json::to_string(&marker).unwrap();
                 (marker.time, Keyframe::linear(Value::String(text)))
             };
@@ -546,6 +548,14 @@ mod tests {
                 let mut v: ae::AEGP_StreamValue2 = std::mem::zeroed();
                 assert_eq!(value::<false>(0, place, 1, &mut v), ok());
                 assert_eq!((v.val.three_d.x, v.val.three_d.y), (60.0, 20.0));
+                // The old versions have a marker as a handle to its texts.
+                assert_eq!(value::<true>(0, marks, 2, &mut v), ok());
+                let old: ae::AEGP_MarkerValH = v.val.markerP.cast();
+                let name = CStr::from_ptr((**old).nameAC.as_ptr());
+                assert_eq!(name.to_str(), Ok("at 1.3"));
+                assert_eq!((**old).chapterAC[0], 0);
+                assert!(super::super::markers::free_old(old));
+                assert!(!super::super::markers::free_old(old));
                 let (mut n, mut eases) = (0, 0);
                 assert_eq!(dimensions::<false>(place, &mut n), ok());
                 assert_eq!(dimensions::<true>(place, &mut eases), ok());

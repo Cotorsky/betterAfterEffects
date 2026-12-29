@@ -244,3 +244,47 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
         &TABLES,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A collection one version of the suite made, read and changed by the other.
+    #[test]
+    fn both_versions_have_the_same_collections() {
+        // SAFETY: the suites at those versions; every pointer is a local, layers are not read.
+        unsafe {
+            let one = &*suite(1).unwrap().cast::<ae::AEGP_CollectionSuite1>();
+            let two = &*suite(2).unwrap().cast::<ae::AEGP_CollectionSuite2>();
+            let mut h = std::ptr::null_mut();
+            assert_eq!(one.AEGP_NewCollection.unwrap()(0, &mut h), ok());
+            let layer = |n: usize| std::ptr::without_provenance_mut(n * 16);
+            let mut item: ae::AEGP_CollectionItem = std::mem::zeroed();
+            item.type_ = ae::AEGP_CollectionItemType_EFFECT as _;
+            item.u.effect = ae::AEGP_EffectCollectionItem {
+                layerH: layer(1),
+                index: 3,
+            };
+            assert_eq!(one.AEGP_CollectionPushBack.unwrap()(h, &item), ok());
+            let later: ae::AEGP_Collection2H = h.cast();
+            let push = two.AEGP_CollectionPushBack.unwrap();
+            assert_eq!(push(later, &layer_item(layer(2))), ok());
+
+            let mut n = 0;
+            assert_eq!(two.AEGP_GetCollectionNumItems.unwrap()(later, &mut n), ok());
+            assert_eq!(n, 2);
+            let mut whole: ae::AEGP_CollectionItemV2 = std::mem::zeroed();
+            let get = two.AEGP_GetCollectionItemByIndex.unwrap();
+            assert_eq!(get(later, 0, &mut whole), ok());
+            assert_eq!(whole.type_, item.type_);
+            assert_eq!({ whole.u.effect.index }, 3);
+            assert!(whole.stream_refH.is_null());
+            let get = one.AEGP_GetCollectionItemByIndex.unwrap();
+            assert_eq!(get(h, 1, &mut item), ok());
+            assert_eq!({ item.u.layer.layerH }, layer(2));
+            assert_ne!(get(h, 2, &mut item), ok());
+            assert_eq!(layers(later), Some(vec![layer(2)]));
+            assert_eq!(one.AEGP_DisposeCollection.unwrap()(h), ok());
+        }
+    }
+}

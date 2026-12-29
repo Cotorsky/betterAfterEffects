@@ -1564,8 +1564,29 @@ unsafe extern "C" fn stream_type(
     }
 }
 
-/// AEGP_GetNewStreamValue.
-unsafe extern "C" fn new_value(
+/// The marker of stream `h` at `t`, as AEGP_StreamSuite2 and before have one: the last one
+/// until then, before all of them the first (AE 26.2.1).
+///
+/// # Safety
+/// Called on the plug-in's handle, in a command or an idle hook.
+unsafe fn held_marker(
+    h: ae::AEGP_StreamRefH,
+    mode: ae::AEGP_LTimeMode,
+    t: &ae::A_Time,
+) -> Result<Marker, ae::A_Err> {
+    // SAFETY: as the caller says.
+    let mut marks = unsafe { marks(h) }.ok_or_else(bad)??;
+    let seconds = |t: &ae::A_Time| f64::from(t.value) / f64::from(t.scale.max(1));
+    let begun = |m: &Marker| seconds(&marks.time(m, mode)) <= seconds(t) + 1e-6;
+    let at = marks.markers.iter().rposition(begun).unwrap_or(0);
+    match at < marks.markers.len() {
+        true => Ok(marks.markers.swap_remove(at)),
+        false => Err(crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err)),
+    }
+}
+
+/// AEGP_GetNewStreamValue. (`OLD`: an AEGP_StreamValue.)
+unsafe extern "C" fn new_value<const OLD: bool>(
     _: ae::AEGP_PluginID,
     h: ae::AEGP_StreamRefH,
     mode: ae::AEGP_LTimeMode,
@@ -1583,11 +1604,26 @@ unsafe extern "C" fn new_value(
     ) else {
         return bad();
     };
-    // Markers have a value at their keyframes only.
+    // Markers have a value at their keyframes only, but in the old versions.
     if matches!(
         s,
         StreamRef::Layer { which: MARKER, .. } | StreamRef::CompMarkers { .. }
     ) {
+        if OLD {
+            // SAFETY: the plug-in's handle, in a command or idle hook.
+            return match unsafe { held_marker(h, mode, t) } {
+                Ok(m) => {
+                    *out = ae::AEGP_StreamValue2 {
+                        streamH: h,
+                        val: ae::AEGP_StreamVal2 {
+                            markerP: super::markers::old_marker(&m).cast(),
+                        },
+                    };
+                    ok()
+                }
+                Err(e) => e,
+            };
+        }
         return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err);
     }
     let Some(frame) = frame else {
@@ -2010,6 +2046,18 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
         true => slot!(set_stream_value::<true>, SetValue),
         false => slot!(set_stream_value::<false>, SetValue),
     };
+    type Value = unsafe extern "C" fn(
+        P,
+        S,
+        ae::AEGP_LTimeMode,
+        *const ae::A_Time,
+        ae::A_Boolean,
+        *mut ae::AEGP_StreamValue2,
+    ) -> E;
+    let value = match version < ae::kAEGPStreamSuiteVersion3 as i32 {
+        true => slot!(new_value::<true>, Value),
+        false => slot!(new_value::<false>, Value),
+    };
     type Expression = unsafe extern "C" fn(P, S, *mut ae::AEGP_MemHandle) -> E;
     let expression = match wide {
         true => slot!(get_expression::<true>, Expression),
@@ -2110,20 +2158,7 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
                 unsafe extern "C" fn(S, *mut ae::AEGP_StreamType) -> E
             ),
         ),
-        (
-            "AEGP_GetNewStreamValue",
-            slot!(
-                new_value,
-                unsafe extern "C" fn(
-                    P,
-                    S,
-                    ae::AEGP_LTimeMode,
-                    *const ae::A_Time,
-                    ae::A_Boolean,
-                    *mut ae::AEGP_StreamValue2,
-                ) -> E
-            ),
-        ),
+        ("AEGP_GetNewStreamValue", value),
         (
             "AEGP_DisposeStreamValue",
             slot!(
@@ -2236,7 +2271,7 @@ pub(super) mod tests {
         // SAFETY: all-zero is a value; a live stream and an out value, in a command.
         unsafe {
             let mut v: ae::AEGP_StreamValue2 = std::mem::zeroed();
-            assert_eq!(new_value(0, h, mode, &t, 0, &mut v), ok());
+            assert_eq!(new_value::<false>(0, h, mode, &t, 0, &mut v), ok());
             v.val.three_d
         }
     }
@@ -2364,7 +2399,7 @@ pub(super) mod tests {
             unsafe {
                 let mut v: ae::AEGP_StreamValue2 = std::mem::zeroed();
                 v.val.arbH = stale as _;
-                assert_eq!(new_value(0, h, layer_time, &now, 0, &mut v), ok());
+                assert_eq!(new_value::<false>(0, h, layer_time, &now, 0, &mut v), ok());
                 assert_eq!(v.streamH, h);
                 assert!(v.val.arbH.is_null());
                 assert_eq!(dispose_value(&mut v), ok());
@@ -2373,7 +2408,7 @@ pub(super) mod tests {
                 let mut left: ae::AEGP_StreamValue2 = std::mem::zeroed();
                 left.streamH = stale as ae::AEGP_StreamRefH;
                 assert_ne!(
-                    new_value(0, left.streamH, layer_time, &now, 0, &mut left),
+                    new_value::<false>(0, left.streamH, layer_time, &now, 0, &mut left),
                     ok()
                 );
                 assert_eq!(left.streamH as usize, stale);
@@ -2415,11 +2450,11 @@ pub(super) mod tests {
                     ae::AEGP_StreamType_ThreeD_SPATIAL as ae::AEGP_StreamType
                 );
                 let mut v: ae::AEGP_StreamValue2 = std::mem::zeroed();
-                assert_eq!(new_value(0, h, comp_time, &now, 0, &mut v), ok());
+                assert_eq!(new_value::<false>(0, h, comp_time, &now, 0, &mut v), ok());
                 assert_eq!((v.val.three_d.x, v.val.three_d.y), (10.0, 20.0));
                 // Animated: at another time it is the one of the frame.
                 v.val.three_d.x = 0.0;
-                assert_eq!(new_value(0, h, comp_time, &later, 0, &mut v), ok());
+                assert_eq!(new_value::<false>(0, h, comp_time, &later, 0, &mut v), ok());
                 assert_eq!((v.val.three_d.x, v.val.three_d.y), (10.0, 20.0));
                 let mut val: ae::AEGP_StreamVal2 = std::mem::zeroed();
                 assert_eq!(
@@ -2524,9 +2559,15 @@ pub(super) mod tests {
             unsafe {
                 let mut v: ae::AEGP_StreamValue2 = std::mem::zeroed();
                 // 0.4 s: after the hold key, so its value; 2 s: the last.
-                assert_eq!(new_value(0, h, layer_time, &at(12), 0, &mut v), ok());
+                assert_eq!(
+                    new_value::<false>(0, h, layer_time, &at(12), 0, &mut v),
+                    ok()
+                );
                 assert_eq!(v.val.one_d, 1.0);
-                assert_eq!(new_value(0, h, layer_time, &at(60), 0, &mut v), ok());
+                assert_eq!(
+                    new_value::<false>(0, h, layer_time, &at(60), 0, &mut v),
+                    ok()
+                );
                 assert_eq!(v.val.one_d, 2.0);
                 // Between keyframes that interpolate: BAE's curve there.
                 frame.animation.params[0].curve = Some(crate::host::float_curve(&[
@@ -2534,7 +2575,10 @@ pub(super) mod tests {
                     (1.0, 2.0, false),
                 ]));
                 frame.curves = std::sync::OnceLock::new();
-                assert_eq!(new_value(0, h, layer_time, &at(12), 0, &mut v), ok());
+                assert_eq!(
+                    new_value::<false>(0, h, layer_time, &at(12), 0, &mut v),
+                    ok()
+                );
                 assert!((v.val.one_d - 1.4).abs() < 1e-9);
                 let mut varying = 0;
                 assert_eq!(is_timevarying(h, &mut varying), ok());
@@ -2548,7 +2592,10 @@ pub(super) mod tests {
                 assert_eq!(expression_state(0, h, &mut on), ok());
                 assert_eq!(on, 1);
                 frame.animation.params[0].samples = vec![(1.0, ParamValue::Float(5.0))];
-                assert_eq!(new_value(0, h, layer_time, &at(60), 0, &mut v), ok());
+                assert_eq!(
+                    new_value::<false>(0, h, layer_time, &at(60), 0, &mut v),
+                    ok()
+                );
                 assert_eq!(v.val.one_d, 5.0);
                 assert_eq!(frame.take_asked_values(), [2.0]);
                 dispose_stream(h);
@@ -2608,7 +2655,7 @@ pub(super) mod tests {
                     ok()
                 );
                 let mut v: ae::AEGP_StreamValue2 = std::mem::zeroed();
-                assert_eq!(new_value(0, h, comp_time, &now, 0, &mut v), ok());
+                assert_eq!(new_value::<false>(0, h, comp_time, &now, 0, &mut v), ok());
                 let outlines = super::super::masks::outline_suite(5)
                     .unwrap()
                     .cast::<ae::AEGP_MaskOutlineSuite3>();
