@@ -66,20 +66,26 @@ impl Level {
         let steps = match machine.kind {
             Kind::Software => return Level::Low,
             // Graphics in the processor share what the computer has.
-            Kind::Integrated if gb(machine.ram) < 16 => return Level::Low,
+            Kind::Integrated if !sold_as(machine.ram, 16) => return Level::Low,
             Kind::Integrated => return Level::Medium,
-            Kind::Card(own) => (gb(own), CARD_STEPS),
+            Kind::Card(own) => (own, CARD_STEPS),
             // All of its memory is the graphics' too.
-            Kind::Unified => (gb(machine.ram), MEMORY_STEPS),
+            Kind::Unified => (machine.ram, MEMORY_STEPS),
         };
         let (has, from) = steps;
-        Self::ALL[from.iter().filter(|least| has >= **least).count()]
+        Self::ALL[from.iter().filter(|least| sold_as(has, **least)).count()]
     }
 }
 
-/// `bytes` in the GB a card or a computer is sold with (what is sold as 8 says a little less).
+/// Whether `bytes` are what is sold as `gb` GB or more. The system says up to a twentieth
+/// less of it: 23.5 of a card with 24, 11.7 of one with 12.
+fn sold_as(bytes: u64, gb: u64) -> bool {
+    bytes / 19 * 20 >= gb * GIB
+}
+
+/// `bytes` in the GB a card or a computer is sold with ([`sold_as`]).
 pub fn gb(bytes: u64) -> u64 {
-    (bytes + GIB / 4) / GIB
+    (bytes + GIB / 16 * 15) / GIB
 }
 
 /// What BAE draws with.
@@ -331,6 +337,33 @@ mod tests {
             [8, 16, 18, 24, 32, 36, 64].map(|ram| Level::of(with(Kind::Unified, ram))),
             [Medium, High, High, VeryHigh, VeryHigh, Ultra, Ultra]
         );
+    }
+
+    /// What `nvidia-smi` and what Windows say of a card sold with 8 GB.
+    #[test]
+    fn a_card_of_8_gb_is_one() {
+        for mib in [8192, 8188, 7957] {
+            assert_eq!(Level::of(card(mib)), Level::High, "{mib}");
+            assert_eq!(gb(mib * MIB), 8, "{mib}");
+        }
+    }
+
+    /// The same with 12 GB.
+    #[test]
+    fn a_card_of_12_gb_is_one() {
+        for mib in [12_288, 12_282, 12_010] {
+            assert_eq!(Level::of(card(mib)), Level::VeryHigh, "{mib}");
+            assert_eq!(gb(mib * MIB), 12, "{mib}");
+        }
+    }
+
+    /// The same with 24 GB; what a 5090 D v2 says is the last.
+    #[test]
+    fn a_card_of_24_gb_is_one() {
+        for mib in [24_576, 24_455, 24_035] {
+            assert_eq!(Level::of(card(mib)), Level::Ultra, "{mib}");
+            assert_eq!(gb(mib * MIB), 24, "{mib}");
+        }
     }
 
     /// A higher level never takes less of anything, and from the third on it is at least what
