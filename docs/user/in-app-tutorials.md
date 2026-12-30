@@ -162,5 +162,5 @@ BAE 还没装的，先看[下载和第一次打开](install.md)。截图是 Wind
 ---
 
 <p align="center">
-  <a href="install.md">← 下载和第一次打开</a>　·　<a href="README.md">使用文档</a>　·　<a href="../reference/ae/shortcuts.md">键盘快捷键 →</a>
+  <a href="install.md">← 下载和第一次打开</a>　·　<a href="README.md">使用文档</a>　·　<a href="shortcuts.md">键盘快捷键 →</a>
 </p>

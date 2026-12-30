@@ -56,7 +56,7 @@
 
 - [做一条十秒的日出短片](in-app-tutorials.md)
 - [下载和第一次打开](install.md)
-- [键盘快捷键](../reference/ae/shortcuts.md)
+- [键盘快捷键](shortcuts.md)
 
 </td>
 <td width="50%" valign="top">
@@ -131,6 +131,7 @@
 
 播放为什么第一遍慢、第二遍顺；各种格式怎么进、怎么出。
 
+- [导入导出格式](formats.md)
 - [导出 mp4](in-app-tutorials.md#导出)
 - [播放和预览](preview.md)
 - [素材太大，用代理](proxies.md)
@@ -169,9 +170,9 @@
 
 先别慌，没存的改动多半还在。
 
-- [崩溃了，找回没存的](crash-recovery.md)
-- [素材或字体找不到](project-files.md#素材或字体找不到时)
-- [插件没起作用](ae-plugins.md#插件没起作用时)
+- [打不开、播放卡、导不出](trouble.md)
+- [突然关了，还没存](trouble.md#突然关了还没存)
+- [素材是彩条，字不对](trouble.md#素材是彩条字不对)
 - [加群问，或者报告问题](forums.md)
 
 </td>
@@ -180,7 +181,7 @@
 
 ## 这一版有什么新的
 
-[0.2.10](../releases/0.2.10.md) 和 [0.2.9](../releases/0.2.9.md) 的发布说明，更早的在[更新记录](../../CHANGELOG.md)里。
+[0.2.11](../releases/0.2.11.md) 和 [0.2.10](../releases/0.2.10.md) 的发布说明，更早的在[更新记录](../../CHANGELOG.md)里。
 
 ---
 

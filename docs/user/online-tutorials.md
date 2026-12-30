@@ -61,5 +61,5 @@
 ---
 
 <p align="center">
-  <a href="README.md">使用文档</a>
+  <a href="README.md">使用文档</a>　·　<a href="shortcuts.md">键盘快捷键 →</a>
 </p>

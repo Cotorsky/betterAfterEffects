@@ -121,5 +121,5 @@ thisComp.layer("换这里的颜色").effect("主色")(1)
 ---
 
 <p align="center">
-  <a href="tutorial-logo.md">← 会呼吸的标志</a>　·　<a href="online-tutorials.md">跟着做</a>　·　<a href="README.md">使用文档 →</a>
+  <a href="tutorial-logo.md">← 会呼吸的标志</a>　·　<a href="online-tutorials.md">跟着做</a>　·　<a href="shortcuts.md">键盘快捷键 →</a>
 </p>
