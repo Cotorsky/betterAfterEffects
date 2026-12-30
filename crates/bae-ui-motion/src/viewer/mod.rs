@@ -33,6 +33,7 @@ pub(crate) mod effect_points;
 pub(crate) mod errors;
 mod feather_tool;
 mod follow;
+mod gradient_points;
 pub(crate) mod plugin_handles;
 pub(crate) use follow::merged;
 mod free_transform;
@@ -513,6 +514,7 @@ pub struct CompositionViewer {
     motion_path: motion_path::MotionPathState,
     /// Point controls of the selected effects.
     effect_points: effect_points::EffectPoints,
+    gradient_points: gradient_points::GradientPoints,
     plugin_handles: plugin_handles::PluginHandles,
     camera_tracks: camera_tracks::Selection,
     /// Puppet tools: the pin being dragged.
@@ -2940,9 +2942,22 @@ impl Panel for CompositionViewer {
             time,
             points.owns || points.cursor.is_some(),
         );
+        let gradients = gradient_points::frame(
+            &mut self.gradient_points,
+            ui,
+            &resp,
+            cx,
+            &session,
+            &comp,
+            &view,
+            effective,
+            &painter,
+            &self.prefs,
+            time,
+        );
         let points = effect_points::PointsFrame {
-            owns: points.owns || handles.owns,
-            cursor: points.cursor.or(handles.cursor),
+            owns: points.owns || handles.owns || gradients.owns,
+            cursor: points.cursor.or(handles.cursor).or(gradients.cursor),
         };
         // Puppet tools: pins added and dragged.
         let selected_layers = session.lock().selected_layers.clone();
