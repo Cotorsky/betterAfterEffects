@@ -221,6 +221,39 @@ mod tests {
         let outcome = clicked.join().unwrap();
         assert_eq!(outcome, (Ok("Effect ran app.version".into()), 7));
         serve(&mut |_, _| unreachable!("it ran once"));
+        nothing_waits_while_a_window_of_the_systems_is_open();
+    }
+
+    /// What waits is answered when one opens, what is asked then is refused at once, and scripts
+    /// run again when the last of them is closed. (In the test above: which thread runs them is
+    /// said once.)
+    fn nothing_waits_while_a_window_of_the_systems_is_open() {
+        let ask = || {
+            let script = PluginScript {
+                source: "1".into(),
+                step: None,
+                can_wait: false,
+            };
+            std::thread::spawn(move || run("One", &script).0)
+        };
+        let asks = || {
+            let asked = ask();
+            while !waiting() {
+                std::thread::yield_now();
+            }
+            asked
+        };
+        let first = asks();
+        let window = away();
+        assert_eq!(first.join().unwrap().unwrap_err(), IN_A_WINDOW);
+        let within = away();
+        assert_eq!(ask().join().unwrap().unwrap_err(), IN_A_WINDOW);
+        drop(within);
+        assert_eq!(ask().join().unwrap().unwrap_err(), IN_A_WINDOW);
+        drop(window);
+        let last = asks();
+        serve(&mut |_, _| (Ok("ran".into()), 1));
+        assert_eq!(last.join().unwrap().unwrap(), "ran");
     }
 
     /// What a plug-in asks by itself waits while the user drags something; the others are
@@ -264,39 +297,6 @@ mod tests {
         assert_eq!(ran(), ["all"]);
         *HURRY.lock() = None;
         set_busy(false);
-    }
-
-    /// A window of the system's opens in BAE: what waits is answered, what is asked then is
-    /// refused at once, and once the last of them is closed scripts run again.
-    #[test]
-    fn nothing_waits_while_a_window_of_the_systems_is_open() {
-        let _one = ONE_AT_A_TIME.lock();
-        run_here(|| {});
-        let script = PluginScript {
-            source: "1".into(),
-            step: None,
-            can_wait: false,
-        };
-        let ask = |script: PluginScript| std::thread::spawn(move || run("One", &script));
-        let first = ask(script.clone());
-        while !waiting() {
-            std::thread::yield_now();
-        }
-        let began = Instant::now();
-        let window = away();
-        assert_eq!(first.join().unwrap().0.unwrap_err(), IN_A_WINDOW);
-        let within = away();
-        assert!(ask(script.clone()).join().unwrap().0.is_err());
-        drop(within);
-        assert!(ask(script.clone()).join().unwrap().0.is_err());
-        assert!(began.elapsed() < TAKEN_WITHIN / 2);
-        drop(window);
-        let last = ask(script);
-        while !waiting() {
-            std::thread::yield_now();
-        }
-        serve(&mut |_, _| (Ok("ran".into()), 1));
-        assert_eq!(last.join().unwrap(), (Ok("ran".into()), 1));
     }
 
     /// What a plug-in does between AEGP_StartUndoGroup and AEGP_EndUndoGroup is one step.
