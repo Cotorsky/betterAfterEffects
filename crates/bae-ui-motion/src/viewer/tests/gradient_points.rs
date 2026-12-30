@@ -96,3 +96,50 @@ fn the_highlight_of_a_radial_gradient_is_dragged() {
     drag(&mut h, [-70.0, 30.0], [-50.0, 50.0], Modifiers::SHIFT);
     is(&h, [60.6339, 0.0]);
 }
+
+/// A locked layer has nothing to catch, and a drag that ends without a place, or because its
+/// gradient is no longer selected, leaves no preview behind.
+#[test]
+fn a_gradient_is_let_go_of_cleanly() {
+    let mut h = H::new();
+    let (layer, group, item) = gradient(&mut h, "linear_gradient");
+    let end = |h: &H| vec2v(h.value(&item, "end_point"));
+    let previewed = |h: &H| h.session().lock().key_preview.is_some();
+    let id = crate::session::group_id(&group).unwrap();
+    h.session().lock().selected_groups = vec![id.clone()];
+    let lock = |h: &mut H, on: bool| {
+        let value = Value::Bool(on);
+        h.run(
+            "attr.set",
+            json!({"path": layer, "attr": "locked", "value": value}),
+        );
+    };
+    lock(&mut h, true);
+    let made = drag(&mut h, [60.0, 40.0], [80.0, 40.0], Modifiers::NONE);
+    assert_eq!((made, previewed(&h)), (0, false));
+    lock(&mut h, false);
+    // (That press was on nothing.)
+    let select = |h: &H| {
+        h.select(&[&layer]);
+        h.session().lock().selected_groups = vec![id.clone()];
+    };
+    select(&h);
+    // Far out of the viewer and let go there: where it is then.
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.drag_to((380.0, 220.0), (400.0, 220.0), Modifiers::NONE);
+    assert!(previewed(&h));
+    let r = h.release((4000.0, 220.0), Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(r.invocations.len(), 1);
+    assert!(end(&h)[0] > 1000.0, "{:?}", end(&h));
+    h.stage.undo(&h.author).unwrap();
+    // The selection goes while it is held.
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.drag_to((380.0, 220.0), (400.0, 220.0), Modifiers::NONE);
+    h.session().lock().selected_groups.clear();
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(!previewed(&h));
+    let r = h.release((400.0, 220.0), Modifiers::NONE);
+    h.apply(&r);
+    assert!(close(end(&h), [60.0, 40.0]), "{:?}", end(&h));
+}

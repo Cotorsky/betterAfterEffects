@@ -22,6 +22,8 @@ use crate::tools::Tool;
 /// How far (points) from a dot it is still caught.
 const HIT: f32 = 8.0;
 const DOT: f32 = 3.5;
+/// Whose preview a drag's is ([`crate::session::KeyPreview`]).
+const OWNER: &str = "gradient points";
 const RING: f32 = 9.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -203,6 +205,17 @@ fn paint(painter: &Painter, view: &View, g: &Gradient) {
     }
 }
 
+/// The drag is over without an end of its own: the picture is the project's again.
+fn drop_drag(state: &mut GradientPoints, session: &SharedSession) {
+    if state.drag.take().is_some() {
+        let mut s = session.lock();
+        let unfinished = |k: &crate::session::KeyPreview| k.owner == OWNER && k.committed.is_none();
+        if s.key_preview.as_ref().is_some_and(unfinished) {
+            s.key_preview = None;
+        }
+    }
+}
+
 /// Shows `item` with these values at `now`, and sets them when the drag has `ended`.
 fn show(
     cx: &mut PanelContext<'_>,
@@ -230,7 +243,7 @@ fn show(
     };
     let committed = ended.then(|| (cx.stage.revision(), std::time::Instant::now()));
     session.lock().key_preview = Some(crate::session::KeyPreview {
-        owner: "gradient",
+        owner: OWNER,
         specs: values.into_iter().map(spec).collect(),
         committed,
     });
@@ -262,12 +275,15 @@ pub(crate) fn frame(
     };
     let groups = groups(cx, session);
     if groups.is_empty() {
-        state.drag = None;
+        drop_drag(state, session);
         return out;
     }
     let mut gradients = Vec::new();
     let layers = session.lock().selected_layers.clone();
     for layer in common::layers_in(comp, &layers) {
+        if query::is_locked(cx.stage, &layer.path) {
+            continue;
+        }
         let label = (cx.stage.prim(&layer.path))
             .and_then(|v| query::static_value(&v, "label"))
             .and_then(|v| v.as_f64())
@@ -287,8 +303,11 @@ pub(crate) fn frame(
     for g in &gradients {
         paint(painter, view, g);
     }
+    let there = |d: &Drag| gradients.iter().any(|g| g.item == d.of.item);
+    if tool != Tool::Selection || !state.drag.as_ref().is_none_or(there) {
+        drop_drag(state, session);
+    }
     if tool != Tool::Selection {
-        state.drag = None;
         return out;
     }
     let near = |p: Pos2| {
@@ -341,7 +360,8 @@ pub(crate) fn frame(
         show(cx, session, &d.of.item, values, now, released);
     }
     if released {
-        state.drag = None;
+        // (What was set is not taken back.)
+        drop_drag(state, session);
     }
     out
 }
