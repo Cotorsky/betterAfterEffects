@@ -3532,6 +3532,20 @@ mod ahead_tests {
 
     #[cfg(feature = "media")]
     #[test]
+    fn movie_tags_require_a_supported_space_and_output_format() {
+        let mut working = bae_color::WorkingSpace::default();
+        working.space = Some(bae_color::builtin::SRGB);
+        let tags = |format: ExportFormat, name: &str| {
+            format.embedded_space(&working, false, name, None, None)
+        };
+        assert!(tags(ExportFormat::ProRes, "Rec.2100 PQ").is_some());
+        assert!(tags(ExportFormat::QuickTimeAnimation, "image P3").is_some());
+        assert!(tags(ExportFormat::ProRes, "Adobe RGB (1998)").is_none());
+        assert!(tags(ExportFormat::Wav, "Rec.709 Gamma 2.4").is_none());
+    }
+
+    #[cfg(feature = "media")]
+    #[test]
     fn embedded_profile_follows_output_gamma_and_preserved_samples() {
         let mut scene = crate::fixture::SceneBuilder::new();
         let project = scene.prim("/project", "Project").unwrap();

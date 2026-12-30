@@ -1579,6 +1579,49 @@ mod tests {
     }
 
     #[test]
+    fn tagged_mov_has_matching_container_and_frame_colors() {
+        let dir = tempfile::tempdir().unwrap();
+        for codec in [
+            VideoCodec::Animation,
+            VideoCodec::ProRes(crate::ProResProfile::Standard),
+        ] {
+            let path = dir.path().join("color.mov");
+            let mut s = EncodeSettings::new(&path, codec, 64, 64, FrameRate::FPS_24);
+            let write = |s: &EncodeSettings| {
+                let mut encoder = AnimationFormat.create(s).unwrap();
+                encoder
+                    .push_frame(&frame(
+                        64,
+                        64,
+                        &[[190, 110, 40, 255]; 4096],
+                        AlphaMode::Opaque,
+                    ))
+                    .unwrap();
+                encoder.finish().unwrap();
+                std::fs::read(&path).unwrap()
+            };
+            let old = write(&s);
+            let rgb = codec == VideoCodec::Animation;
+            s.color = ColorInfo::from_cicp(9, 16, if rgb { 0 } else { 9 }, rgb);
+            let data = write(&s);
+            let at = data.windows(8).position(|w| w == b"colrnclc").unwrap() + 8;
+            assert_eq!(
+                &data[at..at + 6],
+                &[0, 9, 0, 16, 0, if rgb { 0 } else { 9 }]
+            );
+            let sample = mp4::find(&data, b"mdat").unwrap();
+            if rgb {
+                assert!(!old.windows(4).any(|w| w == b"colr"));
+                assert_eq!(sample, mp4::find(&old, b"mdat").unwrap());
+            } else {
+                let header = crate::prores::header(sample).unwrap();
+                assert_eq!([header.primaries, header.transfer], [9, 16]);
+                assert_eq!(header.matrix, crate::MatrixCoefficients::Bt2020Ncl);
+            }
+        }
+    }
+
+    #[test]
     fn writes_animation_samples_and_pcm_sound_in_quicktime_atoms() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lossless.mov");
