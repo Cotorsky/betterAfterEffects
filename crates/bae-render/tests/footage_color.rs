@@ -885,7 +885,7 @@ fn embedded_p3_stills_return_to_the_working_space_within_one_level() {
         .solid_layer(&comp, "color", [0.75, 0.25, 0.5, 1.0], size, [0., 0.])
         .unwrap();
     let want = shown(&mut renderer, &scene, &comp, BitDepth::Bpc16)[0];
-    for format in [ExportFormat::Png, ExportFormat::Tiff] {
+    for format in [ExportFormat::Png, ExportFormat::Tiff, ExportFormat::Exr] {
         let path = dir.path().join(format!("color.{}", format.extension()));
         let mut settings = ExportSettings::new(format, &path);
         settings.output_profile = "image P3".into();
@@ -912,6 +912,13 @@ fn embedded_p3_stills_return_to_the_working_space_within_one_level() {
             &mut |_| {},
         )
         .unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let has = |text: &[u8]| bytes.windows(text.len()).any(|w| w == text);
+        if format == ExportFormat::Png {
+            assert!(has(b"iCCP") && has(b"cICP\x0c\x0d\x00\x01"));
+        } else if format == ExportFormat::Exr {
+            assert!(has(b"iccProfile\0iccProfile\0") && has(b"chromaticities\0chromaticities\0"));
+        }
         let name = format.name();
         let reimport = scene.comp(name, 8, 8, rate, duration).unwrap();
         let asset = scene
