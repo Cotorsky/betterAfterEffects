@@ -178,13 +178,19 @@ fn the_first_deep_glow_has_a_look_of_its_own() {
         params
     };
     let dot = disc(512, [256.0, 256.0], 2.0);
-    // Light times the square of the distance, at a radius of 500 and of 128.
-    let measured = [
+    // Light times the square of the distance, all around the dot, at a radius of 512 and of 128.
+    let measured: [(f64, &[(i32, f32)]); 2] = [
         (
-            500.0,
-            &[(16, 2.396), (32, 2.202), (64, 1.702), (128, 0.704)][..],
+            512.0,
+            &[
+                (12, 2.467),
+                (29, 2.366),
+                (44, 2.184),
+                (67, 1.892),
+                (103, 1.269),
+            ],
         ),
-        (128.0, &[(12, 2.205), (19, 1.797), (29, 1.111)][..]),
+        (128.0, &[(12, 2.205), (19, 1.78), (29, 1.09)]),
     ];
     for (radius, light) in measured {
         let out = first_glow(only(&[(1, Value::Float(radius))]))(&gpu, &dot);
