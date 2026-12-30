@@ -36,13 +36,13 @@ DPX、AVI、AIFF、MP3 在菜单里是灰的，现在还不能导出。要 AVI �
 
 | | 直接能用 | 要先装解码组件 |
 | --- | --- | --- |
-| 视频 | mp4、mov 里的 H.264、H.265、ProRes、QuickTime 动画；GIF（0.2.7 起） | MKV、WebM、AVI、MXF、FLV、WMV、MPG、TS；AV1、VP9、DNxHR、CineForm、MJPEG |
-| 图片 | PNG、JPG、TIFF、PSD、EXR、HDR；TGA、BMP（0.2.7 起） | |
-| 矢量 | AI、PDF | |
-| 声音 | WAV、MP3、M4A、AAC、AIFF、FLAC、WMA | Ogg、Opus、杜比（AC-3） |
-| 三维 | glTF、GLB、OBJ、FBX | |
-| 数据 | JSON、CSV | |
-| 工程 | `.aep`、`.mogrt`、`.bae`、`.baez` | |
+| 视&NoBreak;频 | mp4、mov 里的 H.264、H.265、ProRes、QuickTime 动画；GIF（0.2.7 起） | MKV、WebM、AVI、MXF、FLV、WMV、MPG、TS；AV1、VP9、DNxHR、CineForm、MJPEG |
+| 图&NoBreak;片 | PNG、JPG、TIFF、PSD、EXR、HDR；TGA、BMP（0.2.7 起） | |
+| 矢&NoBreak;量 | AI、PDF | |
+| 声&NoBreak;音 | WAV、MP3、M4A、AAC、AIFF、FLAC、WMA | Ogg、Opus、杜比（AC-3） |
+| 三&NoBreak;维 | glTF、GLB、OBJ、FBX | |
+| 数&NoBreak;据 | JSON、CSV | |
+| 工&NoBreak;程 | `.aep`、`.mogrt`、`.bae`、`.baez` | |
 
 **一串编了号的图片，要当成一段视频用**：在“导入文件”里选其中一张，勾上“JPEG 序列”（别的格式也一样），或者把整个文件夹拖进来。直接拖一张图，得到的就是一张图（0.2.7 起；以前会变成整段序列）。
 
