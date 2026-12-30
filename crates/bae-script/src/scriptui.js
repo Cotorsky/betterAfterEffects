@@ -344,11 +344,13 @@
   // A named child has a type before its braces: "go: Button {text:'Go'}".
   function resource(parent, source) {
     var at = 0;
+    function scan(re) {
+      var match = re.exec(source.slice(at));
+      if (match) at += match[0].length;
+      return match && match[0];
+    }
     function space() {
-      var blanks = /(?:\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)*/y;
-      blanks.lastIndex = at;
-      blanks.exec(source);
-      at = blanks.lastIndex;
+      scan(/^(?:\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)*/);
     }
     function take(c) {
       space();
@@ -380,12 +382,9 @@
     }
     function quoted() { return source[at] === "'" || source[at] === '"'; }
     function word(asValue) {
-      var re = asValue ? /[$\w\u0080-\uffff][$.\w\u0080-\uffff-]*/y : /[$\w\u0080-\uffff]+/y;
-      re.lastIndex = at;
-      var match = re.exec(source);
-      if (!match) fail();
-      at = re.lastIndex;
-      return match[0];
+      var token = scan(asValue ? /^[$\w\u0080-\uffff][$.\w\u0080-\uffff-]*/ : /^[$\w\u0080-\uffff]+/);
+      if (!token) fail();
+      return token;
     }
     function key() {
       space();
@@ -470,12 +469,8 @@
         return list;
       }
       if (take("{")) return object(depth, null);
-      var number = /[+-]?(?:0[xX][\da-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/y;
-      number.lastIndex = at;
-      var match = number.exec(source);
-      if (match) {
-        at = number.lastIndex;
-        var raw = match[0];
+      var raw = scan(/^[+-]?(?:0[xX][\da-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/);
+      if (raw) {
         return (raw[0] === "-" ? -1 : 1) * Number(raw.replace(/^[+-]/, ""));
       }
       var token = word(true);
