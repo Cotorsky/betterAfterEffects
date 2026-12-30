@@ -1109,6 +1109,11 @@ impl Workbench {
                 .or_else(|| keymap.match_event(key, physical, mods, focused.as_deref()))
                 .filter(|b| only.is_none_or(|takes| takes(&b.invocation().id)))
         };
+        // A control of a plug-in's may want them first (not those with Ctrl or Cmd, nor when a
+        // menu is open): what they do otherwise goes along.
+        let first =
+            only.is_none() && focus == KeyFocus::None && !busy && crate::key_first::is_claimed(ctx);
+        let mut firsts = Vec::new();
         let mut hits = Vec::new();
         let mut captured_tab = false;
         let mut new = crate::keymap::presses(ctx);
@@ -1156,7 +1161,19 @@ impl Workbench {
                     modifiers,
                     repeat,
                 } => {
-                    let Some(binding) = lookup(*key, *physical_key, *modifiers) else {
+                    let binding = lookup(*key, *physical_key, *modifiers);
+                    if first && !modifiers.command && crate::key_first::ae_code(*key).is_some() {
+                        let steps = |b: &&crate::keymap::Binding| {
+                            !*repeat || crate::keymap::steps(&b.action)
+                        };
+                        firsts.push(crate::key_first::HeldKey {
+                            key: *key,
+                            modifiers: *modifiers,
+                            then: binding.filter(steps).map(|b| b.invocation()),
+                        });
+                        return false;
+                    }
+                    let Some(binding) = binding else {
                         return true;
                     };
                     let esc = *key == Key::Escape && modifiers.is_none();
@@ -1201,6 +1218,7 @@ impl Workbench {
             });
             mods
         });
+        crate::key_first::hold(ctx, firsts);
         if captured_tab {
             // egui scheduled traversal from RawInput before we consumed the shortcut.
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
@@ -2282,6 +2300,63 @@ mod tests {
         );
         assert!(typed.is_empty(), "{typed:?}");
         assert_eq!(text.lock().unwrap().as_str(), "a U");
+    }
+
+    /// While a plug-in's control has the keys, they are held back for it with what they do
+    /// otherwise; shortcuts with Ctrl or Cmd are BAE's at once.
+    #[test]
+    fn keys_wait_for_a_control_that_wants_them_first() {
+        use crate::key_first::{HeldKey, claim};
+        let (kinds, presets, keymaps, actions) = registries();
+        let bindings = vec![
+            Binding::new("Space", "motion.play"),
+            Binding::new("Cmd+D", "edit.duplicate"),
+        ];
+        keymaps
+            .replace(
+                Owner::module("test"),
+                "km",
+                Arc::new(Keymap::new("KM", bindings)),
+            )
+            .unwrap();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        let ctx = crate::testing::ctx_with_fonts();
+        let who = egui::Id::new("control");
+        frame_in(&ctx, &mut wb, vec![]);
+        claim(&ctx, who);
+        let command = Modifiers {
+            command: true,
+            ..Modifiers::NONE
+        };
+        let pressed = vec![
+            key(Key::Space, Modifiers::NONE),
+            key(Key::Delete, Modifiers::NONE),
+            key(Key::D, command),
+        ];
+        assert_eq!(
+            frame_in(&ctx, &mut wb, pressed),
+            vec![Invocation::new("edit.duplicate")]
+        );
+        let held = |key, then: Option<&str>| HeldKey {
+            key,
+            modifiers: Modifiers::NONE,
+            then: then.map(Invocation::new),
+        };
+        assert_eq!(
+            claim(&ctx, who),
+            [
+                held(Key::Space, Some("motion.play")),
+                held(Key::Delete, None)
+            ]
+        );
+        // It is gone: the next one is a shortcut again.
+        frame_in(&ctx, &mut wb, vec![]);
+        frame_in(&ctx, &mut wb, vec![]);
+        assert_eq!(
+            frame_in(&ctx, &mut wb, vec![key(Key::Space, Modifiers::NONE)]),
+            vec![Invocation::new("motion.play")]
+        );
     }
 
     /// Ctrl/Cmd+D is a field's that repeats its lines with it (an expression), and Duplicate's
