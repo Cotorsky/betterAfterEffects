@@ -1088,6 +1088,30 @@ fn effect_parameters_are_numbered_as_in_ae() {
     assert_eq!(got, norm(json!([4, "Property", 6, 3])));
 }
 
+/// A shape group's Scale has two numbers, a layer's three: given two, that one's depth is 100.
+#[test]
+fn a_shape_groups_scale_has_no_depth() {
+    let got = Fx::new().ok(
+        r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 1, 25), r = c.layers.addShape();
+        r(2).addProperty("ADBE Vector Group");
+        var s = r(2)(1)("ADBE Vector Transform Group")("ADBE Vector Scale"), own = r("ADBE Transform Group")("ADBE Scale");
+        s.setValue([50, 60]);
+        own.setValue([70, 80]);
+        var said = [s.value.join(), own.value.join()];
+        s.setValueAtTime(0, [10, 20]);
+        s.setValuesAtTimes([1], [[30, 40]]);
+        s.setValueAtKey(1, [11, 22]);
+        said.push(s.numKeys, s.keyValue(1).join(), s.keyValue(2).join());
+        said;
+        "#,
+    );
+    assert_eq!(
+        got,
+        norm(json!(["50,60", "70,80,100", 2, "11,22", "30,40"]))
+    );
+}
+
 #[test]
 fn dropdown_menu_items_are_set_per_effect() {
     let mut fx = Fx::new();
