@@ -159,7 +159,7 @@ pub struct AnimateTextParams {
     /// animate (Animate Text > Variable Font Axes). Each becomes
     /// `animator:font_axis:<tag>`, the number the axis goes to (a weight of 700),
     /// beginning with where the text's font is; it stays between the font's least
-    /// and greatest. (`animator:axis:<tag>` of projects of BAE up to 0.2.8 is an
+    /// and greatest. (`animator:axis:<tag>` of projects of BAE up to 0.2.11 is an
     /// offset from there: it can be changed, new ones are not made.)
     #[serde(default)]
     pub axes: Vec<String>,

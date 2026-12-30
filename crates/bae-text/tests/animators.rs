@@ -449,7 +449,7 @@ fn tracking_grows_justified_lines_from_their_middle() {
     }
 }
 
-/// Variable Font Axes of BAE up to 0.2.8, an offset from the font's own value:
+/// Variable Font Axes of BAE up to 0.2.11, an offset from the font's own value:
 /// STIX Two Text's Weight moved by +200 on the second half (a Range Selector
 /// from 50 %) makes those characters heavier and wider; the first half keeps
 /// its advances, and 0 changes nothing.
@@ -535,7 +535,7 @@ fn font_axes_go_to_their_number_as_in_after_effects() {
     ] {
         assert_eq!(weights(regular, &[first, second]), [want; 4]);
     }
-    // One of BAE up to 0.2.8 is added, as much of it as is selected.
+    // One of BAE up to 0.2.11 is added, as much of it as is selected.
     let mut older = to(0.0, 50.0);
     older.attrs = [("animator:axis:wght".to_owned(), 200.0.into())]
         .into_iter()

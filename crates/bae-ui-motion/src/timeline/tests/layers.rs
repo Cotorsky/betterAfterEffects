@@ -183,7 +183,7 @@ fn animate_text_adds_an_animator_that_the_timeline_shows() {
     for want in ["Font Axis Weight", "Font Axis Thick Stroke"] {
         assert!(got.iter().any(|g| g == want), "{want} in {got:?}");
     }
-    // One of BAE up to 0.2.8 says that it is something else.
+    // One of BAE up to 0.2.11 says that it is something else.
     let older = crate::common::attr_label(None, "animator:axis:wght", false);
     assert_eq!(older, "Font Axis Weight (offset)");
 }

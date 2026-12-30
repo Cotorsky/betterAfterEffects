@@ -4,7 +4,7 @@
 //! it in `font_axis_of:<tag>`: they stay what they were when it was added, whatever font the text gets,
 //! and on a computer that has none of them.
 //!
-//! Up to 0.2.8 BAE had an offset instead ([`crate::schema::TEXT_AXIS_PREFIX`]). It is still drawn.
+//! Up to 0.2.11 BAE had an offset instead ([`crate::schema::TEXT_AXIS_PREFIX`]). It is still drawn.
 
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,7 @@ use crate::{PrimView, Value};
 pub const PREFIX: &str = "animator:font_axis:";
 /// What is said of it: an [`Axis`].
 pub const OF_PREFIX: &str = "font_axis_of:";
-/// What BAE up to 0.2.8 kept of After Effects' axes when it opened an `.aep`, without a use for it:
+/// What BAE up to 0.2.11 kept of After Effects' axes when it opened an `.aep`, without a use for it:
 /// the property's match name, and its pairs of the number and the axis ([`kept`]).
 pub const KEPT_PREFIX: &str = "ae:ADBE_Text_Animator_Properties:ADBE_Text_VF_Axis_";
 /// So many a text layer can have (After Effects).

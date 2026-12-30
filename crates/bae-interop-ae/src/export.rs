@@ -50,7 +50,7 @@ pub struct ExportOptions {
     /// The project folder: the start of the project's own `file:relative`.
     pub project_dir: Option<PathBuf>,
     /// Where a font is on one of its axes, by the font's name and the axis' tag: what a font axis of
-    /// BAE up to 0.2.8 is counted from. Without it those are not in the file.
+    /// BAE up to 0.2.11 is counted from. Without it those are not in the file.
     pub place_on_axis: Option<PlaceOnAxis>,
 }
 
@@ -929,7 +929,7 @@ impl Exporter {
                 }
                 continue;
             }
-            // A font axis of BAE up to 0.2.8: After Effects' number (below, after the others).
+            // A font axis of BAE up to 0.2.11: After Effects' number (below, after the others).
             if prim_type == "TextAnimator" && name.starts_with(TEXT_AXIS_PREFIX) {
                 offsets.push((name.clone(), spec));
                 continue;
@@ -1330,7 +1330,7 @@ impl Exporter {
         None
     }
 
-    /// Puts the font axis `name` of BAE up to 0.2.8, an offset from where the text's font is, into
+    /// Puts the font axis `name` of BAE up to 0.2.11, an offset from where the text's font is, into
     /// `attrs` as After Effects' number; whether that is the same: all of the text's fonts are at one
     /// place on the axis, nothing else moves it, and no number is beyond the axis' ends.
     fn offset_axis(

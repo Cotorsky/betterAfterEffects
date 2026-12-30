@@ -322,7 +322,7 @@ pub(crate) fn font_axis_name(tag: &str) -> &str {
     }
 }
 
-/// What a font axis of BAE up to 0.2.8 is, said over its name.
+/// What a font axis of BAE up to 0.2.11 is, said over its name.
 pub(crate) const OFFSET_AXIS: &str = "Added to where the font is on this axis. A font axis added now is the axis' own number, as in After Effects.";
 
 pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool) -> String {
@@ -331,7 +331,7 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
     if let Some(tag) = attr.strip_prefix(bae_model::font_axis::PREFIX) {
         return axis("Font Axis @0", tag);
     }
-    // One of BAE up to 0.2.8 ([`OFFSET_AXIS`]).
+    // One of BAE up to 0.2.11 ([`OFFSET_AXIS`]).
     if let Some(tag) = attr.strip_prefix(bae_model::schema::TEXT_AXIS_PREFIX) {
         return axis("Font Axis @0 (offset)", tag);
     }

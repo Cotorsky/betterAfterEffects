@@ -1435,7 +1435,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
     },
 ];
 
-/// Text animator attributes of variable font axes of BAE up to 0.2.8: `animator:axis:<tag>`
+/// Text animator attributes of variable font axes of BAE up to 0.2.11: `animator:axis:<tag>`
 /// (`animator:axis:wght`), each an offset from where the font is, in the axis's units. After
 /// Effects' are not offsets: what is new is [`crate::font_axis::PREFIX`].
 pub const TEXT_AXIS_PREFIX: &str = "animator:axis:";

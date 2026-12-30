@@ -8694,7 +8694,7 @@ fn a_font_axis_is_after_effects_own() {
     assert_eq!((said.min, said.max, said.slot), (0.0, 1000.0, 1));
 }
 
-/// A font axis of BAE up to 0.2.8 is an offset from where the text's font is. An `.aep` has it as After
+/// A font axis of BAE up to 0.2.11 is an offset from where the text's font is. An `.aep` has it as After
 /// Effects' number where there is one for it.
 #[test]
 fn an_older_font_axis_is_written_as_the_number_it_comes_to() {
