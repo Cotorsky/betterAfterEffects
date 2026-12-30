@@ -1644,6 +1644,7 @@ fn as_read(comp: &RenderComp, path: &PrimPath, source: bool) -> RenderComp {
 /// (`dep`: which layer, at which comp time, how far through masks and effects),
 /// drawn into a working texture of its own (readable back). `None` when the
 /// layer has no pixels.
+#[allow(clippy::too_many_arguments)]
 pub fn build_layer_image(
     comp: &RenderComp,
     request: &RenderRequest,
@@ -1666,6 +1667,7 @@ pub fn build_layer_image(
 /// [`build_layer_image`] as `sampleImage` expressions read a layer: `region`
 /// (`None`: all of the layer) is in the layer's space, in the comp's for the
 /// layers [`sampled_in_comp`].
+#[allow(clippy::too_many_arguments)]
 pub fn build_sampled_image(
     comp: &RenderComp,
     request: &RenderRequest,

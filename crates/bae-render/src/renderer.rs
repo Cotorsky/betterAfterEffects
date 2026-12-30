@@ -1189,9 +1189,11 @@ impl Renderer {
     /// How large a picture of a frame may be: as the graphics card makes them, and no more of
     /// its memory than an effect may have.
     fn room(&self, request: &RenderRequest) -> graph::Room {
+        let texels = self.pool.largest(self.work_format(request));
         graph::Room {
             side: self.pool.side(self.gpu.device()),
-            texels: self.pool.largest(self.work_format(request)),
+            texels,
+            unseen: texels / 2,
             coarser: self.coarser,
         }
     }

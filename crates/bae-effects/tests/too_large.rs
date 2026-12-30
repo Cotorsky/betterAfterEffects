@@ -289,19 +289,25 @@ fn apart(a: &Pixels, b: &Pixels) -> (f32, f32) {
 #[test]
 fn a_picture_that_is_too_large_is_drawn_coarser_and_looks_the_same() {
     let Some(gpu) = context() else { return };
-    let (mut large, mut small) = (renderer(&gpu), renderer(&gpu));
+    let (mut large, mut small, mut poor) = (renderer(&gpu), renderer(&gpu), renderer(&gpu));
     small.set_largest_side(SIDE);
+    // Room for one of these pictures, not for several.
+    poor.set_effect_room(8 * 2_000_000);
     let nothing = solid("main/layers/z", [0.3, 0.3, 0.3, 1.0], SIZE, [0.0; 2]);
     let (nothing, _) = draw(&gpu, &mut large, vec![nothing]);
     let mut wrong = Vec::new();
     for (what, layers) in scenes() {
         let (want, _) = draw(&gpu, &mut large, layers.clone());
-        let (got, said) = draw(&gpu, &mut small, layers);
-        let (mean, most) = apart(&got, &want);
         let (shows, _) = apart(&want, &nothing);
-        println!("{what}: {mean:.4} on the average, {most:.3} at most; the layer {shows:.3}");
-        if mean > 0.012 || most > 0.35 || shows < 0.02 || !said.is_empty() {
-            wrong.push(format!("{what}: {mean:.4} {most:.3} {shows:.3} {said:?}"));
+        for (card, renderer) in [("small", &mut small), ("poor", &mut poor)] {
+            let (got, said) = draw(&gpu, renderer, layers.clone());
+            let (mean, most) = apart(&got, &want);
+            println!("{what}, {card}: {mean:.4}, {most:.3} at most; the layer {shows:.3}");
+            if mean > 0.012 || most > 0.35 || shows < 0.02 || !said.is_empty() {
+                wrong.push(format!(
+                    "{what}, {card}: {mean:.4} {most:.3} {shows:.3} {said:?}"
+                ));
+            }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -329,9 +335,30 @@ fn what_has_room_is_planned_as_ever() {
             side,
             ..graph::Room::default()
         };
-        assert_eq!(keys(graph::Room::default()), keys(room(8192)), "{what}");
-        assert_ne!(keys(graph::Room::default()), keys(room(SIDE)), "{what}");
+        let any = keys(graph::Room::default());
+        assert_eq!(any, keys(room(8192)), "{what}");
+        assert_ne!(any, keys(room(SIDE)), "{what}");
+        // Little memory: only where nobody sees it.
+        let little = |unseen| graph::Room {
+            unseen,
+            ..graph::Room::default()
+        };
+        assert_ne!(any, keys(little(1_000_000)), "{what}");
+        assert_eq!(any, keys(little(20_000_000)), "{what}");
     }
+    let mut layer = picture("a");
+    layer.effects = vec![scaled("a", 1000.0), fx("a", "CC Ball Action", vec![])];
+    let main = comp("main", vec![layer]);
+    let nodes = |unseen| {
+        let room = graph::Room {
+            unseen,
+            ..graph::Room::default()
+        };
+        let planned = graph::build_in(&main, &request, &mut graph::NoSources, &library, None, room);
+        let nodes = planned.unwrap().nodes.into_iter();
+        nodes.map(|n| (n.key, n.rect)).collect::<Vec<_>>()
+    };
+    assert_eq!(nodes(u64::MAX), nodes(100_000), "shown as large as it is");
 }
 
 /// One that is shown as large as it is has fewer pixels than the frame then, and the frame says

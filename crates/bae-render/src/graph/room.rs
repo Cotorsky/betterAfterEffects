@@ -15,6 +15,9 @@ pub struct Room {
     pub side: u32,
     /// Texels in all: what a picture may take of its memory.
     pub texels: u64,
+    /// The same where a coarser picture looks no different, as the layer is shown smaller:
+    /// a blur and an effect's opacity have four pictures of a layer at the same time.
+    pub unseen: u64,
     /// The whole frame is drawn so many times coarser and enlarged: something on the way was
     /// too large all the same.
     pub coarser: u32,
@@ -25,6 +28,7 @@ impl Default for Room {
         Self {
             side: u32::MAX,
             texels: u64::MAX,
+            unseen: u64::MAX,
             coarser: 1,
         }
     }
@@ -58,9 +62,16 @@ impl Room {
         (w.max(h) / side).max((w * h / self.texels.max(1) as f64).sqrt())
     }
 
-    /// Whether the picture of `node` is too large.
+    /// Whether the picture of `node` may be too large.
     pub(super) fn lacks(&self, node: &Node) -> bool {
-        self.needed_by(node) > 1.0
+        self.where_nobody_sees_it().needed_by(node) > 1.0
+    }
+
+    fn where_nobody_sees_it(&self) -> Room {
+        Room {
+            texels: self.texels.min(self.unseen),
+            ..*self
+        }
     }
 
     /// The next try after one `times` as coarse whose pictures were `over` times too large.
@@ -104,15 +115,16 @@ impl Builder<'_, '_> {
         most
     }
 
-    /// How many times too large what `op` is drawn from is (its matte is another layer's).
-    fn op_needs(&self, op: &LayerOp) -> f64 {
+    /// How many times too large for `room` what `op` is drawn from is (its matte is another
+    /// layer's).
+    fn op_needs(&self, room: &Room, op: &LayerOp) -> f64 {
         let mut from = Vec::new();
         let picture = LayerOp {
             matte: None,
             ..op.clone()
         };
         picture.for_each_input(&mut |id| from.push(id));
-        self.needs(&self.room, &from).0
+        self.needs(room, &from).0
     }
 
     /// Plans layer `index` of `comp` ([`Self::plan_layer_at`]), in coarser pixels where a
@@ -143,16 +155,24 @@ impl Builder<'_, '_> {
         let mut times = 1.0;
         let mut op = first.clone();
         loop {
-            let over = self.op_needs(&op);
-            if over <= 1.0 {
-                break;
-            }
-            let Some(next) = Room::next(times, over) else {
-                // The effects that have no room are left out.
-                self.crowded = true;
-                return Ok(Some(first));
+            let over = self.op_needs(&self.room, &op);
+            times = if over > 1.0 {
+                let Some(next) = Room::next(times, over) else {
+                    // The effects that have no room are left out.
+                    self.crowded = true;
+                    return Ok(Some(first));
+                };
+                next
+            } else {
+                let over = self.op_needs(&self.room.where_nobody_sees_it(), &op);
+                let next = Room::next(times, over).unwrap_or(times);
+                // (No more than a pixel of the frame from each of its pixels.)
+                let next = next.min((1.0 / self.magnified + 1e-6).floor());
+                if over <= 1.0 || next <= times || pass == LayerPass::Shadow {
+                    break;
+                }
+                next
             };
-            times = next;
             self.cut = cut.map(|cut| Cut {
                 drawn: coarser(cut.drawn, times),
                 canvas: coarser(cut.canvas, times),
