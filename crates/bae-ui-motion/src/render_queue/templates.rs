@@ -225,6 +225,8 @@ pub(crate) struct Output {
     compression: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     color_space: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    preserve_rgb: bool,
     /// Resize and Crop.
     #[serde(default)]
     geometry: OutputGeometry,
@@ -252,6 +254,7 @@ impl Output {
             straight: module.straight,
             compression: module.compression.clone(),
             color_space: module.color_space.clone(),
+            preserve_rgb: module.preserve_rgb,
             geometry: module.geometry.clone(),
             audio: Some(module.audio),
             constant_bit_rate: module.constant_bit_rate,
@@ -276,6 +279,7 @@ impl Output {
             straight: straight && channels != 0,
             compression: None,
             color_space: String::new(),
+            preserve_rgb: false,
             geometry: OutputGeometry::default(),
             audio: None,
             constant_bit_rate: false,
@@ -309,6 +313,7 @@ impl Output {
         module.straight = self.straight;
         module.compression = self.compression.clone();
         module.color_space.clone_from(&self.color_space);
+        module.preserve_rgb = self.preserve_rgb;
         module.geometry = self.geometry.clone();
         module.audio = self
             .audio
@@ -330,6 +335,7 @@ impl Output {
             && copy.straight == module.straight
             && copy.compression == module.compression
             && copy.color_space == module.color_space
+            && copy.preserve_rgb == module.preserve_rgb
             && copy.geometry == module.geometry
             && (module.format.is_image() || copy.audio == module.audio)
     }
@@ -723,6 +729,7 @@ pub(crate) fn apply_output(
     module.straight = false;
     module.start_number = None;
     module.color_space.clear();
+    module.preserve_rgb = false;
     module.geometry = OutputGeometry::default();
     module.audio = QueueAudio::for_format(format);
     module.template = None;

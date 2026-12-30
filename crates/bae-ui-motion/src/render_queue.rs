@@ -871,6 +871,7 @@ pub struct QueueOutput {
     /// Output Color Space, in a project OCIO manages the colors of
     /// ([`bae_render::export::ExportSettings::color_space`]); empty: the working space.
     pub color_space: String,
+    pub preserve_rgb: bool,
     /// Resize and Crop.
     pub geometry: OutputGeometry,
     /// Output Audio, sample rate, bit depth and channels.
@@ -1005,6 +1006,7 @@ impl QueueOutput {
             compression: None,
             start_number: None,
             color_space: String::new(),
+            preserve_rgb: false,
             geometry: OutputGeometry::default(),
             audio: QueueAudio::for_format(format),
             replace_agreed: None,
@@ -1031,6 +1033,7 @@ impl QueueOutput {
             && self.compression.is_none()
             && self.start_number.is_none()
             && self.color_space.is_empty()
+            && !self.preserve_rgb
             && !self.geometry.resize
             && !self.geometry.crop
             && (self.format.is_image() || self.audio == QueueAudio::for_format(self.format))
@@ -1911,6 +1914,7 @@ fn export_settings(
         settings.start_number = job.start_number;
     }
     settings.color_space.clone_from(&job.color_space);
+    settings.preserve_rgb = job.preserve_rgb;
     let g = &job.geometry;
     if g.resize
         && let Some(size) = g.size
@@ -4701,6 +4705,32 @@ mod tests {
             project.with_file_name("Test_3-8_[####].png")
         );
         assert_eq!(item.outputs[0].output, first);
+    }
+
+    #[test]
+    fn output_preserve_rgb_is_per_module_and_old_templates_keep_their_pixels() {
+        let new = || QueueOutput::new(ExportFormat::Tiff, "image.tif".into(), Default::default());
+        let mut module = new();
+        let mut saved = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        let old: templates::Output = serde_json::from_value(saved.clone()).unwrap();
+        assert!(saved.get("preserve_rgb").is_none());
+        saved["preserve_rgb"] = serde_json::json!(true);
+        let imported: templates::Output = serde_json::from_value(saved).unwrap();
+        imported.apply(&mut module);
+        assert!(!module.plain());
+        assert!(!old.matches(&module));
+        assert_eq!(
+            serde_json::to_value(templates::Output::capture(&module)).unwrap()["preserve_rgb"],
+            true
+        );
+        let legacy = export_settings(&new(), "image.tif".into(), None, None);
+        let selected = export_settings(&module, "image.tif".into(), None, None);
+        assert_ne!(selected, legacy);
+        old.apply(&mut module);
+        assert_eq!(
+            export_settings(&module, "image.tif".into(), None, None),
+            legacy
+        );
     }
 
     /// Templates saved by the previous version are kept, not reset.
