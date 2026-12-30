@@ -724,6 +724,7 @@ fn scan_cli() -> u8 {
         skipped,
         unread,
         general,
+        fx_console,
     } = bae_aex_host::scan::scan(&folders);
     for f in &folders {
         println!("folder {}", f.display());
@@ -758,6 +759,12 @@ fn scan_cli() -> u8 {
     }
     for f in &general {
         println!("general plug-in {}", f.display());
+    }
+    if let Some(f) = fx_console {
+        println!(
+            "FX Console, which BAE has a window of its own for {}",
+            f.display()
+        );
     }
     for s in &skipped {
         println!("skipped {s}");

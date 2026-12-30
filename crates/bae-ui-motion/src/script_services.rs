@@ -6,6 +6,7 @@ mod sockets;
 #[cfg(test)]
 pub(crate) mod test_app;
 mod text;
+pub(crate) use actions::Menus;
 pub use actions::{Requests, keep_project};
 use bae_model::ColdSort as _;
 use std::collections::BTreeMap;
@@ -432,6 +433,32 @@ impl Desktop {
         let image = self.frame(stage, &comp, time)?;
         bae_render::png_out::write_rgba8(&path, &image).map_err(|e| e.to_string())?;
         Ok(Value::Null)
+    }
+
+    /// A frame as the Composition panel shows it: with OCIO through the project's display and
+    /// view. On any thread, for any stage.
+    /// `factor`: every how many pixels one is drawn.
+    pub(crate) fn picture(
+        &self,
+        stage: &Stage,
+        comp: &PrimPath,
+        time: bae_model::Time,
+        factor: u32,
+    ) -> Result<bae_gpu::transfer::ImageData> {
+        bae_text::read_font_names();
+        let view = bae_motion::project_settings::display_color_space(stage);
+        let view = bae_render::export::output_color_in(stage, false, &view);
+        let look = |anim: &mut bae_render::anim::AnimEvaluator| {
+            bae_render::CompEvaluator::evaluate(anim, stage, comp, time)
+        };
+        let resolution = bae_render::Resolution::Custom(factor);
+        self.drawn(stage, look, resolution, |engine, frame| {
+            engine.renderer.set_display_transform(view.as_ref());
+            let straight = bae_render::OutputAlpha::Straight;
+            let image = engine.renderer.read_rgba8(frame, straight);
+            engine.renderer.set_display_transform(None);
+            image
+        })
     }
 
     /// A frame for an AE plug-in that asks for one, of a comp, of a piece of footage (`item`),

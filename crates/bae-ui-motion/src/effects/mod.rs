@@ -19,7 +19,6 @@ mod lumetri_curve;
 mod lumetri_ui;
 pub(crate) mod lut;
 pub mod manager;
-mod pinyin;
 pub(crate) mod plugin_ui;
 pub(crate) mod pseudo;
 pub(crate) mod renumber;
@@ -668,6 +667,18 @@ pub(crate) fn refuse_lights_and_cameras(cx: &PanelContext<'_>) {
 /// Applies `match_name` to the `layers` that can take it (one undo step) and
 /// remembers it for Effect ▸ Last Effect.
 pub(crate) fn apply(cx: &mut PanelContext<'_>, layers: &[PrimPath], match_name: &str) {
+    // AE brings Effect Controls to the front with the new effect.
+    if let Some(layer) = put_on(cx, layers, match_name) {
+        open_controls(cx, &layer);
+    }
+}
+
+/// [`apply`] with the panels as they are; the first layer it goes on.
+pub(crate) fn put_on(
+    cx: &mut PanelContext<'_>,
+    layers: &[PrimPath],
+    match_name: &str,
+) -> Option<PrimPath> {
     let none = layers.is_empty();
     let (layers, refused) = applicable(cx, layers, is_audio(cx, match_name));
     if layers.is_empty() {
@@ -677,7 +688,7 @@ pub(crate) fn apply(cx: &mut PanelContext<'_>, layers: &[PrimPath], match_name: 
             let why = if none { why::NO_LAYER } else { why::ONLY_SOUND };
             why::say(cx, APPLY, why);
         }
-        return;
+        return None;
     }
     let layers = layers.as_slice();
     // AE selects the layers the effect goes on (a drop's target too) and the
@@ -699,10 +710,26 @@ pub(crate) fn apply(cx: &mut PanelContext<'_>, layers: &[PrimPath], match_name: 
         "effect.apply",
         json!({"layers": layers, "match_name": match_name}),
     );
-    // AE brings Effect Controls to the front with the new effect.
-    if let Some(layer) = layers.first() {
-        open_controls(cx, layer);
-    }
+    common::session(cx.resources).lock().last_effect = Some(match_name.to_owned());
+    layers.first().cloned()
+}
+
+/// Puts `match_name` on a new comp-size solid at the top of the active composition, or on a new
+/// adjustment layer right above the selected layers (AE: Edit ▸ Quick Apply), as one undo step.
+pub(crate) fn apply_to_new_layer(cx: &mut PanelContext<'_>, match_name: &str, adjustment: bool) {
+    let def = registries(cx.resources).and_then(|r| r.def(match_name));
+    let name = effect_name(match_name, def.as_deref());
+    let Some(new_layer) = crate::presets::new_layer(cx, &name, adjustment) else {
+        return why::say(cx, APPLY, why::NO_COMP);
+    };
+    cx.invoke_with(
+        "effect.apply",
+        json!({"match_name": match_name, "new_layer": new_layer}),
+    );
+    cx.invoke_with(
+        bae_ui::action::ids::OPEN_PANEL,
+        json!({"id": "effect_controls"}),
+    );
     common::session(cx.resources).lock().last_effect = Some(match_name.to_owned());
 }
 
@@ -850,9 +877,10 @@ fn zh_sort_key(title: &str) -> String {
     }
     let mut out = String::with_capacity(title.len() * 2);
     for c in title.chars() {
-        match pinyin::PINYIN.binary_search_by_key(&c, |(k, _)| *k) {
-            Ok(i) => out.push_str(pinyin::PINYIN[i].1),
-            Err(_) => out.extend(c.to_lowercase()),
+        match bae_ui::find::syllable(c) {
+            // (AE sorts ü as u.)
+            Some(syllable) => out.push_str(&syllable.replace('v', "u")),
+            None => out.extend(c.to_lowercase()),
         }
     }
     out

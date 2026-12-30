@@ -53,7 +53,7 @@ pub use engine::{CompiledModule, prepare_module, prewarm};
 
 use std::sync::{Arc, Mutex};
 
-use bae_app::{AppBuilder, AppModule, Registry};
+use bae_app::{AppBuilder, AppModule, InstalledEffect, InstalledEffects, Registry};
 use bae_model::{
     AuthorId, CommandError, CommandRegistry, DynCommand, EffectDef, PrimPath, Stage, StageEvent,
     Time, Transaction,
@@ -362,7 +362,7 @@ fn new_state<'a, 'e, 't>(
         selected_keys: Vec::new(),
         selected_items: Vec::new(),
         selection_changed: false,
-        effect_defs: None,
+        installed: None,
         opened: None,
         active_now: None,
         generation: 0,
@@ -484,6 +484,30 @@ pub fn find_effect(defs: &Registry<EffectDef>, name: &str) -> Option<Arc<EffectD
             all.find(|d| bae_anim::default_effect_names(&d.match_name).contains(&name.to_owned()))
         };
         found.or_else(chinese).cloned()
+    })
+}
+
+/// How long a script waits until it is known which plug-ins there are. After Effects has read all of
+/// them before it runs any; BAE looks through their folders when it starts, which is soon done.
+pub(crate) const FOUND_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether a script means `effect` with `name`: AE takes both of its names.
+pub(crate) fn is_called(effect: &InstalledEffect, name: &str) -> bool {
+    effect.match_name == bae_model::effect::registered_name(name)
+        || effect.name.to_lowercase() == name.to_lowercase()
+}
+
+/// The effects of `defs` alone, for who has no list.
+fn registered(defs: Arc<Registry<EffectDef>>) -> InstalledEffects {
+    InstalledEffects::new(move |waiting| {
+        let there = defs.snapshot();
+        let said = |def: &EffectDef| InstalledEffect {
+            match_name: def.match_name.clone(),
+            name: def.name.clone(),
+            category: def.category.clone(),
+        };
+        let there = there.iter().map(|e| said(e.item()));
+        there.chain(waiting).collect()
     })
 }
 
@@ -609,6 +633,8 @@ pub struct RunScript {
     sessions: ScriptSessions,
     commands: ScriptRegistry,
     defs: Arc<Registry<EffectDef>>,
+    /// All effects there are; `None`: those of `defs`.
+    installed: Option<InstalledEffects>,
     console: ScriptConsole,
     view: Option<Arc<dyn ScriptView>>,
 }
@@ -627,6 +653,7 @@ impl RunScript {
             sessions: ScriptSessions::default(),
             commands: ScriptRegistry::Standalone(standard_commands(defs.clone())),
             defs,
+            installed: None,
             console: ScriptConsole::default(),
             view: None,
         }
@@ -642,6 +669,18 @@ impl RunScript {
     pub fn with_application(mut self, application: Arc<dyn ScriptApplication>) -> Self {
         self.application = Some(application);
         self
+    }
+
+    /// The effect a script calls `name`. One of a plug-in that waits to be read is read first: the
+    /// script has it from the list.
+    fn effect(&self, name: &str) -> Option<Arc<EffectDef>> {
+        find_effect(&self.defs, name).or_else(|| {
+            let installed = self.installed.as_ref()?;
+            let all = installed.all(FOUND_WITHIN);
+            let is = all.iter().find(|e| is_called(e, name))?;
+            installed.read(&is.match_name);
+            find_effect(&self.defs, &is.match_name)
+        })
     }
 
     fn command(&self, id: &str) -> Option<Arc<dyn DynCommand>> {
@@ -665,7 +704,7 @@ impl bae_model::Command for RunScript {
         p: RunScriptParams,
     ) -> Result<ScriptReport, CommandError> {
         let commands = |id: &str| self.command(id);
-        let effects = |name: &str| find_effect(&self.defs, name);
+        let effects = |name: &str| self.effect(name);
         // (A session's are a panel's own.)
         let written_for_this = !p.by_user && p.session.is_none() && p.window.is_none();
         let warnings = match written_for_this && native::enabled() {
@@ -714,7 +753,8 @@ impl bae_model::Command for RunScript {
         state.application = self.application.as_deref();
         state.sessions = Some(&self.sessions);
         state.engine_name = p.session.as_deref();
-        state.effect_defs = Some(self.defs.clone());
+        let installed = self.installed.clone();
+        state.installed = Some(installed.unwrap_or_else(|| registered(self.defs.clone())));
         state.file = p.file;
         state.by_user = p.by_user;
         state.by_agent = p.by_agent;
@@ -811,6 +851,7 @@ impl AppModule for ScriptModule {
                 .clone(),
             commands: ScriptRegistry::Application(Arc::downgrade(&commands)),
             defs,
+            installed: app.resource::<InstalledEffects>().cloned(),
             console,
             view: app.resource::<Arc<dyn ScriptView>>().cloned(),
         };
@@ -1285,6 +1326,87 @@ mod tests {
         );
         let times: Vec<f64> = heard.0.lock().unwrap().iter().map(|(_, t)| *t).collect();
         assert_eq!(times, [3.0, 3.0, 1.0, 1.0, 2.0, 4.0, 3.0]);
+    }
+
+    /// `app.effects` has all effects from the beginning, as in After Effects, also those of plug-ins
+    /// that are still being read; one of them is read when a script adds it, by either name.
+    #[test]
+    fn effects_that_are_not_read_yet_are_listed_and_can_be_added() {
+        let defs = Arc::new(Registry::<EffectDef>::new());
+        let glow = |name: &str| EffectDef {
+            match_name: format!("TEST {name}"),
+            name: name.to_owned(),
+            category: "Test".into(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: false,
+        };
+        defs.register(bae_app::Owner::Core, "TEST%20First", glow("First"))
+            .unwrap();
+        let (pending, scanner) = bae_app::PendingRegistrations::start();
+        let installed = registered(defs.clone());
+        installed.read_by(pending.clone());
+        let names = ["Second", "Third", "Fourth"];
+        let (go_on, wait) = std::sync::mpsc::channel::<()>();
+        let mut wait = Some(wait);
+        let jobs = names.map(|name| {
+            let (defs, def) = (defs.clone(), glow(name));
+            // (The scanner is busy with one for as long as the script runs.)
+            let busy = wait.take_if(|_| name == "Fourth");
+            let load = move || {
+                if let Some(wait) = busy {
+                    let _ = wait.recv_timeout(std::time::Duration::from_secs(10));
+                }
+                let id = def.match_name.replace(' ', "%20");
+                defs.register(bae_app::Owner::Core, id, def).unwrap();
+            };
+            (vec![format!("TEST {name}")], load)
+        });
+        let mut jobs = Vec::from(jobs);
+        jobs.reverse();
+        let mut reg = standard_commands(defs.clone());
+        reg.register(RunScript {
+            installed: Some(installed),
+            ..RunScript::standalone(defs)
+        })
+        .unwrap();
+        // (It is not known yet which there are when the script begins.)
+        let scan = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            scanner.tells(names.map(|name| InstalledEffect {
+                match_name: format!("TEST {name}"),
+                name: name.to_owned(),
+                category: "Test".into(),
+            }));
+            scanner.run(jobs);
+        });
+        let source = r#"var names = [];
+            for (var i = 0; i < app.effects.length; i++) names.push(app.effects[i].displayName);
+            var c = app.project.items.addComp("C", 9, 9, 1, 9, 24);
+            var e = c.layers.addSolid([0, 0, 0], "S", 9, 9, 1).effect;
+            var can = [e.canAddProperty("TEST Fourth"), e.canAddProperty("Nobody's")];
+            e.addProperty("TEST Second"); e.addProperty("third");
+            [names.sort().join(" "), can, e.numProperties, e.property(2).matchName]"#;
+        let mut stage = Stage::new();
+        let author = AuthorId::new("user:test").unwrap();
+        let mut run = |source: &str| -> ScriptReport {
+            let params = serde_json::json!({"source": source});
+            let out = reg.execute(&mut stage, &author, RUN_SCRIPT, params);
+            serde_json::from_value(out.unwrap().output).unwrap()
+        };
+        let report = run(source);
+        assert_eq!(report.error, None);
+        let all = "First Fourth Second Third";
+        let is = serde_json::json!([all, [true, false], 2, "TEST Third"]);
+        assert_eq!(report.result, is);
+        assert_eq!(pending.waiting().len(), 1);
+        drop(go_on);
+        scan.join().unwrap();
+        let names = r#"var names = [];
+            for (var i = 0; i < app.effects.length; i++) names.push(app.effects[i].displayName);
+            names.sort().join(" ")"#;
+        assert_eq!(run(names).result, serde_json::json!(all));
     }
 
     #[test]
