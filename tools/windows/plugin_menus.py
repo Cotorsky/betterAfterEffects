@@ -36,6 +36,8 @@ COMMAND, PANEL = "BAE Stays", "Another name"
 LAYERS = """var o = [], c; for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name == "MOUSE") c = app.project.item(i);
 for (var i = 1; i <= c.numLayers; i++) o.push(c.layer(i).name + " " + (c.layer(i).property("Effects") ? c.layer(i).property("Effects").numProperties : 0) + " label " + c.layer(i).label); o.join(", ");"""
 
+# (BAE's own Quick Search has the same key as the plug-in's window, and keeps it to itself.)
+SETTINGS = {"previews.cache_frames_when_idle": False, "previews.quick_search_by_bae": False}
 
 def says_what_it_is(file):
     """Gives the library the resource by which AE knows a general plug-in and where it begins."""
@@ -108,7 +110,7 @@ def only_a_command(exe, out, project, picture, log, results):
     for time_ in ("the first start", "the next start"):
         if os.path.exists(log):
             os.remove(log)
-        bae = Bae(exe, out, {"previews.cache_frames_when_idle": False} if home is None else None, "info", home)
+        bae = Bae(exe, out, SETTINGS if home is None else None, "info", home)
         home = bae.home
         until(bae.endpoint, 60, "endpoint")
         bae.prepared()
@@ -175,7 +177,7 @@ def main():
         os.remove(log)
     results = Results()
     add = results.add
-    bae = Bae(os.path.abspath(a.exe), out, {"previews.cache_frames_when_idle": False}, "info")
+    bae = Bae(os.path.abspath(a.exe), out, SETTINGS, "info")
     until(bae.endpoint, 60, "endpoint")
     bae.prepared()
     bae.front()
