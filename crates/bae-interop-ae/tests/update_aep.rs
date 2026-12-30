@@ -33,7 +33,8 @@ fn layer(id: u32, flags: u8, name: &str, private: &[u8]) -> Vec<u8> {
 fn controller_ids_in_render_options_are_private() {
     let ours = b"11111111-2222-3333-4444-555555555555";
     let theirs = b"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-    let queue = group(b"LRdr", &chunk(b"xopt", ours));
+    let options = [b"opt".as_slice(), ours, b"!"].concat();
+    let queue = group(b"LRdr", &chunk(b"xopt", &options));
     let make = |id: &[u8], reference: &[u8], private: &[u8]| {
         let mut item = [0; 20];
         item[19] = 1;
