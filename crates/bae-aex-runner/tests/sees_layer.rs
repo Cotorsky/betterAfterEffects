@@ -78,15 +78,15 @@ fn a_plug_in_sees_its_layer() {
     }
 
     let mut renderer = bae_render::Renderer::new(gpu.clone());
-    let mut sees = |action, with: bool| {
+    let sees = |action, renderer: Option<&mut bae_render::Renderer>| {
         let request = dialog::Request {
             effect: PrimPath::new(FX).unwrap(),
             time: Time::ZERO,
             action,
             step: None,
         };
-        let draws = || with.then_some(&mut renderer);
-        let changes = dialog::run(&stage.reading_copy(), request, 0, |_| {}, draws, None);
+        let stage = stage.reading_copy();
+        let changes = dialog::run(&stage, request, 0, |_| {}, || renderer, None);
         let edits = changes.unwrap().prepare(&stage).unwrap().edits;
         let attr = bae_model::effect::param_attr(seen);
         let set = edits.iter().find(|e| e["attr"] == attr.as_str());
@@ -105,9 +105,10 @@ fn a_plug_in_sees_its_layer() {
         clicks: 1,
         modifiers: Modifiers::default(),
     });
-    assert!(sees(click, true).contains("80"), "{}", sees(click, true));
-    let changed = sees(DialogAction::Changed(asks), true);
+    let clicked = sees(click, Some(&mut renderer));
+    assert!(clicked.contains("80"), "{clicked}");
+    let changed = sees(DialogAction::Changed(asks), Some(&mut renderer));
     assert!(changed.contains("81"), "{changed}");
     // Nothing to draw it with: the plug-in is told so, and goes on.
-    assert!(sees(click, false).contains("-1"));
+    assert!(sees(click, None).contains("-1"));
 }
