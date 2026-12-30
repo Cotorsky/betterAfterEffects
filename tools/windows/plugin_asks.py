@@ -20,7 +20,8 @@ from plugin_menus import windows_called  # noqa: E402
 from press_keys import press  # noqa: E402
 from use_mouse import Mouse, picked  # noqa: E402
 
-NAME = "BAE Asks First"
+# What the box is called, and the effect.
+NAME, EFFECT = "BAE Asks First", "Asks First"
 # The layers from the top, and what the effects of each are and have as their first value.
 SEEN = """var o = [], c; for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name == "MOUSE") c = app.project.item(i);
 for (var i = 1; i <= c.numLayers; i++) { var f = c.layer(i).property("Effects"), t = c.layer(i).name;
@@ -96,7 +97,7 @@ def main():
     def put_on(name):
         """The effect by the menu, and the answer `name` in its box."""
         d.ready(picked("Blue"))
-        d.menu("Effect", "BAE", NAME)
+        d.menu("Effect", "BAE", EFFECT)
         box = until(lambda: windows_called(NAME), 30, None)
         add(box, f"{name}: the effect's dialog comes when it is added")
         if not box:
@@ -132,7 +133,7 @@ def main():
 
     # OK: it is there, a step of its own.
     put_on("OK")
-    want = was.replace("Blue", f"Blue + {NAME} 10")
+    want = was.replace("Blue", f"Blue + {EFFECT} 10")
     now = becomes(lambda s: s == want)
     bae.shot("effect")
     add(now == want, f"OK: the layer has it: {now!r}")
@@ -145,8 +146,8 @@ def main():
     nobody_asks("redo")
     d.ready(picked("Blue"))
     press("Ctrl+D")
-    now = becomes(lambda s: s.count(NAME) == 2)
-    add(now.count(NAME) == 2, f"Ctrl+D: the copy of the layer has it too: {now!r}")
+    now = becomes(lambda s: s.count(EFFECT) == 2)
+    add(now.count(EFFECT) == 2, f"Ctrl+D: the copy of the layer has it too: {now!r}")
     nobody_asks("Ctrl+D")
     press("Ctrl+Z")
     now = becomes(lambda s: s == want)
@@ -162,19 +163,19 @@ def main():
         d.settle()
         for value in (11, 12):
             press("A")
-            more = was.replace("Blue", f"Blue + {NAME} {value}")
+            more = was.replace("Blue", f"Blue + {EFFECT} {value}")
             now = becomes(lambda s, more=more: s == more, 10)
             add(now == more, f"A: the plug-in takes it, {value}: {now!r}")
         wider = until(lambda: (b := bar()) and b[2] - b[0] > at[2] - at[0] and b, 10, None)
         bae.shot("A")
         add(wider, f"A: the plug-in draws it anew: {at} to {wider or bar()}")
         press("Ctrl+Z")
-        now = becomes(lambda s: s.count(f"{NAME} 11"), 10)
-        add(f"{NAME} 11" in now, f"A: one Ctrl+Z takes one of them back: {now!r}")
+        now = becomes(lambda s: s.count(f"{EFFECT} 11"), 10)
+        add(f"{EFFECT} 11" in now, f"A: one Ctrl+Z takes one of them back: {now!r}")
         before = now
         press("Delete")
         now = becomes(lambda s: s != before, 10)
-        add(now != before and NAME not in now, f"Delete: the plug-in does not want it, BAE does what it does: {now!r}")
+        add(now != before and EFFECT not in now, f"Delete: the plug-in does not want it, BAE does what it does: {now!r}")
         press("Ctrl+Z")
         now = becomes(lambda s: s == before, 10)
         add(now == before, f"Delete: one Ctrl+Z takes it back: {now!r}")

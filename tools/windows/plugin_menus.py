@@ -18,7 +18,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bae_window import K, Bae, Results, U, W, until, write  # noqa: E402
-from press_keys import press  # noqa: E402
+from press_keys import VK, press, send  # noqa: E402
 from use_mouse import FIND, Mouse, picked  # noqa: E402
 
 U.GetMenu.restype = U.GetSubMenu.restype = W.HMENU
@@ -234,7 +234,12 @@ def main():
     bae.front()
     d.ready(picked("Blue"))
     was = layers()
-    press("Ctrl+Space")
+    # (Held as long as a hand does: the plug-in looks at the keys some thirty times a second.)
+    for up in (False, True):
+        for key in (("Ctrl", "Space"), ("Space", "Ctrl"))[up]:
+            send(VK[key], up)
+            time.sleep(0.05)
+        time.sleep(0.1)
     add(hears("window"), "key: Ctrl+Space opens the plug-in's window")
     time.sleep(1)
     write("fill\r")
