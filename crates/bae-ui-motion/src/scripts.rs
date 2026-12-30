@@ -696,6 +696,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recent_script_shortcut_repeats_only_the_first_available_entry() {
+        use bae_ui::{PanelId, PanelRequests};
+        let binding = crate::actions::bindings()
+            .bindings
+            .into_iter()
+            .find(|b| b.action == "motion.file.recent_script")
+            .expect("RecentScript00");
+        let actions = ScriptActions {
+            recent: Default::default(),
+            dir: None,
+            menu: Arc::new(Registry::new()),
+            owner: Owner::Core,
+            panels: Arc::new(Registry::new()),
+            windows: Default::default(),
+        };
+        let mut resources = bae_app::Resources::new();
+        resources.insert(crate::SharedSession::default());
+        let stage = bae_model::Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let repeat = || {
+            let mut requests = PanelRequests::default();
+            let id = PanelId::new("timeline");
+            let mut cx =
+                PanelContext::new(&id, "Timeline", &stage, &author, &resources, &mut requests);
+            assert!(actions.handle(&Invocation::new(&binding.action), &mut cx));
+            requests.invocations
+        };
+        assert!(repeat().is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["previous.jsx", "latest.jsx"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "app.project.items.addFolder('Test');").unwrap();
+            actions.recent.lock().unwrap().record(&path);
+        }
+        let invs = repeat();
+        assert_eq!(invs[0].id, RUN_SCRIPT);
+        assert_eq!(invs[0].params["file"], json!(dir.path().join("latest.jsx")));
+        actions.recent.lock().unwrap().entries[0]
+            .available
+            .store(false, Ordering::Relaxed);
+        assert!(repeat().is_empty());
+    }
+
+    #[test]
     fn lists_scripts_sorted_below_the_separator() {
         let dir = std::env::temp_dir().join(format!("bae-scripts-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
