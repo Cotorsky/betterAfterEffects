@@ -164,23 +164,35 @@ impl Notice {
     }
 }
 
-/// Notices waiting for the UI (shared by the host and every native plugin).
+#[derive(Debug, Default)]
+struct PendingNotices {
+    pending: Vec<Notice>,
+    /// Keep these across UI drains, including restarts of a plug-in runner.
+    reported: BTreeSet<(String, String)>,
+}
+
+/// Notices waiting for the UI (shared by the host and its plugins).
 #[derive(Clone, Debug, Default)]
-pub struct Notices(Arc<Mutex<Vec<Notice>>>);
+pub struct Notices(Arc<Mutex<PendingNotices>>);
 
 impl Notices {
     /// Posts a notice (also logged).
     pub fn post(&self, notice: Notice) {
         tracing::warn!("{}", notice.text());
         let mut list = self.0.lock();
-        if list.len() < 64 {
-            list.push(notice);
+        if list.pending.len() < 64
+            && (notice.kind != NoticeKind::RenderFailed
+                || list
+                    .reported
+                    .insert((notice.plugin.clone(), notice.detail.clone())))
+        {
+            list.pending.push(notice);
         }
     }
 
     /// Takes the pending notices.
     pub fn take(&self) -> Vec<Notice> {
-        std::mem::take(&mut *self.0.lock())
+        std::mem::take(&mut self.0.lock().pending)
     }
 }
 
@@ -384,8 +396,6 @@ pub struct NativePlugin {
     info: LibraryInfo,
     disabled: AtomicBool,
     notices: Notices,
-    /// Render errors already reported (one notice per distinct message).
-    reported: Mutex<BTreeSet<String>>,
 }
 
 impl std::fmt::Debug for NativePlugin {
@@ -456,12 +466,7 @@ impl NativePlugin {
             CallError::Status { status, .. } if *status == BAE_ERR_PANIC => {
                 (NoticeKind::Disabled, true)
             }
-            CallError::Status { .. } | CallError::Failed(_) => {
-                if !self.reported.lock().insert(detail.clone()) {
-                    return;
-                }
-                (NoticeKind::RenderFailed, false)
-            }
+            CallError::Status { .. } | CallError::Failed(_) => (NoticeKind::RenderFailed, false),
         };
         if disable && self.disabled.swap(true, Ordering::Relaxed) {
             return;
@@ -519,7 +524,6 @@ pub fn load_plugin(
         info,
         disabled: AtomicBool::new(false),
         notices: notices.clone(),
-        reported: Mutex::new(BTreeSet::new()),
     }))
 }
 

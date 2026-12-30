@@ -6708,6 +6708,7 @@ impl Module {
             // AE's GPU worlds are 32-bit float: only float frames.
             let gpu = (input.depth == Depth::Float).then(|| self.gpu()).flatten();
             match self.smart_render(&mut in_data, frame, input.depth, gpu, kept) {
+                Err(Error::NeedsTimes) => Err(Error::NeedsTimes),
                 Err(e) if gpu.is_some() => {
                     eprintln!("bae-aex-runner: the GPU render failed ({e}); rendering on the CPU");
                     // SAFETY: `frame` is the live call's frame.
@@ -6753,9 +6754,21 @@ impl Module {
             let read = read.iter().map(|r| ((r.layer, r.effects), r.time));
             (read.collect(), !(*frame).renders_wanted.is_empty())
         };
-        let again = instance.times.drawn(when.at, read, late)
+        let missing = matches!(rendered, Err(Error::NeedsTimes));
+        let again = instance.times.drawn(when.at, read, late || missing)
             | instance.renders.drawn(when.at, renders, unsent);
         let rendered = match rendered {
+            // Exhausted the same retry budget as PF_CHECKOUT_PARAM. No
+            // SmartFX output was drawn, so do not pass it off as complete.
+            Err(Error::NeedsTimes) if !again => Err(Error::Plugin {
+                command: "SMART_RENDER",
+                // SAFETY: the commands are over; `call` is live.
+                code: unsupported(
+                    unsafe { &mut *call },
+                    "the layer at a time it was not rendered",
+                ),
+                message: String::new(),
+            }),
             // It drew without the layer, once more.
             Ok(()) if unsent && !again => Err(Error::Plugin {
                 command: "SMART_RENDER",
@@ -7131,6 +7144,19 @@ impl Module {
         depth: Depth,
         gpu: Option<&GpuSetup>,
     ) -> Result<(), Error> {
+        // The pre-render for the actual output region can request other
+        // times than the bounds query. Collect them all before entering
+        // the plug-in, while we can still replan without failing a checkout.
+        // SAFETY: pre-render has returned and the call owns the frame.
+        let f = unsafe { &mut *frame };
+        if !f.wanted.is_empty() && f.checkouts.iter().any(|c| c.1 == Checkout::Missing) {
+            for t in f.wanted.drain(..) {
+                if !f.read.contains(&t) {
+                    f.read.push(t);
+                }
+            }
+            return Err(Error::NeedsTimes);
+        }
         let mut smart_input = ae::PF_SmartRenderInput {
             output_request: request(wanted),
             bitdepth: bitdepth(depth),
@@ -10624,6 +10650,9 @@ pub(crate) mod tests {
             render(vec![(0, 1, at(8))]).unwrap(),
             1 + (1 << 2) + (2 << 4)
         );
+        for _ in 0..4 {
+            assert!(matches!(render(Vec::new()), Err(Error::NeedsTimes)));
+        }
         let why = render(Vec::new()).unwrap_err().to_string();
         assert!(why.contains("not rendered"), "{why}");
         module.forget(instance);
