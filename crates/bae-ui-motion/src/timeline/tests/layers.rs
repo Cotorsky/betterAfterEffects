@@ -36,6 +36,12 @@ fn animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers() {
         texts.push(text);
     }
     h.session().lock().selected_layers = texts.clone();
+    // A concurrent viewer test can be indexing the same fonts. Wait for
+    // the fixture, not for a successful menu update.
+    crate::viewer::tests::shared_fonts(|| {
+        let axes = crate::ae_panels::character::font_axes("BAEFixtureAxes-Regular");
+        (!axes.is_empty()).then_some(())
+    });
     let cx = bae_ui::menu::MenuContext::new(&h.stage, &h.resources, "motion");
     assert!(crate::menus::sync_font_axes(&menu, &cx));
     assert!(!crate::menus::sync_font_axes(&menu, &cx));
