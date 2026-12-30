@@ -22,7 +22,9 @@ use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
 };
-use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
+};
 
 /// How long a write or a free pipe is waited for, in milliseconds: as with TCP.
 const PATIENCE: u32 = 5000;
@@ -60,10 +62,15 @@ struct Going {
 // SAFETY: the pointers in it are the system's, and it is used by one thread at a time.
 unsafe impl Send for Going {}
 
+/// An event of its own, reset by hand, without a name.
+fn event() -> io::Result<OwnedHandle> {
+    // SAFETY: no pointers but null ones.
+    owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) })
+}
+
 impl Going {
     fn new() -> io::Result<Self> {
-        // SAFETY: an event of its own, reset by hand, without a name.
-        let event = owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) })?;
+        let event = event()?;
         // SAFETY: all zeros is what an OVERLAPPED begins as.
         let mut state: Box<OVERLAPPED> = Box::new(unsafe { std::mem::zeroed() });
         state.hEvent = event.as_raw_handle();
@@ -75,13 +82,31 @@ impl Going {
         unsafe { WaitForSingleObject(self.event.as_raw_handle(), wait) == WAIT_OBJECT_0 }
     }
 
-    /// How much was moved once it has ended; `wait` milliseconds at most, then it is called off.
-    fn end(self, pipe: &OwnedHandle, started: bool, wait: u32) -> io::Result<usize> {
+    /// Whether it has ended within `wait` milliseconds, and before `stopped` was set.
+    fn done_before(&self, stopped: &OwnedHandle, wait: u32) -> bool {
+        let events = [self.event.as_raw_handle(), stopped.as_raw_handle()];
+        // SAFETY: two live events.
+        unsafe { WaitForMultipleObjects(2, events.as_ptr(), 0, wait) == WAIT_OBJECT_0 }
+    }
+
+    /// How much was moved once it has ended; `wait` milliseconds at most and until `stopped`, then
+    /// it is called off.
+    fn end(
+        self,
+        pipe: &OwnedHandle,
+        started: bool,
+        wait: u32,
+        stopped: Option<&OwnedHandle>,
+    ) -> io::Result<usize> {
         let error = io::Error::last_os_error();
         if !started && error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
             return Err(error);
         }
-        let late = !started && !self.done(wait);
+        let late = !started
+            && !match stopped {
+                Some(stopped) => self.done_before(stopped, wait),
+                None => self.done(wait),
+            };
         let mut moved = 0;
         // SAFETY: the pipe and the OVERLAPPED of this operation; it has ended when this returns,
         // so nothing is written to `state` or the caller's buffer after that.
@@ -99,10 +124,15 @@ impl Going {
     }
 }
 
-/// One end of a connection.
-pub struct Pipe(OwnedHandle);
+/// One end of a connection, and an event that is set once nobody is to wait here any more. (Only
+/// to call off what goes on would miss a read that begins a moment later: it would wait for ever.)
+pub struct Pipe(OwnedHandle, OwnedHandle);
 
 impl Pipe {
+    fn new(handle: OwnedHandle) -> io::Result<Self> {
+        Ok(Self(handle, event()?))
+    }
+
     pub fn connect(name: &str) -> io::Result<Self> {
         let name = wide(name);
         loop {
@@ -126,7 +156,7 @@ impl Pipe {
                         return Err(io::Error::last_os_error());
                     }
                 }
-                opened => return opened.map(Self),
+                opened => return opened.and_then(Self::new),
             }
         }
     }
@@ -149,7 +179,7 @@ impl Pipe {
             ERROR_PIPE_NOT_CONNECTED,
             ERROR_NO_DATA,
         ];
-        match going.end(&self.0, started, INFINITE) {
+        match going.end(&self.0, started, INFINITE, Some(&self.1)) {
             // The other end is gone, or this one was closed: nothing more comes.
             Err(e)
                 if ended
@@ -158,6 +188,7 @@ impl Pipe {
             {
                 Ok(0)
             }
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => Ok(0),
             result => result,
         }
     }
@@ -175,7 +206,7 @@ impl Pipe {
                     &mut *going.state,
                 )
             } != 0;
-            match going.end(&self.0, started, PATIENCE)? {
+            match going.end(&self.0, started, PATIENCE, Some(&self.1))? {
                 0 => return Err(io::ErrorKind::BrokenPipe.into()),
                 n => bytes = &bytes[n..],
             }
@@ -191,10 +222,10 @@ impl Pipe {
         self.stop();
     }
 
-    /// Whoever waits here waits no more.
+    /// Whoever waits here waits no more, nor does who comes later.
     pub fn stop(&self) {
-        // SAFETY: a live handle; all that goes on with it.
-        unsafe { CancelIoEx(self.0.as_raw_handle(), std::ptr::null()) };
+        // SAFETY: a live event.
+        unsafe { SetEvent(self.1.as_raw_handle()) };
     }
 }
 
@@ -233,8 +264,8 @@ impl Listener {
         let (pipe, going) = next.take().expect("just seen");
         // (One that cannot be made now is tried again when the next one is asked for.)
         *next = instance(&self.name, false).ok();
-        match going.end(&pipe, true, 0) {
-            Ok(_) => Ok(Pipe(pipe)),
+        match going.end(&pipe, true, 0, None) {
+            Ok(_) => Pipe::new(pipe),
             // (Gone again at once: there is somebody to hear of when the next one comes.)
             Err(_) => Err(io::ErrorKind::WouldBlock.into()),
         }
@@ -248,7 +279,7 @@ impl Drop for Listener {
         {
             // SAFETY: the handle and the OVERLAPPED of the waiting, which has ended before both go.
             unsafe { CancelIoEx(pipe.as_raw_handle(), &*going.state) };
-            let _ = going.end(&pipe, true, 0);
+            let _ = going.end(&pipe, true, 0, None);
         }
     }
 }
@@ -281,10 +312,52 @@ fn instance(name: &[u16], first: bool) -> io::Result<(OwnedHandle, Going)> {
     if !connected && error == Some(ERROR_PIPE_CONNECTED as i32) {
         // Somebody was faster than this call: nothing sets the event then.
         // SAFETY: a live event.
-        unsafe { windows_sys::Win32::System::Threading::SetEvent(going.event.as_raw_handle()) };
+        unsafe { SetEvent(going.event.as_raw_handle()) };
         going.state.Internal = 0;
     } else if !connected && error != Some(ERROR_IO_PENDING as i32) {
         return Err(io::Error::from_raw_os_error(error.unwrap_or_default()));
     }
     Ok((pipe, going))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+
+    /// Closed just as a read begins, before it or after: it ends every time, and with it the
+    /// other end.
+    #[test]
+    fn a_read_ends_when_its_pipe_is_closed_at_that_moment() {
+        let name = format!("\\\\.\\pipe\\bae-pipe-test-{}", std::process::id());
+        let listener = Listener::bind(&name).unwrap();
+        for round in 0..200 {
+            let here = Arc::new(Pipe::connect(&name).unwrap());
+            let there = loop {
+                match listener.accept() {
+                    Ok(pipe) => break pipe,
+                    Err(_) => std::thread::yield_now(),
+                }
+            };
+            let (tell, told) = mpsc::channel();
+            let reader = here.clone();
+            std::thread::spawn(move || {
+                let read = reader.read(&mut [0; 16]);
+                drop(reader);
+                tell.send(read.map_err(|e| e.kind())).unwrap();
+            });
+            if round % 3 == 0 {
+                std::thread::sleep(Duration::from_micros(round * 5));
+            }
+            here.stop();
+            drop(here);
+            assert_eq!(
+                told.recv_timeout(Duration::from_secs(5)),
+                Ok(Ok(0)),
+                "{round}"
+            );
+            assert_eq!(there.read(&mut [0; 16]).unwrap(), 0, "{round}");
+        }
+    }
 }
