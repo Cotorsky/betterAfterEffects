@@ -540,7 +540,7 @@ impl Workbench {
                 visible: None,
                 generation: 0,
                 just_opened: true,
-                caps: keyboard::layout(),
+                caps: keyboard::layout("en"),
                 latched: text::Mods::NONE,
                 key: None,
                 key_row: None,

@@ -133,7 +133,7 @@ fn labeled(x: f32, y: f32, w: f32, h: f32, cap: Cap, en: &'static str, zh: &'sta
 }
 
 /// The keys of the platform's keyboard, in drawing order.
-pub fn layout() -> Vec<KeyCap> {
+pub fn layout(_code: &str) -> Vec<KeyCap> {
     use Key::*;
     let mut v = Vec::with_capacity(110);
     // Function row.
@@ -510,7 +510,7 @@ mod tests {
 
     #[test]
     fn keys_do_not_overlap_and_fit() {
-        let caps = layout();
+        let caps = layout("en");
         for (i, a) in caps.iter().enumerate() {
             assert!(a.x >= 0.0 && a.y >= 0.0, "{a:?}");
             assert!(
@@ -545,6 +545,47 @@ mod tests {
             .filter(|c| matches!(c.cap, Cap::Modifier(_)))
             .count();
         assert_eq!(mods, if MAC { 8 } else { 6 });
+    }
+
+    #[test]
+    fn regional_layouts_change_keycaps_without_rebinding_shortcuts() {
+        let us = layout("en");
+        let samples = [
+            ("fr", Key::Q, "A"),
+            ("de", Key::Y, "Z"),
+            ("ru", Key::A, "Ф"),
+            ("sv", Key::Quote, "Ä"),
+            ("nb", Key::Quote, "Æ"),
+            ("pt", Key::Semicolon, "Ç"),
+            ("es", Key::Semicolon, "Ñ"),
+            ("it", Key::Semicolon, "Ò"),
+            ("ko", Key::A, "ㅁ"),
+            ("ja", Key::A, "ち"),
+        ];
+        assert_eq!(
+            samples.len() + 1,
+            super::super::presets::KEYBOARD_LAYOUTS.len()
+        );
+        for (code, key, expected) in samples {
+            let caps = layout(code);
+            assert_eq!(us.len(), caps.len());
+            for (base, cap) in us.iter().zip(&caps) {
+                assert_eq!(base.cap, cap.cap, "{code}");
+                assert_eq!(base.key(), cap.key(), "{code}");
+                if cap.cap == Cap::Key(key) {
+                    assert_eq!(cap.name(), expected, "{code}");
+                }
+            }
+            assert!(caps.iter().any(|c| c.cap == Cap::Key(key)));
+        }
+        assert_eq!(
+            layout("en")
+                .iter()
+                .find(|c| c.cap == Cap::Key(Key::Q))
+                .unwrap()
+                .name(),
+            "Q"
+        );
     }
 
     #[test]
