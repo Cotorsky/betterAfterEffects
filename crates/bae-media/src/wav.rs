@@ -67,17 +67,16 @@ impl SoundWriter {
                     channels,
                     codec: if format == "mp3" { "mp3" } else { "aac" }.into(),
                 };
-                let selected = kbps.unwrap_or(choices.last().unwrap());
-                let bps = selected.parse::<u32>().unwrap();
+                let bps: u32 = kbps.unwrap_or(choices.last().unwrap()).parse().unwrap();
                 let sink = AudioFile::new(&temp, &settings, bps * 1000)?;
                 let buffer = AudioBuffer {
                     sample_rate: rate,
                     channels,
                     samples: Vec::new(),
                 };
-                // Small first buffers make the Windows MP3 encoder drop its tail.
-                let first = if format == "mp3" { 4096 } else { 0 };
-                File::Native(sink, buffer, temp, dir, first)
+                // Keep a full final block. Short writes can lose the Windows MP3 tail.
+                let keep = if format == "mp3" { 4096 } else { 0 };
+                File::Native(sink, buffer, temp, dir, keep)
             }
             _ => return Err(MediaError::Unsupported(format.into())),
         };
@@ -92,12 +91,13 @@ impl SoundWriter {
                 .write_interleaved(samples)
                 .map_err(|e| MediaError::write(&self.path, e)),
             #[cfg(any(windows, target_os = "macos"))]
-            File::Native(w, b, _, _, first) => {
+            File::Native(w, b, _, _, keep) => {
                 b.samples.extend_from_slice(samples);
-                if b.samples.len() >= *first && !b.samples.is_empty() {
+                if b.samples.len() >= 2 * *keep && !b.samples.is_empty() {
+                    let tail = b.samples.split_off(b.samples.len() - *keep);
                     w.append(b)?;
                     b.samples.clear();
-                    *first = 0;
+                    b.samples.extend(tail);
                 }
                 Ok(())
             }
@@ -108,9 +108,9 @@ impl SoundWriter {
         match self.file {
             File::Pcm(w) => w.finish().map_err(|e| MediaError::write(path, e)),
             #[cfg(any(windows, target_os = "macos"))]
-            File::Native(mut w, mut b, temp, _dir, first) => {
+            File::Native(mut w, mut b, temp, _dir, keep) => {
                 if !b.samples.is_empty() {
-                    b.samples.resize(first, 0.);
+                    b.samples.resize(keep.max(b.samples.len()), 0.);
                     w.append(&b)?;
                 }
                 w.finish(&temp)?;
