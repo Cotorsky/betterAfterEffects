@@ -334,6 +334,10 @@ pub struct ApplyPresetParams {
     /// the Animation Presets menu above an effect in Effect Controls).
     #[serde(default)]
     pub onto: Option<PrimPath>,
+    /// Effects selected on the layers: one of the same kind as an effect of the
+    /// preset gives way to it, in its place (AE).
+    #[serde(default)]
+    pub selected: Vec<PrimPath>,
 }
 
 impl ApplyPresetParams {
@@ -380,7 +384,7 @@ impl bae_model::Command for ApplyPreset {
     type Output = AppliedPreset;
     const ID: &'static str = "effect.apply_preset";
     const TITLE: &'static str = "Apply Animation Preset";
-    const DESCRIPTION: &'static str = "Apply an animation preset (AE: Animation > Apply Animation Preset, Effects & Presets): add its effects with their stored parameter values, keys and expressions to each layer, at the bottom of the stack, and set the layer properties it stores. Keys start at `time`. One undo step.";
+    const DESCRIPTION: &'static str = "Apply an animation preset (AE: Animation > Apply Animation Preset, Effects & Presets): add its effects with their stored parameter values, keys and expressions to each layer, at the bottom of the stack or in place of a selected effect of the same kind, and set the layer properties it stores. Keys start at `time`. One undo step.";
 
     fn run(
         &self,
@@ -447,7 +451,7 @@ impl bae_model::Command for ApplyPreset {
             if !query::is_layer(tx.stage(), layer) {
                 return Err(fail(format!("{layer} is not a layer")));
             }
-            self.apply(tx, layer, &p.preset, &defs, p.time, &mut out)?;
+            self.apply(tx, layer, &p, &defs, &mut out)?;
         }
         Ok(AppliedPreset {
             layers: p.layers,
@@ -490,11 +494,16 @@ impl ApplyPreset {
         &self,
         tx: &mut Transaction<'_>,
         layer: &PrimPath,
-        preset: &crate::preset::PresetContent,
+        ApplyPresetParams {
+            preset,
+            time,
+            selected,
+            ..
+        }: &ApplyPresetParams,
         defs: &[Arc<EffectDef>],
-        time: Time,
         out: &mut Vec<PrimPath>,
     ) -> Result<(), CommandError> {
+        let time = *time;
         let kind = query::layer_kind(tx.stage(), layer);
         let kind = kind.as_deref().unwrap_or_default();
         // Cameras and lights have no picture for effects and masks to work on.
@@ -512,8 +521,14 @@ impl ApplyPreset {
             crate::content::DeleteContent.run(tx, crate::content::DeleteContentParams { prims })?;
         }
         let mut effects = Vec::new();
+        let mut giving_way = effects_of(tx.stage(), layer);
+        giving_way.retain(|e| selected.contains(e));
         for (e, def) in preset.effects.iter().zip(defs).filter(|_| has_picture) {
-            effects.push(self.add_effect(tx, layer, e, def, time)?);
+            let kind = |old: &PrimPath| match_name_of(tx.stage(), old);
+            let mut old = giving_way.iter();
+            let old = old.position(|old| kind(old).as_ref() == Some(&e.match_name));
+            let old = old.map(|i| giving_way.remove(i));
+            effects.push(self.add_effect(tx, layer, (e, def), time, old.as_ref())?);
         }
         // Contents (masks, shape items, text animators), each into its folder
         // where the layer has one (text animators: text layers).
@@ -578,18 +593,28 @@ impl ApplyPreset {
         Ok(())
     }
 
-    /// Adds one effect of a preset at the bottom of the layer's.
+    /// Adds one effect of a preset in place of `old`, else at the bottom of the
+    /// layer's.
     fn add_effect(
         &self,
         tx: &mut Transaction<'_>,
         layer: &PrimPath,
-        e: &PresetEffect,
-        def: &EffectDef,
+        (e, def): (&PresetEffect, &EffectDef),
         from: Time,
+        old: Option<&PrimPath>,
     ) -> Result<PrimPath, CommandError> {
-        // Named like any new instance (AE numbers repeats).
-        let effect = add_instance(tx, layer, def, None)?;
-        if let Some(name) = e.name.as_deref().filter(|n| *n != def.name) {
+        // Named like any new instance (AE numbers repeats). It is there before
+        // the old one goes, so that its path is a new one.
+        let place = old.and_then(|old| {
+            let effects = effects_of(tx.stage(), layer);
+            effects.iter().position(|e| e == old)
+        });
+        let effect = add_instance(tx, layer, def, place)?;
+        if let Some(old) = old {
+            delete_all(tx, std::slice::from_ref(old))?;
+        }
+        let name = e.name.as_deref().filter(|n| *n != def.name);
+        if let Some(name) = name.or_else(|| old.map(|_| def.name.as_str())) {
             let own = Some(&effect);
             let display = instance_name(tx.stage(), layer, &def.match_name, name, own);
             set(tx, &effect, "name", Value::String(display))?;
