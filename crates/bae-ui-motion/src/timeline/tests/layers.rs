@@ -186,6 +186,14 @@ fn animate_text_adds_an_animator_that_the_timeline_shows() {
     // One of BAE up to 0.2.11 says that it is something else.
     let older = crate::common::attr_label(None, "animator:axis:wght", false);
     assert_eq!(older, "Font Axis Weight (offset)");
+    // What it has beyond the font's end is shown as that end, and nothing is written for it. (The
+    // panels' own fonts are not there yet: then it is shown as it is.)
+    let raw = Value::Float(-336.0);
+    let shown = |range| crate::common::within_font("animator:axis:wght", &raw, range).into_owned();
+    assert_eq!(shown(Some((0.0, 300.0))), Value::Float(0.0));
+    assert_eq!(shown(None), raw);
+    let new = crate::common::within_font("animator:font_axis:wght", &raw, Some((0.0, 300.0)));
+    assert_eq!(*new, raw);
 }
 
 #[test]

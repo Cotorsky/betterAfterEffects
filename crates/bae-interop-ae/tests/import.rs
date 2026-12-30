@@ -8814,7 +8814,43 @@ fn an_older_font_axis_is_written_as_the_number_it_comes_to() {
         written(["Var-Regular", "Var-Bold"], &[&[(axis, by(0.0))]]),
         (vec![], 1)
     );
-    assert_eq!(written(regular, &[&[(axis, by(301.0))]]), (vec![], 1));
+    // What is beyond an end is drawn as that end (−336 of one that was dragged on and on), so it is
+    // that number; not where it comes from there or goes there, nor in part.
+    let end = |value: f64| (vec![by(value)], 0);
+    assert_eq!(written(regular, &[&[(axis, by(301.0))]]), end(700.0));
+    assert_eq!(written(regular, &[&[(axis, by(10322.0))]]), end(700.0));
+    assert_eq!(written(regular, &[&[(axis, by(-336.0))]]), end(400.0));
+    let keys = |values: [f64; 2], hold: bool| {
+        let mut spec = bae_model::AttrSpec::default();
+        for (second, value) in values.into_iter().enumerate() {
+            let value = Value::Float(value);
+            let key = match hold {
+                true => bae_model::Keyframe::hold(value),
+                false => bae_model::Keyframe::linear(value),
+            };
+            let at = bae_model::Time::from_seconds(second as f64);
+            spec.keyframes.insert(at, key);
+        }
+        spec
+    };
+    for (values, hold, there) in [
+        ([-336.0, 10322.0], true, Some([400.0, 700.0])),
+        ([-336.0, 10322.0], false, None),
+        ([100.0, 10322.0], false, None),
+        ([-336.0, -10.0], false, Some([400.0, 400.0])),
+        ([100.0, 200.0], false, Some([500.0, 600.0])),
+    ] {
+        let (found, told) = written(regular, &[&[(axis, keys(values, hold))]]);
+        let found = found.first().map(|spec| {
+            let mut values = spec.keyframes.values().filter_map(|k| k.value.as_f64());
+            [(); 2].map(|()| values.next().unwrap())
+        });
+        assert_eq!(
+            (found, told),
+            (there, usize::from(there.is_none())),
+            "{values:?}"
+        );
+    }
     assert_eq!(
         written(regular, &[&[(axis, by(10.0))], &[(axis, by(10.0))]]),
         (vec![], 2)

@@ -894,6 +894,63 @@ fn stroke_dashes_are_added_by_scripts() {
     assert_eq!(out, norm(json!([10, 40, 20, 2, 30, true, "Dash"])));
 }
 
+/// A font axis added by its letters, its ends, and numbers beyond them: they are the end, without a word
+/// (AE 26.2.1, each measured there).
+#[test]
+fn a_script_adds_a_font_axis_and_stays_within_it() {
+    let data = include_bytes!("../../bae-text/tests/fonts/axes.ttf").to_vec();
+    let fonts = bae_text::system_fonts();
+    let mut fonts = fonts.lock();
+    let system = fonts.get_or_insert_with(bae_text::FontSystem::new);
+    system.register_font_data(data);
+    drop(fonts);
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp("C", 400, 300, 1, 5, 25), l = c.layers.addText("Abc");
+        function font(name) { var t = l.property("ADBE Text Properties").property("ADBE Text Document"), d = t.value; d.font = name; t.setValue(d); }
+        function props() { return l.property("ADBE Text Properties").property("ADBE Text Animators").addProperty("ADBE Text Animator").property("ADBE Text Animator Properties"); }
+        function says(f) { try { return f(); } catch (e) { return e.toString(); } }
+        font("BAEFixtureAxes-Regular");
+        var p = props(), r = p.addVariableFontAxis("wght"), again = p.addVariableFontAxis("wght");
+        var out = [r.matchName, r.name, r.value, r.hasMin, r.hasMax, r.minValue, r.maxValue, r.unitsText, again.matchName, p.numProperties, p.canAddProperty("ADBE Text VF Axis 1")];
+        var put = [], tries = [-336, 10322, 550];
+        for (var i = 0; i < tries.length; i++) { r.setValue(tries[i]); put.push(r.value); }
+        r.setValueAtTime(0, -336); r.setValueAtTime(1, 10322); put.push(r.keyValue(1), r.keyValue(2));
+        r.expression = "value + 10322"; put.push(r.valueAtTime(0, false));
+        // The ends are those of the font it had when it was added.
+        font("ArialMT"); put.push(r.minValue, r.maxValue);
+        var said = [says(function () { p.addVariableFontAxis(); }), says(function () { p.addVariableFontAxis("weight"); })];
+        font("BAEFixtureAxes-Regular");
+        said.push(says(function () { p.addVariableFontAxis("xxxx"); }), says(function () { p.addProperty("ADBE Text VF Axis 1"); }));
+        [out, put, said]
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            [
+                "ADBE Text VF Axis 1",
+                "Font Axis Weight",
+                400,
+                true,
+                true,
+                400,
+                700,
+                "",
+                "ADBE Text VF Axis 1",
+                1,
+                false
+            ],
+            [400, 700, 550, 400, 700, 700, 400, 700],
+            [
+                "Error: After Effects error: Unable to call “addVariableFontAxis” because the call requires 1 parameter.",
+                "Error: After Effects error: Axis tag must be exactly 4 ASCII characters.",
+                "Error: After Effects error: Variable Font Axis was not found on current font.",
+                "Error: After Effects error: Can not add a property with name “ADBE Text VF Axis 1” to this PropertyGroup."
+            ]
+        ]))
+    );
+}
+
 /// X and Y Rotation of a text animator, with Per-character 3D and without (AE 26.2.1).
 #[test]
 fn a_text_animator_takes_each_rotation() {
