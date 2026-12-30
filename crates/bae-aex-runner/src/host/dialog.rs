@@ -486,12 +486,24 @@ impl Module {
                     return Ok(DialogResult {
                         refused: true,
                         message,
+                        is_error: true,
+                        ..Default::default()
+                    });
+                }
+                // (AE shows it, and what the plug-in was at is not done.)
+                Err(Error::Plugin { message, .. }) if !message.is_empty() => {
+                    return Ok(DialogResult {
+                        message,
+                        is_error: true,
                         ..Default::default()
                     });
                 }
                 result => result?,
             };
             result.message = c_text(&out.return_msg);
+            result.is_error = out.out_flags as u32 & ae::PF_OutFlag_DISPLAY_ERROR_MESSAGE as u32
+                != 0
+                && !result.message.is_empty();
             if !out.sequence_data.is_null() {
                 call.sequence = out.sequence_data;
                 data.sequence_data = out.sequence_data;

@@ -1537,6 +1537,10 @@ pub struct DialogResult {
     pub controls: ParamControls,
     /// About text or a message for the user.
     pub message: String,
+    /// `message` is about something that went wrong: the plug-in says so
+    /// (`PF_OutFlag_DISPLAY_ERROR_MESSAGE`), or it failed with it.
+    #[serde(default)]
+    pub is_error: bool,
     /// After a [`DialogAction::Event`].
     pub ui: Option<UiAnswer>,
     /// What the plug-in keeps besides its parameters, if that changed.

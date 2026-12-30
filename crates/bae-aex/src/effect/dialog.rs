@@ -42,6 +42,7 @@ pub struct Changes {
     parameters: Vec<Parameter>,
     controls: ParamControls,
     message: String,
+    is_error: bool,
     /// The plug-in answered a change of the user's ([`DialogAction::is_quiet`]):
     /// what the user changed since stays.
     quiet: bool,
@@ -59,6 +60,8 @@ pub struct Writeback {
     pub edits: Vec<serde_json::Value>,
     pub conflict: Option<String>,
     pub message: String,
+    /// The message says that something went wrong.
+    pub is_error: bool,
 }
 
 impl Changes {
@@ -90,6 +93,7 @@ impl Changes {
             edits: Vec::new(),
             conflict: None,
             message: self.message,
+            is_error: self.is_error,
         };
         if self.parameters.is_empty() && self.controls.is_empty() {
             return Some(write);
@@ -522,6 +526,7 @@ impl AexEffect {
             parameters,
             controls,
             message: result.message,
+            is_error: result.is_error,
             quiet,
             ui: None,
             asks_dialog: result.asks_dialog,

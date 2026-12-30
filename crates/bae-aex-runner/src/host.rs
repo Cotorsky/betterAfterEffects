@@ -7970,6 +7970,7 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
     let display = |flags: i16| ValueDisplay {
         percent: flags as i32 & ae::PF_ValueDisplayFlag_PERCENT as i32 != 0,
         pixel: flags as i32 & ae::PF_ValueDisplayFlag_PIXEL as i32 != 0,
+        reverse: flags as i32 & ae::PF_ValueDisplayFlag_REVERSE as i32 != 0,
     };
     // SAFETY: each arm reads the union member of the definition's type.
     let kind = unsafe {

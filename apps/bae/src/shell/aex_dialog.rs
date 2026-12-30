@@ -192,7 +192,7 @@ impl Shell {
         self.join_step(answer.edits, step);
         if !answer.message.is_empty() {
             self.workspace.alert(PendingAlert::new(Alert::ok(
-                AlertKind::Info,
+                kind_of(answer.is_error),
                 answer.message.as_str(),
             )));
         }
@@ -396,7 +396,7 @@ impl Shell {
                 }
                 if !changes.message.is_empty() {
                     self.workspace.alert(PendingAlert::new(Alert::ok(
-                        AlertKind::Info,
+                        kind_of(changes.is_error),
                         changes.message.as_str(),
                     )));
                 }
@@ -455,6 +455,14 @@ fn answer(questions: &std::sync::mpsc::Receiver<Question>, proxy: &Proxy) {
         if proxy.send_event(event).is_err() {
             break;
         }
+    }
+}
+
+/// How a plug-in's message is shown.
+fn kind_of(is_error: bool) -> AlertKind {
+    match is_error {
+        true => AlertKind::Error,
+        false => AlertKind::Info,
     }
 }
 
