@@ -375,7 +375,8 @@ impl Builder<'_, '_> {
                 return Ok(Some(first));
             };
             times = next;
-            let widened = std::mem::replace(&mut self.widened, self.widened * times);
+            let widened = self.widened;
+            self.widened = widened * times;
             let again = self.layer_image(comp, layer, stage.clone(), scale * times, depth);
             (self.widened, self.crowded) = (widened, outer);
             let again = again?;
