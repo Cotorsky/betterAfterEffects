@@ -469,12 +469,19 @@ pub fn standard_commands(defs: Arc<Registry<EffectDef>>) -> CommandRegistry {
 }
 
 /// Looks up an effect definition by match name, else by display name (AE's
-/// `addProperty` and `layer.effect()` accept both).
+/// `addProperty` and `layer.effect()` accept both), in English or as a Chinese
+/// AE has it.
 pub fn find_effect(defs: &Registry<EffectDef>, name: &str) -> Option<Arc<EffectDef>> {
     bae_motion::effect::find_def(defs, name).or_else(|| {
-        let all = defs.snapshot();
-        let mut all = all.iter().map(|e| e.item());
-        all.find(|d| d.name.eq_ignore_ascii_case(name)).cloned()
+        let snapshot = defs.snapshot();
+        let all = || snapshot.iter().map(|e| e.item());
+        let found = all().find(|d| d.name.eq_ignore_ascii_case(name));
+        let chinese = || {
+            // (One that is the same in Chinese was found.)
+            let mut all = all().filter(|_| !name.is_ascii());
+            all.find(|d| bae_anim::default_effect_names(&d.match_name).contains(&name.to_owned()))
+        };
+        found.or_else(chinese).cloned()
     })
 }
 
@@ -939,6 +946,211 @@ mod tests {
             _: &serde_json::Value,
         ) -> Result<serde_json::Value, String> {
             Err(format!("no {op} here"))
+        }
+    }
+
+    /// The app in Chinese.
+    struct Chinese;
+
+    impl ScriptApplication for Chinese {
+        fn locale(&self) -> &'static str {
+            "zh_CN"
+        }
+        fn render_samples(
+            &self,
+            _: &Stage,
+            _: RunChanges<'_>,
+            _: &PrimPath,
+            _: Time,
+            _: &Arc<bae_anim::ImageSamples>,
+        ) -> Result<(), String> {
+            Err("no pictures here".into())
+        }
+        fn call(
+            &self,
+            _: &RunScope,
+            _: &Stage,
+            op: &str,
+            _: &serde_json::Value,
+        ) -> Result<serde_json::Value, String> {
+            Err(format!("no {op} here"))
+        }
+    }
+
+    /// The names of a Slider Control, as the app's effects have them.
+    struct Names;
+
+    impl bae_anim::EffectParams for Names {
+        fn default_names(&self, match_name: &str) -> Vec<String> {
+            let slider = match_name == "ADBE Slider Control";
+            let names = slider.then(|| ["Slider Control", "滑块控制"].map(String::from));
+            names.into_iter().flatten().collect()
+        }
+        fn chinese_names(&self, match_name: &str) -> Vec<(u32, String)> {
+            let slider = match_name == "ADBE Slider Control";
+            slider.then(|| (1, "滑块".into())).into_iter().collect()
+        }
+        fn id(&self, _: &str, _: &str) -> Option<u32> {
+            None
+        }
+        fn name(&self, _: &str, _: u32) -> Option<String> {
+            None
+        }
+        fn count(&self, _: &str) -> Option<usize> {
+            None
+        }
+        fn id_at(&self, _: &str, _: usize) -> Option<u32> {
+            None
+        }
+        fn position(&self, _: &str, _: u32) -> Option<usize> {
+            None
+        }
+    }
+
+    /// What `source` says in the app in Chinese, or without an app (in English).
+    fn said(chinese: bool, source: &str) -> serde_json::Value {
+        bae_anim::set_effect_params(Arc::new(Names));
+        let defs = Arc::new(Registry::<EffectDef>::new());
+        let slider = bae_model::EffectParamDef {
+            id: 1,
+            name: "Slider".into(),
+            match_name: Some("ADBE Slider Control-0001".into()),
+            kind: bae_model::ParamKind::Angle,
+            default: Some(bae_model::Value::Float(0.0)),
+            flags: Default::default(),
+        };
+        let slider = EffectDef {
+            match_name: "ADBE Slider Control".into(),
+            name: "Slider Control".into(),
+            category: String::new(),
+            plugin: None,
+            params: vec![slider],
+            thread_safe: true,
+            gpu: false,
+        };
+        let owner = bae_app::Owner::plugin("test");
+        defs.register(owner, "slider", slider).unwrap();
+        let mut reg = standard_commands(defs.clone());
+        let application = chinese.then(|| Arc::new(Chinese) as Arc<dyn ScriptApplication>);
+        reg.register(RunScript {
+            application,
+            ..RunScript::standalone(defs)
+        })
+        .unwrap();
+        let author = AuthorId::new("user:test").unwrap();
+        let params = serde_json::json!({ "source": source });
+        let out = reg.execute(&mut Stage::new(), &author, RUN_SCRIPT, params);
+        let report: ScriptReport = serde_json::from_value(out.unwrap().output).unwrap();
+        assert_eq!(report.error, None, "{:?}", report.log);
+        report.result
+    }
+
+    /// Scripts written for a Chinese After Effects ask for its names: they are found, in an app in
+    /// English too, and the English ones in a Chinese app. What a script reads is in the language
+    /// of the app. (AE 26.2.1 in Chinese: only an effect is added by its Chinese name.)
+    #[test]
+    fn properties_have_their_chinese_names_too() {
+        let source = r#"
+            var c = app.project.items.addComp("C", 100, 100, 1, 1, 24);
+            var l = c.layers.addSolid([0, 0, 0], "S", 9, 9, 1, 1), all = l.property("效果"), r = [];
+            function says(p) { r.push(p ? p.matchName + " " + p.name : String(p)); }
+            r.push(all.canAddProperty("滑块控制"), all.canAddProperty("滑块"));
+            says(all.addProperty("滑块控制")); says(all.addProperty("Slider Control"));
+            says(l.effect("滑块控制")("滑块")); says(l.effect("Slider Control 2")("Slider"));
+            says(l.effect("滑块控制 2").property(1)); says(l.effect("滑块控制 3"));
+            all.property(2).name = "速度"; says(l.effect("速度")("滑块"));
+            says(l.property("变换")("位置")); says(l("变换")("Position")); says(l.transform.property("位置"));
+            says(l["变换"]["不透明度"]); says(l.transform.opacity);
+            says(l.property("Position")); says(l.property("位置"));
+            says(l.property("变换").property("旋转")); l.threeDLayer = true;
+            says(l.property("变换").property("Z 轴旋转")); says(l.property("变换").property("X 轴旋转"));
+            var m = l.property("蒙版"); says(m); r.push(m.canAddProperty("蒙版"));
+            says(m.addProperty("Mask").property("蒙版羽化"));
+            var t = c.layers.addText("x"); says(t.property("文本").property("源文本"));
+            says(t.property("Source Text"));
+            var a = t.property("文本").property("动画制作工具").addProperty("ADBE Text Animator");
+            says(a.property("选择器").addProperty("ADBE Text Selector").property("高级"));
+            var s = c.layers.addShape().property("内容"); r.push(s.canAddProperty("填充"));
+            says(s.addProperty("ADBE Vector Graphic - Fill").property("颜色"));
+            r"#;
+        let said = |chinese| -> Vec<String> {
+            let all = said(chinese, source);
+            let all = all.as_array().unwrap().iter();
+            all.map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+                .collect()
+        };
+        let expected = |chinese: bool| -> Vec<String> {
+            let name = |match_name: &str, names: [&str; 2]| {
+                format!("{match_name} {}", names[usize::from(chinese)])
+            };
+            let slider = || name("ADBE Slider Control-0001", ["Slider", "滑块"]);
+            let effect = |n: &str| {
+                let name = name("ADBE Slider Control", ["Slider Control", "滑块控制"]);
+                format!("{name}{n}")
+            };
+            let position = || name("ADBE Position", ["Position", "位置"]);
+            let opacity = || name("ADBE Opacity", ["Opacity", "不透明度"]);
+            let text = || name("ADBE Text Document", ["Source Text", "源文本"]);
+            vec![
+                "true".into(),
+                "false".into(),
+                effect(""),
+                effect(" 2"),
+                slider(),
+                slider(),
+                slider(),
+                "null".into(),
+                slider(),
+                position(),
+                position(),
+                position(),
+                opacity(),
+                opacity(),
+                position(),
+                "null".into(),
+                name("ADBE Rotate Z", ["Rotation", "旋转"]),
+                name("ADBE Rotate Z", ["Z Rotation", "Z 轴旋转"]),
+                name("ADBE Rotate X", ["X Rotation", "X 轴旋转"]),
+                name("ADBE Mask Parade", ["Masks", "蒙版"]),
+                "false".into(),
+                name("ADBE Mask Feather", ["Mask Feather", "蒙版羽化"]),
+                text(),
+                text(),
+                name("ADBE Text Range Advanced", ["Advanced", "高级"]),
+                "false".into(),
+                name("ADBE Vector Fill Color", ["Color", "颜色"]),
+            ]
+        };
+        for chinese in [false, true] {
+            assert_eq!(said(chinese), expected(chinese));
+        }
+    }
+
+    /// Every property of every kind of layer is found by the name it shows and by its English one.
+    #[test]
+    fn a_property_is_found_by_the_name_it_shows() {
+        let source = r#"
+            var c = app.project.items.addComp("C", 100, 100, 1, 1, 24), lost = [], n = 0;
+            var solid = c.layers.addSolid([0, 0, 0], "S", 9, 9, 1, 1), text = c.layers.addText("x"), shape = c.layers.addShape();
+            solid.threeDLayer = true; solid.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+            solid.property("ADBE Effect Parade").addProperty("ADBE Slider Control");
+            var a = text.property("ADBE Text Properties").property("ADBE Text Animators").addProperty("ADBE Text Animator");
+            a.property("ADBE Text Animator Properties").addProperty("ADBE Text Position 3D");
+            a.property("ADBE Text Selectors").addProperty("ADBE Text Selector"); a.property("ADBE Text Selectors").addProperty("ADBE Text Wiggly Selector");
+            var items = ["Group", "Shape - Rect", "Shape - Ellipse", "Shape - Star", "Graphic - Fill", "Graphic - Stroke", "Filter - Trim", "Filter - Repeater"];
+            for (var i = 0; i < items.length; i++) shape.property("ADBE Root Vectors Group").addProperty("ADBE Vector " + items[i]);
+            function walk(g) {
+                for (var i = 1; i <= g.numProperties; i++) {
+                    var p = g.property(i), there = g.property(p.name); n++;
+                    if (!there || there.name !== p.name) lost.push(p.matchName + " " + p.name);
+                    if (p.propertyType !== PropertyType.PROPERTY) walk(p);
+                }
+            }
+            var layers = [solid, text, shape, c.layers.addCamera("K", [1, 1]), c.layers.addLight("L", [1, 1]), c.layers.addNull()];
+            for (i = 0; i < layers.length; i++) walk(layers[i]);
+            [n > 400, lost.join("\n")]"#;
+        for chinese in [false, true] {
+            assert_eq!(said(chinese, source), serde_json::json!([true, ""]));
         }
     }
 

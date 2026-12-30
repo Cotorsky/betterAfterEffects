@@ -1580,6 +1580,16 @@ fn animation_presets_save_and_apply_effects_with_their_values() {
         bae_motion::query::static_value(&v, "param:0001"),
         Some(Value::Float(25.0))
     );
+    // It is selected now: applied again, the preset takes its place (AE).
+    session.lock().sync(&fx.stage);
+    assert_eq!(session.lock().selected_effects, applied);
+    let r = fx.handle(Invocation::new(LAST_PRESET));
+    fx.exec_all(r);
+    let again = bae_motion::effect::effects_of(&fx.stage, &third);
+    assert_eq!(again.len(), 1);
+    assert_ne!(again, applied);
+    session.lock().sync(&fx.stage);
+    assert_eq!(session.lock().selected_effects, again);
     assert_eq!(
         crate::presets::RecentPresets::load(recent_file).names(),
         ["Blur 25"]
@@ -1988,6 +1998,8 @@ fn after_effects_presets_are_listed_in_their_folders() {
     assert!(find(&fx, &mut panel, "Text Loose").is_some());
     assert!(find(&fx, &mut panel, "Blur In").is_none());
     click(&mut fx, &mut panel, "Animate In");
+    // (`saved` selected the blur: the preset's would take its place.)
+    session.lock().selected_effects.clear();
     for _ in 0..2 {
         click(&mut fx, &mut panel, "Blur In");
     }
