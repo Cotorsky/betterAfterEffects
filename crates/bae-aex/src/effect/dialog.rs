@@ -50,6 +50,7 @@ pub struct Changes {
     ui: Option<((u32, u64), UiAnswer)>,
     asks_dialog: bool,
     refused: bool,
+    refresh: bool,
 }
 
 pub struct Writeback {
@@ -63,6 +64,11 @@ impl Changes {
     pub fn take_ui(&mut self) -> Option<(PrimPath, u32, u64, UiAnswer)> {
         let ((param, panel), answer) = self.ui.take()?;
         Some((self.effect.clone(), param, panel, answer))
+    }
+
+    /// Everything the plug-ins draw in the panels is to be drawn again.
+    pub fn refreshes(&self) -> bool {
+        self.refresh
     }
 
     /// The effect, just added, needs its options dialog ([`DialogAction::First`]).
@@ -507,6 +513,7 @@ impl AexEffect {
             ui: None,
             asks_dialog: result.asks_dialog,
             refused: result.refused,
+            refresh: result.refresh,
         })
     }
 }

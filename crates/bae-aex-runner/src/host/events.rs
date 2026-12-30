@@ -162,7 +162,7 @@ impl Module {
                 Editor::new(dialog.instance, instance, event.over.map(|o| o.window))
             }
         };
-        if event.kind == UiEventKind::Click {
+        if matches!(event.kind, UiEventKind::Click | UiEventKind::Key(_)) {
             editor.before = self.flattened(&mut editor.instance).ok();
         }
         let mut done = self
@@ -177,7 +177,7 @@ impl Module {
             values,
             ..
         }) = &mut done
-            && event.kind.is_press()
+            && event.kind.may_change()
             && !(ui.drag && self.flattens_in_place())
             && let Some(before) = &mut editor.before
             && let Some(now) = self.changed(&mut editor.instance, before, !values.is_empty())
@@ -324,22 +324,29 @@ impl Module {
         let mut answer = UiAnswer::default();
         let during = During::begin();
         if event.kind.is_quiet() {
-            let kind = match event.kind {
-                UiEventKind::Left => ae::PF_Event_MOUSE_EXITED,
-                _ => ae::PF_Event_ADJUST_CURSOR,
+            let (kind, about_pointer) = match event.kind {
+                UiEventKind::Left => (ae::PF_Event_MOUSE_EXITED, true),
+                UiEventKind::Idle => (ae::PF_Event_IDLE, false),
+                UiEventKind::Active(true) => (ae::PF_Event_ACTIVATE, false),
+                UiEventKind::Active(false) => (ae::PF_Event_DEACTIVATE, false),
+                _ => (ae::PF_Event_ADJUST_CURSOR, true),
             };
             let mut hover = at(extra(kind as _, editor));
-            hover.u.adjust_cursor = ae::PF_AdjustCursorEventInfo {
-                screen_point: point(pointer),
-                modifiers: modifiers(event.modifiers),
-                set_cursor: ae::PF_Cursor_NONE as _,
-            };
+            if about_pointer {
+                hover.u.adjust_cursor = ae::PF_AdjustCursorEventInfo {
+                    screen_point: point(pointer),
+                    modifiers: modifiers(event.modifiers),
+                    set_cursor: ae::PF_Cursor_NONE as _,
+                };
+            }
             INVALID.store(false, Ordering::Relaxed);
             let hover = self.send(&mut data, &mut list, hover, editor)?;
-            // SAFETY: the member that was set above.
-            let cursor = unsafe { hover.u.adjust_cursor }.set_cursor;
-            answer.on = cursor != ae::PF_Cursor_NONE as ae::PF_CursorType;
-            answer.cursor = cursor as i32;
+            if about_pointer {
+                // SAFETY: the member that was set above.
+                let cursor = unsafe { hover.u.adjust_cursor }.set_cursor;
+                answer.on = cursor != ae::PF_Cursor_NONE as ae::PF_CursorType;
+                answer.cursor = cursor as i32;
+            }
             answer.same = hover.evt_out_flags & ae::PF_EO_UPDATE_NOW as ae::PF_EventOutFlags == 0
                 && !INVALID.load(Ordering::Relaxed);
             if answer.same {
@@ -349,9 +356,9 @@ impl Module {
             }
         }
         let pressed = match event.kind {
-            UiEventKind::Draw | UiEventKind::Hover | UiEventKind::Left => None,
             UiEventKind::Click => Some((ae::PF_Event_DO_CLICK, false)),
             UiEventKind::Drag { last } => Some((ae::PF_Event_DRAG, last)),
+            _ => None,
         };
         if let Some((kind, last_time)) = pressed {
             let mut press = at(extra(kind as _, editor));
@@ -371,6 +378,9 @@ impl Module {
             let window = click.then(window::Watch::begin);
             let press = self.send(&mut data, &mut list, press, editor)?;
             answer.window = window.is_some_and(window::Watch::end);
+            let says = |flag| press.evt_out_flags & flag as ae::PF_EventOutFlags != 0;
+            answer.handled = says(ae::PF_EO_HANDLED_EVENT);
+            answer.holds_picture = says(ae::PF_EO_NEVER_UPDATE) && !last_time;
             // SAFETY: the member that was set above.
             let press = unsafe { press.u.do_click };
             editor.refcon = press.continue_refcon;
@@ -380,6 +390,36 @@ impl Module {
                 self.update_params_ui(&mut data, &mut list)?;
             }
             result.controls = Self::changed_controls(call, &before);
+        }
+        if let UiEventKind::Key(keycode) = event.kind {
+            let mut key = at(extra(ae::PF_Event_KEYDOWN as _, editor));
+            key.u.key_down = ae::PF_KeyDownEvent {
+                when: ticks(),
+                screen_point: point(pointer),
+                keycode: keycode as _,
+                modifiers: modifiers(event.modifiers),
+            };
+            INVALID.store(false, Ordering::Relaxed);
+            let window = window::Watch::begin();
+            let key = self.send(&mut data, &mut list, key, editor)?;
+            answer.window = window.end();
+            let says = |flag| key.evt_out_flags & flag as ae::PF_EventOutFlags != 0;
+            answer.handled = says(ae::PF_EO_HANDLED_EVENT);
+            result.values = self.edited(call)?;
+            if !result.values.is_empty() {
+                self.update_params_ui(&mut data, &mut list)?;
+            }
+            result.controls = Self::changed_controls(call, &before);
+            // (AE draws the handles again after every key.)
+            answer.same = result.values.is_empty()
+                && !answer.handled
+                && !says(ae::PF_EO_UPDATE_NOW)
+                && !INVALID.load(Ordering::Relaxed);
+            if answer.same {
+                during.end(&mut answer);
+                result.ui = Some(answer);
+                return Ok(result);
+            }
         }
         crate::drawbot::begin(event.frame, event.scale);
         let mut draw = at(extra(ae::PF_Event_DRAW as _, editor));
@@ -1139,6 +1179,103 @@ pub(super) mod tests {
             assert_eq!(shows().0, [4, 0, 10, 10]);
             crate::drawbot::end();
         }
+    }
+
+    /// A control that counts with the A key, asks to be drawn at every other idle event and
+    /// says in its colour whether its panel is the active one.
+    unsafe extern "C" fn keys(
+        cmd: ae::PF_Cmd,
+        in_data: *mut ae::PF_InData,
+        out_data: *mut ae::PF_OutData,
+        params: ae::PF_ParamList,
+        _: *mut ae::PF_LayerDef,
+        extra: *mut c_void,
+    ) -> ae::PF_Err {
+        // SAFETY: the host's structs of each command.
+        unsafe {
+            let (i, o) = (&mut *in_data, &mut *out_data);
+            match cmd as u32 {
+                c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                    o.out_flags = ae::PF_OutFlag_CUSTOM_UI as _;
+                }
+                c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
+                    let mut slider: ae::PF_ParamDef = std::mem::zeroed();
+                    slider.param_type = ae::PF_Param_FLOAT_SLIDER;
+                    slider.ui_flags = ae::PF_PUI_CONTROL as _;
+                    (slider.ui_width, slider.ui_height) = (100, 20);
+                    i.inter.add_param.unwrap()(i.effect_ref, -1, &mut slider);
+                    let mut ui: ae::PF_CustomUIInfo = std::mem::zeroed();
+                    ui.events = (ae::PF_CustomEFlag_COMP | ae::PF_CustomEFlag_EFFECT) as _;
+                    i.inter.register_ui.unwrap()(i.effect_ref, &mut ui);
+                    o.num_params = 2;
+                }
+                c if c == ae::PF_Cmd_EVENT as u32 => {
+                    let e = &mut *extra.cast::<ae::PF_EventExtra>();
+                    let state = &mut (**e.contextH).plugin_state;
+                    match e.e_type {
+                        t if t == ae::PF_Event_KEYDOWN as ae::PF_EventType => {
+                            let key = e.u.key_down;
+                            assert_eq!((key.screen_point.h, key.screen_point.v), (7, 10));
+                            if key.keycode == 0x8000_0041u32 as ae::PF_KeyCode {
+                                assert!(key.modifiers & ae::PF_Mod_SHIFT_KEY as i32 != 0);
+                                let slider = &mut **params.add(1);
+                                slider.u.fs_d.value += 1.0;
+                                slider.uu.change_flags |= ae::PF_ChangeFlag_CHANGED_VALUE as i32;
+                                e.evt_out_flags |= ae::PF_EO_HANDLED_EVENT as i32;
+                                o.out_flags |= ae::PF_OutFlag_REFRESH_UI as i32;
+                            }
+                        }
+                        t if t == ae::PF_Event_IDLE as ae::PF_EventType => {
+                            state[0] += 1;
+                            if state[0] % 2 == 0 {
+                                e.evt_out_flags |= ae::PF_EO_UPDATE_NOW as i32;
+                            }
+                        }
+                        t if t == ae::PF_Event_ACTIVATE as ae::PF_EventType => state[1] = 1,
+                        t if t == ae::PF_Event_DEACTIVATE as ae::PF_EventType => state[1] = 0,
+                        t if t == ae::PF_Event_DO_CLICK as ae::PF_EventType => {
+                            e.u.do_click.send_drag = 1;
+                            e.evt_out_flags |= ae::PF_EO_NEVER_UPDATE as i32;
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        0
+    }
+
+    /// Keys go to the plug-in, which says whether they were for it; idle events and those
+    /// about the panel only draw what it asks for (AE 26.2.1).
+    #[test]
+    fn a_plugin_gets_keys_and_idle_time() {
+        let _canvas = canvas();
+        let module = set_up("Keys", keys);
+        let mut editors = Editors::default();
+        let mut ask = |kind| {
+            let mut event = event(kind, 7, 1);
+            event.modifiers.shift = true;
+            let question = dialog(DialogAction::Event(event), vec![ParamValue::Float(4.0)]);
+            let done = module
+                .event(&mut editors, question, event, Asks::none())
+                .unwrap();
+            (done.values, done.ui.unwrap())
+        };
+        let _ = wants_panels_again();
+        let (values, ui) = ask(UiEventKind::Key(0x8000_0041));
+        assert_eq!(values, [(1, Value::Float(5.0))]);
+        assert!(ui.handled && !ui.same && wants_panels_again());
+        // Left: BAE's own.
+        let (values, ui) = ask(UiEventKind::Key(42));
+        assert!(values.is_empty() && !ui.handled && ui.same && !wants_panels_again());
+        assert!(ask(UiEventKind::Active(true)).1.same);
+        assert!(ask(UiEventKind::Idle).1.same);
+        assert!(!ask(UiEventKind::Idle).1.same);
+        assert!(ask(UiEventKind::Idle).1.same);
+        let (_, ui) = ask(UiEventKind::Click);
+        assert!(ui.holds_picture && ui.drag && !ui.handled);
+        module.close_all(editors);
     }
 
     #[test]

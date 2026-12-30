@@ -12,6 +12,7 @@ use bae_aex::effect::drawn::{
 };
 use bae_model::{PrimPath, TextDocument, Time, UndoGroup, Value};
 use bae_ui::color_picker::{ColorEdit, picker};
+use bae_ui::key_first::{self, HeldKey};
 use bae_ui::theme::{self, color};
 use bae_ui::{Accessible as _, PanelContext};
 use egui::{
@@ -38,6 +39,8 @@ pub(crate) struct Look {
     pub interface: Interface,
     /// For the handles over the picture.
     pub over: Option<Over>,
+    /// How often a plug-in wanted all of them drawn again.
+    pub refreshed: u64,
 }
 
 /// One control, or an effect's handles, from one frame to the next.
@@ -80,7 +83,40 @@ pub(crate) struct Own {
     /// Where, when and how often it was clicked last.
     clicked: Option<(Pos2, f64, u32)>,
     step: Option<UndoGroup>,
+    /// It was clicked last, not anything else: the keys are its own first.
+    keyed: bool,
+    /// The keys pressed since, and the one the plug-in has now, with when it got it.
+    keys: VecDeque<HeldKey>,
+    key: Option<(HeldKey, f64)>,
+    /// Whether its panel was the one in use, as the plug-in knows it.
+    active: Option<bool>,
+    idle: Idle,
+    /// The picture is not to be drawn before the button is up.
+    holds: bool,
 }
+
+/// A plug-in hears that nothing happens, for as long as it does something with that: AE says
+/// so about thirty times a second, whether anybody listens or not.
+#[derive(Default)]
+struct Idle {
+    /// When it heard so last, and how often without doing anything.
+    last: f64,
+    in_vain: u32,
+}
+
+impl Idle {
+    /// Seconds until the next time; `None`: it does not care.
+    fn every(&self) -> Option<f64> {
+        match self.in_vain {
+            0..8 => Some(0.05),
+            8..14 => Some(0.5),
+            _ => None,
+        }
+    }
+}
+
+/// How long the plug-in may take to say whether a key was for it.
+const KEY_WAITS: f64 = 0.6;
 
 /// A pass over the user interface. egui may throw one away and draw the frame
 /// again; the commands of that one are lost, but not what panels keep.
@@ -118,6 +154,8 @@ pub(crate) struct Asked<'a> {
     pub playing: bool,
     pub enabled: bool,
     pub visible: bool,
+    /// Its panel is the one in use.
+    pub active: bool,
     /// Where the pointer is over it, for a plug-in that wants to know.
     pub hover: Option<Pos2>,
     /// Where it is on the screen.
@@ -178,6 +216,7 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
         playing: control.playing,
         enabled: control.enabled,
         visible: ui.is_rect_visible(rect),
+        active: cx.focused,
         hover: response
             .hover_pos()
             .filter(|_| control.enabled && !control.playing),
@@ -188,6 +227,7 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
             scale: ui.pixels_per_point(),
             interface: interface(),
             over: None,
+            refreshed: drawn::refreshed(),
         },
     };
     own.step(ui, cx, asked, response.contains_pointer());
@@ -244,6 +284,9 @@ impl Own {
 
     /// Shows what the plug-in wrote for the Info panel there.
     pub(crate) fn inform(&mut self, session: &crate::session::SharedSession) {
+        if self.holds {
+            session.lock().hold_picture();
+        }
         if let Some(info) = self.info.take() {
             let mut s = session.lock();
             if info.color.is_some() {
@@ -266,15 +309,36 @@ impl Own {
             use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
             BuildHasherDefault::<DefaultHasher>::default().hash_one(cx.panel.as_str())
         };
+        let now = ui.input(|i| i.time);
         match drawn::new_answer(asked.effect, asked.param, panel, &mut self.seen) {
-            Some(Ok(answer)) => self.answered(ui, &answer),
+            Some(Ok(answer)) => {
+                if let Some((key, _)) = self.key.take()
+                    && !answer.handled
+                {
+                    self.not_wanted(cx, key);
+                }
+                self.answered(ui, &answer);
+            }
             Some(Err(_)) => {
                 // It is asked again when a value changes, not in every frame.
                 self.waiting = None;
                 self.follows = false;
+                self.holds = false;
                 self.events.clear();
+                if let Some((key, _)) = self.key.take() {
+                    self.not_wanted(cx, key);
+                }
             }
             None => {}
+        }
+        // It is busy, or has a window open: what the user pressed does what it always does.
+        if self
+            .key
+            .as_ref()
+            .is_some_and(|(_, at)| now - at > KEY_WAITS)
+            && let Some((key, _)) = self.key.take()
+        {
+            self.not_wanted(cx, key);
         }
         if self.undrawn.is_some() {
             self.draw(ui);
@@ -300,6 +364,18 @@ impl Own {
         if asked.enabled {
             self.pointer(ui, takes, event);
         }
+        self.keyed &= asked.active && asked.enabled && !asked.playing;
+        if self.keyed {
+            let who = egui::Id::new(("fx-own-keys", asked.effect.as_str(), asked.param, panel));
+            self.keys.extend(key_first::claim(ui.ctx(), who));
+        }
+        let busy = self.waiting.is_some_and(|since| now - since > KEY_WAITS);
+        while (busy || !self.keyed)
+            && let Some(key) = self.keys.pop_front()
+        {
+            self.not_wanted(cx, key);
+        }
+        self.panel_is(&asked, event);
         if let Some((pass, request)) = &mut self.asked
             && pass.is_lost(ui.ctx())
         {
@@ -312,8 +388,13 @@ impl Own {
                     && !self.never;
                 due.then(|| event(UiEventKind::Draw, asked.rect.min, 0))
             });
+            let next = next.or_else(|| self.next_key(now, event));
             let next = next.or_else(|| self.hover(ui, asked.hover, event));
+            let next = next.or_else(|| self.nothing_happened(ui, &asked, now, event));
             if let Some(event) = next {
+                if !matches!(event.kind, UiEventKind::Idle) {
+                    self.idle.in_vain = 0;
+                }
                 self.waiting = Some(ui.input(|i| i.time));
                 if !event.kind.is_quiet() {
                     self.look = Some(look);
@@ -322,7 +403,10 @@ impl Own {
                     effect: asked.effect.clone(),
                     time: asked.now,
                     action: DialogAction::Event(event),
-                    step: self.step.filter(|_| event.kind.is_press()),
+                    step: match event.kind {
+                        UiEventKind::Key(_) => Some(UndoGroup::new()),
+                        kind => self.step.filter(|_| kind.is_press()),
+                    },
                 };
                 cx.invoke_with(ACTION, json!(request));
                 self.asked = Some((Pass::now(ui.ctx()), request));
@@ -391,14 +475,27 @@ impl Own {
 
     fn answered(&mut self, ui: &Ui, answer: &std::sync::Arc<UiAnswer>) {
         self.waiting = None;
-        self.on = answer.on;
-        self.cursor = answer.cursor;
+        let asked = self.asked.as_ref().map(|(_, request)| request.action);
+        let elsewhere = matches!(
+            asked,
+            Some(DialogAction::Event(UiEvent {
+                kind: UiEventKind::Idle | UiEventKind::Active(_) | UiEventKind::Key(_),
+                ..
+            }))
+        );
+        // (What it says of the pointer counts when it was asked about that.)
+        if !elsewhere {
+            self.on = answer.on;
+            self.cursor = answer.cursor;
+        }
         if answer.info.is_some() {
             self.info = answer.info.clone();
         }
+        self.holds = answer.holds_picture && self.held;
         if answer.same {
             return;
         }
+        self.idle.in_vain = 0;
         self.follows = answer.drag;
         self.never = answer.never;
         if std::mem::replace(&mut self.empty, answer.drawing.is_empty()) != self.empty {
@@ -467,6 +564,9 @@ impl Own {
         };
         // It has a window of its own open: clicks meanwhile are not for later.
         let away = self.waiting.is_some_and(|since| now - since > 1.0);
+        if pressed {
+            self.keyed = takes;
+        }
         if pressed && takes && !self.held && !away {
             let clicks = match self.clicked {
                 Some((before, when, clicks)) if now - when < AGAIN && before.distance(at) < 4.0 => {
@@ -485,6 +585,7 @@ impl Own {
         }
         let last = !down;
         self.held = down;
+        self.holds &= down;
         let moved = event(UiEventKind::Drag { last }, at, 1);
         // Only where it is now counts.
         let earlier = self.events.back().map(|e| (e.kind, e.point));
@@ -528,6 +629,77 @@ impl Own {
         }
         self.hovered = Some((event.point, now));
         Some(event)
+    }
+
+    /// A key that was not for the plug-in.
+    fn not_wanted(&self, cx: &mut PanelContext<'_>, key: HeldKey) {
+        if let Some(then) = key.then {
+            cx.invoke_with(&then.id, then.params);
+        }
+    }
+
+    /// The next key, for the plug-in.
+    fn next_key(
+        &mut self,
+        now: f64,
+        event: impl Fn(UiEventKind, Pos2, u32) -> UiEvent,
+    ) -> Option<UiEvent> {
+        let key = self.keys.pop_front()?;
+        let code = key_first::ae_code(key.key)?;
+        let at = self.hovered.map(|(at, _)| at);
+        let mut event = event(UiEventKind::Key(code), Pos2::ZERO, 0);
+        event.point = at.unwrap_or_default();
+        event.modifiers = Modifiers {
+            shift: key.modifiers.shift,
+            command: key.modifiers.command,
+            option: key.modifiers.alt,
+            control: key.modifiers.mac_cmd && key.modifiers.ctrl,
+        };
+        self.key = Some((key, now));
+        Some(event)
+    }
+
+    /// The panel with the picture is used now, or another one is: handles hear of it, but not
+    /// when they are first drawn (AE 26.2.1).
+    fn panel_is(&mut self, asked: &Asked<'_>, event: impl Fn(UiEventKind, Pos2, u32) -> UiEvent) {
+        if asked.look.over.is_none() || self.look.is_none() || self.never {
+            return;
+        }
+        if self
+            .active
+            .replace(asked.active)
+            .is_some_and(|was| was != asked.active)
+        {
+            self.events
+                .push_back(event(UiEventKind::Active(asked.active), Pos2::ZERO, 0));
+        }
+    }
+
+    /// Nothing else is to be told: that is, if the plug-in does something with it.
+    fn nothing_happened(
+        &mut self,
+        ui: &Ui,
+        asked: &Asked<'_>,
+        now: f64,
+        event: impl Fn(UiEventKind, Pos2, u32) -> UiEvent,
+    ) -> Option<UiEvent> {
+        let idle = asked.active
+            && asked.enabled
+            && !asked.playing
+            && asked.look.over.is_some()
+            && !self.held
+            && !self.never
+            && self.look.is_some();
+        let every = self.idle.every().filter(|_| idle)?;
+        let left = self.idle.last + every - now;
+        if left > 0.0 {
+            let left = Duration::from_secs_f64(left.min(every));
+            ui.ctx().request_repaint_after(left);
+            return None;
+        }
+        self.idle.last = now;
+        self.idle.in_vain += 1;
+        Some(event(UiEventKind::Idle, Pos2::ZERO, 0))
     }
 
     /// The next one the plug-in wants to hear of.
@@ -1034,6 +1206,53 @@ mod tests {
         assert_eq!(own.next_event().map(|e| e.point[0]), Some(3));
         own.follows = true;
         assert_eq!(own.next_event().map(|e| e.point[0]), Some(4));
+    }
+
+    /// A plug-in that does nothing with idle time is not told of it for ever; a key waits its
+    /// turn and carries where the pointer was.
+    #[test]
+    fn idle_time_ends_and_keys_wait_their_turn() {
+        let mut idle = Idle::default();
+        let told = std::iter::from_fn(|| {
+            let every = idle.every()?;
+            idle.in_vain += 1;
+            Some(every)
+        });
+        let told: Vec<f64> = told.collect();
+        assert_eq!((told.len(), told[0], told[13]), (14, 0.05, 0.5));
+
+        let event = |kind, _, _| UiEvent {
+            param: 1,
+            panel: 1,
+            over: None,
+            kind,
+            frame: [0; 4],
+            scale: 1.0,
+            interface: Interface::DARK,
+            point: [0, 0],
+            clicks: 0,
+            modifiers: Modifiers::default(),
+        };
+        let held = |key, modifiers| HeldKey {
+            key,
+            modifiers,
+            then: None,
+        };
+        let mut own = Own {
+            hovered: Some(([12, 34], 0.0)),
+            keys: [
+                held(egui::Key::Delete, egui::Modifiers::NONE),
+                held(egui::Key::A, egui::Modifiers::SHIFT),
+            ]
+            .into(),
+            ..Own::default()
+        };
+        let first = own.next_key(1.0, event).unwrap();
+        assert_eq!((first.kind, first.point), (UiEventKind::Key(35), [12, 34]));
+        assert_eq!(own.key.as_ref().unwrap().0.key, egui::Key::Delete);
+        let second = own.next_key(2.0, event).unwrap();
+        assert_eq!(second.kind, UiEventKind::Key(0x8000_0041));
+        assert!(second.modifiers.shift && own.next_key(3.0, event).is_none());
     }
 
     /// The recorded drawings (`installed_plugin_draws_its_controls` writes them)

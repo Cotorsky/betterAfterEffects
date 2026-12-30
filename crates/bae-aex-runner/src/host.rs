@@ -689,6 +689,14 @@ pub fn wants_frames_again() -> bool {
     AGAIN.swap(false, Ordering::Relaxed)
 }
 
+/// The plug-in wants what it draws in the panels drawn again (`PF_OutFlag_REFRESH_UI`).
+static REFRESH: AtomicBool = AtomicBool::new(false);
+
+/// Whether it did since this was asked last.
+pub fn wants_panels_again() -> bool {
+    REFRESH.swap(false, Ordering::Relaxed)
+}
+
 /// PF_TouchActiveItem: the runner has no panel to redraw.
 unsafe extern "C" fn touch_active_item() -> ae::PF_Err {
     ae::PF_Err_NONE as ae::PF_Err
@@ -6044,6 +6052,9 @@ impl Module {
         ];
         if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0 {
             AGAIN.store(true, Ordering::Relaxed);
+        }
+        if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_REFRESH_UI as u32 != 0 {
+            REFRESH.store(true, Ordering::Relaxed);
         }
         Ok(out)
     }

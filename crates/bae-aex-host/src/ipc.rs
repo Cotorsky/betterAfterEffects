@@ -1449,7 +1449,9 @@ impl DialogAction {
     pub fn may_take_long(self) -> bool {
         match self {
             DialogAction::Update | DialogAction::Added | DialogAction::New => false,
-            DialogAction::Event(event) => event.kind == UiEventKind::Click,
+            DialogAction::Event(event) => {
+                matches!(event.kind, UiEventKind::Click | UiEventKind::Key(_))
+            }
             // (It may say something about the value.)
             DialogAction::Changed(_) => true,
             DialogAction::Button(_)
@@ -1520,6 +1522,10 @@ pub struct DialogResult {
     /// else did that they go by (`PF_OutFlag_FORCE_RERENDER`, `PF_ForceRerender`).
     #[serde(default)]
     pub again: bool,
+    /// Everything the plug-ins draw in the panels is to be drawn again
+    /// (`PF_OutFlag_REFRESH_UI`).
+    #[serde(default)]
+    pub refresh: bool,
     /// After [`DialogAction::Added`]: it needs its options dialog to work at all
     /// (`PF_OutFlag_SEND_DO_DIALOG`, which counts only in SEQUENCE_SETUP).
     #[serde(default)]

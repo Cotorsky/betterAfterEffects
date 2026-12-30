@@ -1189,6 +1189,7 @@ fn serve() -> u8 {
                 match answer {
                     Ok(mut r) => {
                         r.again = bae_aex_runner::host::wants_frames_again();
+                        r.refresh = bae_aex_runner::host::wants_panels_again();
                         if let Some(KeptData(data)) = r.kept.clone() {
                             kept.0.insert(instance, Kept::new(data));
                         }
@@ -1244,6 +1245,7 @@ fn serve() -> u8 {
                 let reply = match answer {
                     Ok(mut r) => {
                         r.again = bae_aex_runner::host::wants_frames_again();
+                        r.refresh = bae_aex_runner::host::wants_panels_again();
                         Reply::Dialog(r)
                     }
                     Err(e) => failure(e),

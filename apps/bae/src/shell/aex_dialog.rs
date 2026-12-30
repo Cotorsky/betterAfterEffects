@@ -163,6 +163,9 @@ impl Shell {
         let answer = match result {
             Ok(mut changes) => {
                 control = changes.take_ui();
+                if changes.refreshes() {
+                    drawn::refresh();
+                }
                 if let Some(effect) = changes.asks_dialog() {
                     self.aex_added.waiting.push_back((effect.clone(), step));
                 }
@@ -358,6 +361,9 @@ impl Shell {
                 }
             }
             Ok(changes) => {
+                if changes.refreshes() {
+                    drawn::refresh();
+                }
                 let Some(changes) = changes.prepare(self.document.stage()) else {
                     self.set_notice(tr("The effect or its layer was deleted. Plug-in changes were not applied.").to_owned());
                     self.request_redraw();
