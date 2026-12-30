@@ -3570,7 +3570,8 @@ mod ahead_tests {
         output.preserve_rgb = true;
         assert_eq!(output.image_profile(stage).unwrap(), srgb);
         output.format = ExportFormat::Exr;
-        assert!(output.image_profile(stage).is_none());
+        output.preserve_rgb = false;
+        assert_eq!(output.image_profile(stage).unwrap(), linear);
     }
 
     #[test]
