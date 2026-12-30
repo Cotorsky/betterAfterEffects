@@ -208,7 +208,23 @@ pub fn image_transform(
     {
         if let Some(profile) = crate::icc::read(bytes) {
             let media = profile.space(interp.linear_light_active(samples));
-            return working.take(&media, Described::Profile);
+            let mut transform = working.take(&media, Described::Profile)?;
+            // AE clips negative values when the destination profile is encoded
+            // sRGB, even in a 32 bpc project. Gamma 2.4 retains signed values.
+            if samples == Samples::Whole
+                && !transform.is_identity()
+                && !working.linearize
+                && working
+                    .space
+                    .as_ref()
+                    .is_some_and(|s| s.same_definition(&crate::builtin::SRGB))
+            {
+                transform.push(ColorOp::Clamp {
+                    min: 0.0,
+                    max: f64::INFINITY,
+                });
+            }
+            return Ok(transform);
         }
         return input_transform(
             &SourceTags::srgb(),
