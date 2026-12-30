@@ -1551,7 +1551,6 @@
   Object.assign(node.Script.prototype, {
     runInContext(context) { return run(this.code, context); },
     runInNewContext(context) { return run(this.code, createContext(context)); },
-    createCachedData: () => Buffer.alloc(0),
   });
   Object.assign(builtins.vm, { createContext, isContext: context => contexts.has(context), runInContext: run,
     runInNewContext: (code, context) => run(code, createContext(context)),
@@ -1619,10 +1618,43 @@
     },
   });
 
+  // ---- call sites ----
+
+  // Packages ask V8 who called them (`depd`, which express has, `bindings`, `callsite`):
+  // `Error.captureStackTrace` with `Error.prepareStackTrace` set. WebKit has the calls as text
+  // only (`name@file:///folder/file.js:12:34`).
+  if (!/^\s+at /m.test(String(new Error("a text").stack))) {
+    const own = Error.captureStackTrace;
+    const calls = () => String(new Error().stack).split("\n").filter(Boolean).slice(2);
+    const siteOf = line => {
+      const [, called, where, row, column] = /^(?:(.*?)@)?(.*?)(?::(\d+))?(?::(\d+))?$/.exec(line);
+      const name = called && !/^(global|module|eval) code$/.test(called) ? called : null;
+      let file = where || null;
+      try { if (/^file:/i.test(where)) file = builtins.url.fileURLToPath(where); } catch (error) {}
+      const at = file + ":" + (row || 0) + ":" + (column || 0), nothing = () => undefined, none = () => null, no = () => false;
+      return {
+        getFileName: () => file, getScriptNameOrSourceURL: () => where || null, getLineNumber: () => Number(row) || null, getColumnNumber: () => Number(column) || null,
+        getFunctionName: () => name, getMethodName: none, getTypeName: none, getThis: nothing, getFunction: nothing, getEvalOrigin: nothing, getPromiseIndex: none,
+        isNative: () => where === "[native code]", isToplevel: () => true, isEval: no, isConstructor: no, isAsync: no, isPromiseAll: no,
+        toString: () => name ? name + " (" + at + ")" : at,
+      };
+    };
+    Error.captureStackTrace = function captureStackTrace(object, above) {
+      if (typeof Error.prepareStackTrace !== "function") {
+        if (own) own.call(Error, object, above);
+        else object.stack = calls().join("\n");
+        return;
+      }
+      let lines = calls();
+      const last = above && above.name ? lines.findIndex(line => line.startsWith(above.name + "@")) : -1;
+      lines = lines.slice(last + 1, last + 1 + (Error.stackTraceLimit || 10));
+      Object.defineProperty(object, "stack", { value: Error.prepareStackTrace(object, lines.map(siteOf)), writable: true, configurable: true });
+    };
+  }
+
   // ---- module ----
 
   const { Module } = node;
-  Module.prototype.load = function () {};
   Object.assign(builtins.module, {
     globalPaths: [], wrapper: ["(function (exports, require, module, __filename, __dirname) { ", "\n});"],
     wrap: code => builtins.module.wrapper[0] + code + builtins.module.wrapper[1],
