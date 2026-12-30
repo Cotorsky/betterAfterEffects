@@ -234,7 +234,7 @@ impl Shell {
             if answer.window
                 && let Some(view) = &self.view
             {
-                view.window.focus_window();
+                dialogs::to_front(&view.window);
             }
             drawn::answered(effect, param, panel, Ok(answer));
         }
@@ -376,7 +376,7 @@ impl Shell {
         if let Some(view) = &self.view {
             #[cfg(windows)]
             dialogs::take_input_again(&view.window);
-            view.window.focus_window();
+            dialogs::to_front(&view.window);
             if view.status.notice == tr("Opening plug-in dialog…") {
                 self.set_notice(String::new());
             }

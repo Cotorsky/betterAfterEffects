@@ -41,6 +41,14 @@ def button(box, name):
     return None
 
 
+def menu_is_open():
+    """The menu bar has the keyboard: whatever is typed next is the menu's."""
+    info = (C.c_uint32 * 20)()
+    info[0] = 72
+    U.GetGUIThreadInfo(U.GetWindowThreadProcessId(U.GetForegroundWindow(), None), info)
+    return bool(info[1] & 0x4)
+
+
 def bar():
     """Where the plug-in's bar is on the screen: left, top, right, bottom."""
     from PIL import ImageGrab
@@ -109,6 +117,8 @@ def main():
         d.hand.click(button(box[0], name))
         add(until(lambda: not windows_called(NAME), 10, None), f"{name}: it is gone")
         add(until(ours, 15, None), f"{name}: BAE has the keys again")
+        time.sleep(1)
+        add(not menu_is_open(), f"{name}: and its menu bar does not")
 
     def nobody_asks(what, seconds=3):
         time.sleep(seconds)
