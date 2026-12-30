@@ -125,6 +125,27 @@ fn pack() {
         println!("cargo:rerun-if-changed={path}");
         all.add(table, &fs::read(path).unwrap());
     }
+    // Rust effects share the first-use inflation of the declarative packages.
+    // Store each section by match name, in the same order as the editable table.
+    println!("cargo:rerun-if-changed=definitions.tsv");
+    let text = fs::read_to_string("definitions.tsv")
+        .unwrap()
+        .replace('\r', "");
+    let mut names = std::collections::HashSet::new();
+    for section in text.split("\n@").skip(1) {
+        let (name, body) = section.split_once('\t').expect("effect name");
+        assert!(names.insert(name), "duplicate effect {name}");
+        let mut lines = body.lines();
+        assert_eq!(lines.next().unwrap().split('\t').count(), 2, "{name}");
+        let mut ids = std::collections::HashSet::new();
+        for line in lines {
+            assert_eq!(line.split('\t').count(), 7, "{name}: {line}");
+            let id: u32 = line.split_once('\t').unwrap().0.parse().unwrap();
+            assert!(ids.insert(id), "duplicate parameter {name}-{id}");
+        }
+        all.add(name, body.as_bytes());
+    }
+    assert!(!names.is_empty());
     all.write("packages.deflate");
 }
 
