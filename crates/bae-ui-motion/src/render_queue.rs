@@ -860,6 +860,7 @@ pub struct QueueOutput {
     /// Output Color Space, in a project OCIO manages the colors of
     /// ([`bae_render::export::ExportSettings::color_space`]); empty: the working space.
     pub color_space: String,
+    pub preserve_rgb: bool,
     /// Resize and Crop.
     pub geometry: OutputGeometry,
     /// Output Audio, sample rate, bit depth and channels.
@@ -994,6 +995,7 @@ impl QueueOutput {
             compression: None,
             start_number: None,
             color_space: String::new(),
+            preserve_rgb: false,
             geometry: OutputGeometry::default(),
             audio: QueueAudio::for_format(format),
             replace_agreed: None,
@@ -1020,6 +1022,7 @@ impl QueueOutput {
             && self.compression.is_none()
             && self.start_number.is_none()
             && self.color_space.is_empty()
+            && !self.preserve_rgb
             && !self.geometry.resize
             && !self.geometry.crop
             && (self.format.is_image() || self.audio == QueueAudio::for_format(self.format))
@@ -1896,6 +1899,7 @@ fn export_settings(
         settings.start_number = job.start_number;
     }
     settings.color_space.clone_from(&job.color_space);
+    settings.preserve_rgb = job.preserve_rgb;
     let g = &job.geometry;
     if g.resize
         && let Some(size) = g.size
@@ -4687,8 +4691,8 @@ mod tests {
     fn output_preserve_rgb_is_per_module_and_old_templates_keep_their_pixels() {
         let new = || QueueOutput::new(ExportFormat::Tiff, "image.tif".into(), Default::default());
         let mut module = new();
-        let old = templates::Output::capture(&module);
-        let mut saved = serde_json::to_value(&old).unwrap();
+        let mut saved = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        let old: templates::Output = serde_json::from_value(saved.clone()).unwrap();
         assert!(saved.get("preserve_rgb").is_none());
         saved["preserve_rgb"] = serde_json::json!(true);
         let imported: templates::Output = serde_json::from_value(saved).unwrap();

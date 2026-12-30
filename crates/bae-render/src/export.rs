@@ -1393,6 +1393,8 @@ pub struct ExportSettings {
     pub start_number: Option<i64>,
     /// Output Color Space ([`output_color_in`]); empty: the working space.
     pub color_space: String,
+    /// Keep working buffer values in color-managed projects.
+    pub preserve_rgb: bool,
     /// Encoder threads for image sequences; `None`: one per core.
     pub threads: Option<usize>,
     /// Maximum number of GPU frames awaiting readback.
@@ -1432,6 +1434,15 @@ pub struct ExportSettings {
 }
 
 impl ExportSettings {
+    fn output_transform(&self, stage: &Stage) -> Option<bae_color::ColorTransform> {
+        if self.preserve_rgb && crate::input::project_working_space(stage).is_managed() {
+            return None;
+        }
+        let float = self.format == ExportFormat::Exr
+            || (self.format == ExportFormat::Tiff && self.bits == Some(32));
+        output_color_in(stage, float, &self.color_space)
+    }
+
     /// Settings with defaults for `format` writing to `path`.
     pub fn new(format: ExportFormat, path: impl Into<PathBuf>) -> Self {
         Self {
@@ -1441,6 +1452,7 @@ impl ExportSettings {
             bits: None,
             start_number: None,
             color_space: String::new(),
+            preserve_rgb: false,
             threads: None,
             frames_in_flight: READBACK_DEPTH,
             alpha: ExportAlpha::default(),
@@ -2905,10 +2917,7 @@ fn export_continuous(
     let most = READBACK_DEPTH.min(bae_gpu::level::now().frames);
     let depth = job.settings.frames_in_flight.clamp(1, most);
     let mut readback = ExportReadback::new(renderer.gpu().clone(), depth);
-    let float_output = job.settings.format == ExportFormat::Exr
-        || (job.settings.format == ExportFormat::Tiff && job.settings.bits == Some(32));
-    let space = &job.settings.color_space;
-    readback.set_output_color(output_color_in(job.stage, float_output, space).as_ref());
+    readback.set_output_color(job.settings.output_transform(job.stage).as_ref());
     let mut run = Run {
         start_number: job.settings.start_number,
         readback,
@@ -3183,6 +3192,36 @@ mod ahead_tests {
         assert!(output_color(&stage, false).is_none());
         let linear = output_color(&stage, true).unwrap().apply([0.5; 3]);
         assert!((linear[0] - 0.18946457).abs() < 0.000001);
+    }
+
+    #[test]
+    fn output_module_preserves_managed_values_only_when_requested() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let mut settings = ExportSettings::new(ExportFormat::Tiff, "test.tif");
+        settings.bits = Some(32);
+        settings.preserve_rgb = true;
+        assert_eq!(
+            settings.output_transform(&stage),
+            output_color(&stage, true)
+        );
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
+        assert!(settings.output_transform(&stage).is_none());
+        settings.preserve_rgb = false;
+        let default = settings.output_transform(&stage);
+        assert_eq!(default, output_color(&stage, true));
+        let gray = default.unwrap().apply([0.5; 3]);
+        assert!((gray[0] - 0.21404114).abs() < 0.000001);
     }
 
     /// A frame that takes longer to draw than an export waits, and once lacks something, is

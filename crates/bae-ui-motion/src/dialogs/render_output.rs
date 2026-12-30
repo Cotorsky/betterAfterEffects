@@ -888,9 +888,11 @@ pub struct OutputModule {
     post_target: Option<PrimPath>,
     /// Color: the Output Color Space (empty: the working space) and Show all.
     color_space: String,
+    preserve_rgb: bool,
+    working_space: Option<String>,
     all_spaces: bool,
-    /// The configuration and the working space of a project OCIO manages the colors of.
-    ocio: Option<(String, String)>,
+    /// Only OCIO projects supply a configuration.
+    ocio: Option<String>,
     /// Main Options / Color.
     tab: usize,
     /// The open Format Options dialog and what it edits, kept apart until
@@ -978,6 +980,8 @@ impl OutputModule {
                 _ => None,
             },
             color_space: out.color_space.clone(),
+            preserve_rgb: out.preserve_rgb,
+            working_space: None,
             all_spaces: false,
             ocio: None,
             tab: 0,
@@ -1002,10 +1006,8 @@ impl OutputModule {
     ) -> bool {
         let id = Id::new("bae-ui-motion.output-module");
         let working = bae_render::project_working_space(cx.stage);
-        let space = working
-            .space
-            .map_or_else(String::new, |s| s.name.into_owned());
-        self.ocio = working.ocio.map(|config| (config, space));
+        self.working_space = working.space.map(|s| s.name.into_owned());
+        self.ocio = working.ocio;
         let there = query::comp_info(cx.stage, &self.comp);
         let info = self.template.clone().or(there);
         self.comp_size = info.as_ref().map_or([0; 2], |i| [i.width, i.height]);
@@ -1086,6 +1088,7 @@ impl OutputModule {
                         it.compression = o.compression.clone();
                         it.straight = self.straight;
                         it.color_space.clone_from(&self.color_space);
+                        it.preserve_rgb = self.preserve_rgb;
                         it.start_number = self.start.filter(|_| o.format.is_image());
                         it.geometry = self.geo.clone();
                         it.audio = o.audio;
@@ -1581,45 +1584,48 @@ impl OutputModule {
     }
 
     fn color_tab(&mut self, ui: &mut Ui) {
-        // Without OCIO BAE has no color management here: AE's text for a project with it off.
-        let ocio = self.ocio.clone();
+        let working = self.working_space.as_deref();
         dialog::group_box(ui, GroupTitle::Text(tr("Color Space")), |ui| {
-            dialog::enabled_ui(ui, false, |ui| {
+            dialog::enabled_ui(ui, working.is_some(), |ui| {
                 dialog::line(ui, 24.0, |ui| {
                     dialog::at_x(ui, 131.0);
-                    dialog::fixed_check(
+                    bae_ui::widgets::checkbox(
                         ui,
-                        false,
+                        &mut self.preserve_rgb,
                         tr("Preserve RGB (disable color management conversions for this item)"),
                     );
                 });
             });
             ui.add_space(12.0);
-            dialog::line(ui, 24.0, |ui| {
-                dialog::label_to(ui, 118.0, tr("Output Color Space:"));
-                dialog::at_x(ui, 128.0);
-                let config = ocio
-                    .as_ref()
-                    .and_then(|(name, _)| bae_color::ocio::config(name).ok());
-                let (Some((_, working)), Some(config)) = (&ocio, config) else {
-                    dialog::enabled_ui(ui, false, |ui| {
-                        let none = tr("Working Color Space - None");
-                        dialog::fixed_dropdown(ui, "om-ocs", none, 200.0);
-                        dialog::at_x(ui, 333.0);
-                        dialog::fixed_check(ui, false, tr("Show all"));
-                    });
-                    return;
-                };
-                let offers = super::project_settings::offered(&config, self.all_spaces, working);
-                let label = "Output Color Space:";
-                let shown = &self.color_space;
-                let picked =
-                    super::project_settings::menu(ui, label, &offers.outputs, shown, 200.0);
-                if let Some(space) = picked {
-                    self.color_space = space;
-                }
-                dialog::at_x(ui, 333.0);
-                bae_ui::widgets::checkbox(ui, &mut self.all_spaces, tr("Show all"));
+            dialog::enabled_ui(ui, !self.preserve_rgb, |ui| {
+                dialog::line(ui, 24.0, |ui| {
+                    dialog::label_to(ui, 118.0, tr("Output Color Space:"));
+                    dialog::at_x(ui, 128.0);
+                    let config = self
+                        .ocio
+                        .as_ref()
+                        .and_then(|name| bae_color::ocio::config(name).ok());
+                    let (Some(working), Some(config)) = (working, config) else {
+                        dialog::enabled_ui(ui, false, |ui| {
+                            let none = working.unwrap_or_else(|| tr("Working Color Space - None"));
+                            dialog::fixed_dropdown(ui, "om-ocs", none, 200.0);
+                            dialog::at_x(ui, 333.0);
+                            dialog::fixed_check(ui, false, tr("Show all"));
+                        });
+                        return;
+                    };
+                    let offers =
+                        super::project_settings::offered(&config, self.all_spaces, working);
+                    let label = "Output Color Space:";
+                    let shown = &self.color_space;
+                    let picked =
+                        super::project_settings::menu(ui, label, &offers.outputs, shown, 200.0);
+                    if let Some(space) = picked {
+                        self.color_space = space;
+                    }
+                    dialog::at_x(ui, 333.0);
+                    bae_ui::widgets::checkbox(ui, &mut self.all_spaces, tr("Show all"));
+                });
             });
             dialog::enabled_ui(ui, false, |ui| {
                 ui.add_space(13.0);
@@ -1640,9 +1646,12 @@ impl OutputModule {
             || self.o.format.is_quicktime();
         dialog::group_box(ui, GroupTitle::Text(tr("Description")), |ui| {
             ui.set_min_height(374.0);
-            let working = self.ocio.as_ref().map(|(_, working)| working.as_str());
             let converted = match working {
-                Some(working) if !self.color_space.is_empty() => {
+                Some(working)
+                    if self.ocio.is_some()
+                        && !self.preserve_rgb
+                        && !self.color_space.is_empty() =>
+                {
                     tr("Color values are converted from {from} to {to}.")
                         .replace("{from}", working)
                         .replace("{to}", &self.color_space)
@@ -1655,7 +1664,8 @@ impl OutputModule {
             };
             for (i, text) in [
                 match working {
-                    Some(_) => tr("Color management is on, by OCIO."),
+                    Some(_) if self.ocio.is_some() => tr("Color management is on, by OCIO."),
+                    Some(_) => tr("Color management is on."),
                     None => tr("Color management is off. To turn color management on, go to Project Settings."),
                 },
                 &converted,
@@ -2345,6 +2355,7 @@ pub(crate) const STRINGS: &[&str] = &[
     "Output Color Space:",
     "Working Color Space - None",
     "Color management is on, by OCIO.",
+    "Color management is on.",
     "Color values are converted from {from} to {to}.",
     "Color values are written as the working color space has them.",
     "Show all",
