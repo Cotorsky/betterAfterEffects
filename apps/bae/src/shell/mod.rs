@@ -3864,8 +3864,13 @@ impl Shell {
                 bae_cep::bridge::eval_result(Ok(&report.result))
             }
             report => {
-                if let Some(error) = report.and_then(|r| r.error) {
-                    tracing::info!("CEP panel {}: {error}", loaded.extension.id);
+                if let Some(error) = report.and_then(said_where) {
+                    // (What the page asked for: the functions are the host script's.)
+                    let asked: String = code.chars().take(120).collect();
+                    tracing::info!(
+                        "CEP panel {}: {error}, asked for {asked}",
+                        loaded.extension.id
+                    );
                 }
                 bae_cep::bridge::eval_result(Err(()))
             }
@@ -3900,7 +3905,7 @@ impl Shell {
             let (_, output) = self.document.run_with_output(&inv);
             if let Some(error) = serde_json::from_value::<bae_script::ScriptReport>(output)
                 .ok()
-                .and_then(|r| r.error)
+                .and_then(said_where)
             {
                 tracing::warn!("CEP panel {}: host script: {error}", loaded.extension.id);
             }
@@ -5331,6 +5336,16 @@ fn double_click_time() -> f64 {
         }
     }
     0.5
+}
+
+/// The error of an extension's script as the log has it: with the line it was in.
+#[cfg(any(target_os = "macos", windows))]
+fn said_where(report: bae_script::ScriptReport) -> Option<String> {
+    let error = report.error?;
+    Some(match report.error_at {
+        Some(at) => format!("{error} ({at})"),
+        None => error,
+    })
 }
 
 /// How far apart (physical pixels, either way) the clicks of a double-click
