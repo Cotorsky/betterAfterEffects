@@ -724,9 +724,7 @@ fn made(
     let failed = effects.unanswered.lock().unwrap();
     if !failed.is_empty() {
         let names = failed.iter().cloned().collect::<Vec<_>>().join(", ");
-        notes.push(
-            tr("No reply from {names}. Existing plug-in data was kept.").replace("{names}", &names),
-        );
+        notes.push(plug_in_note(&names, false));
     }
     Ok(Made {
         written: written.unwrap_or_else(|| model.clone()),
@@ -933,6 +931,10 @@ impl<F: Fn(&str) -> Option<bae_model::EffectDef>> aep::EffectDefs for AppEffects
             a.value.clone().filter(|_| a.keyframes.is_empty())
         })
     }
+}
+
+fn plug_in_note(names: &str, _existing: bool) -> String {
+    tr("No reply from {names}. Existing plug-in data was kept.").replace("{names}", names)
 }
 
 /// Asks the plug-ins of the effects that have nothing of their plug-in's own
@@ -1254,6 +1256,13 @@ fn style_name(english: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_effect_must_not_claim_to_have_kept_private_data() {
+        let missing = plug_in_note("Probe", false);
+        assert!(missing.contains("Probe"));
+        assert_ne!(missing, plug_in_note("Probe", true));
+    }
 
     #[test]
     fn an_unanswered_state_request_is_not_repeated_for_every_layer() {

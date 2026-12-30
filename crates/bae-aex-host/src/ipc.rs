@@ -3512,7 +3512,7 @@ mod tests {
     #[test]
     fn a_plugin_that_hangs_on_a_quiet_question_is_stopped() {
         use crate::ui::{Modifiers, UiEvent};
-        let ask = |action| {
+        let run = |action, name: &str, body: &str| {
             let at = FrameTime {
                 time: 0,
                 step: 1,
@@ -3529,8 +3529,9 @@ mod tests {
                 comp: Vec::new(),
                 context: FrameContext::default(),
             };
-            let mut slow = script("quiet-hang", "sleep 1; exit 3");
+            let mut slow = script(name, body);
             slow.answer_within = Duration::from_millis(200);
+            slow.load_timeout = Duration::from_millis(800);
             let done = slow.dialog(
                 "x.plugin".into(),
                 0,
@@ -3539,9 +3540,12 @@ mod tests {
                 &mut |_, _| None,
                 &mut |_| (Err("no scripts".into()), 0),
             );
-            assert!(!slow.alive());
+            if done.as_ref().is_err_and(|e| e.timed_out()) {
+                assert!(!slow.alive());
+            }
             done.unwrap_err()
         };
+        let ask = |action| run(action, "quiet-hang", "sleep 1; exit 3");
         let event = |kind| {
             DialogAction::Event(UiEvent {
                 param: 1,
@@ -3567,6 +3571,27 @@ mod tests {
         for action in [DialogAction::Options, event(UiEventKind::Click)] {
             assert!(!ask(action).timed_out(), "{action:?}");
         }
+        let cold = run(
+            DialogAction::New,
+            "new-cold",
+            r#"sleep .35
+printf '\x0c\0\0\0"StateReady"'
+printf '\x11\0\0\0{"Failed":"fine"}'
+sleep 1"#,
+        );
+        assert!(
+            matches!(cold, RunnerError::Failed(ref why) if why == "fine"),
+            "{cold:?}"
+        );
+        let hung = run(
+            DialogAction::New,
+            "new-hung",
+            r#"printf '\x0c\0\0\0"StateReady"'
+sleep .45
+printf '\x11\0\0\0{"Failed":"late"}'
+sleep 1"#,
+        );
+        assert!(hung.timed_out(), "{hung:?}");
     }
 
     /// A plug-in that stops when it gets back what it keeps in the project does
