@@ -109,17 +109,21 @@ fn instance_name(
     name
 }
 
-/// What AE calls a repeat of `name`: "Fade 2" after "Fade", "Fade 6" after
-/// "Fade 5", "Fade3" after "Fade2", "Fade 03" after "Fade 02" (AE 26.2.1).
+/// What AE calls a repeat of `name`: "Fade 2" after "Fade" and "Fade 0",
+/// "Fade 6" after "Fade 5", "Fade3" after "Fade2", "Fade 03" after "Fade 02",
+/// and whatever the number is: "Look 2025" after "Look 2024", "CC Light Burst
+/// 2.6" after "CC Light Burst 2.5", which is how the effect is called (AE
+/// 26.2.1).
 fn next_name(name: &str) -> String {
     let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
     let digits = &name[base.len()..];
-    match digits.parse::<u32>() {
-        Ok(n) => {
+    match digits.parse::<i32>().ok().and_then(|n| n.checked_add(1)) {
+        Some(n) => {
             let width = digits.len();
-            format!("{base}{:0width$}", u64::from(n) + 1)
+            format!("{base}{:0width$}", n.max(2))
         }
-        Err(_) => format!("{name} 2"),
+        None if name.ends_with(' ') => format!("{name}2"),
+        None => format!("{name} 2"),
     }
 }
 

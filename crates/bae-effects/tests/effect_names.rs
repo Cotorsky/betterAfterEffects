@@ -192,6 +192,13 @@ fn names_are_numbered_in_both_languages_at_once() {
         ("Fade2", "Fade3"),
         ("Fade 09", "Fade 10"),
         ("Fade 02", "Fade 03"),
+        ("Fade 0", "Fade 2"),
+        ("Fade ", "Fade 2"),
+        ("Fade (2)", "Fade (2) 2"),
+        ("Fade 2147483647", "Fade 2147483647 2"),
+        ("Look 2024", "Look 2025"),
+        ("CC Light Burst 2.5", "CC Light Burst 2.6"),
+        ("v1.9", "v1.10"),
         ("2", "3"),
     ] {
         app.rename(&first, name);
