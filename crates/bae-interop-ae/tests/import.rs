@@ -2904,7 +2904,7 @@ fn roto_brush_does_not_damage_the_aep() {
     let mut back = Run::new();
     let reopened = open(&changed, &mut back);
     assert_eq!(reopened.comps, report.comps);
-    assert_eq!(back.stage.children(&effects), [brush.clone()]);
+    assert_eq!(back.stage.children(&effects), std::slice::from_ref(&brush));
     for attr in ["name", "match_name", "enabled"] {
         assert_eq!(
             back.value(brush.as_str(), attr),
