@@ -563,6 +563,10 @@ mod look {
     /// A panel's 1 pt border.
     pub const PANEL_BORDER: Color32 = Color32::from_rgb(0x30, 0x30, 0x30);
     pub const PANEL_RADIUS: f32 = 4.;
+    /// The ground of a list, and how high its rows and its titles are.
+    pub const FIELD: Color32 = Color32::from_rgb(0x0e, 0x0e, 0x0e);
+    pub const ROW: f32 = 24.;
+    pub const TITLES: f32 = 32.;
     /// A button's 2 pt outline; also its fill under the pointer.
     pub const BUTTON: Color32 = Color32::from_rgb(0x4b, 0x4b, 0x4b);
     /// The outline under the pointer.
@@ -831,29 +835,31 @@ fn row(
     active: bool,
     title: bool,
 ) -> egui::Response {
-    let size = egui::vec2(widths.iter().sum::<f32>().max(ui.available_width()), 20.);
+    let width = widths.iter().sum::<f32>().max(ui.available_width());
+    let size = egui::vec2(width, if title { look::TITLES } else { look::ROW });
     let sense = if title {
         egui::Sense::hover()
     } else {
         egui::Sense::click()
     };
     let (rect, r) = ui.allocate_exact_size(size, sense);
-    let look = ui.style().interact_selectable(&r, active);
+    let style = ui.style().interact_selectable(&r, active);
     if !title && (active || r.hovered()) {
         ui.painter()
-            .rect_filled(rect, look.corner_radius, look.weak_bg_fill);
+            .rect_filled(rect, style.corner_radius, style.weak_bg_fill);
     }
     let ink = if title {
-        ui.visuals().weak_text_color()
+        ui.visuals().text_color()
     } else {
-        look.text_color()
+        style.text_color()
     };
-    let font = egui::TextStyle::Body.resolve(ui.style());
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
+    let font = script_font(ui.ctx(), body, title);
     let mut x = rect.left();
     for (cell, width) in cells.iter().zip(widths) {
         let place = egui::Rect::from_x_y_ranges(x..=x + width, rect.y_range());
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(place));
-        let at = place.left_center() + egui::vec2(4., 0.);
+        let at = place.left_center() + egui::vec2(6., 0.);
         let text = cell.as_str().unwrap_or_default();
         painter.text(at, egui::Align2::LEFT_CENTER, text, font.clone(), ink);
         x += width;
@@ -1281,6 +1287,7 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         true => egui::Align::Min,
                         false => egui::Align::Center,
                     })
+                    .margin(egui::Margin::symmetric(8, 2))
                     .password(node["password"] == true)
                     .interactive(node["readonly"] != true);
                     if let Some(s) = fixed {
@@ -1326,11 +1333,8 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         .chain(node["columns"]["titles"].as_array())
                         .map(Vec::len)
                         .max();
-                    let choices = |ui: &mut egui::Ui| {
-                        let widths = column_widths(node, count.unwrap_or(1), ui.available_width());
-                        if let Some(titles) = node["columns"]["titles"].as_array() {
-                            row(ui, titles, &widths, false, true);
-                        }
+                    let widths = column_widths(node, count.unwrap_or(1), ui.available_width());
+                    let mut choices = |ui: &mut egui::Ui| {
                         for (i, item) in items.iter().enumerate() {
                             if item.is_null() {
                                 ui.separator();
@@ -1376,18 +1380,51 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         }
                     };
                     if node["type"] != "dropdownlist" {
-                        egui::ScrollArea::vertical()
-                            .auto_shrink(false)
-                            .show(ui, choices);
+                        // The titles are above the box with the rows (AE).
+                        if node["columns"].is_object() {
+                            ui.spacing_mut().item_spacing.y = 0.;
+                        }
+                        if let Some(titles) = node["columns"]["titles"].as_array() {
+                            row(ui, titles, &widths, false, true);
+                        }
+                        let well = ui.available_rect_before_wrap();
+                        ui.painter().rect(
+                            well,
+                            look::PANEL_RADIUS,
+                            look::FIELD,
+                            egui::Stroke::new(1., look::PANEL_BORDER),
+                            egui::StrokeKind::Inside,
+                        );
+                        let inside = egui::UiBuilder::new().max_rect(well.shrink(1.));
+                        ui.scope_builder(inside, |ui| {
+                            egui::ScrollArea::vertical()
+                                .auto_shrink(false)
+                                .show(ui, &mut choices)
+                        });
                     } else {
-                        let value = selected
-                            .and_then(|i| items.get(i))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        egui::ComboBox::from_id_salt("choices")
-                            .width(ui.available_width())
-                            .selected_text(value)
-                            .show_ui(ui, choices);
+                        // (A line between items counts among them for the script.)
+                        let shown: Vec<usize> =
+                            (0..items.len()).filter(|i| !items[*i].is_null()).collect();
+                        let of = |i: usize| shown.iter().position(|n| *n == i);
+                        let mut chosen = selected.and_then(of).unwrap_or(usize::MAX);
+                        let entries: Vec<_> = (items.iter())
+                            .map(|item| match item.as_str() {
+                                Some(text) => bae_ui::dialog::Choice::Item(text),
+                                None => bae_ui::dialog::Choice::Separator,
+                            })
+                            .collect();
+                        let size = fixed.unwrap_or(egui::vec2(ui.available_width(), 27.));
+                        let r = bae_ui::dialog::dropdown_sized(
+                            ui,
+                            "choices",
+                            &mut chosen,
+                            &entries,
+                            size,
+                        );
+                        if r.changed() {
+                            event(cx, "onChange", json!(shown[chosen]));
+                        }
+                        response = Some(r);
                     }
                 }
                 "slider" | "scrollbar" | "progressbar" => {

@@ -358,7 +358,8 @@ fn asset(v: &PrimView<'_>) -> Json {
     let num = |a: &str| query::static_value(v, a).and_then(|x| x.as_f64());
     let duration = bae_model::asset::item_duration(v).map_or(0.0, secs);
     let rate = match query::static_value(v, "frame_rate") {
-        Some(Value::FrameRate(r)) if r.num > 0 && r.den > 0 => r.as_f64(),
+        // (Solids and stills have none: AE.)
+        Some(Value::FrameRate(r)) if duration > 0.0 && r.num > 0 && r.den > 0 => r.as_f64(),
         _ => 0.0,
     };
     let kind = query::static_value(v, "kind").and_then(|k| k.as_str().map(str::to_owned));
@@ -1053,9 +1054,12 @@ impl RunState<'_, '_, '_> {
             .selected_props
             .iter()
             .any(|(p, a)| p == path && a == attr);
-        let spatial = spec.is_some_and(|s| {
-            bae_anim::schema::curve_kind(attr, s) != bae_anim::CurveKind::PerDimension
-        });
+        // (A place is one without a keyframe, too.)
+        let place = bae_anim::schema::is_place(attr) && spec.is_none_or(|s| !s.is_animated());
+        let spatial = place
+            || spec.is_some_and(|s| {
+                bae_anim::schema::curve_kind(attr, s) != bae_anim::CurveKind::PerDimension
+            });
         // AE's PropertyValueType, and whether values interpolate (else only
         // Hold keyframes are valid).
         let sampled = query::sample_attr(stage, path, attr, Time::ZERO).or_else(|| {
@@ -1079,7 +1083,8 @@ impl RunState<'_, '_, '_> {
         };
         let mut info = json!({
             "selected": selected,
-            "spatial": spatial,
+            // (AE says so of colours and paths, too.)
+            "spatial": value_type.ends_with("_SPATIAL") || matches!(value_type, "COLOR" | "SHAPE"),
             "valueType": value_type,
             "interpolates": interpolates,
             "expression": expr.map_or("", |e| e.source.as_str()),
@@ -1995,7 +2000,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let desktop = s.application.ok_or("application services are unavailable for this script")?;
             let op = string(args, "op")?;
             match op.as_str() {
-                "folder" | "pickFile" => desktop.call(&s.scope, s.stage(), &op, &args["args"]),
+                "folder" | "pickFile" | "saveFile" => desktop.call(&s.scope, s.stage(), &op, &args["args"]),
                 // Menu commands, Save and Render need the app's window: they
                 // run right after this run of the session.
                 "menu" | "save" | "render" => {
@@ -2212,6 +2217,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
                     "time_display": args["timeDisplay"].as_str(),
                     "expression_engine": args["expressionEngine"].as_str(),
                     "gpu_acceleration": args["gpu"].as_bool(),
+                    "xmp_packet": args["xmpPacket"].as_str(),
                 }),
             )
         }
@@ -2250,6 +2256,8 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let has = lists.has_audio(stage, &item, &now, &mut Default::default());
             has.map(Json::Bool)
         }
+        "xmpLibrary" => Ok(json!(crate::engine::xmp_js())),
+        "xmpPacket" => Ok(json!(bae_motion::project_settings::xmp_packet(s.stage()))),
         // `app.project.bitsPerChannel` …
         "projectSettings" => {
             let project = PrimPath::new(bae_motion::project_settings::PROJECT).expect("valid");

@@ -316,6 +316,10 @@ fn layers_are_of_one_class() {
             for (var k = 0, is = []; k < classes.length; k++) if (layers[i] instanceof classes[k]) is.push(classes[k].name);
             said.push(is.join("+") + " " + layers[i].constructor.name + " " + (layers[i].source === null));
         }
+        // Nor is a mask a group, or anything a Layer.
+        var mask = layers[0].property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+        said.push([mask instanceof MaskPropertyGroup, mask instanceof PropertyGroup, mask instanceof Object, mask.property(1) instanceof Property,
+            mask.propertyGroup(1) instanceof PropertyGroup, layers[0] instanceof Layer].join());
         // What footage, text and shapes have in common.
         layers[2].threeDLayer = true; layers[3].blendingMode = BlendingMode.ADD;
         said.concat([layers[2].threeDLayer, layers[2].hasVideo, layers[3].blendingMode === BlendingMode.ADD, typeof layers[3].openInViewer,
@@ -330,6 +334,7 @@ fn layers_are_of_one_class() {
             "TextLayer TextLayer true",
             "CameraLayer CameraLayer true",
             "LightLayer LightLayer true",
+            "true,false,true,true,true,false",
             true,
             true,
             true,
@@ -1020,6 +1025,37 @@ fn duplicate_move_stretch_points_and_effects() {
 
 /// `setPropertyParameters` stores a Dropdown Menu Control's own items on the
 /// effect (`menu_items`, a JSON list), as AE keeps them per instance.
+/// AE's controls for a colour, a point, a point in 3D and a checkbox, registered on `fx`.
+fn register_controls(fx: &Fx) {
+    use bae_model::ParamKind as K;
+    for (kind, param, default) in [
+        ("Color", K::Color, Value::Color([1.0, 0.0, 0.0, 1.0])),
+        ("Point", K::Point, Value::Vec2([0.0; 2])),
+        ("Point3D", K::Point3d, Value::Vec3([0.0; 3])),
+        ("Checkbox", K::Checkbox, Value::Bool(false)),
+    ] {
+        let name = format!("ADBE {kind} Control");
+        let control = EffectDef {
+            match_name: name.clone(),
+            name: format!("{kind} Control"),
+            category: "Expression Controls".into(),
+            plugin: None,
+            params: vec![bae_model::EffectParamDef {
+                id: 1,
+                name: kind.into(),
+                match_name: Some(format!("{name}-0001")),
+                kind: param,
+                default: Some(default),
+                flags: Default::default(),
+            }],
+            thread_safe: true,
+            gpu: false,
+        };
+        let id = name.replace(' ', "%20");
+        fx.defs.register(Owner::Core, id.as_str(), control).unwrap();
+    }
+}
+
 /// AE's Dropdown Menu Control, registered on `fx`.
 fn register_dropdown(fx: &Fx) {
     let dropdown = EffectDef {
@@ -1047,6 +1083,35 @@ fn register_dropdown(fx: &Fx) {
 
 /// `property(n)` is AE's n-th parameter: the menu BAE has beside a layer
 /// parameter is not among them.
+/// AE 26.2.1 where no other Adobe program is known to it: no program is running or installed, and
+/// a message to one is not sent. (Asked about itself, that one says the same: it was alone.)
+#[test]
+fn messages_to_other_programs() {
+    let said = Fx::new().ok(
+        r#"
+        var said = [], b = new BridgeTalk();
+        said.push(typeof BridgeTalk, String(b), b instanceof BridgeTalk, b.type, typeof b.target, b.timeout, typeof b.onResult);
+        for (var k in b) said.push(k);
+        said.push(BridgeTalk.appName, /^aftereffects-\d+\.0$/.test(BridgeTalk.appSpecifier), BridgeTalk.appStatus);
+        said.push(BridgeTalk.isRunning("photoshop"), BridgeTalk.getSpecifier("illustrator"), BridgeTalk.getStatus("photoshop"),
+            BridgeTalk.launch("nonsense"), BridgeTalk.bringToFront("aftereffects"), BridgeTalk.getTargets(null).length);
+        b.target = "photoshop"; b.body = "1"; b.onError = function (m) { said.push(m.type + " " + m.body); };
+        said.push(b.send(), b.send(5));
+        var own = new BridgeTalk(); own.target = "aftereffects"; own.body = "var talked = 1 + 2; talked;";
+        own.onResult = function (m) { said.push(m.type + " " + m.body); };
+        said.push(own.send(), talked);
+        var w = new Window("palette"), tab = w.add("tabbedpanel").add("tab"); said.push(tab instanceof Panel, tab instanceof Group);
+        said.join();
+        "#,
+    );
+    assert_eq!(
+        said,
+        "function,[object BridgeTalk],true,ExtendScript,string,0,undefined,sender,target,timeout,type,body,headers,\
+         aftereffects,true,IDLE,false,,ISNOTINSTALLED,false,,0,Error ERROR: TARGET COULD NOT BE LAUNCHED,false,false,\
+         Result 3,true,3,true,false"
+    );
+}
+
 #[test]
 fn effect_parameters_are_numbered_as_in_ae() {
     let mut fx = Fx::new();
@@ -2124,6 +2189,122 @@ fn apply_preset_goes_onto_the_selected_layers_or_a_new_solid() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Adobe's XMP library: what scripts keep in the project comes back, also after it was
+/// written as text and read again, and a packet another program wrote is read.
+#[test]
+fn scripts_keep_things_in_the_projects_xmp() {
+    let mut fx = Fx::new();
+    let keep = r#"
+        var before = typeof XMPMeta;
+        if (ExternalObject.AdobeXMPScript === undefined) ExternalObject.AdobeXMPScript = new ExternalObject("lib:AdobeXMPScript");
+        var MINE = "http://example.com/mine/1.0/", meta = new XMPMeta(app.project.xmpPacket);
+        XMPMeta.registerNamespace(MINE, "mine");
+        meta.setProperty(MINE, "text", "a <b> & \"c\" \u4f60");
+        meta.setProperty(MINE, "count", 5);
+        meta.appendArrayItem(MINE, "list", "one", 0, XMPConst.ARRAY_IS_ORDERED);
+        meta.appendArrayItem(MINE, "list", "two", 0, XMPConst.ARRAY_IS_ORDERED);
+        meta.setProperty(MINE, "gone", "x");
+        meta.deleteProperty(MINE, "gone");
+        app.project.xmpPacket = meta.serialize();
+        before;
+    "#;
+    assert_eq!(fx.ok(keep), json!("undefined"));
+    let read = r#"
+        new ExternalObject("lib:AdobeXMPScript");
+        var MINE = "http://example.com/mine/1.0/", meta = new XMPMeta(app.project.xmpPacket), out = [];
+        out.push(meta.getProperty(MINE, "text"), meta.getProperty(MINE, "count", XMPConst.INTEGER).value + 1,
+            meta.countArrayItems(MINE, "list"), meta.getArrayItem(MINE, "list", 2).value,
+            meta.doesPropertyExist(MINE, "gone"), meta.getProperty(MINE, "gone"), XMPMeta.getNamespacePrefix(MINE));
+        out.join(" | ");
+    "#;
+    assert_eq!(
+        fx.ok(read),
+        json!("a <b> & \"c\" \u{4f60} | 6 | 2 | two | false |  | mine:")
+    );
+    let other = r##"
+        new ExternalObject("lib:AdobeXMPScript");
+        var meta = new XMPMeta('<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF ' +
+            'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" ' +
+            'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/" xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#" ' +
+            'xmp:CreatorTool="Tool 1"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">Name</rdf:li></rdf:Alt></dc:title>' +
+            '<xmpMM:History><rdf:Seq><rdf:li stEvt:action="saved" stEvt:when="2026-12-29T17:00:00+01:00"/><rdf:li rdf:parseType="Resource">' +
+            '<stEvt:action>opened</stEvt:action></rdf:li></rdf:Seq></xmpMM:History></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>');
+        var MM = XMPConst.NS_XMP_MM, again = new XMPMeta(meta.serialize(XMPConst.SERIALIZE_USE_COMPACT_FORMAT)), out = [];
+        for (var i = 0; i < 2; i++) {
+            var m = i ? again : meta;
+            out.push(m.getProperty(XMPConst.NS_XMP, "CreatorTool"), m.getLocalizedText(XMPConst.NS_DC, "title", "", "x-default"),
+                m.countArrayItems(MM, "History"), m.getProperty(MM, "History[1]/stEvt:action"),
+                m.getStructField(MM, "History[2]", XMPConst.TYPE_RESOURCE_EVENT, "action"),
+                m.getProperty(MM, "History[1]/stEvt:when", XMPConst.XMPDATE).value.getDate().getTime());
+        }
+        out.join(" ");
+    "##;
+    let one = "Tool 1 Name 2 saved opened 1798560000000";
+    assert_eq!(fx.ok(other), json!(format!("{one} {one}")));
+    // What After Effects 26.2.1 says to these.
+    let ae = r#"
+        var NS = "http://example.com/ae/1.0/", X = new XMPMeta(), DC = XMPConst.NS_DC, out = [];
+        function wrong(f) { try { f(); return "nothing"; } catch (e) { return String(e) + " " + e.number; } }
+        XMPMeta.registerNamespace(NS, "ae");
+        X.setProperty(NS, "a", "<&>"); X.setQualifier(NS, "a", NS, "q", "Q");
+        X.setLocalizedText(DC, "title", "", "x-default", "T"); X.setLocalizedText(DC, "title", "de", "de-DE", "D");
+        out.push(String(X.getLocalizedText(DC, "title", "fr", "fr-FR")), X.countArrayItems(DC, "title"), X.getQualifier(NS, "a", NS, "q").options);
+        out.push(wrong(function () { X.appendArrayItem(NS, "l", "one"); }), wrong(function () { X.getProperty("http://nobody/", "x"); }),
+            wrong(function () { new XMPMeta(undefined); }), new XMPMeta("no xml").serialize() === new XMPMeta().serialize());
+        out.push(X.serialize(XMPConst.SERIALIZE_OMIT_PACKET_WRAPPER | XMPConst.SERIALIZE_USE_COMPACT_FORMAT).split("\n").slice(2), X.dumpObject().split("\n").slice(2));
+        app.project.xmpPacket = "nonsense";
+        out.push(String(new XMPMeta(app.project.xmpPacket).getProperty(XMPConst.NS_XMP, "CreatorTool")));
+        out
+    "#;
+    assert_eq!(
+        fx.ok(ae),
+        norm(json!([
+            "D",
+            2,
+            32,
+            "Error: XMP Exception: Explicit arrayOptions required to create new array 1000",
+            "Error: XMP Exception: Unregistered schema namespace URI 1000",
+            "TypeError: Bad argument 19",
+            true,
+            [
+                "  <rdf:Description rdf:about=\"\"",
+                "    xmlns:ae=\"http://example.com/ae/1.0/\"",
+                "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\">",
+                "   <ae:a rdf:parseType=\"Resource\">",
+                "    <rdf:value>&lt;&amp;&gt;</rdf:value>",
+                "    <ae:q>Q</ae:q>",
+                "   </ae:a>",
+                "   <dc:title>",
+                "    <rdf:Alt>",
+                "     <rdf:li xml:lang=\"x-default\">D</rdf:li>",
+                "     <rdf:li xml:lang=\"de-DE\">D</rdf:li>",
+                "    </rdf:Alt>",
+                "   </dc:title>",
+                "  </rdf:Description>",
+                " </rdf:RDF>",
+                "</x:xmpmeta>",
+                ""
+            ],
+            [
+                "   ae:  http://example.com/ae/1.0/  (0x80000000 : schema)",
+                "      ae:a = \"<&>\"  (0x10 : hasQual)",
+                "            ? ae:q = \"Q\"  (0x20 : isQual)",
+                "",
+                "   dc:  http://purl.org/dc/elements/1.1/  (0x80000000 : schema)",
+                "      dc:title  (0x1E00 : isLangAlt isAlt isOrdered isArray)",
+                "         [1] = \"D\"  (0x50 : hasLang hasQual)",
+                "               ? xml:lang = \"x-default\"  (0x20 : isQual)",
+                "         [2] = \"D\"  (0x50 : hasLang hasQual)",
+                "               ? xml:lang = \"de-DE\"  (0x20 : isQual)",
+                ""
+            ],
+            "BetterEffects"
+        ]))
+    );
+    let bad = fx.script("new ExternalObject('lib:SomethingElse')", json!({}));
+    assert!(bad.error.unwrap().contains("“SomethingElse”"));
+}
+
 /// Scripts bring controls of their own (Duik, pseudo effects): they ask whether these can be
 /// added, apply a preset that has them once, on a layer they take away again, and add them by
 /// name from then on (AE 26.2.1).
@@ -2597,6 +2778,20 @@ fn dashes_are_hidden_until_they_are_added() {
     );
 }
 
+/// A script that comes with a native library of its own says so, by its name.
+#[test]
+fn a_native_library_of_a_scripts_own_is_named() {
+    let bad = Fx::new().script(
+        r#"new ExternalObject("lib:" + "C:\\kit\\Own Kit.dll");"#,
+        json!({}),
+    );
+    let says = bad.error.unwrap();
+    assert!(
+        says.contains("native library of its own, “Own Kit.dll”"),
+        "{says}"
+    );
+}
+
 /// The match names, names and order of the properties of shapes, text and layers: what AE 26.2.1
 /// (in English) says to the same script.
 #[test]
@@ -2741,6 +2936,51 @@ fn empty_text_layers_and_values_of_the_wrong_kind_are_as_in_after_effects() {
             "3,4,0",
             "1,2,100",
             "5,6,0"
+        ]))
+    );
+}
+
+/// What exporters read (Bodymovin): the outline a new mask has, how long a frame of a solid is,
+/// and that text and shapes are drawn anew at every size (AE 26.2.1).
+#[test]
+fn new_masks_solids_and_text_are_for_exporters_as_in_after_effects() {
+    let out = Fx::new().ok(
+        r#"
+        var c = app.project.items.addComp("C", 200, 100, 1, 5, 25), i = app.project.items.addComp("I", 80, 30, 1, 5, 25), r = [];
+        var L = [c.layers.addSolid([1, 0, 0], "s", 60, 40, 1), c.layers.addText("ab"), c.layers.addShape(), c.layers.add(i)];
+        for (var n = 0; n < L.length; n++) {
+            var l = L[n], q = l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom").property("ADBE Mask Shape").value, was = l.collapseTransformation, says = "";
+            try { l.collapseTransformation = !was; } catch (e) { says = e.message; }
+            r.push(q.vertices.join(" ") + " " + q.closed, was + "," + l.canSetCollapseTransformation + "," + l.collapseTransformation + says);
+        }
+        r.push(L[0].source.frameDuration, L[0].source.frameRate, i.frameDuration);
+        var empty = c.layers.addNull().property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+        r.push(empty.name + " " + empty.property("ADBE Mask Shape").value.vertices.join(" "));
+        for (var how in { moveBefore: 1, moveAfter: 1 }) try { L[0][how](L[0]); } catch (e) { r.push(e.message); }
+        r"#,
+    );
+    let refused = |name: &str| {
+        format!(
+            "true,false,trueAfter Effects error: Can not set collapseTransformation on Layer “{name}”. Check layer.canSetCollapseTransformation before setting."
+        )
+    };
+    assert_eq!(
+        out,
+        norm(json!([
+            "0,0 0,40 60,40 60,0 true",
+            "false,true,true",
+            "0,0 0,1 1,1 1,0 true",
+            refused("ab"),
+            "0,0 0,1 1,1 1,0 true",
+            refused("Shape Layer 1"),
+            "0,0 0,30 80,30 80,0 true",
+            "false,true,true",
+            1,
+            0,
+            0.04,
+            "Mask 1 0,0 0,100 100,100 100,0",
+            "After Effects error: Can not move a layer before or after itself.",
+            "After Effects error: Can not move a layer before or after itself."
         ]))
     );
 }
@@ -3374,7 +3614,13 @@ fn temporal_ease_of_keys_without_their_own() {
         anchor.setInterpolationTypeAtKey(2, KeyframeInterpolationType.HOLD, KeyframeInterpolationType.LINEAR);
         var straight = [];
         for (var s = 0; s <= 8; s++) straight.push(r4(rot.valueAtTime(s / 8, true)));
-        [ease(op), ease(pos), ease(rot), ease(anchor), straight]
+        // On a curved path the way is as long as the curve.
+        var curved = c.layers.addSolid([1, 0, 0], 'P', 10, 10, 1).property('ADBE Transform Group').property('ADBE Position');
+        curved.setValueAtTime(0, [10, 10]); curved.setValueAtTime(1, [100, 50]); curved.setValueAtTime(1.6, [20, 90]); curved.setValueAtTime(3, [20, 90]);
+        curved.setSpatialTangentsAtKey(2, [-20, 5, 0], [20, -5, 0]); curved.setSpatialTangentsAtKey(3, [40, 60, 0], [-40, -60, 0]);
+        var ways = [];
+        for (var k = 1; k < 4; k++) ways.push(curved.keyOutTemporalEase(k)[0].speed.toFixed(4) + " " + curved.keyInTemporalEase(k + 1)[0].speed.toFixed(4));
+        [ease(op), ease(pos), ease(rot), ease(anchor), straight, ways.join()]
     "#,
     );
     let e = |speed: f64, influence: f64| json!([[speed, influence]]);
@@ -3408,7 +3654,121 @@ fn temporal_ease_of_keys_without_their_own() {
                 [json!([[0., lin]]), json!([[50., lin]])],
                 [json!([[50., lin]]), json!([[0., lin]])]
             ],
-            [0, 11.25, 22.5, 33.75, 45, 56.25, 67.5, 78.75, 90]
+            [0, 11.25, 22.5, 33.75, 45, 56.25, 67.5, 78.75, 90],
+            "99.7004 99.7004,208.2751 208.2751,45.7826 45.7826"
+        ]))
+    );
+}
+
+/// A curve panel's work on an opacity, a colour, where a gradient starts and a path, all selected
+/// at once: how many eases each has, what is read back and the values between the keys are After
+/// Effects' (26.2.1, curve.txt), also with a curve that swings back.
+#[test]
+fn a_curve_on_every_selected_property_as_in_ae() {
+    let mut fx = Fx::new();
+    register_controls(&fx);
+    let out = fx.ok(include_str!("compat/curve.jsx"));
+    let (ours, ae) = (out.as_str().unwrap(), include_str!("compat/curve.txt"));
+    assert_eq!(ours.lines().count(), ae.lines().count(), "{ours}");
+    let parts = |line: &str| -> Vec<String> {
+        let apart = line.replace(['[', ']'], " ").replace([',', '+'], " ");
+        apart.split_whitespace().map(str::to_owned).collect()
+    };
+    for (ours, ae) in ours.lines().zip(ae.lines()) {
+        let (a, b) = (parts(ours), parts(ae));
+        // (After Effects measures a path in steps: the last digit can be another one.)
+        let same = |(a, b): (&String, &String)| match (a.parse::<f64>(), b.parse::<f64>()) {
+            (Ok(a), Ok(b)) => (a - b).abs() < 0.015,
+            _ => a == b,
+        };
+        assert!(
+            a.len() == b.len() && a.iter().zip(&b).all(same),
+            "\nBAE {ours}\nAE  {ae}"
+        );
+    }
+}
+
+/// Colours, an effect's points and where shapes are have one ease, along the way they go, as
+/// AE 26.2.1 has it: a panel that puts a curve on the selected keyframes gives one. (Its answers
+/// to the same script; a size has one for each of its numbers.)
+#[test]
+fn a_colour_and_a_place_have_one_ease() {
+    let mut fx = Fx::new();
+    register_controls(&fx);
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp("C", 400, 300, 1, 6, 25), l = c.layers.addSolid([1, 0.5, 0], "S", 60, 60, 1), sh = c.layers.addShape(), E = function (s, i) { return new KeyframeEase(s, i); };
+        var kinds = ["ADBE Color Control", "ADBE Point Control", "ADBE Point3D Control"];
+        for (var n = 0; n < 3; n++) l.property("ADBE Effect Parade").addProperty(kinds[n]);
+        var g = sh.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group").property("ADBE Vectors Group"), rect = g.addProperty("ADBE Vector Shape - Rect");
+        var q = function (n) { return l.property("ADBE Effect Parade").property(n).property(1); };
+        function round(v) { if (!(v instanceof Array)) return Math.round(v * 1000) / 1000; for (var i = 0, o = []; i < v.length; i++) o.push(round(v[i])); return o; }
+        function eases(p) { var o = []; for (var k = 1; k <= p.numKeys; k++) { var a = p.keyInTemporalEase(k), b = p.keyOutTemporalEase(k); o.push(a.length + ": " + round([a[0].speed, a[0].influence, b[0].speed, b[0].influence]).join(" ")); } return o.join(", "); }
+        function no(what) { try { what(); return "went on"; } catch (e) { return e.message; } }
+        var props = [[q(1), [1, 0, 0, 1], [0, 0.5, 1, 1], [0.2, 0.2, 0.2, 0.5]], [q(2), [0, 0], [60, 80], [10, 80]], [q(3), [0, 0, 0], [60, 80, 10], [0, 0, 10]],
+            [rect.property("ADBE Vector Rect Position"), [0, 0], [60, 80], [10, 80]]], out = [];
+        for (var i = 0; i < props.length; i++) {
+            var p = props[i][0];
+            out.push(p.propertyValueType - 6400 + " " + p.isSpatial);
+            for (var k = 0; k < 3; k++) p.setValueAtTime(k, props[i][k + 1]);
+            var first = eases(p);
+            p.setTemporalEaseAtKey(1, [E(0, 16)], [E(0.5, 60)]); p.setTemporalEaseAtKey(2, [E(2, 26)], [E(-3, 16)]);
+            out.push(p.propertyValueType - 6400 + " " + p.isSpatial, first, eases(p), round([p.valueAtTime(0.25, false), p.valueAtTime(0.5, false), p.valueAtTime(1.25, false)]));
+            p.setInterpolationTypeAtKey(2, KeyframeInterpolationType.HOLD); out.push(eases(p));
+        }
+        var size = rect.property("ADBE Vector Rect Size"), box = l.property("ADBE Effect Parade").addProperty("ADBE Checkbox Control").property(1);
+        size.setValueAtTime(0, [0, 0]); size.setValueAtTime(1, [60, 80]); box.setValueAtTime(0, 0); box.setValueAtTime(1, 1);
+        out.concat([size.keyInTemporalEase(2).length, no(function () { size.setTemporalEaseAtKey(1, [E(0, 50)], [E(0, 50)]); }), no(function () { size.setSpatialTangentsAtKey(1, [1, 1], [1, 1]); }),
+            no(function () { size.setRovingAtKey(1, true); }), size.propertyValueType - 6400, no(function () { box.setTemporalEaseAtKey(1, [E(0, 50)], [E(0, 50)]); }), no(function () { E(0, 0); }),
+            no(function () { size.keyInTemporalEase(9); })])
+    "#);
+    let linear = |a: &str, b: &str| {
+        format!("1: 0 16.667 {a} 16.667, 1: {a} 16.667 {b} 16.667, 1: {b} 16.667 0 16.667")
+    };
+    let eased = |b: &str| format!("1: 0 16 0.5 60, 1: 2 26 0 16, 1: {b} 16.667 0 16.667");
+    let held = "1: 0 16 0.5 60, 1: 0 16.667 0 16.667, 1: 0 16.667 0 16.667";
+    assert_eq!(
+        out,
+        norm(json!([
+            "18 true",
+            "18 true",
+            linear("382.5", "257.537"),
+            eased("257.537"),
+            [
+                [0.934, 0.033, 0.066, 1.],
+                [0.699, 0.15, 0.301, 1.],
+                [0.036, 0.446, 0.856, 0.91]
+            ],
+            held,
+            "15 true",
+            "15 true",
+            linear("100", "50"),
+            eased("50"),
+            [[3.985, 5.314], [18.036, 24.048], [51.02, 80.]],
+            held,
+            "13 true",
+            "13 true",
+            linear("100.499", "100"),
+            eased("100"),
+            [
+                [3.985, 5.313, 0.664],
+                [18.036, 24.048, 3.006],
+                [49.224, 65.632, 10.]
+            ],
+            held,
+            "15 true",
+            "15 true",
+            linear("100", "50"),
+            eased("50"),
+            [[3.985, 5.314], [18.036, 24.048], [51.02, 80.]],
+            held,
+            2,
+            "After Effects error: Unable to call “setTemporalEaseAtKey” because of parameter 2. Value array does not have 2 elements.",
+            "After Effects error: This property does not have a spatial PropertyValueType (ThreeD_SPATIAL or TwoD_SPATIAL).",
+            "After Effects error: This property does not have a spatial PropertyValueType (ThreeD_SPATIAL or TwoD_SPATIAL).",
+            16,
+            "After Effects error: Can not set temporal ease. BEZIER interpolation required for ease, but not permitted for this property.",
+            "After Effects error: Unable to call “Constructor” because of parameter 2. Value 0 out of range 0.1 to 100.",
+            "After Effects error: Unable to call “keyInTemporalEase” because of parameter 1. Value 9 out of range 1 to 2."
         ]))
     );
 }
@@ -4114,7 +4474,7 @@ fn settings_without_a_result_do_not_stop_a_script() {
             ["app", function () { return app; }, { disableRendering: true, disableScriptingProgressDialog: true,
                 exitAfterLaunchAndEval: false, exitCode: 2, reportErrorOnMissingFrame: true, saveProjectOnCrash: false }],
             ["project", function () { return app.project; }, { toolType: 9013, transparencyGridThumbnails: true,
-                xmpPacket: "<x/>", feetFramesFilmType: 2412, framesUseFeetFrames: true, footageTimecodeDisplayStartType: 2213, displayStartFrame: 1 }],
+                feetFramesFilmType: 2412, framesUseFeetFrames: true, footageTimecodeDisplayStartType: 2213, displayStartFrame: 1 }],
             ["viewer", function () { return app.activeViewer; }, { activeViewIndex: 1, maximized: true }],
             ["queue", function () { return app.project.renderQueue; }, { queueNotify: true }],
             ["group", function () { return app.project.item(1).layer(1).transform; }, { selected: true }],
@@ -4135,7 +4495,7 @@ fn settings_without_a_result_do_not_stop_a_script() {
         .iter()
         .map(|l| l.split(": ").next().unwrap())
         .collect();
-    assert_eq!(said.len(), 17, "once each: {said:?}");
+    assert_eq!(said.len(), 16, "once each: {said:?}");
     assert!(r.log[0].ends_with(
         "BAE has no such setting; the value is only kept for the script to read, the result is the same."
     ));
