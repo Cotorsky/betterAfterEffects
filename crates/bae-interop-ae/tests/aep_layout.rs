@@ -2173,6 +2173,8 @@ fn psd_items(nodes: &[Node<'_>], out: &mut Vec<PsdFields>) {
             && opti.data.starts_with(b"8BPS")
         {
             let (s, o) = (sspc.data, opti.data);
+            // With 0 first, AE 26.2.1 cuts a layer in a group by the mask of the group.
+            assert_eq!(o[12..14], [1, 1]);
             let be = |b: &[u8], at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap());
             let at = n.children.iter().position(|c| &c.id == b"sspc").unwrap();
             let name = n
