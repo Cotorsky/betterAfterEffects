@@ -1141,6 +1141,59 @@ fn rgb_input_profile(space: &bae_color::ColorSpace) -> Vec<u8> {
 
 #[test]
 fn third_party_rgb_profiles_only_change_managed_images() {
+    check_input_profiles(BitDepth::Bpc16);
+}
+
+#[test]
+fn float_rgb_profiles_match_measured_ae_samples() {
+    check_input_profiles(BitDepth::Float32);
+}
+
+// AE 26.2.1, sampleImage, 32 bpc. Rows are Adobe RGB, Display P3, sRGB.
+// The same out-of-gamut reds are zero in sRGB and negative in Rec.709.
+fn measured_input(target: &str, profile: usize) -> [[f32; 3]; 3] {
+    const ORIGINAL: [[f32; 3]; 3] = [
+        [0.501953; 3],
+        [0.752930, 0.250977, 0.501953],
+        [0.250977, 0.752930, 0.376465],
+    ];
+    match target {
+        "" => ORIGINAL,
+        SRGB_NAME => [
+            [
+                [0.505981; 3],
+                [0.870392, 0.242249, 0.513763],
+                [0.0, 0.758423, 0.346954],
+            ],
+            [
+                [0.501953; 3],
+                [0.817627, 0.194000, 0.509247],
+                [0.0, 0.765564, 0.324585],
+            ],
+            ORIGINAL,
+        ][profile],
+        "Rec.709 Gamma 2.4" => [
+            [
+                [0.531749, 0.531744, 0.531756],
+                [0.877158, 0.281746, 0.539122],
+                [-0.449235, 0.771015, 0.380995],
+            ],
+            [
+                [0.527924, 0.527919, 0.527930],
+                [0.827134, 0.235994, 0.534826],
+                [-0.300348, 0.777792, 0.359807],
+            ],
+            [
+                [0.527919, 0.527914, 0.527925],
+                [0.765814, 0.290019, 0.527924],
+                [0.290034, 0.765810, 0.408973],
+            ],
+        ][profile],
+        _ => unreachable!(),
+    }
+}
+
+fn check_input_profiles(depth: BitDepth) {
     use bae_color::builtin;
     let Some(gpu) = bae_gpu::testing::shared_context() else {
         return;
@@ -1185,13 +1238,20 @@ fn third_party_rgb_profiles_only_change_managed_images() {
             let transform = bae_color::ae_working_space(target)
                 .map(|dst| space.transform_to(&dst).unwrap())
                 .unwrap_or_default();
-            let pixels = shown(&mut renderer, &scene, &comp, BitDepth::Bpc16);
+            let pixels = shown(&mut renderer, &scene, &comp, depth);
+            assert_eq!(pixels.len(), 3);
             eprintln!("{} -> {target}: {pixels:?}", space.name);
-            for (rgb, p) in pixels.iter().zip(data.chunks_exact(4)) {
-                let expected = transform.apply([p[0], p[1], p[2]].map(|x| f32::from(x) / 255.));
+            for (j, (rgb, p)) in pixels.iter().zip(data.chunks_exact(4)).enumerate() {
+                let expected = if depth == BitDepth::Float32 {
+                    measured_input(target, i)[j]
+                } else {
+                    transform
+                        .apply([p[0], p[1], p[2]].map(|x| f32::from(x) / 255.))
+                        .map(|v| v.clamp(0., 1.))
+                };
                 for (got, want) in rgb.iter().zip(expected) {
                     assert!(
-                        (got - want.clamp(0., 1.)).abs() <= 1. / 255.,
+                        (got - want).abs() <= 1. / 255.,
                         "{} -> {target}: {rgb:?} vs {expected:?}",
                         space.name
                     );
