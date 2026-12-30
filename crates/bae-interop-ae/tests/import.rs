@@ -8201,7 +8201,12 @@ fn a_font_axis_is_after_effects_own() {
         let at = bytes.windows(name.len()).position(|w| w == name).unwrap();
         let rest = &bytes[at..];
         let end = rest.windows(4).position(|w| w == b"tdmn").unwrap();
-        rest[..end].to_vec()
+        let mut lies = rest[..end].to_vec();
+        // (Its second key is linear and then holds: the influence it would have, were it eased,
+        // is 0 in what a script made and After Effects' usual one in what BAE writes.)
+        let keys = lies.windows(4).position(|w| w == b"ldat").unwrap() + 8;
+        lies[keys + 88 + 40..keys + 2 * 88].fill(0);
+        lies
     };
     let now = export::export(&stage, &Default::default());
     let anew = aep::encode(&now, &ae_defs(&bytes)).unwrap();

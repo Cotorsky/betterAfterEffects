@@ -106,7 +106,7 @@ pub(super) fn to_write(spec: &PrimSpec) -> Vec<(String, AttrSpec, (f64, f64), St
         .filter_map(|(name, one)| {
             let tag = name.strip_prefix(font_axis::PREFIX)?;
             let number = font_axis::number_of(tag)?;
-            let said = spec.attrs.get(&*format!("{}{tag}", font_axis::OF_PREFIX));
+            let said = spec.attrs.get(&format!("{}{tag}", font_axis::OF_PREFIX));
             let axis = said.and_then(|a| Axis::read(a.value.as_ref()?));
             let pair = |v: &Value| Value::Vec2([v.as_f64().unwrap_or_default(), number]);
             let mut two = one.clone();

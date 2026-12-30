@@ -38,6 +38,9 @@ pub const GRAD_STOPS: &str = "ae:gradientColorStops";
 /// the rest, no midpoints.
 pub const GRAD_OPACITY_STOPS: &str = "ae:gradientOpacityStops";
 
+/// Of a font's name and an axis' four letters: how far the axis goes, and where the font is on it.
+pub type PlaceOnAxis = fn(&str, &str) -> Option<(Axis, f64)>;
+
 /// Where the exported file goes and where the project's relative paths start.
 #[derive(Clone, Debug, Default)]
 pub struct ExportOptions {
@@ -48,7 +51,7 @@ pub struct ExportOptions {
     pub project_dir: Option<PathBuf>,
     /// Where a font is on one of its axes, by the font's name and the axis' tag: what a font axis of
     /// BAE up to 0.2.8 is counted from. Without it those are not in the file.
-    pub place_on_axis: Option<fn(&str, &str) -> Option<(Axis, f64)>>,
+    pub place_on_axis: Option<PlaceOnAxis>,
 }
 
 /// The interchange document of the whole project on `stage`.
