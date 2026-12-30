@@ -91,6 +91,42 @@ pub fn plan_import(
     effects: EffectLookup<'_>,
     options: &ImportOptions,
 ) -> Result<ImportPlan, crate::Error> {
+    plan_for(doc, file, &Destination::of(stage), effects, options)
+}
+
+/// The only parts of the destination an import reads. Capture the real
+/// collaboration tag, without materializing another copy of the whole stage.
+pub(crate) struct Destination {
+    tag: Option<String>,
+    names: HashSet<String>,
+    settings: HashMap<&'static str, Value>,
+}
+
+impl Destination {
+    pub(crate) fn of(stage: &Stage) -> Self {
+        let project = stage.prim(&PrimPath::new("/project").expect("valid"));
+        Self {
+            tag: stage.name_tag(),
+            names: stage
+                .children(&PrimPath::root())
+                .into_iter()
+                .map(|p| p.name().to_owned())
+                .collect(),
+            settings: COMPARED_SETTINGS
+                .iter()
+                .filter_map(|&name| Some((name, project.as_ref()?.value(name)?.clone())))
+                .collect(),
+        }
+    }
+}
+
+pub(crate) fn plan_for(
+    doc: &Interchange,
+    file: &Path,
+    target: &Destination,
+    effects: EffectLookup<'_>,
+    options: &ImportOptions,
+) -> Result<ImportPlan, crate::Error> {
     let project_name = doc
         .source
         .as_ref()
@@ -111,10 +147,10 @@ pub fn plan_import(
         (root.clone(), String::new())
     } else {
         let mut name = sanitize(&project_name, "ae_project");
-        if let Some(tag) = stage.name_tag() {
+        if let Some(tag) = &target.tag {
             name = format!("{name}_{tag}");
         }
-        let name = unique_name(&name, |n| root.child(n).is_ok_and(|p| stage.has_prim(&p)));
+        let name = unique_name(&name, |n| target.names.contains(n));
         (root.child(&name)?, name)
     };
     let mut ctx = Importer {
@@ -127,7 +163,8 @@ pub fn plan_import(
         moved: Vec::new(),
         def_cache: HashMap::new(),
         fraction_text_scale: ae_script_before(&doc.generator, "0.2.1"),
-        takes_settings: options.at_root || !options.in_use && is_empty_project(stage),
+        takes_settings: options.at_root
+            || !options.in_use && target.names.iter().all(|n| n == PROJECT_PRIM),
         settings: Vec::new(),
     };
     let mut top = PrimTree {
@@ -167,7 +204,7 @@ pub fn plan_import(
         // settings prim's name.
         let names = taken.entry(root.clone()).or_default();
         names.insert(PROJECT_PRIM.to_owned());
-        names.extend(stage.children(&root).iter().map(|p| p.name().to_owned()));
+        names.extend(target.names.iter().cloned());
     }
     fn place(
         item: &PrimPath,
@@ -272,7 +309,7 @@ pub fn plan_import(
     ctx.exporter_report();
     let mut definitions = Vec::new();
     if let Some(project) = doc.root("project") {
-        ctx.project_settings(project, stage);
+        ctx.project_settings(project, target);
         let kept = project
             .spec
             .attrs
@@ -1202,13 +1239,12 @@ impl Importer<'_> {
 
     /// AE project settings are not applied to a project with something in it (as
     /// when AE imports a project); differences are reported.
-    fn project_settings(&mut self, project: &PrimTree, stage: &Stage) {
+    fn project_settings(&mut self, project: &PrimTree, target: &Destination) {
         let value = |attr: &str| project.spec.attrs.get(attr).and_then(|s| s.value.clone());
         // What an `.aep` read here does not say is as AE sets it at first; the
         // export script may not know of it.
         let whole = self.doc.generator.name == crate::aep::GENERATOR;
-        let here = stage.prim(&PrimPath::new("/project").expect("valid"));
-        let ours = |attr: &str| here.as_ref().and_then(|v| v.value(attr).cloned());
+        let ours = |attr: &str| target.settings.get(attr).cloned();
         if self.takes_settings {
             for attr in COMPARED_SETTINGS {
                 let first = || ours(attr).filter(|_| whole).and_then(|_| usual(attr));
