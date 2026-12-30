@@ -13,6 +13,7 @@ use serde_json::json;
 
 pub(crate) mod audio;
 mod properties;
+pub(crate) use properties::paint_gradient;
 
 pub use properties::PropertiesPanel;
 
