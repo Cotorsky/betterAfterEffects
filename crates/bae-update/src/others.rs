@@ -110,7 +110,10 @@ impl Others {
                 Who::Relay => others.relays.push(pid),
                 Who::Helper => {
                     #[cfg(windows)]
-                    if name(&program).eq_ignore_ascii_case("bae-aex-runner.exe") {
+                    if name(&program).eq_ignore_ascii_case("bae-aex-runner.exe")
+                        && bae_platform::process::real_path(&program)
+                            == Some(place.root.join("bae-aex-runner.exe"))
+                    {
                         others.runners.push(pid);
                     }
                     others.helpers.push(name(&program));
@@ -133,16 +136,23 @@ impl Others {
 
     /// Those, and what should have ended with BAE.
     pub(crate) fn still_there(&self) -> Option<Problem> {
-        let all: Vec<_> = self.names.iter().chain(&self.helpers).cloned().collect();
-        (!all.is_empty()).then(|| Problem::InUse(all.join(AND)))
+        if let Some(problem) = self.to_close() {
+            return Some(problem);
+        }
+        #[cfg(windows)]
+        if !self.runners.is_empty() {
+            return Some(Problem::Other(tr("BAE’s plug-in runner is still using its files. Restart the computer and try the update again.").into()));
+        }
+        (!self.helpers.is_empty()).then(|| Problem::InUse(self.helpers.join(AND)))
     }
 
-    /// Only after the window that started the install step has ended.
+    /// Older crashes and nested runners can have a different or absent parent.
+    /// Leave them alone while another window or command may still be using them.
     #[cfg(windows)]
-    pub(crate) fn finish_runners(&self, place: &Place, owner: u32) {
+    pub(crate) fn finish_runners(&self, place: &Place) {
         if self.names.is_empty() {
             for &pid in &self.runners {
-                crate::windows::finish_runner(&place.root, owner, pid);
+                crate::windows::finish_runner(&place.root, pid);
             }
         }
     }
@@ -162,6 +172,10 @@ impl Others {
 }
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "BAE’s plug-in runner is still using its files. Restart the computer and try the update again.",
+        "BAE 的插件进程仍在占用文件。请重启电脑以后再更新。",
+    ),
     ("an AI tool (bae mcp)", "AI 工具（bae mcp）"),
     (
         "BAE on the command line (bae {command})",
@@ -203,5 +217,17 @@ mod tests {
         assert_eq!(named("bae.exe"), "another BAE");
         let said = Problem::InUse("bae mcp".into()).sentence();
         assert!(said.starts_with("An AI tool (bae mcp) is open"), "{said}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_stuck_runner_does_not_ask_for_manual_process_cleanup() {
+        let others = Others {
+            runners: vec![1],
+            ..Default::default()
+        };
+        let problem = others.still_there().unwrap();
+        assert!(problem.who().is_none());
+        assert!(problem.sentence().contains("Restart the computer"));
     }
 }

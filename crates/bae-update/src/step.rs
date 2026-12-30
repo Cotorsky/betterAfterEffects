@@ -156,8 +156,7 @@ pub fn run(product: &Product, arguments: Vec<OsString>, log: &dyn Fn(&str)) -> E
             return ExitCode::FAILURE;
         }
     };
-    let owner = pid.to_str().and_then(|p| p.parse().ok());
-    if let Some(pid) = owner
+    if let Some(pid) = pid.to_str().and_then(|p| p.parse().ok())
         && !ended(pid, ENDS_WITHIN)
     {
         log("the program that started this did not end");
@@ -196,7 +195,7 @@ pub fn run(product: &Product, arguments: Vec<OsString>, log: &dyn Fn(&str)) -> E
         }
     };
     let done = match what.to_str() {
-        Some("install") => step.install(&then, owner),
+        Some("install") => step.install(&then),
         Some("back") => step.back(None, &then),
         _ => Err(Problem::Other("unknown step".into())),
     };
@@ -216,7 +215,7 @@ struct Step<'a> {
 }
 
 impl Step<'_> {
-    fn install(&self, then: &Then, _owner: Option<u32>) -> Result<(), Problem> {
+    fn install(&self, then: &Then) -> Result<(), Problem> {
         let place = self.place;
         let state = place.state();
         let waits = state.as_ref().ok().cloned().flatten();
@@ -228,8 +227,6 @@ impl Step<'_> {
             });
         };
         let began = Instant::now();
-        #[cfg(windows)]
-        let mut owner = _owner;
         loop {
             let others = Others::of(self.product, place);
             let Some(problem) = others.still_there() else {
@@ -237,11 +234,8 @@ impl Step<'_> {
             };
             // Give the plug-ins a chance to finish on their own first.
             #[cfg(windows)]
-            if began.elapsed() >= Duration::from_millis(500)
-                && others.to_close().is_none()
-                && let Some(pid) = owner.take()
-            {
-                others.finish_runners(place, pid);
+            if began.elapsed() >= Duration::from_millis(500) {
+                others.finish_runners(place);
             }
             if began.elapsed() > OTHERS_END_WITHIN {
                 // (It goes on waiting for the next time.)

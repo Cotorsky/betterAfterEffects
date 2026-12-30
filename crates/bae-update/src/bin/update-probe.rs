@@ -95,7 +95,7 @@ fn main() -> ExitCode {
                         // It outlives this window. It must not keep the output pipe open.
                         let runner = exe.with_file_name("bae-aex-runner.exe");
                         let child = std::process::Command::new(runner)
-                            .arg("sleep")
+                            .arg("with-child")
                             .stdout(std::process::Stdio::null())
                             .spawn()
                             .unwrap();
@@ -112,6 +112,22 @@ fn main() -> ExitCode {
             if let Err(problem) = done {
                 println!("problem {problem:?}");
                 return ExitCode::FAILURE;
+            }
+            ExitCode::SUCCESS
+        }
+        #[cfg(windows)]
+        "with-child" | "leave-child" => {
+            let child = std::process::Command::new(&exe)
+                .arg("sleep")
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            if let Some(log) = std::env::var_os("PROBE_LOG") {
+                say(Path::new(&log), &format!("{first} {}", child.id()));
+            }
+            drop(child);
+            if first == "with-child" {
+                std::thread::sleep(Duration::from_secs(60));
             }
             ExitCode::SUCCESS
         }

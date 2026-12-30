@@ -1,14 +1,11 @@
 //! Windows install step, after the old program has ended. The only process
-//! this ends is that program's own runner. Restart Manager only reports.
+//! this ends is the runner from this installation. Restart Manager only reports.
 use std::io;
 use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::path::Path;
 
-use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, INVALID_HANDLE_VALUE};
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-};
+use windows_sys::Win32::Foundation::ERROR_MORE_DATA;
 use windows_sys::Win32::System::RestartManager::{
     CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
     RmStartSession,
@@ -18,30 +15,7 @@ use windows_sys::Win32::System::Threading::{
     TerminateProcess,
 };
 
-fn child_of(owner: u32, pid: u32) -> bool {
-    let mut entry = PROCESSENTRY32W {
-        dwSize: size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: the snapshot is owned here, and the entry advertises its size.
-    unsafe {
-        let handle = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if handle == INVALID_HANDLE_VALUE {
-            return false;
-        }
-        let snapshot = OwnedHandle::from_raw_handle(handle);
-        let mut found = Process32FirstW(snapshot.as_raw_handle(), &mut entry);
-        while found != 0 {
-            if entry.th32ProcessID == pid {
-                return owner != 0 && entry.th32ParentProcessID == owner;
-            }
-            found = Process32NextW(snapshot.as_raw_handle(), &mut entry);
-        }
-    }
-    false
-}
-
-pub(super) fn finish_runner(root: &Path, owner: u32, pid: u32) {
+pub(super) fn finish_runner(root: &Path, pid: u32) {
     // SAFETY: keep this handle for every check and for ending the process.
     // The PID found earlier may already have been reused.
     let handle = unsafe {
@@ -55,9 +29,6 @@ pub(super) fn finish_runner(root: &Path, owner: u32, pid: u32) {
         }
         OwnedHandle::from_raw_handle(h)
     };
-    if !child_of(owner, pid) {
-        return;
-    }
     let mut path = vec![0_u16; 32_768];
     let mut len = path.len() as u32;
     // SAFETY: the buffer has len code units, the process handle is still open.
@@ -157,11 +128,26 @@ mod tests {
             .spawn()
             .unwrap();
         let pid = child.id();
-        let owner = std::process::id();
-        finish_runner(&root.join("other"), owner, pid);
-        finish_runner(&root, owner + 1, pid);
+        finish_runner(&root.join("other"), pid);
+        let host = root.join("bae.exe");
+        std::fs::copy(&runner, &host).unwrap();
+        let mut other = std::process::Command::new(&host)
+            .arg("a_matching_name_alone")
+            .env(CHILD, "1")
+            .spawn()
+            .unwrap();
+        let place = crate::Place {
+            kind: crate::Kind::Folder,
+            waiting: root.join(".update"),
+            root,
+        };
+        let others = crate::others::Others::of(&crate::Product::bae("0.2.13"), &place);
+        assert!(others.to_close().is_some());
+        others.finish_runners(&place);
         let holding = users(&runner);
         assert!(child.try_wait().unwrap().is_none());
+        other.kill().unwrap();
+        other.wait().unwrap();
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(
