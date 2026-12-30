@@ -1934,7 +1934,12 @@ impl Importer {
             }
             // A PSD: the whole file, merged (a layer's index replaces -1,
             // `psd_layer`); with 0, AE shows only the bottom layer.
-            b"8BPS" => opt[14..18].fill(255),
+            b"8BPS" => {
+                // (AE has these in each. By the first a layer in a group is not cut by the
+                // mask of the group, which AE leaves out when it imports the file: 26.2.1.)
+                opt[12..14].fill(1);
+                opt[14..18].fill(255);
+            }
             b"TEXT" => {
                 // The page's size, twice.
                 put(&mut opt, 24, w.to_be_bytes());
@@ -2073,8 +2078,7 @@ fn psd_layer(t: &PrimTree, path: &str) -> Option<PsdLayer> {
             let index = layers.as_ref().and_then(at);
             (index.map_or(NO_LAYER, |i| i as u32), Some(id))
         }
-        // (With the index alone, AE 26.2.1 finds the layer, but cuts one in a group by the
-        // mask of the group, which it leaves out when it imports the file.)
+        // (AE 26.2.1 finds the layer by the index alone; the id is the file's.)
         Err(_) => {
             let index = u32::try_from(!*key).unwrap_or(NO_LAYER);
             let record = layers.as_ref().and_then(|l| l.get(index as usize));

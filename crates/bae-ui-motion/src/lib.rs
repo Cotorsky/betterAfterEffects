@@ -79,6 +79,7 @@ mod playback;
 mod prefs;
 mod presets;
 mod quick_apply;
+mod styles_lacking;
 mod vision_bake;
 pub use bae_catalog::QUICK_APPLY;
 pub use frames::register_frame_gallery;

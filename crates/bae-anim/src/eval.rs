@@ -270,18 +270,18 @@ impl Prop {
             })),
             _ => base?,
         };
-        Some(prop.counting(view, attr).within(view, attr))
+        Some(prop.going(view, attr).within(view, attr))
     }
 
-    /// With the keyframes of an effect's whole-number slider passing through the
-    /// numbers ([`Curve::counting`]).
-    fn counting(self, view: &PrimView<'_>, attr: &str) -> Prop {
+    /// With keyframes going from one to the next as the effect has it
+    /// ([`crate::effect_params::going`]).
+    fn going(self, view: &PrimView<'_>, attr: &str) -> Prop {
         match self {
-            Prop::Curve(curve) if crate::effect_params::counts(view, attr) => {
-                Prop::Curve(Box::new(curve.counting()))
+            Prop::Curve(curve) => {
+                Prop::Curve(Box::new(crate::effect_params::going(view, attr, *curve)))
             }
             Prop::Expr(mut e) => {
-                e.base = e.base.counting(view, attr);
+                e.base = e.base.going(view, attr);
                 Prop::Expr(e)
             }
             other => other,
@@ -734,6 +734,8 @@ pub(crate) struct CompiledEffect {
     pub(crate) children: Vec<Arc<CompiledPrim>>,
     /// [`bae_model::effect::MASK_ATTR`].
     pub(crate) mask: Option<PrimPath>,
+    /// [`bae_model::effect::OPACITY_ATTR`].
+    pub(crate) opacity: Prop,
     /// What the tokens among `params` stand for stays in memory with them.
     pub(crate) _recorded: Option<Arc<crate::camera_points::Recorded>>,
 }
@@ -1794,6 +1796,12 @@ fn compile_layer(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
             mask: setting_ref(&ev, bae_model::effect::MASK_ATTR),
+            opacity: Prop::read(
+                &ev,
+                Some(et),
+                bae_model::effect::OPACITY_ATTR,
+                Value::Float(100.0),
+            ),
             params,
             children: stage
                 .children(&ep)
@@ -3110,6 +3118,7 @@ fn sample_effect(e: &CompiledEffect, cx: &Cx<'_, '_>) -> EvaluatedEffect {
         params,
         children: e.children.iter().map(|c| sample_generic(c, cx)).collect(),
         mask: e.mask.clone(),
+        opacity: (e.opacity.f64(cx) / 100.0).clamp(0.0, 1.0),
     }
 }
 
@@ -4565,6 +4574,9 @@ impl CompiledLayer {
             .chain(&self.layer_styles)
             .find(|e| e.path.as_str() == prim)
         {
+            if attr == bae_model::effect::OPACITY_ATTR {
+                return Some(&e.opacity);
+            }
             let id = attr.strip_prefix(fx::PARAM_PREFIX)?;
             return e.params.iter().find(|(i, _)| i == id).map(|(_, p)| p);
         }
@@ -4639,6 +4651,7 @@ impl CompiledLayer {
         }
         for e in self.effects.iter().chain(&self.layer_styles) {
             e.params.iter().for_each(|(_, p)| visit(p));
+            visit(&e.opacity);
         }
         let below = self.contents.iter().chain(&self.text_animators);
         // Paint strokes and Puppet pins are below their effect.

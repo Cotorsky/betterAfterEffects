@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 mod moments;
+pub(crate) mod moves;
 mod sound;
 use sound::Sound;
 
@@ -656,6 +657,7 @@ pub struct Session {
     pub(crate) mini_flow: Option<crate::timeline::navigation::MiniFlow>,
     times: HashMap<PrimPath, Time>,
     moments: moments::Moments,
+    moves: moves::Moves,
     pub selected_layers: Vec<PrimPath>,
     pub selected_keys: Vec<KeyRef>,
     /// Properties selected in the timeline outline (`path`, `attr`).
@@ -959,6 +961,7 @@ impl Session {
             text_format_clipboard,
             artwork,
             // Counted on: a viewer compares them with those it saw last.
+            moves,
             project,
             purge,
             snapshot_purge,
@@ -1098,6 +1101,7 @@ impl Session {
             view_options: view_options.for_another_project(),
             artwork: artwork.for_another_project(copied_here),
             project: project + 1,
+            moves: moves.for_another_project(),
             ..Session::default()
         }
     }
@@ -1798,6 +1802,7 @@ impl Session {
     /// Drop references to prims that no longer exist and resolve pending items.
     /// Called once per frame by the panels (cheap).
     pub fn sync(&mut self, stage: &Stage) {
+        self.follow_items(stage);
         self.follow_moved(stage);
         if let Some((revision, at)) = self.key_preview.as_ref().and_then(|k| k.committed)
             && (stage.revision() != revision || at.elapsed() > Duration::from_millis(500))
@@ -2021,6 +2026,15 @@ impl Session {
         if self.pending.is_empty() && self.validated == Some((stage.revision(), fingerprint(self)))
         {
             return;
+        }
+        // A comp that got shorter is at its last frame, not after it (AE 26.2.1).
+        for comp in &self.open_comps {
+            if let Some(at) = self.times.get_mut(comp)
+                && let Some(info) = query::comp_info(stage, comp)
+                && *at >= info.duration
+            {
+                *at = info.playhead_time(info.duration);
+            }
         }
         self.selected_layers
             .retain(|l| stage.has_prim(l) && !query::is_locked(stage, l));
@@ -2560,6 +2574,7 @@ impl Session {
     /// Edits to the work area or frame rate take effect without restarting the
     /// UI clock on unrelated project changes.
     pub fn sync_playback(&mut self, stage: &Stage) {
+        self.follow_items(stage);
         let Some(pb) = self.playback.as_mut() else {
             return;
         };

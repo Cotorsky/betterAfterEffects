@@ -1175,7 +1175,7 @@ fn aep_essential_graphics_of_text_animators() {
         .iter()
         .filter(|e| {
             let e = format!("{e:?}");
-            ["Offset", "Slide", "Essential", "not read from .aep"]
+            ["Offset", "Slide", "Essential", "cannot read this from .aep"]
                 .iter()
                 .any(|w| e.contains(w))
         })
@@ -2806,6 +2806,132 @@ fn mesh_warps_mesh_round_trips() {
     assert_fresh_aep_round_trip("mesh_warp");
 }
 
+/// The effects `match_name`, by layer, with the keyframes of parameter `attr`
+/// but for the one in the middle, which After Effects 26.2.1 added with what it has there:
+/// its time and value.
+fn between_keys(
+    r: &Run,
+    comp: &PrimPath,
+    match_name: &str,
+    attr: &str,
+) -> Vec<(PrimPath, bae_model::AttrSpec, bae_model::Time, Value)> {
+    let layers = PrimPath::new(&format!("{comp}/layers")).unwrap();
+    let mut out = Vec::new();
+    for layer in r.stage.children(&layers) {
+        let effects = PrimPath::new(&format!("{layer}/effects")).unwrap();
+        let effect = r.stage.children(&effects)[0].clone();
+        let view = r.stage.prim(&effect).unwrap();
+        let this = view.value("match_name").and_then(Value::as_str) == Some(match_name);
+        let spec = view.attr(attr).filter(|a| this && a.keyframes.len() == 3);
+        if let Some(mut spec) = spec.cloned() {
+            let at = *spec.keyframes.keys().nth(1).unwrap();
+            let ae = spec.keyframes.remove(&at).unwrap().value;
+            out.push((effect, spec, at, ae));
+        }
+    }
+    out
+}
+
+/// Between two keyframes Curves has After Effects' levels, each one, with as many points
+/// or not, drawn with the pencil or not, straight on or eased (keys_between).
+#[test]
+fn curves_go_from_key_to_key_as_in_ae() {
+    let mut r = Run::new();
+    let report = import_aep(&mut r, "keys_between");
+    let pairs = between_keys(&r, &report.comps[0], "ADBE CurvesCustom", "param:0001");
+    assert_eq!(pairs.len(), 7);
+    for (effect, spec, at, ae) in pairs {
+        let view = r.stage.prim(&effect).unwrap();
+        let bae = bae_anim::keyed_value(&view, "param:0001", &spec, at);
+        assert_eq!(bae.as_ref(), Some(&ae), "{effect}");
+        // And in the frame that is drawn.
+        let op = bae_model::Op::SetAttr {
+            path: effect.clone(),
+            attr: "param:0001".into(),
+            spec: Some(spec),
+        };
+        let author = r.author.clone();
+        (r.stage.transact(&author, "Two keys", |tx| tx.apply(op))).unwrap();
+        let frame = bae_anim::evaluate_comp(&r.stage, &report.comps[0], at).unwrap();
+        let mut drawn = frame.layers.iter().flat_map(|l| &l.effects);
+        let drawn = drawn.find(|e| e.path == effect).unwrap();
+        assert_eq!(drawn.param(1), Some(&ae), "{effect}");
+    }
+}
+
+/// The keyframes of Mesh Warp's mesh are read, between two of them it is where After Effects
+/// has it, straight on or eased, and they come back from BAE's own `.aep` (keys_between).
+#[test]
+fn mesh_warp_goes_from_key_to_key_as_in_ae() {
+    use bae_model::effect::mesh::{MESHES, Mesh};
+    fn bytes(v: Option<&Value>) -> &[u8] {
+        match v {
+            Some(Value::Bytes(b)) => b,
+            other => panic!("{other:?}"),
+        }
+    }
+    let mut r = Run::new();
+    let report = import_aep(&mut r, "keys_between");
+    let pairs = between_keys(&r, &report.comps[0], "ADBE MESH WARP", "param:0004");
+    assert_eq!(pairs.len(), 2);
+    for (effect, spec, at, ae) in pairs {
+        let view = r.stage.prim(&effect).unwrap();
+        // After Effects' own meshes, and which keyframe's each is.
+        let kept = Mesh::all(bytes(view.value(MESHES)));
+        assert_eq!(kept.len(), 3);
+        let of = |grid: &[u8]| kept.iter().find(|m| m.makes(grid)).unwrap();
+        let mut ends = spec.keyframes.values().map(|k| of(bytes(Some(&k.value))));
+        let (from, to) = (ends.next().unwrap(), ends.next().unwrap());
+        assert_ne!(from, to);
+        let ae = bytes(Some(&ae));
+        let bae = bae_anim::keyed_value(&view, "param:0004", &spec, at);
+        let bae = bytes(bae.as_ref());
+        assert_eq!((bae.len(), &bae[..2]), (ae.len(), &ae[..2]));
+        let numbers = |g: &[u8]| {
+            let each = g[2..].as_chunks::<4>().0.iter();
+            each.map(|b| f32::from_le_bytes(*b)).collect::<Vec<_>>()
+        };
+        for (a, b) in numbers(bae).into_iter().zip(numbers(ae)) {
+            assert!((a - b).abs() < 1e-5, "{effect}: {a} {b}");
+        }
+        // And the mesh between them, as the viewer shows it.
+        let mesh = from.on_the_way(to, bae).unwrap();
+        let all = |m: &Mesh| m.vertices.clone().into_iter().flatten().flatten();
+        for (a, b) in all(&mesh).zip(all(of(ae))) {
+            assert!((a - b).abs() < 1e-5, "{effect}: {a} {b}");
+        }
+    }
+    assert_fresh_aep_round_trip("keys_between");
+}
+
+/// Between two keyframes Lumetri's split toning, wheels and HSL key are where After Effects
+/// has them (lumetri_keys): hues go the short way round, the rest straight on.
+#[test]
+fn lumetris_wheels_go_from_key_to_key_as_in_ae() {
+    use bae_model::effect::lumetri::{hsl, wheel};
+    let mut r = Run::new();
+    let report = import_aep(&mut r, "lumetri_keys");
+    // Split toning's colours, the wheels' with how light they are, the key's with its widths
+    // and falloff. (Of the correction's wheel After Effects adds a keyframe of a new effect.)
+    for id in (1001..=1009).chain(1013..=1015).chain([70]) {
+        let attr = bae_model::effect::param_attr(id);
+        let pairs = between_keys(&r, &report.comps[0], "ADBE Lumetri", &attr);
+        assert_eq!(pairs.len(), 2, "{attr}");
+        for (effect, spec, at, ae) in pairs {
+            let view = r.stage.prim(&effect).unwrap();
+            let bae = bae_anim::keyed_value(&view, &attr, &spec, at).unwrap();
+            let numbers = |v: Value| match (v, id) {
+                (Value::Color(c), 70) => hsl(c).to_vec(),
+                (Value::Color(c), _) => wheel(c).to_vec(),
+                (v, _) => vec![v.as_f64().unwrap()],
+            };
+            let (bae, ae) = (numbers(bae), numbers(ae));
+            let near = bae.iter().zip(&ae).all(|(a, b)| (a - b).abs() < 1e-3);
+            assert!(near, "{effect} {attr}: {bae:?}, not {ae:?}");
+        }
+    }
+}
+
 /// Liquify's mesh (build_liquify.py: pushed, at half, with keys) is BAE's grid
 /// with AE's nodes every 4 pixels, and comes back from BAE's own `.aep`.
 #[test]
@@ -2933,12 +3059,12 @@ fn roto_brush_does_not_damage_the_aep() {
         .transact(&author, "test", |tx| tx.apply(off))
         .unwrap();
     let changed = patch(&theirs, &new, &write(&r)).unwrap();
-    assert_eq!(after(&changed), [*b"Utf8", *b"LIST"]);
-    let whole = mended(&changed).expect("mended");
-    assert_eq!(after(&whole), [*b"Utf8", *b"Utf8"]);
+    // (The text is the file's own, not one put in when it is saved.)
+    assert_eq!(after(&changed), [*b"Utf8", *b"Utf8"]);
+    assert_eq!(mended(&changed), None);
 
     // It is read back as it was changed.
-    let doc = bae_interop_ae::aep::read_aep(&whole, "roto.aep").unwrap();
+    let doc = bae_interop_ae::aep::read_aep(&changed, "roto.aep").unwrap();
     let mut back = Run::new();
     bae_interop_ae::open_document_into(&doc, path, &mut back.stage, &effects).unwrap();
     let brush = |r: &Run| {

@@ -185,7 +185,7 @@ pub(crate) const LAYER_STYLES: &str = "ADBE Layer Styles";
 
 /// The report's words for what is not read yet (translated by the UI).
 const NOT_READ_YET: &str =
-    "not read from .aep files yet: export the project with the BAE script to bring it over";
+    "BAE cannot read this from .aep files yet; it may look different from After Effects";
 
 // ---------------------------------------------------------------- RIFX
 
@@ -3777,6 +3777,9 @@ impl Effects<'_> {
                     match self.keyed_custom(mn, tdbs, &blocks, path, report) {
                         Some((key, attr)) => {
                             spec.attrs.insert(key.into(), attr);
+                            if mn == mesh_warp::PARAM {
+                                set(spec, mesh_warp::MESHES, mesh_warp::meshes(&blocks));
+                            }
                         }
                         None => {
                             if let Some(data) = blocks.first() {
@@ -3822,7 +3825,7 @@ impl Effects<'_> {
         raw_prop(tdbs).keys?;
         if matches!(
             mn,
-            "ADBE MESH WARP-0004" | "Cryptomatte-0001" | "EXtractoR-0013" | "ADBE Pro Levels2-0002"
+            "Cryptomatte-0001" | "EXtractoR-0013" | "ADBE Pro Levels2-0002"
         ) {
             return None;
         }
@@ -3837,6 +3840,7 @@ impl Effects<'_> {
                 }
                 "ADBE CurvesCustom-0001" => curve_points(d).map(Value::FloatList),
                 liquify::PARAM => liquify::grid(d, [self.size[0], self.size[1]]),
+                mesh_warp::PARAM => mesh_warp::grid(d),
                 "ADBE HUE SATURATION-0003" => (d.len() >= 180).then(|| {
                     Value::FloatList(
                         d[..180]
@@ -3882,10 +3886,10 @@ impl Effects<'_> {
                     unsupported(report, path, Some(mn), NOT_READ_YET);
                 }
             }
-            "ADBE MESH WARP-0004" => match mesh_warp::grid(data) {
+            mesh_warp::PARAM => match mesh_warp::grid(data) {
                 Some(grid) => {
-                    set(spec, "param:0004", Value::Bytes(grid.into()));
-                    set(spec, mesh_warp::AS_READ, Value::Bytes(data.to_vec().into()));
+                    set(spec, "param:0004", grid);
+                    set(spec, mesh_warp::MESHES, mesh_warp::meshes(&[data]));
                 }
                 None => unsupported(report, path, Some(mn), NOT_READ_YET),
             },
