@@ -1132,11 +1132,11 @@ fn an_input_method_composes_undisturbed() {
 #[test]
 fn its_keys_close_it_again() {
     let mut fx = Fx::new(&[0]);
-    let press = |repeat| Event::Key {
+    let key = |pressed| Event::Key {
         key: Key::Tab,
         physical_key: Some(Key::Tab),
-        pressed: true,
-        repeat,
+        pressed,
+        repeat: false,
         modifiers: Modifiers::SHIFT,
     };
     let own = bae_ui::Binding::new("Shift+Tab", OPEN).params(console().params);
@@ -1144,17 +1144,20 @@ fn its_keys_close_it_again() {
     let quick = fx.quick();
     // (As the window has it: the press that opens it is still there when it is drawn first.)
     fx.with(|cx| assert!(quick.handle(&console(), cx)));
-    fx.frame(vec![press(false)]);
+    fx.frame(vec![key(true)]);
     assert!(fx.is_open());
-    fx.frame(vec![press(true)]);
+    // (One that has not gone up comes again.)
+    fx.frame(vec![key(true)]);
     fx.write("blur");
-    fx.frame(vec![press(true)]);
+    fx.frame(vec![key(true)]);
     assert!(fx.is_open());
-    fx.frame(vec![press(false)]);
+    fx.frame(vec![key(false)]);
+    fx.frame(vec![key(true)]);
     assert!(!fx.is_open());
+    fx.frame(vec![key(false)]);
     // The whole of Quick Apply has other keys, and keeps to them.
     fx.open();
-    fx.frame(vec![press(false)]);
+    fx.frame(vec![key(true)]);
     assert!(fx.is_open());
 }
 
