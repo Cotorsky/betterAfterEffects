@@ -1690,13 +1690,10 @@ mod tests {
                 "Activity Log"
             ]
         );
-        // The panels that come with AE as scripts are the last.
-        let scripts: &[&str] = if cfg!(target_os = "macos") {
-            &[]
-        } else {
-            &["---", "Create Nulls From Paths.jsx", "VR Comp Editor.jsx"]
-        };
-        assert_eq!(window[own + 6..], *scripts);
+        // Below are only the panels of scripts (also those of an After Effects on this computer).
+        let below = &window[own + 6..];
+        assert!(below.first().is_none_or(|t| t == "---"), "{below:?}");
+        assert!(below.iter().skip(1).all(|t| t.contains(".js")), "{below:?}");
         let Some(MenuEntry::Submenu { entries, .. }) = menu("Window").first() else {
             panic!("Window ▸ Workspace");
         };
