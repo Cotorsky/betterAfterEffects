@@ -193,6 +193,36 @@ impl ActionHandler for Actions {
     }
 }
 
+/// Rows for individual styles have no prim of their own.
+pub(super) fn clear_selected(
+    cx: &mut PanelContext<'_>,
+    s: &mut crate::session::Session,
+    layers: &[PrimPath],
+) {
+    let mut removed = false;
+    for layer in layers {
+        let prefix = format!("{layer}#styles#");
+        let tokens: Vec<_> = s
+            .selected_groups
+            .iter()
+            .filter_map(|row| row.strip_prefix(&prefix))
+            .filter_map(styles::group)
+            .filter(|g| g.enabled != 0)
+            .map(|g| g.token)
+            .collect();
+        if !tokens.is_empty() {
+            cx.invoke_with(
+                "layer.styles",
+                json!({"layers": [layer], "operation": "remove", "styles": tokens}),
+            );
+            removed = true;
+        }
+    }
+    if removed {
+        s.selected_groups.clear();
+    }
+}
+
 pub(super) fn node(stage: &Stage, layer: &PrimPath) -> Option<Node> {
     let path = layer.child(styles::PRIM).ok()?;
     let view = stage.prim(&path)?;

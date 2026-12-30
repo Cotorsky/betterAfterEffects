@@ -4575,6 +4575,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 });
                 cx.invoke_with("key.delete", json!({"keys": keys}));
                 s.selected_keys.clear();
+            } else if !s.selected_groups.is_empty()
+                || !s.selected_props.is_empty()
+                || !s.selected_effects.is_empty()
+            {
+                // A row's owner is also selected. Clear must never fall through
+                // to that layer, even for an unknown, stale or read-only row.
+                crate::layer_styles::clear_selected(cx, &mut s, &layers);
             } else if !s.selected_layers.is_empty() {
                 cx.invoke_with(
                     "layer.delete",

@@ -229,6 +229,11 @@ impl TimelinePanel {
                     });
                 }
             }
+            // A marker intercepts the background click. Do not leave an
+            // unrelated layer armed for Clear after a click on the marker.
+            if resp.clicked() {
+                session.lock().deselect_all();
+            }
             if bae_ui::clicks::double_clicked(&resp) && !pinned {
                 session.lock().key_dialog = MarkerDialog::edit(stage, info, &m.path)
                     .map(|d| KeyDialog::Marker(Box::new(d)));
