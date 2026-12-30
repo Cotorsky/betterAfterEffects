@@ -77,7 +77,7 @@ BAE 还没装的，先看[下载和第一次打开](install.md)。截图是 Wind
 
 ① 点开右边的“效果和预设”，搜 `发光`。② 双击“风格化”下面的**发光**。③ 左边会出现它的参数，改三个：发光半径 `250`，发光强度 `1.5`，合成原始项目选**顶端**。
 
-<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-07-glow-1.webp" alt="左边是搜到的“发光”，中间是“发光”的参数，右边太阳周围多了一圈柔和的光" width="100%">
+<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/start-07-glow-2.webp" alt="左边是搜到的“发光”，中间是“发光”的参数，右边太阳周围多了一圈柔和的光" width="100%">
 
 ## 天亮
 

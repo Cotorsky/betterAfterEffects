@@ -14,7 +14,7 @@
 - `山岚-贴好的.bae`：没装 Illustrator 的，打开它，从第 2 步做起。
 - `山岚-做好的.bae`：做完的样子。
 
-第一次用 BAE 的，先做一遍[上手](in-app-tutorials.md)。这篇照 **BAE 0.2.9** 写，更新的版本也一样。截图是 Windows 版。在 Mac 上，按键里的 Ctrl 换成 ⌘，Alt 换成 ⌥；笔记本按 F9 要带上 fn。
+第一次用 BAE 的，先做一遍[上手](in-app-tutorials.md)。这篇照 **BAE 0.2.11** 写，更新的版本也一样。截图是 Windows 版。在 Mac 上，按键里的 Ctrl 换成 ⌘，Alt 换成 ⌥；笔记本按 F9 要带上 fn。
 
 **目录**　[拿过来](#拿过来)　·　[动起来](#动起来)　·　[活起来](#活起来)　·　[导出](#导出)
 
@@ -51,7 +51,7 @@
 
 ② 右边打开“效果和预设”，搜“升起”。③ 双击**升起进入**。
 
-<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/logo-04-preset-1.webp" alt="十层都选中了，右边搜出“升起进入”" width="100%">
+<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/logo-04-preset-2.webp" alt="十层都选中了，右边搜出“升起进入”" width="100%">
 
 十层都会动了，一个关键帧都没打。这套“入场和出场”从 0.2.8 起自带，更早的版本先在**窗口 ▸ 插件市场**里装。
 

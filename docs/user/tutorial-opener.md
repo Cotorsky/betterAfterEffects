@@ -14,7 +14,7 @@
 - `素材`：第 7 期和第 8 期的照片。
 - `片头-做好的.aep`：做完的样子。
 
-第一次用 BAE 的，先做一遍[上手](in-app-tutorials.md)。这篇照 **BAE 0.2.9** 写，更新的版本也一样。截图是 Windows 版。在 Mac 上，按键里的 Ctrl 换成 ⌘，Alt 换成 ⌥。
+第一次用 BAE 的，先做一遍[上手](in-app-tutorials.md)。这篇照 **BAE 0.2.11** 写，更新的版本也一样。截图是 Windows 版。在 Mac 上，按键里的 Ctrl 换成 ⌘，Alt 换成 ⌥。
 
 **目录**　[打开](#打开)　·　[换成第 8 期](#换成第-8-期)　·　[加一个收尾](#加一个收尾)　·　[存回去，导出](#存回去导出)
 
@@ -82,7 +82,7 @@ thisComp.layer("换这里的颜色").effect("主色")(1)
 
 “从右滑入”是自带的（0.2.8 起）。更早的版本，先在**窗口 ▸ 插件市场**里装“入场和出场”。
 
-<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/opener-06-slide-1.webp" alt="第 4 秒多：主色从右边盖过来一半；左边是预设的“时长”和“数量”" width="100%">
+<img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/opener-06-slide-2.webp" alt="第 4 秒多：主色从右边盖过来一半；左边是预设的“时长”和“数量”" width="100%">
 
 ### 7. 下周一见
 
