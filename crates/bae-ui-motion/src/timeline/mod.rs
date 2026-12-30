@@ -238,10 +238,11 @@ enum Drag {
         layer: PrimPath,
         origin: Pos2,
     },
-    /// A comp or layer marker.
+    /// A comp or layer marker, or only its end (`tail`).
     Marker {
         origin: f32,
         marker: PrimPath,
+        tail: bool,
     },
     /// A new comp marker dragged out of the marker bin.
     MarkerFromBin,
@@ -573,7 +574,7 @@ pub struct TimelinePanel {
     /// distance goes to the Info panel (AE).
     alt_clicked_key: Option<Time>,
     /// The marker being dragged and its comp-time offset this frame.
-    marker_plan: Option<(PrimPath, Time)>,
+    marker_plan: Option<markers::MarkerPlan>,
     /// The bar drag's offset this frame.
     bar_plan: Option<layer_bar::BarPlan>,
     /// The layer bars drawn this frame (a time-graph marquee selects them).
@@ -615,6 +616,9 @@ pub struct TimelinePanel {
     /// Where the last frame drew the markers (glyph centres), for tests.
     #[cfg(test)]
     pub(crate) last_markers: Vec<(PrimPath, Pos2)>,
+    /// Where the ends of those with a duration were drawn, for tests.
+    #[cfg(test)]
+    pub(crate) last_marker_tails: Vec<(PrimPath, Pos2)>,
     /// Expression rows: property, Enable switch, pick whip.
     #[cfg(test)]
     pub(crate) last_expr: Vec<(PrimPath, String, Pos2, Pos2)>,
@@ -1367,9 +1371,58 @@ impl TimelinePanel {
         }
     }
 
-    /// Cmd/Ctrl-click on a twirl (AE): `id` (a layer or a group of `layer`)
-    /// and every group under it open, or all close when `id` was open.
+    /// Whether the arrow of `layer` points down. (U on a layer without keyframes: closed, AE.)
+    fn is_open(&self, layer: &PrimPath, s: &Session) -> bool {
+        !self.is_folded(layer, s)
+            && !self.shows_nothing(layer)
+            && (self.expanded.contains(layer.as_str()) || s.reveal.contains_key(layer))
+    }
+
+    /// A click on the arrow of `layer`: open or closed; Cmd/Ctrl (`deep`): with every group in
+    /// it. One of several selected layers answers for all of them, which take the state the
+    /// clicked one gets; one that is not selected is alone (AE 26.2.1).
+    fn twirl(
+        &mut self,
+        stage: &Stage,
+        session: &SharedSession,
+        layer: &PrimPath,
+        open: bool,
+        deep: bool,
+    ) {
+        let mut layers = session.lock().selected_layers.clone();
+        if !layers.contains(layer) {
+            layers = vec![layer.clone()];
+        }
+        for layer in &layers {
+            let mut s = session.lock();
+            s.hidden_rows.remove(layer);
+            // Open with some of its properties (P, U …) it stays as it is.
+            if open && !deep && self.is_open(layer, &s) {
+                continue;
+            }
+            s.reveal.remove(layer);
+            drop(s);
+            self.folded.remove(layer);
+            match deep {
+                true => self.open_all(stage, layer, layer.as_str(), open),
+                false if open => {
+                    self.expanded.insert(layer.to_string());
+                }
+                false => {
+                    self.expanded.remove(layer.as_str());
+                }
+            }
+        }
+    }
+
+    /// Cmd/Ctrl-click on the arrow of a group (AE): `id` and every group under it open, or all
+    /// close when `id` was open.
     fn toggle_all(&mut self, stage: &Stage, layer: &PrimPath, id: &str) {
+        self.open_all(stage, layer, id, !self.expanded.contains(id));
+    }
+
+    /// `id` (a layer or a group of `layer`) and every group under it, open or closed.
+    fn open_all(&mut self, stage: &Stage, layer: &PrimPath, id: &str, open: bool) {
         let tree = props::layer_tree(stage, layer);
         let children = if id == layer.as_str() {
             Some(&tree[..])
@@ -1380,10 +1433,10 @@ impl TimelinePanel {
         if let Some(children) = children {
             group_ids(children, &mut ids);
         }
-        if self.expanded.contains(id) {
-            self.expanded.retain(|e| !ids.contains(e));
-        } else {
+        if open {
             self.expanded.extend(ids);
+        } else {
+            self.expanded.retain(|e| !ids.contains(e));
         }
     }
 
@@ -1864,6 +1917,7 @@ impl TimelinePanel {
             self.last_chains.clear();
             self.last_summary.clear();
             self.last_markers.clear();
+            self.last_marker_tails.clear();
             self.last_expr.clear();
             self.last_links.clear();
             self.last_arrows.clear();

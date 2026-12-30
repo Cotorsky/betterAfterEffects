@@ -5811,8 +5811,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                 let floats = self.floats.clone();
                 let mut floats = floats.borrow_mut();
                 let typing_float = floats.focused().filter(|f| f.typing);
-                if menu::TEXT_EDIT_ACTIONS.contains(&inv.id.as_str())
-                    && let Some(view) = self.view.as_mut()
+                if let Some(view) = self.view.as_mut()
+                    && menu::field_takes(&inv.id, bae_ui::keymap::repeats_lines(&view.egui_ctx))
                     && (view.egui_ctx.text_edit_focused() || typing_float.is_some())
                 {
                     let event = menu::text_edit_event(&inv.id, || {
