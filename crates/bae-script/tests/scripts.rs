@@ -5982,3 +5982,18 @@ fn markers_of_stretched_layers_are_as_long_as_in_the_comp() {
         ])
     );
 }
+
+#[test]
+fn unprecompose_by_index_returns_the_new_layers_and_preserves_the_source() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var p=app.project, c=p.items.addComp("Film",64,64,1,2,24);
+        var source=p.items.addComp("Source",64,64,1,2,24);
+        source.layers.addSolid([1,0,0],"Red",32,32,1,2);
+        c.layers.add(source);
+        c.layers.add(source);
+        var added=c.layers.unprecompose([1]);
+        [added.length,added[0].name,c.numLayers,c.layer(2).source.name,source.numLayers]
+    "#);
+    assert_eq!(out, json!([1, "Red", 2, "Source", 1]));
+}
