@@ -172,7 +172,7 @@ fn a_desktop_save_keeps_the_requested_revision_and_concurrent_writes() {
     let mut alice = Project::open(&path).unwrap();
     let mut bob = Project::open(&path).unwrap();
     make(&mut alice, "root", "/AtSave");
-    let requested = alice.contents();
+    let requested = alice.contents().pinned();
     make(&mut alice, "root", "/Later");
     make(&mut bob, "root", "/OtherEditor");
     bob.save().unwrap();
