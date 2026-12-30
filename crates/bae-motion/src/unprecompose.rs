@@ -312,7 +312,7 @@ fn check_crop(stage: &Stage, source: &query::CompInfo, report: &mut Report) {
             if w <= 0. || h <= 0. {
                 continue;
             }
-            let outside = |[u, v]| {
+            let outside = |[u, v]: [f64; 2]| {
                 let p = layer.world_matrix.transform_point3(DVec3::new(u, v, 0.));
                 const EPS: f64 = 1e-6;
                 p.x < -EPS
