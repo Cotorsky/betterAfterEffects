@@ -471,6 +471,11 @@ fn a_number_applies_what_is_on_it() {
     fx.console();
     fx.write("cc");
     assert!(fx.frame(text("2")).is_empty() && fx.is_open());
+    // With no layer selected they do nothing: there is only the note.
+    fx.press(Key::Escape, Modifiers::NONE);
+    fx.session().lock().selected_layers.clear();
+    fx.console();
+    assert!(fx.frame(text("2")).is_empty() && fx.is_open());
 }
 
 /// A favorite is first, one with an alias by that alone, and can apply something else; what is on

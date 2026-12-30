@@ -585,9 +585,6 @@ impl QuickApply {
         self.take_over(cx.resources, &entries);
         let mut open = Open::new(way, entries, comp, layers, &self.kept.lock().unwrap());
         open.version = version;
-        if let (Way::Console, Some(keymap)) = (way, cx.keymap) {
-            open.by = keys_of_the_console(keymap).collect();
-        }
         let (count, took) = (open.entries.len(), start.elapsed());
         tracing::debug!("quick apply: {count} things to find, ready in {took:?}");
         *self.open.lock().unwrap() = Some(open);
@@ -870,6 +867,10 @@ impl DialogHost for QuickApply {
         let open = self.open.lock().unwrap().take();
         if let Some(mut open) = open {
             self.follow(ctx, cx, &mut open);
+            // (Whoever opened it need not know the keys.)
+            if let (Way::Console, Some(keymap)) = (open.way, cx.keymap) {
+                open.by = keys_of_the_console(keymap).collect();
+            }
             let kept = self.kept.lock().unwrap().clone();
             match window::show(ctx, &mut open, &kept) {
                 Some(done) => self.done(cx, open, done),

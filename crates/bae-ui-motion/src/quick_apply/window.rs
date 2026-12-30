@@ -183,7 +183,8 @@ pub(super) fn show(ctx: &egui::Context, open: &mut Open, kept: &Kept) -> Option<
 
 fn contents(ui: &mut Ui, rect: Rect, open: &mut Open, kept: &Kept, look: &Look) -> Option<Done> {
     let searches = open.searches();
-    let numbers = open.text.is_empty();
+    // (Without a layer there is nothing they could go on.)
+    let numbers = searches && open.text.is_empty();
     let mut keys = match egui::Popup::is_any_open(ui.ctx()) {
         true => Keys::default(),
         // (In the first pass it can still be the press that opened it.)
