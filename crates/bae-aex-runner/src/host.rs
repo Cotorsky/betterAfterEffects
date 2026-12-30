@@ -385,6 +385,16 @@ unsafe fn free_data(data: *mut c_void, size: usize) {
     }
 }
 
+/// The addresses of the master pointers, never the bytes they point to. A plug-in
+/// can pass a non-null value that was never a handle, even while rendering.
+fn live_handles() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<usize>> {
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+    static LIVE: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
+    LIVE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Null when there is no room for it.
 fn new_handle(size: usize) -> ae::PF_Handle {
     let Some(data) = zeroed(size) else {
@@ -394,7 +404,9 @@ fn new_handle(size: usize) -> ae::PF_Handle {
         data: into_data(data),
         size,
     });
-    Box::into_raw(block).cast()
+    let h = Box::into_raw(block).cast();
+    live_handles().insert(h as usize);
+    h
 }
 
 /// # Safety
@@ -416,9 +428,9 @@ pub(crate) fn handle_with(bytes: &[u8]) -> ae::PF_Handle {
 }
 
 /// # Safety
-/// `h` is null or came from [`new_handle`] and is not used afterwards.
+/// If `h` is live, the caller has finished using it.
 pub(crate) unsafe fn dispose_handle(h: ae::PF_Handle) {
-    if h.is_null() {
+    if h.is_null() || !live_handles().remove(&(h as usize)) {
         return;
     }
     // SAFETY: `h` is a block from `new_handle`; its data is a boxed slice of
@@ -433,38 +445,50 @@ unsafe extern "C" fn host_new_handle(size: u64) -> ae::PF_Handle {
     new_handle(size as usize)
 }
 
+/// Keep the block live through the lookup and access. No plug-in code runs under the lock.
+fn with_handle<T>(h: ae::PF_Handle, use_block: impl FnOnce(&mut HandleBlock) -> T) -> Option<T> {
+    let live = live_handles();
+    if !live.contains(&(h as usize)) {
+        return None;
+    }
+    // SAFETY: the block belongs to this runner and cannot be disposed of or resized
+    // by another callback until this one returns.
+    unsafe { block(h) }.map(use_block)
+}
+
 unsafe extern "C" fn host_lock_handle(h: ae::PF_Handle) -> *mut c_void {
-    // SAFETY: plug-ins only pass handles we gave them.
-    unsafe { block(h) }.map_or(std::ptr::null_mut(), |b| b.data)
+    with_handle(h, |b| b.data).unwrap_or_default()
 }
 
 unsafe extern "C" fn host_unlock_handle(_: ae::PF_Handle) {}
 
 unsafe extern "C" fn host_dispose_handle(h: ae::PF_Handle) {
-    // SAFETY: plug-ins only pass handles we gave them, once.
+    // SAFETY: the plug-in has finished with the handle.
     unsafe { dispose_handle(h) }
 }
 
 unsafe extern "C" fn host_get_handle_size(h: ae::PF_Handle) -> u64 {
-    // SAFETY: plug-ins only pass handles we gave them.
-    unsafe { block(h) }.map_or(0, |b| b.size as u64)
+    with_handle(h, |b| b.size as u64).unwrap_or_default()
 }
 
 unsafe extern "C" fn host_resize_handle(size: u64, h: *mut ae::PF_Handle) -> ae::PF_Err {
-    // SAFETY: `h` points to a handle we gave the plug-in.
-    let Some(b) = (unsafe { h.as_ref() }).and_then(|h| unsafe { block(*h) }) else {
+    // SAFETY: the caller passes a handle slot or null. Check the value in that slot.
+    let Some(&h) = (unsafe { h.as_ref() }) else {
         return ae::PF_Err_INVALID_CALLBACK as ae::PF_Err;
     };
-    let Some(mut bytes) = zeroed(size as usize) else {
-        return ae::PF_Err_OUT_OF_MEMORY as ae::PF_Err;
-    };
-    let keep = b.size.min(bytes.len());
-    bytes[..keep].copy_from_slice(&b.bytes()[..keep]);
-    // SAFETY: its own data, which is replaced below.
-    unsafe { free_data(b.data, b.size) };
-    b.data = into_data(bytes);
-    b.size = size as usize;
-    ae::PF_Err_NONE as ae::PF_Err
+    with_handle(h, |b| {
+        let Some(mut bytes) = zeroed(size as usize) else {
+            return ae::PF_Err_OUT_OF_MEMORY as ae::PF_Err;
+        };
+        let keep = b.size.min(bytes.len());
+        bytes[..keep].copy_from_slice(&b.bytes()[..keep]);
+        // SAFETY: its own data, which is replaced below.
+        unsafe { free_data(b.data, b.size) };
+        b.data = into_data(bytes);
+        b.size = size as usize;
+        ae::PF_Err_NONE as ae::PF_Err
+    })
+    .unwrap_or(ae::PF_Err_INVALID_CALLBACK as ae::PF_Err)
 }
 
 static HANDLE_SUITE: ae::PF_HandleSuite1 = ae::PF_HandleSuite1 {
@@ -11346,6 +11370,33 @@ pub(crate) mod tests {
         assert_eq!(chinese_pages()[1], SIMPLIFIED);
         let own = chinese_pages()[0];
         assert_eq!(to_platform_text(&names[1]), encoded(&names[1], own));
+    }
+
+    #[test]
+    fn host_handles_ignore_a_foreign_block_and_reject_a_disposed_handle() {
+        let mut byte = 17_u8;
+        let mut foreign = HandleBlock {
+            data: (&raw mut byte).cast(),
+            size: 1,
+        };
+        let mut h: ae::PF_Handle = (&raw mut foreign).cast();
+        // SAFETY: the foreign block is readable even without the ownership check.
+        // None of the callbacks should touch it or accept a handle after disposal.
+        unsafe {
+            assert!(host_lock_handle(h).is_null());
+            assert_eq!(host_get_handle_size(h), 0);
+            assert_ne!(host_resize_handle(8, &mut h), 0);
+            host_dispose_handle(h);
+            assert_eq!(byte, 17);
+            let mut own = host_new_handle(1);
+            assert!(!host_lock_handle(own).is_null());
+            host_unlock_handle(own);
+            host_dispose_handle(own);
+            assert!(host_lock_handle(own).is_null());
+            assert_eq!(host_get_handle_size(own), 0);
+            assert_ne!(host_resize_handle(1, &mut own), 0);
+            host_dispose_handle(own);
+        }
     }
 
     /// A handle of nothing has no address, and grows and goes like others.
