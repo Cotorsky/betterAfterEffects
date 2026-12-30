@@ -381,7 +381,9 @@
   }
   if (!windows) Object.assign(process, { getuid: () => user().uid, geteuid: () => user().uid, getgid: () => user().gid,
     getegid: () => user().gid, getgroups: () => [user().gid] });
-  lacks("process", process, "dlopen abort reallyExit" + (windows ? "" : " initgroups setgroups setegid seteuid setgid setuid"));
+  // A page that ends its own process comes back anew: "Force Reload" of panels made with bolt-cep.
+  process.abort = process.reallyExit = () => window.location.reload();
+  lacks("process", process, "dlopen" + (windows ? "" : " initgroups setgroups setegid seteuid setgid setuid"));
   lacks("os", os, "setPriority");
 
   // ---- fs ----
