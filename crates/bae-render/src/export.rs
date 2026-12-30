@@ -1098,6 +1098,45 @@ impl ExportFormat {
         )
     }
 
+    /// H.273 primaries, transfer and matrix codes for the current encoder.
+    fn movie_codes(self, space: &bae_color::ColorSpace) -> Option<[u8; 3]> {
+        use bae_color::{Chromaticities as C, TransferFunction as Curve};
+        let system = matches!(
+            self,
+            Self::H264 | Self::Hevc | Self::QuickTimeH264 | Self::QuickTimeHevc
+        );
+        let rgb = self == Self::QuickTimeAnimation;
+        if !(rgb || self.is_prores() || system && cfg!(any(windows, target_vendor = "apple"))) {
+            return None;
+        }
+        let gamut = space.gamut()?;
+        let primaries = if gamut == C::REC709 {
+            1
+        } else if gamut == C::REC2020 {
+            9
+        } else if gamut == C::P3_D65 && !(cfg!(windows) && system) {
+            12
+        } else {
+            return None;
+        };
+        let transfer = match space.transfer()? {
+            Curve::Rec709 | Curve::Gamma(2.4) => 1,
+            Curve::Srgb => 13,
+            Curve::Linear => 8,
+            Curve::Pq => 16,
+            Curve::Hlg => 18,
+            _ => return None,
+        };
+        let matrix = if rgb {
+            0
+        } else if primaries == 9 {
+            9
+        } else {
+            1
+        };
+        Some([primaries, transfer, matrix])
+    }
+
     /// The matrix RGB space describing the samples actually written.
     pub fn embedded_space(
         self,
@@ -1108,10 +1147,7 @@ impl ExportFormat {
         bits: Option<u8>,
     ) -> Option<bae_color::ColorSpace> {
         use bae_color::TransferFunction as Curve;
-        if !matches!(self, Self::Png | Self::Jpeg | Self::Tiff)
-            || working.ocio.is_some()
-            || !working.is_managed()
-        {
+        if working.ocio.is_some() || !working.is_managed() {
             return None;
         }
         let space = if preserve {
@@ -1128,6 +1164,10 @@ impl ExportFormat {
                 space
             }
         };
+        if !matches!(self, Self::Png | Self::Jpeg | Self::Tiff) {
+            self.movie_codes(&space)?;
+            return Some(space);
+        }
         space.gamut()?;
         match space.transfer()? {
             Curve::Linear | Curve::Gamma(_) | Curve::Srgb | Curve::Rec709 | Curve::Romm => {
@@ -1434,7 +1474,7 @@ pub struct ExportSettings {
     pub color_space: String,
     /// Keep working buffer values in color-managed projects.
     pub preserve_rgb: bool,
-    /// Embed the output RGB profile in supported still formats.
+    /// Embed the output RGB profile or the corresponding movie color tags.
     pub embed_profile: bool,
     /// RGB output profile outside OCIO. Empty means the working space.
     pub output_profile: String,
@@ -1543,6 +1583,26 @@ impl ExportSettings {
             self.bits,
         )?;
         rgb_profile(&space).map(Arc::from)
+    }
+
+    /// Keep the encoder's original HD/SD defaults unless the module requests
+    /// embedded color. Use the same matrix for encoding and for the tags.
+    #[cfg(feature = "media")]
+    fn tag_movie(&self, stage: &Stage, encode: &mut bae_media::EncodeSettings) {
+        if !self.embed_profile || self.alpha == ExportAlpha::AlphaOnly {
+            return;
+        }
+        let working = crate::input::project_working_space(stage);
+        if let Some(space) = self.format.embedded_space(
+            &working,
+            self.preserve_rgb,
+            &self.output_profile,
+            self.linear_light,
+            self.bits,
+        ) && let Some([p, t, m]) = self.format.movie_codes(&space)
+        {
+            encode.color = bae_media::ColorInfo::from_cicp(p, t, m, m == 0);
+        }
     }
 
     /// Preflight without building display LUTs on the UI thread.
@@ -2078,6 +2138,8 @@ impl Sink {
                 encode_settings(settings, float_project, &path, size, job.rate, first)?;
             if settings.format.is_image() {
                 encode.color.icc_profile = settings.image_profile(job.stage);
+            } else {
+                settings.tag_movie(job.stage, &mut encode);
             }
             if settings.format.is_quicktime() {
                 encode.start_timecode = start_timecode(job);
@@ -3533,8 +3595,7 @@ mod ahead_tests {
     #[cfg(feature = "media")]
     #[test]
     fn movie_tags_require_a_supported_space_and_output_format() {
-        let mut working = bae_color::WorkingSpace::default();
-        working.space = Some(bae_color::builtin::SRGB);
+        let working = bae_color::WorkingSpace::managed(bae_color::builtin::SRGB);
         let tags = |format: ExportFormat, name: &str| {
             format.embedded_space(&working, false, name, None, None)
         };
@@ -3542,6 +3603,59 @@ mod ahead_tests {
         assert!(tags(ExportFormat::QuickTimeAnimation, "image P3").is_some());
         assert!(tags(ExportFormat::ProRes, "Adobe RGB (1998)").is_none());
         assert!(tags(ExportFormat::Wav, "Rec.709 Gamma 2.4").is_none());
+    }
+
+    #[cfg(feature = "media")]
+    #[test]
+    fn movie_embedding_keeps_legacy_sd_and_hd_pixels_and_tags_by_default() {
+        let mut scene = crate::fixture::SceneBuilder::new();
+        let project = scene.prim("/project", "Project").unwrap();
+        let space = bae_model::Value::String("Rec.2020 Gamma 2.4".into());
+        scene.set(&project, "working_space", space).unwrap();
+        let stage = scene.stage();
+        for height in [480, 1080] {
+            let mut output = ExportSettings::new(ExportFormat::ProRes, "file.mov");
+            let mut settings = encode_settings(
+                &output,
+                false,
+                &output.path,
+                [640, height],
+                FrameRate::FPS_24,
+                0,
+            )
+            .unwrap();
+            let legacy = settings.clone();
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(settings, legacy);
+            assert_eq!(
+                output.output_transform(stage).unwrap(),
+                output_color(stage, false)
+            );
+            output.embed_profile = true;
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(9, 1, 9, false)
+            );
+            output.output_profile = "image P3".into();
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(12, 13, 1, false)
+            );
+            output.linear_light = Some(true);
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(12, 8, 1, false)
+            );
+            output.preserve_rgb = true;
+            output.tag_movie(stage, &mut settings);
+            assert_eq!(
+                settings.color,
+                bae_media::ColorInfo::from_cicp(9, 1, 9, false)
+            );
+        }
     }
 
     #[cfg(feature = "media")]
