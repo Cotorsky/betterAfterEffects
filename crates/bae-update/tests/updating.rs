@@ -1303,7 +1303,7 @@ mod mac {
     }
 
     /// Signed again after the Finder left its file there, it is BAE's own; with another program, or
-    /// one plug-in more, it is the user's.
+    /// one script more, it is the user's.
     #[test]
     fn a_changed_bundle_is_kept_beside_the_new_one() {
         let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
@@ -1318,8 +1318,7 @@ mod mac {
         std::fs::write(app.join("Contents/.DS_Store"), "x").unwrap();
         assert_eq!(place(&app).changed(), None);
         std::fs::remove_file(app.join(".DS_Store")).unwrap();
-        std::fs::create_dir(app.join("Contents/PlugIns")).unwrap();
-        std::fs::write(app.join("Contents/PlugIns/mine.txt"), "mine").unwrap();
+        std::fs::write(app.join("Contents/Resources/mine.jsx"), "mine").unwrap();
         run(
             "/usr/bin/codesign",
             &["--force", "--sign", "-", app.to_str().unwrap()],
@@ -1343,7 +1342,7 @@ mod mac {
         assert!(!said.contains("problem"), "{said}");
         computer.hears("step: it works");
         assert_eq!(place(&app).changed(), None);
-        assert!(!app.join("Contents/PlugIns").exists());
+        assert!(!app.join("Contents/Resources/mine.jsx").exists());
         let kept = computer.at("Applications/BAE 0.2.6 (changed)/BAE.app");
         assert!(contents(&kept) == before);
         run(
