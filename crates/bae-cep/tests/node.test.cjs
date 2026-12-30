@@ -655,7 +655,8 @@ test("net takes a socket file or a pipe where Node does", async () => {
 test("process.binding gives old packages what they read", () => {
   const load = page("win32", "C:\\CEP"), process = load("process");
   const util = process.binding("util");
-  assert.equal(process.binding("util"), util);
+  assert.notEqual(process.binding("util"), util);
+  assert.equal(process.binding("constants"), process.binding("constants"));
   assert.deepEqual([util.isDate(new Date()), util.isRegExp({}), util.isUint8Array(new Uint8Array(1)), util.isPromise(Promise.resolve())], [true, false, true, true]);
   const { os, fs: files } = process.binding("constants");
   assert.deepEqual([os.signals.SIGTERM, os.UV_UDP_REUSEADDR, files.O_RDONLY, files.S_IFDIR], [15, 4, 0, 16384]);

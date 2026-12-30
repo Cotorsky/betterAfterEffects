@@ -372,6 +372,26 @@ cU+HVbjocCNZJwXhVQIDAQAB
       }
       return all;
     }),
+    // What packages from before there was a public way to ask still read.
+    "process.binding": () => {
+      const { util: is, uv, constants, natives } = Object.fromEntries("util uv constants natives".split(" ").map(name => [name, process.binding(name)]));
+      return [is.isDate(new Date()), is.isRegExp({}), uv.errname(uv.UV_ENOENT), constants.os.signals.SIGTERM, constants.fs.O_RDONLY, typeof natives.fs, "express" in natives,
+        process.binding("util") === is, refused(() => process.binding("nothing"))];
+    },
+    // A socket file, on Windows a named pipe: how an extension's hidden server and its panels talk.
+    "net over a path": async () => {
+      const net = require("net"), at = windows ? "\\\\.\\pipe\\bae-check-" + process.pid : path.join(folder(), "s"), failed = async what => said((await once(what, "error"))[0]);
+      const nobody = await failed(net.connect(at)), server = net.createServer(peer => { peer.on("data", text => peer.write(String(text).toUpperCase())); });
+      server.listen(at);
+      await once(server, "listening");
+      const taken = await failed(net.createServer().listen(at)), one = net.connect({ path: at });
+      await once(one, "connect");
+      one.write("both ways");
+      const answer = String((await once(one, "data"))[0]), address = server.address() === at;
+      one.destroy();
+      await new Promise(resolve => server.close(resolve));
+      return [nobody, taken, address, answer, one.remoteAddress === undefined, await failed(net.connect(at))];
+    },
     "after a wait": async () => { const { AsyncLocalStorage } = require("async_hooks"), s = new AsyncLocalStorage(); return [s.run(7, () => s.getStore()), s.getStore()]; },
   };
 

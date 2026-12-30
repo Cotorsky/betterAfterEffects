@@ -1791,6 +1791,8 @@
   const bound = new Map();
   process.binding = function binding(module) {
     module = String(module);
+    // (Of this one Node makes a new one each time.)
+    if (module === "util") return bindings.util();
     if (!bound.has(module)) {
       const own = Object.prototype.hasOwnProperty;
       if (!own.call(inside, module) && !own.call(bindings, module)) throw new Error("No such module: " + module);
