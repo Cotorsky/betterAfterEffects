@@ -1550,10 +1550,14 @@ fn param_row(
                 .auto_tone
                 .as_ref()
                 .is_some_and(|(stamp, _)| stamp.0 == *effect);
-            if ui
-                .add_enabled(!(disabled || param.id == 18 && busy), button)
-                .clicked()
-            {
+            let response = ui.add_enabled(!(disabled || param.id == 18 && busy), button);
+            let clicked = response.clicked();
+            if param.id == 18 {
+                response.on_hover_text(tr(
+                    "Estimated from the current frame. Results may differ from After Effects.",
+                ));
+            }
+            if clicked {
                 if param.id == 18 {
                     let mut s = session.lock();
                     s.histogram = None;

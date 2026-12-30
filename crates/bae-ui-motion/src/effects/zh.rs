@@ -2,6 +2,10 @@
 //! see `bae_ui::i18n`; AE's Simplified Chinese UI terms).
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "Estimated from the current frame. Results may differ from After Effects.",
+        "按当前帧估算，和 AE 的结果可能不同。",
+    ),
     ("Could not analyze the current frame.", "无法分析当前帧。"),
     (
         "Click to select, Shift-click to add, Alt-click to remove",
