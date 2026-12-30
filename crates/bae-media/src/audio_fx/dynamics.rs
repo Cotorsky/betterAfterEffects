@@ -13,7 +13,7 @@ pub(super) struct Compressor {
     level: [f64; 2],
     gain: [f64; 2],
     threshold: f64,
-    width: f64,
+    inverse_width: f64,
     slope: f64,
     attack: f64,
     release: f64,
@@ -28,7 +28,7 @@ impl Processor for Compressor {
         self.slope = 1. - 1. / p[1].max(0.4);
         // AE specifies the width as attenuation. In particular zero dB
         // selects a full unit of linear amplitude, not a hard knee.
-        self.width = 10_f64.powf(-p[2] / 20.);
+        self.inverse_width = 10_f64.powf(p[2] / 20.);
         self.attack = smoothing(p[3], rate);
         self.release = smoothing(p[4], rate);
         self.auto = p[5] >= 0.5;
@@ -47,7 +47,14 @@ impl Processor for Compressor {
                 // In the measured release ramp a drop of 0.3 or more
                 // releases in 10 ms, tending to 500 ms as the gap closes.
                 let ms = (500. - (490. / 0.3) * drop).max(10.);
-                smoothing(ms, rate)
+                let n = ms * (f64::from(rate) * 0.001);
+                // [2/2] Pade approximation of exp(-1/n). At 8 kHz and
+                // above n >= 80, so the absolute error is below 5e-13.
+                if n >= 80. {
+                    1. - (12. * n) / (12. * n * n + 6. * n + 1.)
+                } else {
+                    smoothing(ms, rate)
+                }
             } else {
                 self.release
             };
@@ -56,10 +63,11 @@ impl Processor for Compressor {
             let over = level - self.threshold;
             // Keep the measured jump at the upper edge. The inner branch
             // sets the gain directly, the outer one compresses the excess.
-            let reduction = if over > self.width * 0.5 {
+            let position = over * self.inverse_width;
+            let reduction = if position > 0.5 {
                 over / level
             } else {
-                (over / self.width + 0.5).max(0.).powi(2)
+                (position + 0.5).max(0.).powi(2)
             };
             let target = 1. - self.slope * reduction;
             self.gain[c] += 0.1 * (target - self.gain[c]);
