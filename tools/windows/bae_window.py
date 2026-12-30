@@ -127,16 +127,16 @@ def tap(at):
     U.mouse_event(4, 0, 0, 0, 0)
 
 
-def click(x, y, times=1):
+def click(x, y, times=1, right=False):
     # From somewhere else, as a hand does: where the pointer is already nothing tells a window that it is there.
     U.SetCursorPos(int(x) + 40, int(y) - 40)
     time.sleep(0.05)
     U.SetCursorPos(int(x), int(y))
     time.sleep(0.15)
     for _ in range(times):
-        U.mouse_event(2, 0, 0, 0, 0)
+        U.mouse_event(8 if right else 2, 0, 0, 0, 0)
         time.sleep(0.04)
-        U.mouse_event(4, 0, 0, 0, 0)
+        U.mouse_event(16 if right else 4, 0, 0, 0, 0)
         time.sleep(0.04)
     time.sleep(0.3)
 
