@@ -1406,6 +1406,35 @@ fn percent_decode(text: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Frames that nobody took what they drew from, as while an edge of the window is dragged: only
+    /// the last one's places are there, and what was chosen in any of them.
+    #[test]
+    fn a_frame_has_its_own_places_only() {
+        let frame = Frame::default();
+        let place = |x: f32| Placement {
+            panel: "cep.a".into(),
+            key: "cep.a".into(),
+            rect: egui::Rect::from_min_size(egui::pos2(x, 0.0), egui::vec2(100.0, 50.0)),
+            over: Vec::new(),
+            inert: false,
+            viewport: egui::ViewportId::ROOT,
+        };
+        for x in [10.0, 20.0, 30.0] {
+            frame.begin();
+            frame.drawn.lock().unwrap().placements.push(place(x));
+        }
+        let chosen = ("cep.a".into(), "one".to_owned(), "One".to_owned());
+        frame.drawn.lock().unwrap().chosen.push(chosen);
+        frame.begin();
+        frame.drawn.lock().unwrap().placements.push(place(40.0));
+        assert_eq!(frame.placements(), [place(40.0)]);
+        let drawn = frame.take();
+        assert_eq!(
+            (drawn.placements, drawn.chosen.len()),
+            (vec![place(40.0)], 1)
+        );
+    }
+
     /// AE 26.2.1: a panel of 420 × 300 and one of 900 × 600 both open with a page of 636 × 453.
     #[test]
     fn panels_open_at_one_size_the_first_time() {

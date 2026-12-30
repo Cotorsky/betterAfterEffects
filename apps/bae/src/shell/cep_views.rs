@@ -314,7 +314,14 @@ impl CepViews {
         before: impl FnOnce(),
     ) -> usize {
         let mut moves: Vec<(&PanelId, Shown)> = Vec::new();
-        for placement in placements {
+        for (n, placement) in placements.iter().enumerate() {
+            // (A pass egui did again: the last one counts.)
+            if placements[n + 1..]
+                .iter()
+                .any(|p| p.panel == placement.panel)
+            {
+                continue;
+            }
             let seen = self.views.get(&placement.panel).filter(|view| {
                 view.parent == placement.viewport && view.shown.as_ref().is_some_and(|s| s.visible)
             });
