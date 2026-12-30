@@ -1606,6 +1606,27 @@ impl FrameCall {
         module.data_at(index, Some(keys), t, now).ok()
     }
 
+    /// Arbitrary data `index` now, or at layer seconds `t`, in a handle of its own that the
+    /// plug-in has made ([`Self::take_back`]): what a value of its stream holds.
+    pub(crate) fn copy_of_data(&self, index: usize, t: Option<f64>) -> Option<ae::PF_ArbitraryH> {
+        if let Some(made) = t.and_then(|t| self.data_at(index, t)) {
+            return Some(made);
+        }
+        // SAFETY: null, or the module that made this and outlives it.
+        let module = unsafe { self.module.as_ref() }?;
+        // SAFETY: the caller asks for one that is arbitrary data.
+        let now = unsafe { self.defs.get(index)?.u.arb_d.value };
+        (!now.is_null()).then(|| module.copy(index, now))?
+    }
+
+    /// Has the plug-in dispose of `handle`, a copy of its data `index`.
+    pub(crate) fn take_back(&self, index: usize, handle: ae::PF_ArbitraryH) {
+        // SAFETY: null, or the module that made this and outlives it.
+        if let Some(module) = unsafe { self.module.as_ref() } {
+            module.dispose_arbitrary(vec![(index, handle)]);
+        }
+    }
+
     /// The frame's layer seconds.
     fn now(&self) -> f64 {
         f64::from(self.when.at.time) / f64::from(self.when.at.scale.max(1))
@@ -5816,6 +5837,22 @@ impl Module {
         Ok(handle)
     }
 
+    /// Parameter `index`'s data `handle` once more, by the plug-in's own hand as in AE; of one
+    /// that has none for that, from what it packs.
+    fn copy(&self, index: usize, handle: ae::PF_ArbitraryH) -> Option<ae::PF_ArbitraryH> {
+        let mut copy: ae::PF_ArbitraryH = std::ptr::null_mut();
+        let done = self.arbitrary(index, ae::PF_Arbitrary_COPY_FUNC as u32, |e, refcon| {
+            e.u.copy_func_params.refconPV = refcon;
+            e.u.copy_func_params.src_arbH = handle;
+            e.u.copy_func_params.dst_arbPH = &mut copy;
+        });
+        if done.is_err() || copy.is_null() {
+            let flat = self.flatten(index, handle).ok()?;
+            copy = self.unflatten(index, &flat).ok()?;
+        }
+        (!copy.is_null()).then_some(copy)
+    }
+
     /// Parameter `index`'s data at layer seconds `t`, in a new handle: between
     /// two keyframes what the plug-in makes of them, as in AE, which knows
     /// nothing of what is in it; else theirs, or `now` where it has none.
@@ -6371,9 +6408,9 @@ impl Module {
         let (at, scale) = (when.at, when.scale);
         let mut in_data = self.in_data(call);
         // SAFETY: the caller's call has its frame.
-        let (input, shutter) = unsafe {
+        let (input, whole, shutter) = unsafe {
             let frame = (*call).frame.as_ref().unwrap();
-            (frame.input, frame.shutter)
+            (frame.input, frame.whole_rect(), frame.shutter)
         };
         layer_in_data(
             &mut in_data,
@@ -6390,12 +6427,13 @@ impl Module {
             let part = |degrees: f64| (degrees / 360.0 * 65536.0).round() as ae::PF_Fixed;
             (in_data.shutter_angle, in_data.shutter_phase) = (part(angle), part(phase));
         }
-        // Where the layer's corner is in an input that effects before made larger. SmartFX
-        // have that from the rectangles: AE 26.2.1 says 0, 0 to them after a Motion Tile too,
-        // and one that got both laid its dots out from another place (S_WipeDots).
+        // Where the layer's corner is in an input that effects before made larger, also outside
+        // of it (AE 26.2.1, after Basic 3D: -133, 87). SmartFX have that from the rectangles:
+        // AE says 0, 0 to them after a Motion Tile too, and one that got both laid its dots out
+        // from another place (S_WipeDots).
         if !self.smart() {
-            in_data.pre_effect_source_origin_x = (-input.origin_x).max(0);
-            in_data.pre_effect_source_origin_y = (-input.origin_y).max(0);
+            in_data.pre_effect_source_origin_x = -whole.left;
+            in_data.pre_effect_source_origin_y = -whole.top;
         }
         in_data
     }
@@ -8362,6 +8400,8 @@ pub(crate) mod tests {
     /// What [`own_data`] saw: its data now and a second later; then how many
     /// handles it made and gave back.
     static DATA: std::sync::Mutex<([f64; 2], [i32; 2])> = std::sync::Mutex::new(([0.0; 2], [0; 2]));
+    /// The same data by its stream.
+    static STREAMED: std::sync::Mutex<[f64; 2]> = std::sync::Mutex::new([0.0; 2]);
 
     /// An effect with one number of its own that only it can read: arbitrary
     /// data, a handle at the number, kept as its bytes.
@@ -8429,6 +8469,28 @@ pub(crate) mod tests {
                         value
                     });
                     DATA.lock().unwrap().0 = seen;
+                    let name = ae::kAEGPStreamSuite;
+                    let suite = acquired(name, ae::kAEGPStreamSuiteVersion6 as u32).unwrap();
+                    let suite = &*suite.cast::<ae::AEGP_StreamSuite6>();
+                    let mut h = std::ptr::null_mut();
+                    let get = suite.AEGP_GetNewEffectStreamByIndex.unwrap();
+                    assert_eq!(get(0, i.effect_ref.cast(), 1, &mut h), 0);
+                    let streamed = [0, 30].map(|later| {
+                        let mut v: ae::AEGP_StreamValue2 = std::mem::zeroed();
+                        let time = ae::A_Time {
+                            value: i.current_time + later,
+                            scale: i.time_scale,
+                        };
+                        let mode = ae::AEGP_LTimeMode_LayerTime as ae::AEGP_LTimeMode;
+                        let read = suite.AEGP_GetNewStreamValue.unwrap();
+                        assert_eq!(read(0, h, mode, &time, 0, &mut v), 0);
+                        let value = of(v.val.arbH.cast());
+                        assert_eq!(suite.AEGP_DisposeStreamValue.unwrap()(&mut v), 0);
+                        assert!(v.val.arbH.is_null());
+                        value
+                    });
+                    assert_eq!(suite.AEGP_DisposeStream.unwrap()(h), 0);
+                    *STREAMED.lock().unwrap() = streamed;
                 }
                 _ => {}
             }
@@ -8508,6 +8570,9 @@ pub(crate) mod tests {
         ] {
             let got = told(time);
             assert!(near(got, want), "at frame {time}: {got:?}, not {want:?}");
+            // By its stream as AE 26.2.1 has it: a copy, never nothing.
+            let got = *STREAMED.lock().unwrap();
+            assert!(near(got, want), "the stream at {time}: {got:?}");
         }
         let [made, back] = DATA.lock().unwrap().1;
         assert_eq!(made - back, 1, "all but the default, of {made}");
@@ -10288,13 +10353,15 @@ pub(crate) mod tests {
             .unwrap();
         // The masks leave the two pixels in the middle of the second row of 4 x 2.
         let (mut input, mut out) = ([7u8; 2 * 4], [9u8; 4 * 2 * 4]);
-        let world = |pixels, origin: [i32; 2], [width, height]: [u32; 2]| World {
-            width,
-            height,
-            depth: Depth::Eight,
-            origin,
-            pixels,
-        };
+        fn world(pixels: &mut [u8], origin: [i32; 2], [width, height]: [u32; 2]) -> World<'_> {
+            World {
+                width,
+                height,
+                depth: Depth::Eight,
+                origin,
+                pixels,
+            }
+        }
         let drawn = module.render(
             &mut instance,
             &when,
@@ -10307,7 +10374,6 @@ pub(crate) mod tests {
             &mut world(&mut out[..], [0, 0], [4, 2]),
         );
         drawn.unwrap();
-        module.forget(instance);
         let red: Vec<_> = out.chunks(4).map(|p| p[1]).collect();
         assert_eq!(red, [0, 0, 0, 0, 0, 7, 7, 0]);
         let given = std::mem::take(&mut *GIVEN.lock().unwrap());
@@ -10318,6 +10384,27 @@ pub(crate) mod tests {
         };
         assert_eq!(of(ae::PF_Cmd_FRAME_SETUP as u32), layer(false));
         assert_eq!(of(ae::PF_Cmd_RENDER as u32), layer(true));
+
+        // In what an effect before moved to the right and up the layer's corner is outside: to
+        // the left, and a row down.
+        let (mut input, mut out) = ([7u8; 4 * 2 * 4], [9u8; 4 * 2 * 4]);
+        let drawn = module.render(
+            &mut instance,
+            &when,
+            &[],
+            &mut world(&mut input[..], [1, -1], [4, 2]),
+            &mut [],
+            &mut [],
+            &[],
+            &FrameContext::default(),
+            &mut world(&mut out[..], [1, -1], [4, 2]),
+        );
+        drawn.unwrap();
+        module.forget(instance);
+        assert_eq!(out, input);
+        let given = std::mem::take(&mut *GIVEN.lock().unwrap());
+        let corners: Vec<_> = given.iter().map(|(_, given)| given.3).collect();
+        assert_eq!(corners, [[-1, 1]; 2]);
     }
 
     /// A simulation reads the layer of a layer parameter at every step up to
