@@ -2895,6 +2895,40 @@ fn properties_are_named_and_ordered_as_in_after_effects() {
     assert_eq!(ours.len(), theirs.len());
 }
 
+/// `JSON` is there as in an AE whose Libraries or Learn panel has loaded json2.js, and a script may
+/// put its own in its place: the application's objects do not read theirs.
+#[test]
+fn scripts_have_json_and_may_replace_it() {
+    let mut fx = Fx::new();
+    let report = fx.script(
+        r#"
+        var o = { a: [1, undefined, "x"], when: new Date(1700000000000), f: function () {}, n: 0.1 };
+        var said = [JSON.stringify(o), JSON.stringify(o, null, 2), JSON.stringify(o, ["a"], "-"),
+            JSON.stringify(o.a, function (k, v) { return v === 1 ? 2 : v; }), JSON.stringify([], null, 4),
+            JSON.parse('{"a":[1,2]}', function (k, v) { return v === 1 ? undefined : v; }).a.toSource()];
+        try { JSON.parse("{a:1}"); } catch (e) { said.push(e.name); }
+        JSON = { stringify: function () { return "mine"; } }; Map = Set = 0;
+        var comp = app.project.items.addComp("JSON", 100, 50, 1, 2, 25);
+        comp.layers.addText("t").property("Source Text").setValue(new TextDocument("words"));
+        said.push(JSON.stringify(1), app.project.item(1).layer(1).property("Source Text").value.text);
+        said;"#,
+        json!({}),
+    );
+    assert_eq!(report.error, None);
+    let expected = json!([
+        r#"{"a":[1,null,"x"],"when":"2023-11-14T22:13:20Z","n":0.1}"#,
+        "{\n  \"a\": [\n    1,\n    null,\n    \"x\"\n  ],\n  \"when\": \"2023-11-14T22:13:20Z\",\n  \"n\": 0.1\n}",
+        "{\n-\"a\": [\n--1,\n--null,\n--\"x\"\n-]\n}",
+        r#"[2,null,"x"]"#,
+        "[]",
+        "[undefined, 2]",
+        "SyntaxError",
+        "mine",
+        "words",
+    ]);
+    assert_eq!(report.result, expected);
+}
+
 /// AE's functions without an object, with what AE 26.2.1 answers.
 #[test]
 fn global_functions_answer_as_in_after_effects() {

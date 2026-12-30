@@ -3925,7 +3925,7 @@ impl Shell {
         }
         let path = loaded.extension.script_path.as_ref();
         let session = path
-            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|p| bae_script::read_file(p).ok())
             .and_then(|source| bae_script::target_engine(&source))
             .unwrap_or_else(|| "main".to_owned());
         if let Some(path) = path {

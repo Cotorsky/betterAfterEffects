@@ -39,12 +39,14 @@ pub mod jsxbin;
 mod lists;
 mod native;
 mod panel_program;
+mod script_file;
 mod sessions;
 mod text_ranges;
 pub use interactive::{ScriptWindow, ScriptWindows, TOO_MANY_TASKS, go_on};
 #[doc(hidden)]
 pub use native::COLLECT_ALWAYS;
 pub use panel_program::PanelProgram;
+pub use script_file::{read_file, read_files_with};
 pub use sessions::{ScriptSessions, target_engine};
 
 pub use engine::{CompiledModule, prepare_module, prewarm};

@@ -176,6 +176,12 @@ fn call_system(command: &str) -> Result<Value> {
     Ok(json!(String::from_utf8_lossy(&said)))
 }
 
+/// The text of a file in the encoding it says it has, or else the system's.
+pub(crate) fn text_of(bytes: &[u8]) -> String {
+    let read = text::read(bytes, &Value::Null);
+    read["text"].as_str().unwrap_or_default().to_owned()
+}
+
 /// Length and time of a file, if it is there.
 type FileStamp = Option<(u64, Option<std::time::SystemTime>)>;
 
