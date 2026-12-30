@@ -958,8 +958,13 @@ mod tests {
             }],
             controls: ParamControls::new(),
             message: String::new(),
+            is_error: false,
             quiet: false,
             ui: None,
+            asks_dialog: false,
+            refused: false,
+            refresh: false,
+            sound: Vec::new(),
         };
         (stage, commands, user, changes)
     }

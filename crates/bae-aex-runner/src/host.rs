@@ -2698,6 +2698,7 @@ const NO_DEVICE: ae::A_u_long = ae::A_u_long::MAX;
 struct GpuSetup {
     data: usize,
     framework: ae::PF_GPU_Framework,
+    device: &'static crate::gpu::Device,
 }
 
 /// A float world (ARGB) as tightly packed GPU rows (BGRA float).
@@ -7151,55 +7152,61 @@ impl Module {
                 {
                     return None;
                 }
-                let device = crate::gpu::device()?;
-                let framework = device.framework();
-                let mut input = ae::PF_GPUDeviceSetupInput {
-                    what_gpu: framework,
-                    device_index: 0,
-                };
-                let mut output = ae::PF_GPUDeviceSetupOutput {
-                    gpu_data: std::ptr::null_mut(),
-                };
-                let mut extra = ae::PF_GPUDeviceSetupExtra {
-                    input: &mut input,
-                    output: &mut output,
-                };
-                let mut call = Call::default();
-                let mut in_data = self.in_data(&mut call);
-                match self.run(
-                    ae::PF_Cmd_GPU_DEVICE_SETUP as u32,
-                    "GPU_DEVICE_SETUP",
-                    &mut in_data,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    (&raw mut extra).cast(),
-                ) {
-                    Ok(out)
-                        if out.out_flags2 as u32
-                            & ae::PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 as u32
-                            != 0 =>
-                    {
-                        eprintln!(
-                            "bae-aex-runner: {} renders on the GPU ({})",
-                            self.descriptor.name,
-                            crate::gpu::framework_name(framework)
-                        );
-                        Some(GpuSetup {
-                            data: output.gpu_data as usize,
-                            framework,
-                        })
-                    }
-                    Ok(_) => {
-                        eprintln!("bae-aex-runner: the plug-in does not render on this GPU");
-                        None
-                    }
-                    Err(e) => {
-                        eprintln!("bae-aex-runner: {e}");
-                        None
-                    }
-                }
+                let directx =
+                    self.out_flags2 & ae::PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING as u32 != 0;
+                crate::gpu::offered(directx).find_map(|device| self.gpu_on(device))
             })
             .as_ref()
+    }
+
+    /// [`Self::gpu`] on `device`; `None`: the plug-in does not take it.
+    fn gpu_on(&self, device: &'static crate::gpu::Device) -> Option<GpuSetup> {
+        crate::gpu::take(device);
+        let framework = device.framework();
+        let mut input = ae::PF_GPUDeviceSetupInput {
+            what_gpu: framework,
+            device_index: 0,
+        };
+        let mut output = ae::PF_GPUDeviceSetupOutput {
+            gpu_data: std::ptr::null_mut(),
+        };
+        let mut extra = ae::PF_GPUDeviceSetupExtra {
+            input: &mut input,
+            output: &mut output,
+        };
+        let mut call = Call::default();
+        let mut in_data = self.in_data(&mut call);
+        match self.run(
+            ae::PF_Cmd_GPU_DEVICE_SETUP as u32,
+            "GPU_DEVICE_SETUP",
+            &mut in_data,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            (&raw mut extra).cast(),
+        ) {
+            Ok(out)
+                if out.out_flags2 as u32 & ae::PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 as u32 != 0 =>
+            {
+                eprintln!(
+                    "bae-aex-runner: {} renders on the GPU ({})",
+                    self.descriptor.name,
+                    crate::gpu::framework_name(framework)
+                );
+                Some(GpuSetup {
+                    data: output.gpu_data as usize,
+                    framework,
+                    device,
+                })
+            }
+            Ok(_) => {
+                eprintln!("bae-aex-runner: the plug-in does not render on this GPU");
+                None
+            }
+            Err(e) => {
+                eprintln!("bae-aex-runner: {e}");
+                None
+            }
+        }
     }
 
     /// SMART_RENDER_GPU: the frame's worlds as GPU worlds (BGRA float)
@@ -7219,7 +7226,8 @@ impl Module {
             code: ae::PF_Err_INTERNAL_STRUCT_DAMAGED as i32,
             message: e,
         };
-        let device = crate::gpu::device().ok_or_else(|| gpu_error("no GPU".into()))?;
+        let device = setup.device;
+        crate::gpu::take(device);
         // SAFETY: as the caller accepts.
         let frame = unsafe { &mut *frame };
         let mut made: Vec<ae::PF_EffectWorld> = Vec::new();

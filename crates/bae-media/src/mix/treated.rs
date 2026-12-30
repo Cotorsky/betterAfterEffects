@@ -197,6 +197,9 @@ impl Engine {
     }
 }
 
+/// The engine back from its thread, with what it made from this sample on.
+type Ahead = (Engine, i64, Result<Vec<f32>, MediaError>);
+
 /// [`Engine`], and what it made.
 pub(super) struct Treated {
     /// `None`: it is at work ([`Self::ahead`]).
@@ -209,7 +212,7 @@ pub(super) struct Treated {
     rate: u32,
     /// The next second is made while this one plays.
     pub live: bool,
-    ahead: Option<Receiver<(Engine, i64, Result<Vec<f32>, MediaError>)>>,
+    ahead: Option<Receiver<Ahead>>,
     content: String,
     out: Vec<f32>,
 }
@@ -374,7 +377,9 @@ impl Treated {
 mod tests {
     use super::super::AudioMix;
     use super::*;
-    use crate::audio_fx::outside::{Before, Found, SoundEffects, set_sound_effects};
+    use crate::audio_fx::outside::{
+        Before, Found, SoundEffect, SoundEffects, set_sound_effects,
+    };
     use bae_model::{AuthorId, CommandRegistry, PrimPath, Stage, Value};
     use parking_lot::Mutex;
     use serde_json::json;

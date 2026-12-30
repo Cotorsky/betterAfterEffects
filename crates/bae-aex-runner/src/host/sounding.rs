@@ -127,7 +127,7 @@ impl Module {
         data.total_sampL = block.total.min(i64::from(i32::MAX)) as _;
         data.src_snd = nothing;
         let null = std::ptr::null_mut::<c_void>();
-        let mut run = |cmd: u32, name, data: &mut ae::PF_InData, list: &mut [_], out| {
+        let run = |cmd: u32, name, data: &mut ae::PF_InData, list: &mut [_], out| {
             let done = self.run_with(cmd, name, data, list.as_mut_ptr(), null.cast(), null, out)?;
             data.sequence_data = done.sequence_data;
             Ok::<_, Error>(done)

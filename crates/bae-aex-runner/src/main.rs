@@ -831,9 +831,10 @@ impl State {
                 }
                 Err(e) => Reply::Failed(e.to_string()),
             },
-            Request::Dialog { .. } | Request::DialogPixels { .. } | Request::Picked(_) => {
-                Reply::Failed("unexpected dialog request".into())
-            }
+            Request::Dialog { .. }
+            | Request::DialogPixels { .. }
+            | Request::Picked(_)
+            | Request::SoundIs(_) => Reply::Failed("unexpected dialog request".into()),
             Request::Answer(_) => Reply::Failed("an answer to no question".into()),
             Request::Render {
                 instance,
