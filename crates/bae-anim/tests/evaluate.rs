@@ -465,7 +465,7 @@ fn a_shutter_sample_has_what_it_is_for() {
     );
     let [carrier, child, words, idle] = [0, 1, 2, 3].map(|i| (&some.layers[i], &all.layers[i]));
     assert_eq!(child.0.world_matrix, child.1.world_matrix);
-    assert_eq!(child.0.transform.rotation, 60.5);
+    assert_eq!(child.0.transform.rotation.z, 60.5);
     // Its parent is where it is then, asked for or not.
     assert_eq!(carrier.0.world_matrix, carrier.1.world_matrix);
     assert_eq!(
@@ -473,8 +473,8 @@ fn a_shutter_sample_has_what_it_is_for() {
         (&words.1.text, words.1.world_matrix)
     );
     assert!(words.0.text.is_some());
-    assert_eq!(idle.0.transform.rotation, 0.0);
-    assert_ne!(idle.1.transform.rotation, 0.0);
+    assert_eq!(idle.0.transform.rotation.z, 0.0);
+    assert_ne!(idle.1.transform.rotation.z, 0.0);
     assert!(!some.circular);
 }
 
