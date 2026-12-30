@@ -229,10 +229,14 @@ impl TimelinePanel {
                     });
                 }
             }
-            // A marker intercepts the background click. Do not leave an
-            // unrelated layer armed for Clear after a click on the marker.
-            if resp.clicked() {
-                session.lock().deselect_all();
+            // Keep the layer selection intact. The marker is the target of
+            // the click, not a request to act on those layers.
+            if resp.clicked() && owner != &info.path {
+                let mut s = session.lock();
+                s.selected_groups = vec![format!("{}#marker", m.path)];
+                s.selected_props.clear();
+                s.selected_keys.clear();
+                s.selected_effects.clear();
             }
             if bae_ui::clicks::double_clicked(&resp) && !pinned {
                 session.lock().key_dialog = MarkerDialog::edit(stage, info, &m.path)

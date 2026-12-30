@@ -96,6 +96,11 @@ impl Command for EditStyles {
             let path = child(layer, styles::PRIM)?;
             match &p.operation {
                 Operation::Remove { styles: tokens } => {
+                    if !tx.stage().has_prim(&path)
+                        && let Some(source) = styles::effective_styles(tx.stage(), layer)
+                    {
+                        copy_source(tx, layer, &path, &source)?;
+                    }
                     // Styles share a prim. Each owns one block of 100 parameter
                     // IDs, including imported values not shown in the timeline.
                     for token in tokens {

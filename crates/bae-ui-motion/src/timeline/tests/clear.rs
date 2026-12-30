@@ -234,9 +234,75 @@ fn layer_marker() {
     h.session().lock().set_time(&info, Time::ONE_SECOND);
     let mut tl = h.bars();
     h.apply(&h.action(&mut tl, Invocation::new(ids::ADD_MARKER)));
+    let other = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
+    let selected = vec![layer.clone(), other];
+    h.session().lock().selected_layers = selected.clone();
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     let marker = markers(&h, &layer).remove(0).0;
     let pos = marker_pos(&tl, &marker);
     h.click(&mut tl, pos, Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_layers, selected);
     clear(&mut h, &mut tl, &layer);
+    assert_eq!(h.session().lock().selected_layers, selected);
+}
+
+#[test]
+fn psd_style_is_removed_from_one_instance_and_undo_restores_inheritance() {
+    use bae_interop_psd::{format::PsdFile, import::describe};
+    use bae_model::psd::{LayerImage, LayerKey};
+    let mut h = H::new();
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../bae-interop-psd/tests/fixtures/art.psd");
+    let parsed = PsdFile::from_bytes(&std::fs::read(&file).unwrap()).unwrap();
+    let mut doc = describe(&parsed).unwrap();
+    let key = LayerKey::Id(2);
+    let base = doc
+        .layers
+        .iter_mut()
+        .filter_map(|l| l.children.as_mut())
+        .flatten()
+        .find(|l| l.key == key)
+        .unwrap();
+    base.styles.insert(300, Value::Bool(true));
+    let selection = LayerImage {
+        key,
+        canvas: true,
+        mask: Default::default(),
+    };
+    let item = h.run(
+        "item.import_photoshop",
+        json!({
+            "file": file, "document": doc, "kind": "footage", "selection": selection,
+            "editable": false, "ignore_styles": false, "fps": 30.0
+        }),
+    );
+    let params = json!({"comp": h.comp, "kind": "footage", "source": item});
+    let layer = path(&h.run("layer.create", params.clone())["path"]);
+    let other = path(&h.run("layer.create", params)["path"]);
+    let source = layer_styles::source_styles(&h.stage, &layer).unwrap();
+    let local = layer.child(layer_styles::PRIM).unwrap();
+    assert!(!h.stage.has_prim(&local));
+    group(
+        &mut h,
+        &layer,
+        &["styles"],
+        &format!("{layer}#styles#outerGlow"),
+    );
+    assert_eq!(
+        layer_styles::effective_styles(&h.stage, &layer).as_ref(),
+        Some(&local)
+    );
+    assert!(query::attr_spec(&h.stage, &local, &param_attr(300)).is_none());
+    assert!(query::attr_spec(&h.stage, &local, &param_attr(106)).is_some());
+    assert_eq!(
+        layer_styles::effective_styles(&h.stage, &other).as_ref(),
+        Some(&source)
+    );
+    assert!(query::attr_spec(&h.stage, &source, &param_attr(300)).is_some());
+    h.undo();
+    assert!(!h.stage.has_prim(&local));
+    assert_eq!(
+        layer_styles::effective_styles(&h.stage, &layer),
+        Some(source)
+    );
 }
