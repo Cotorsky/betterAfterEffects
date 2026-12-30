@@ -514,6 +514,7 @@ mod system {
             space: Ref,
             info: u32,
         ) -> *mut c_void;
+        fn CGContextSetInterpolationQuality(context: *mut c_void, quality: i32);
         fn CGContextDrawImage(context: *mut c_void, rect: Rect, image: Ref);
     }
 
@@ -563,6 +564,8 @@ mod system {
             } else {
                 0
             };
+            let full = photo && room.is_none() && !probe;
+            let mut orientation = crate::Orientation::default();
             let original = if let Some(room) = room {
                 room
             } else {
@@ -580,11 +583,10 @@ mod system {
                     number(kCGImagePropertyPixelHeight)?,
                 );
                 crate::still::check_dimensions(path, w.into(), h.into()).ok()?;
-                if matches!(number(kCGImagePropertyOrientation), Some(5..=8)) {
-                    [h, w]
-                } else {
-                    [w, h]
-                }
+                let tag = number(kCGImagePropertyOrientation).unwrap_or(1);
+                orientation = crate::Orientation::exif(tag);
+                let (w, h) = orientation.size(w, h);
+                [w, h]
             };
             let side = original[0].max(original[1]) as i32;
             let side = Owned::new(CFNumberCreate(null(), INT, (&raw const side).cast()))?;
@@ -594,9 +596,9 @@ mod system {
                 kCGImageSourceCreateThumbnailFromImageAlways
             };
             let keys = [
+                kCGImageSourceShouldCache,
                 thumbnail,
                 kCGImageSourceThumbnailMaxPixelSize,
-                kCGImageSourceShouldCache,
                 kCGImageSourceCreateThumbnailWithTransform,
             ];
             let transform = if photo {
@@ -604,16 +606,19 @@ mod system {
             } else {
                 kCFBooleanFalse
             };
-            let values = [kCFBooleanTrue, side.0, kCFBooleanFalse, transform];
+            let values = [kCFBooleanFalse, kCFBooleanTrue, side.0, transform];
             let options = Owned::new(CFDictionaryCreate(
                 null(),
                 keys.as_ptr(),
                 values.as_ptr(),
-                keys.len() as isize,
+                if full { 1 } else { keys.len() as isize },
                 &raw const kCFTypeDictionaryKeyCallBacks,
                 &raw const kCFTypeDictionaryValueCallBacks,
             ))?;
-            let picture = if probe {
+            let picture = if full {
+                // A transformed ImageIO thumbnail can resample chroma even at 1:1.
+                Owned::new(CGImageSourceCreateImageAtIndex(file.0, index, options.0))?
+            } else if probe {
                 // A thumbnail request may decode the entire HEIF. Crop the lazy
                 // image before drawing, without requesting an oriented bitmap.
                 let image = Owned::new(CGImageSourceCreateImageAtIndex(file.0, index, options.0))?;
@@ -661,6 +666,9 @@ mod system {
                 origin: [0.0; 2],
                 size: size.map(f64::from),
             };
+            if full {
+                CGContextSetInterpolationQuality(context.0.cast_mut(), 1); // kCGInterpolationNone
+            }
             CGContextDrawImage(context.0.cast_mut(), all, picture.0);
             drop(context);
             if probe {
@@ -680,6 +688,14 @@ mod system {
                     },
                     icc,
                 ));
+            }
+            if full {
+                drop(picture);
+                drop(file);
+                let rgba = orientation.pixels(rgba, size[0], size[1], 4);
+                let (w, h) = orientation.size(size[0], size[1]);
+                let size = [w, h];
+                return Some((Small { size, rgba }, None));
             }
             Some((Small { size, rgba }, None))
         }
