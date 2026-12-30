@@ -3010,8 +3010,9 @@
   };
   Module.prototype._compile = function (content, filename) {
     var url = "file://" + encodeURI(String(filename).replace(/\\/g, "/"));
-    var wrapper = (0, eval)("(function (" + timerNames.join(", ") + ") { return (function (exports, require, module, __filename, __dirname) {" + String(content).replace(/^#!.*/, "") + "\n}); })\n//# sourceURL=" + url);
-    return wrapper.apply(null, moduleTimers).call(this.exports, this.exports, makeRequire(this), this, filename, nodePath.dirname(String(filename)));
+    var wrapper = (0, eval)("(function (process, Buffer, global, " + timerNames.join(", ") + ") { return (function (exports, require, module, __filename, __dirname) {" + String(content).replace(/^#!.*/, "") + "\n}); })\n//# sourceURL=" + url);
+    // (Node's own, whatever the page calls so.)
+    return wrapper.apply(null, [nodeProcess, Buffer, window].concat(moduleTimers)).call(this.exports, this.exports, makeRequire(this), this, filename, nodePath.dirname(String(filename)));
   };
 
   var cache = Object.create(null);

@@ -74,6 +74,59 @@ test("a server is closed once the last who connected has gone, as in Node", asyn
   assert.equal(said.at(-1), "the other");
 });
 
+// A bundler's page calls its own things what it likes, `ipc`, `process`, `global`: a name of ours that it could not take
+// ended its script ("Cannot assign to read only property", "has already been declared").
+test("a page may take every name BAE puts into it, and BAE's own go on", () => {
+  const files = { "/panel/a.txt": "text", "/panel/m.js": "module.exports = [typeof process, typeof Buffer, typeof require, require('path').sep, Buffer.from('ab').toString('hex')];" };
+  class Request {
+    open(method, url) { this.url = url; }
+    setRequestHeader() {}
+    send(body) {
+      const args = JSON.parse(body || "{}"), text = files[args.path];
+      let result = { err: 3 };
+      if (text !== undefined && this.url.endsWith("/fs/stat")) result = { err: 0, data: { isFile: true } };
+      if (text !== undefined && this.url.endsWith("/fs/readFile")) result = { err: 0, data: /base64/i.test(args.encoding) ? Buffer.from(text).toString("base64") : text };
+      this.status = 200;
+      this.responseText = JSON.stringify(result);
+    }
+  }
+  const ctx = {
+    BAE_CONSTANTS: { platform: "darwin", cwd: "/panel", extensionFolder: "/panel", pageFolder: "/panel", pageFile: "/panel/index.html", extensionId: "a", extensions: [], hostOrigin: "" },
+    XMLHttpRequest: Request, setTimeout, clearTimeout, setInterval, clearInterval, TextEncoder, TextDecoder, URL, URLSearchParams, queueMicrotask,
+    performance, btoa, atob, AbortController, fetch() {}, addEventListener() {}, localStorage: {}, navigator: {},
+    document: { addEventListener() {}, createElement: () => ({ style: {} }) }, location: { href: "file:///panel/index.html", protocol: "file:" },
+  };
+  ctx.window = ctx;
+  const before = new Set(Object.getOwnPropertyNames(ctx));
+  for (const file of ["bridge.js", "cep.js", "node.js", "node_more.js"]) vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src", file), "utf8"), ctx);
+  const ours = Object.getOwnPropertyNames(ctx).filter(name => !before.has(name));
+  assert.deepEqual([...ours].sort(), ["Buffer", "__adobe_cep__", "__baeSocket", "__bae_cep", "__dirname", "__filename", "cep", "cep_node", "clearImmediate",
+    "global", "module", "process", "require", "setImmediate"]);
+  for (const name of ours) {
+    const how = Object.getOwnPropertyDescriptor(ctx, name);
+    assert.ok(how.configurable && how.writable, name);
+  }
+  const load = ctx.require, taken = ours.filter(name => !name.startsWith("__bae") && name !== "__adobe_cep__");
+  vm.runInNewContext(`"use strict"; for (const name of ${JSON.stringify(taken)}) window[name] = "mine";`, ctx);
+  vm.runInNewContext(taken.map(name => `const ${name} = "the page's";`).join("\n"), ctx);
+  assert.deepEqual([...load("/panel/m.js")], ["object", "function", "function", "/", "6162"]);
+  assert.equal(load("fs").readFileSync("/panel/a.txt", "utf8"), "text");
+  assert.equal(ctx.process, "mine");
+});
+
+// AE 26.2.1's answers.
+test("what a panel sends another arrives as what it says", () => {
+  class Request { open() {} setRequestHeader() {} send() {} }
+  const ctx = { BAE_CONSTANTS: { extensionId: "a", extensions: [], hostEnvironment: "{}" }, XMLHttpRequest: Request, console, addEventListener() {}, setTimeout, clearTimeout,
+    document: { addEventListener() {}, createElement: () => ({ style: {} }) }, location: { href: "file:///panel/index.html", protocol: "file:" }, navigator: {} };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
+  const got = [];
+  ctx.__adobe_cep__.addEventListener("t", e => got.push(typeof e.data + " " + (typeof e.data === "string" ? e.data : JSON.stringify(e.data))));
+  for (const data of ['{"a":1}', "[1,2]", "5", "true", '"q"', "null", "plain", "{bad", "", "{a:1}", "undefined", "1e3", "<x/>"]) ctx.__bae_cep.dispatch({ type: "t", data });
+  assert.deepEqual(got, ['object {"a":1}', "object [1,2]", "number 5", "boolean true", "string q", "object null", "string plain", "string {bad", "string ", "string {a:1}", "string undefined", "number 1000", "string <x/>"]);
+});
+
 // What Node 17.7.2 says of the same.
 test("a module's timers are Node's, and the page can stop them", async () => {
   const number = set => (...args) => +set(...args);

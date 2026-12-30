@@ -471,13 +471,11 @@ pub fn standard_commands(defs: Arc<Registry<EffectDef>>) -> CommandRegistry {
 /// Looks up an effect definition by match name, else by display name (AE's
 /// `addProperty` and `layer.effect()` accept both).
 pub fn find_effect(defs: &Registry<EffectDef>, name: &str) -> Option<Arc<EffectDef>> {
-    let snapshot = defs.snapshot();
-    let all = || snapshot.iter().map(|e| e.item());
-    let known = bae_model::effect::registered_name(name);
-    all()
-        .find(|d| d.match_name == known)
-        .or_else(|| all().find(|d| d.name.eq_ignore_ascii_case(name)))
-        .cloned()
+    bae_motion::effect::find_def(defs, name).or_else(|| {
+        let all = defs.snapshot();
+        let mut all = all.iter().map(|e| e.item());
+        all.find(|d| d.name.eq_ignore_ascii_case(name)).cloned()
+    })
 }
 
 /// The last report of a `script.run` from the UI, for the app to show (alerts,
