@@ -935,6 +935,18 @@ fn change(
         let was: HashMap<_, _> = before.map(single).into_iter().flatten().collect();
         for (key, i) in single(after) {
             let c = &after.chunks[i];
+            // AE keeps a text between a Roto Brush name and its settings.
+            // The projection can omit it. Preserve even nonempty bytes and
+            // their padding instead of repairing the file with empty text.
+            if name == ROTO
+                && i == 1
+                && c.is_list(b"sspc")
+                && let [mn, text, settings, ..] = source.chunks
+                && text.is(b"Utf8")
+                && settings.is_list(b"sspc")
+            {
+                out.extend_from_slice(&source.raw[span(mn)..span(mn) + span(text)]);
+            }
             let old = was.get(&key).map(|i| &before.expect("has it").chunks[*i]);
             match theirs.get(&key) {
                 Some(t) => change_chunk(out, &source.chunks[*t], old, c, files)?,
@@ -1280,4 +1292,29 @@ pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Resul
         let _ = fs::remove_file(temp);
     }
     result
+}
+
+#[test]
+fn a_roto_edit_keeps_the_source_text_exactly_once() {
+    use super::write::Chunks;
+    fn project(text: Option<&str>, enabled: bool) -> Vec<u8> {
+        let mut body = Chunks::default();
+        body.leaf(b"tdmn", ROTO.as_bytes());
+        if let Some(text) = text {
+            body.text(text);
+        }
+        let mut settings = Chunks::default();
+        settings.leaf(b"tdsb", &[0, 0, 0, u8::from(enabled)]);
+        body.list(b"sspc", settings);
+        let mut file = b"RIFX\0\0\0\0Egg!".to_vec();
+        file.extend(body.0);
+        finish(&mut file, 4).unwrap();
+        file
+    }
+
+    let source = project(Some("label"), true);
+    for text in [None, Some("label")] {
+        let updated = patch(&source, &project(text, true), &project(text, false)).unwrap();
+        assert_eq!(updated, project(Some("label"), false));
+    }
 }
