@@ -857,6 +857,8 @@ fn installed_effects(
     Box::new(move |chinese| {
         let all = bae_effects::installed::list(&definitions, pending.waiting(), chinese);
         let told = |e: bae_app::InstalledEffect| InstalledEffect {
+            own: (definitions.get(&registry_id(&e.match_name)))
+                .is_some_and(|def| def.plugin.is_none()),
             match_name: e.match_name,
             name: e.name,
             category: e.category,

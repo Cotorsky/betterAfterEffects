@@ -108,6 +108,8 @@
 - [插件市场](plugin-market.md)
 - [AE 插件、脚本和扩展面板](ae-plugins.md)
 - [自己做一个插件](../plugins/README.md)
+- [让 AI 改 BAE](change-bae.md)
+- [提交插件](../plugins/market.md)
 
 </td>
 <td width="50%" valign="top">

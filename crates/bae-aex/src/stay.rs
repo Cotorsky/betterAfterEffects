@@ -1,8 +1,13 @@
 //! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): those that ask AE for idle
-//! time. FX Console, which is one, is not started while BAE's own window for what it does is used
-//! ([`use_quick_search`]), which takes over what is set in it ([`console_settings`]). Which ones do is known once each was started; what they asked
-//! for is kept with the file's stamp, so that of the others none is started again, and
-//! somebody without such a plug-in has no process more.
+//! time. Which ones do is known once each was started; what they asked for is kept with the file's
+//! stamp, so that of the others none is started again, and somebody without such a plug-in has no
+//! process more.
+//!
+//! FX Console, which is one, is not started while BAE's own window for what it does is used
+//! ([`use_quick_search`]), which takes over what is set in it ([`console_settings`]).
+//!
+//! Those that only have commands in the menus are started when the user chooses one: what the
+//! commands are is known from the first start.
 //!
 //! They start once BAE's window is there, on the thread that read the plug-in folders. One
 //! that crashes is gone until BAE starts again, and says so once.
@@ -14,7 +19,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
-pub use bae_aex_host::stay::Keys;
+pub use bae_aex_host::stay::{Keys, MenuCommand};
 use bae_aex_host::stay::{Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::CompFacts;
@@ -78,22 +83,95 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
     wants && (known.runner != runner || known.crashes < CRASHES_BEFORE_GIVING_UP)
 }
 
+/// The commands of a plug-in in the menus.
+#[derive(Clone, Debug)]
+pub struct Menu {
+    /// Its file, which says whose command is chosen ([`choose`]).
+    pub plugin: PathBuf,
+    pub commands: Vec<MenuCommand>,
+}
+
+/// The menus of all, and how often they were others.
+static MENUS: Mutex<(u64, Vec<Menu>)> = Mutex::new((0, Vec::new()));
+
+/// The commands of plug-ins in the menus, with a number that changes when they do: not when
+/// one can be chosen or is checked ([`state`]).
+pub fn menus() -> (u64, Vec<Menu>) {
+    MENUS.lock().clone()
+}
+
+/// The number of [`menus`].
+pub fn menus_number() -> u64 {
+    MENUS.lock().0
+}
+
+/// Whether command `id` of `plugin` can be chosen now, and is checked.
+pub fn state(plugin: &Path, id: i32) -> (bool, bool) {
+    let menus = MENUS.lock();
+    let own = menus.1.iter().find(|m| m.plugin == plugin);
+    let command = own.and_then(|m| m.commands.iter().find(|c| c.id == id));
+    command.map_or((false, false), |c| (c.enabled, c.checked))
+}
+
+/// `plugin` has `commands` in the menus now.
+fn show(plugin: &Path, commands: Vec<MenuCommand>) {
+    let mut menus = MENUS.lock();
+    let same = |a: &MenuCommand, b: &MenuCommand| {
+        (a.id, &a.name, a.menu, a.after) == (b.id, &b.name, b.menu, b.after)
+    };
+    let before = menus.1.iter_mut().find(|m| m.plugin == plugin);
+    match before {
+        Some(m) => {
+            let other = m.commands.len() != commands.len()
+                || m.commands.iter().zip(&commands).any(|(a, b)| !same(a, b));
+            m.commands = commands;
+            menus.0 += u64::from(other);
+        }
+        None if commands.is_empty() => {}
+        None => {
+            menus.1.push(Menu {
+                plugin: plugin.to_owned(),
+                commands,
+            });
+            // (Whichever started first.)
+            menus.1.sort_by(|a, b| a.plugin.cmp(&b.plugin));
+            menus.0 += 1;
+        }
+    }
+}
+
+/// The user chose command `id` of `plugin`: it runs there, and the plug-in is started for it
+/// if it is not there yet. Waits for nothing.
+pub fn choose(plugin: &Path, id: i32) {
+    crate::effect::scripts::hurry();
+    let bae = BAE.lock();
+    if let Some((.., resident)) = bae.residents.iter().find(|(_, path, _)| path == plugin) {
+        return resident.choose(id);
+    }
+    drop(bae);
+    let Some(starts) = STARTS.get().cloned() else {
+        return;
+    };
+    let path = plugin.to_owned();
+    let started = std::thread::Builder::new()
+        .name("bae-aex-command".into())
+        .spawn(move || starts.start(path, Some(id)));
+    if let Err(e) = started {
+        tracing::warn!("an AE plug-in cannot start: {e}");
+    }
+}
+
 /// BAE as the plug-ins see it.
 #[derive(Default)]
 struct Bae {
     /// Its main window ([`tell`]), once it is there.
     owner: Option<usize>,
-    /// What `now` was made of: in front, the active comp's id, the project's stamp, in Chinese.
-    of: Option<(bool, Option<u32>, u64, bool)>,
+    /// What `now` was made of: in front, the active comp's id, the project's stamp, what is
+    /// selected, in Chinese.
+    of: Option<(bool, Option<u32>, u64, u64, bool)>,
     now: Now,
-    residents: Vec<Staying>,
-}
-
-struct Staying {
-    /// It was started as this one.
-    number: u64,
-    is_fx_console: bool,
-    resident: Resident,
+    /// By number, with the file.
+    residents: Vec<(u64, PathBuf, Resident)>,
 }
 
 static BAE: Mutex<Bae> = Mutex::new(Bae {
@@ -103,6 +181,7 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
         front: false,
         active_comp: None,
         stamp: 0,
+        selected: 0,
         chinese: false,
         kept: Vec::new(),
     },
@@ -114,9 +193,15 @@ static THERE: Condvar = Condvar::new();
 static WANTED: AtomicBool = AtomicBool::new(false);
 
 /// What BAE's window does, before each time it waits for the user: whether it is the one in
-/// front, the active comp, and the project's stamp. `owner` is its handle on Windows. What
-/// changed goes to the plug-ins that stay.
-pub fn tell(owner: usize, front: bool, active_comp: Option<&CompFacts>, stamp: u64) {
+/// front, the active comp, the project's stamp, and a number of what is selected. `owner` is
+/// its handle on Windows. What changed goes to the plug-ins that stay.
+pub fn tell(
+    owner: usize,
+    front: bool,
+    active_comp: Option<&CompFacts>,
+    stamp: u64,
+    selected: impl FnOnce() -> u64,
+) {
     static SAID: AtomicBool = AtomicBool::new(false);
     if !WANTED.load(Ordering::Acquire) && SAID.load(Ordering::Relaxed) {
         return;
@@ -126,8 +211,15 @@ pub fn tell(owner: usize, front: bool, active_comp: Option<&CompFacts>, stamp: u
         SAID.store(true, Ordering::Relaxed);
         THERE.notify_all();
     }
+    let selected = selected();
     let chinese = bae_i18n::lang() == bae_i18n::Lang::Zh;
-    let of = Some((front, active_comp.map(|c| c.ae_id), stamp, chinese));
+    let of = Some((
+        front,
+        active_comp.map(|c| c.ae_id),
+        stamp,
+        selected,
+        chinese,
+    ));
     if bae.of == of {
         return;
     }
@@ -136,11 +228,12 @@ pub fn tell(owner: usize, front: bool, active_comp: Option<&CompFacts>, stamp: u
         front,
         active_comp: active_comp.map(|c| comp_info(c, 1.0)),
         stamp,
+        selected,
         chinese,
         kept: std::mem::take(&mut bae.now.kept),
     };
-    for one in &bae.residents {
-        one.resident.tell(bae.now.clone());
+    for (.., resident) in &bae.residents {
+        resident.tell(bae.now.clone());
     }
 }
 
@@ -155,8 +248,8 @@ pub fn keep_keys(keys: Vec<Keys>) {
         return;
     }
     bae.now.kept = keys;
-    for one in &bae.residents {
-        one.resident.tell(bae.now.clone());
+    for (.., resident) in &bae.residents {
+        resident.tell(bae.now.clone());
     }
 }
 
@@ -164,15 +257,6 @@ pub fn keep_keys(keys: Vec<Keys>) {
 static BUILT_IN: AtomicBool = AtomicBool::new(true);
 /// FX Console, if it is installed.
 static FX_CONSOLE: Mutex<Option<PathBuf>> = Mutex::new(None);
-/// What plug-ins that stay are started with, once they may be.
-static STARTS: Mutex<Option<Starts>> = Mutex::new(None);
-
-#[derive(Clone)]
-struct Starts {
-    runner: PathBuf,
-    kept: PathBuf,
-    notices: Notices,
-}
 
 pub(crate) fn found_fx_console(path: PathBuf) {
     *FX_CONSOLE.lock() = Some(path);
@@ -188,21 +272,31 @@ pub fn use_quick_search(on: bool) {
         end_fx_console();
         return;
     }
-    // (Before BAE's window is there it starts with the others.)
-    let (Some(starts), Some(path)) = (STARTS.lock().clone(), FX_CONSOLE.lock().clone()) else {
+    // (While the folders are still looked through it starts with the others.)
+    let (Some(starts), Some(path)) = (STARTS.get().cloned(), FX_CONSOLE.lock().clone()) else {
         return;
     };
-    let start = move || start_all(vec![path], &starts);
-    let name = "bae-aex-fx-console".to_owned();
-    if let Err(e) = std::thread::Builder::new().name(name).spawn(start) {
-        tracing::warn!("FX Console is not started: {e}");
+    if !is_started(starts.kept.lock().files.get(&path), starts.runner) {
+        return;
     }
+    let started = std::thread::Builder::new()
+        .name("bae-aex-fx-console".into())
+        .spawn(move || starts.start(path, None));
+    if let Err(e) = started {
+        tracing::warn!("FX Console cannot start: {e}");
+    }
+}
+
+/// Whether `path` is FX Console, and BAE's own is used in its place.
+fn is_replaced(path: &Path) -> bool {
+    BUILT_IN.load(Ordering::Acquire) && FX_CONSOLE.lock().as_deref() == Some(path)
 }
 
 fn end_fx_console() {
     let (gone, owner) = {
         let mut bae = BAE.lock();
-        let gone: Vec<Staying> = bae.residents.extract_if(.., |r| r.is_fx_console).collect();
+        let is_it = |(_, path, _): &mut (u64, PathBuf, Resident)| is_replaced(path);
+        let gone: Vec<_> = bae.residents.extract_if(.., is_it).collect();
         (gone, bae.owner)
     };
     if gone.is_empty() {
@@ -246,50 +340,54 @@ pub fn console_settings(
 /// The processes of the plug-ins that stay.
 pub fn processes() -> Vec<u32> {
     let bae = BAE.lock();
-    bae.residents.iter().map(|r| r.resident.process()).collect()
+    bae.residents.iter().map(|(.., r)| r.process()).collect()
 }
+
+/// What starting one takes.
+#[derive(Clone)]
+struct Starts {
+    runner_exe: PathBuf,
+    /// The runner's stamp.
+    runner: (u64, u64),
+    kept: Arc<Mutex<Kept>>,
+    notices: Notices,
+}
+
+static STARTS: OnceLock<Starts> = OnceLock::new();
 
 /// Starts those of the general plug-ins in `files` that stay, once BAE's window is there, and FX
 /// Console where the user wants it; what they ask for is kept at `kept`.
 pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices: &Notices) {
-    let starts = Starts {
-        runner: runner_exe.to_owned(),
-        kept: kept.to_owned(),
-        notices: notices.clone(),
-    };
-    // (Under the lock: what the user changes now is seen here, or finds what it needs.)
-    let mut known = STARTS.lock();
-    *known = Some(starts.clone());
-    if !BUILT_IN.load(Ordering::Acquire) {
-        files.extend(FX_CONSOLE.lock().clone());
-    }
-    drop(known);
-    start_all(files, &starts);
-}
-
-fn start_all(files: Vec<PathBuf>, starts: &Starts) {
-    let Starts {
-        runner: runner_exe,
-        kept,
-        notices,
-    } = starts;
-    static KEPT: OnceLock<Arc<Mutex<Kept>>> = OnceLock::new();
     let runner = stamp(runner_exe);
     let known = std::fs::read(kept)
         .ok()
         .and_then(|b| bae_model::read_json::<BTreeMap<PathBuf, Known>>(&b).ok());
     let mut known = known.unwrap_or_default();
+    files.extend(FX_CONSOLE.lock().clone());
     known.retain(|path, known| files.contains(path) && known.stamp == stamp(path));
-    let kept = KEPT.get_or_init(|| {
-        Arc::new(Mutex::new(Kept {
+    let starts = STARTS.get_or_init(|| Starts {
+        runner_exe: runner_exe.to_owned(),
+        runner,
+        kept: Arc::new(Mutex::new(Kept {
             path: kept.to_owned(),
             files: known,
-        }))
+        })),
+        notices: notices.clone(),
     });
-    let mut files = files;
+    let kept = &starts.kept;
     files.dedup();
     files.retain(|path| {
+        // (From here on the user starts it with the preference, or ends it.)
+        if is_replaced(path) {
+            return false;
+        }
         let mut kept = kept.lock();
+        if let Some(known) = kept.files.get(path)
+            && let Ok(stays) = &known.stays
+            && known.crashes < CRASHES_BEFORE_GIVING_UP
+        {
+            show(path, stays.commands.clone());
+        }
         if !is_started(kept.files.get(path), runner) {
             return false;
         }
@@ -309,22 +407,47 @@ fn start_all(files: Vec<PathBuf>, starts: &Starts) {
     if files.is_empty() {
         return;
     }
-    WANTED.store(true, Ordering::Release);
-    // (BAE may be waiting for the user since nobody wanted to know.)
-    crate::effect::scripts::wake();
-    let owner = {
-        let mut bae = BAE.lock();
-        while bae.owner.is_none() {
-            THERE.wait(&mut bae);
-        }
-        bae.owner.unwrap_or_default()
-    };
     for path in files {
+        starts.start(path, None);
+    }
+    let nobody = BAE.lock().residents.is_empty();
+    if nobody {
+        WANTED.store(false, Ordering::Release);
+    }
+}
+
+impl Starts {
+    /// Starts the plug-in file `path`, for its `command` if there is one: it stays if it asks
+    /// for idle time, or for its command.
+    fn start(&self, path: PathBuf, command: Option<i32>) {
+        /// One at a time: chosen twice, a command starts its plug-in once.
+        static TURN: Mutex<()> = Mutex::new(());
+        let _turn = TURN.lock();
+        WANTED.store(true, Ordering::Release);
+        // (BAE may be waiting for the user since nobody wanted to know.)
+        crate::effect::scripts::wake();
+        let owner = {
+            let mut bae = BAE.lock();
+            while bae.owner.is_none() {
+                THERE.wait(&mut bae);
+            }
+            let there = bae.residents.iter().find(|(_, p, _)| *p == path);
+            if let Some((.., resident)) = there {
+                if let Some(id) = command {
+                    resident.choose(id);
+                }
+                return;
+            }
+            bae.owner.unwrap_or_default()
+        };
+        let (runner, kept) = (self.runner, &self.kept);
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let began = Instant::now();
         // What one opens that stays is for the user. (Of those not known yet most do not.)
-        let known = (kept.lock().files.get(&path)).is_some_and(|k| k.stays.is_ok());
-        let started = started(runner_exe, &path, owner, known);
+        let known = command.is_some()
+            || (kept.lock().files.get(&path))
+                .is_some_and(|k| k.stays.as_ref().is_ok_and(|s| s.idle));
+        let started = started(&self.runner_exe, &path, owner, known);
         let (stays, left) = match started {
             Ok((stays, runner)) => (Ok(stays), Some(runner)),
             Err(e) => (Err(e), None),
@@ -334,11 +457,14 @@ fn start_all(files: Vec<PathBuf>, starts: &Starts) {
                 "AE plug-in {name} started in {:?}: idle time {}, commands {:?}",
                 began.elapsed(),
                 stays.idle,
-                stays.commands
+                stays.commands.iter().map(|c| &c.name).collect::<Vec<_>>()
             ),
             Err(e) => tracing::warn!("AE plug-in {name} did not start: {e}"),
         }
-        let stays_on = stays.as_ref().is_ok_and(|s| s.idle);
+        let stays_on = command.is_some() || stays.as_ref().is_ok_and(|s| s.idle);
+        if let Ok(stays) = &stays {
+            show(&path, stays.commands.clone());
+        }
         {
             let mut kept = kept.lock();
             let before = kept.files.get(&path).filter(|known| known.runner == runner);
@@ -353,40 +479,34 @@ fn start_all(files: Vec<PathBuf>, starts: &Starts) {
             kept.save();
         }
         let Some(left) = left.filter(|_| stays_on) else {
-            continue;
+            return;
         };
         static NUMBER: AtomicU64 = AtomicU64::new(0);
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let host = Host {
             number,
             name: name.into_owned(),
-            path,
+            path: path.clone(),
             began: Instant::now(),
             kept: kept.clone(),
-            notices: notices.clone(),
+            notices: self.notices.clone(),
         };
-        let is_fx_console = FX_CONSOLE.lock().as_ref() == Some(&host.path);
         // (Under the lock: what BAE says from here on reaches it, and its end finds it.)
         let mut bae = BAE.lock();
-        // (The user may have changed that meanwhile.)
-        if is_fx_console && BUILT_IN.load(Ordering::Acquire) {
-            continue;
+        // (The user may have taken BAE's own again meanwhile.)
+        if is_replaced(&path) {
+            return;
         }
         match Resident::new(left, host) {
             Ok(resident) => {
                 resident.tell(bae.now.clone());
-                bae.residents.push(Staying {
-                    number,
-                    is_fx_console,
-                    resident,
-                });
+                if let Some(id) = command {
+                    resident.choose(id);
+                }
+                bae.residents.push((number, path, resident));
             }
             Err(e) => tracing::warn!("an AE plug-in cannot stay: {e}"),
         }
-    }
-    let nobody = BAE.lock().residents.is_empty();
-    if nobody {
-        WANTED.store(false, Ordering::Release);
     }
 }
 
@@ -435,6 +555,10 @@ impl Serves for Host {
         crate::effect::scripts::run(&self.name, asked)
     }
 
+    fn commands(&mut self, all: Vec<MenuCommand>) {
+        show(&self.path, all);
+    }
+
     fn in_front(&mut self, process: u32, window: usize) {
         bae_platform::process::bring_forward(process, window);
     }
@@ -442,7 +566,7 @@ impl Serves for Host {
     fn ended(self, why: RunnerError) {
         let owner = {
             let mut bae = BAE.lock();
-            bae.residents.retain(|r| r.number != self.number);
+            bae.residents.retain(|(n, ..)| *n != self.number);
             bae.owner
         };
         // (It may have had a window open that BAE's waited for.)

@@ -14,7 +14,9 @@ pub fn as_in_ae(own: &EffectDef, chinese: bool) -> InstalledEffect {
     /// Layer ▸ Camera ▸ Create Stereo 3D Rig brings it.
     const STEREO: &str = "ADBE Stereo 3D Controls";
     let category = match own.category.as_str() {
-        category if of_ae(&own.match_name).is_some() || own.plugin.is_some() => category,
+        category if bae_catalog::ae_effect(&own.match_name).is_some() || own.plugin.is_some() => {
+            category
+        }
         _ if own.match_name == STEREO => "",
         "" => "",
         _ => bae_model::effect::UNLISTED,
@@ -27,14 +29,9 @@ pub fn as_in_ae(own: &EffectDef, chinese: bool) -> InstalledEffect {
     if chinese { in_chinese(own) } else { own }
 }
 
-fn of_ae(match_name: &str) -> Option<&'static bae_catalog::AeEffect> {
-    let mut aes = bae_catalog::ae_effects().iter();
-    aes.find(|e| e.match_name == match_name)
-}
-
 /// By the names AE's and BAE's own have there.
 fn in_chinese(mut effect: InstalledEffect) -> InstalledEffect {
-    let aes = of_ae(&effect.match_name).map(|e| e.name_zh);
+    let aes = bae_catalog::ae_effect(&effect.match_name).map(|e| e.name_zh);
     let own = || Some(crate::get(&effect.match_name)?.info.name_zh.as_str());
     if let Some(name) = aes.or_else(own).filter(|name| !name.is_empty()) {
         effect.name = name.to_owned();
