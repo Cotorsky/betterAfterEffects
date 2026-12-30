@@ -252,6 +252,10 @@ def of_an_animated_axis(d, results):
     said = result(d, of + ' P ? [P.value, P.minValue, P.maxValue].join(" ") : "no axis"')
     results.add(said == "400 300 700", f"added from the menu: {said}")
     row = "Font Axis Weight$"
+    # (The layer stays closed: the search of the Timeline opens it as far as what it finds.)
+    d.hand.click(d.middle("^Search$", TIMELINE))
+    d.settle()
+    write("Font Axis")
     found = until(lambda: d.rects(row, TIMELINE), 8, None)
     if not found:
         print("the Timeline names:", [n[0] for n in d.panels.read() if TIMELINE[1] <= n[2]][:80], flush=True)
@@ -284,6 +288,9 @@ def of_an_animated_axis(d, results):
     d.script(f'app.project.save(new File("{file}")); 1')
     said = until(lambda: os.path.exists(file) and open(file, "rb").read().count(b"ADBE Text VF Axis 1"), 10, 0)
     results.add(bool(said), f"in the .aep {said} times")
+    d.hand.click(d.middle("^Search$", TIMELINE))
+    press("Ctrl+A")
+    press("Delete")
 
 
 def of_a_panel(d, results):
