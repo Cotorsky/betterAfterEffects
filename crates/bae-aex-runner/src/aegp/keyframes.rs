@@ -536,9 +536,19 @@ mod tests {
                 assert_eq!(interpolation(place, 0, &mut a, &mut b), ok());
                 assert_eq!(a as u32, ae::AEGP_KeyInterp_LINEAR as u32);
             }
+            // A marker holds until the next one, and the first is there before.
+            let held = |t| streams::tests::marker_at(marks, t);
+            assert_eq!(held(0.0), ["at 0.3", "at 0.3"]);
+            assert_eq!(held(0.8), ["at 0.8", "at 0.8"]);
+            assert_eq!(held(1.2), ["at 0.8", "at 0.8"]);
+            assert_eq!(held(9.0), ["at 1.3", "at 1.3"]);
             // Halfway between them, in comp time.
             let halfway = streams::tests::value_of(1, comp, 2.5);
             assert_eq!([halfway.x, halfway.y].map(f64::round), [30.0, 10.0]);
+            // Without any it is an empty one. (Deep Glow asks so, and did not draw the frame when
+            // it was told of an error.)
+            frame.comp[0].keys = Some(Arc::default());
+            assert_eq!(streams::tests::marker_at(marks, 1.0), ["", ""]);
         });
     }
 
