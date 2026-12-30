@@ -1145,6 +1145,11 @@ impl ExportFormat {
         )
     }
 
+    /// These formats lock Convert To Linear Light to On for 32 bpc.
+    pub fn float_output(self, bits: Option<u8>) -> bool {
+        self == Self::Exr || self == Self::Tiff && bits == Some(32)
+    }
+
     /// The compression used when none is given.
     pub fn default_compression(self) -> &'static str {
         match self {
@@ -1442,6 +1447,8 @@ pub struct ExportSettings {
     pub color_space: String,
     /// Keep working buffer values in color-managed projects.
     pub preserve_rgb: bool,
+    /// Convert to linear light. None keeps the original floating-point output rule.
+    pub linear_light: Option<bool>,
     /// Encoder threads for image sequences; `None`: one per core.
     pub threads: Option<usize>,
     /// Maximum number of GPU frames awaiting readback.
@@ -1485,9 +1492,12 @@ impl ExportSettings {
         if self.preserve_rgb && crate::input::project_working_space(stage).is_managed() {
             return None;
         }
-        let float = self.format == ExportFormat::Exr
-            || (self.format == ExportFormat::Tiff && self.bits == Some(32));
-        output_color_in(stage, float, &self.color_space)
+        let float = self.format.float_output(self.bits);
+        let linear = match self.linear_light {
+            Some(on) if crate::input::project_working_space(stage).is_managed() => float || on,
+            _ => float,
+        };
+        output_color_in(stage, linear, &self.color_space)
     }
 
     /// Settings with defaults for `format` writing to `path`.
@@ -1500,6 +1510,7 @@ impl ExportSettings {
             start_number: None,
             color_space: String::new(),
             preserve_rgb: false,
+            linear_light: None,
             threads: None,
             frames_in_flight: READBACK_DEPTH,
             alpha: ExportAlpha::default(),
@@ -3287,6 +3298,90 @@ mod ahead_tests {
         assert_eq!(default, output_color(&stage, true));
         let gray = default.unwrap().apply([0.5; 3]);
         assert!((gray[0] - 0.21404114).abs() < 0.000001);
+    }
+
+    #[test]
+    fn linear_output_uses_the_file_depth_and_keeps_default_pixels() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let mut output = ExportSettings::new(ExportFormat::Tiff, "test.tif");
+        output.bits = Some(32);
+        output.linear_light = Some(false);
+        assert_eq!(output.output_transform(&stage), output_color(&stage, true));
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
+        for (format, bits, float) in [
+            (ExportFormat::Png, 8, false),
+            (ExportFormat::Tiff, 16, false),
+            (ExportFormat::Tiff, 32, true),
+            (ExportFormat::Exr, 16, true),
+        ] {
+            output.format = format;
+            output.bits = Some(bits);
+            output.linear_light = None;
+            assert_eq!(output.output_transform(&stage), output_color(&stage, float));
+            output.linear_light = Some(false);
+            assert_eq!(output.output_transform(&stage), output_color(&stage, float));
+            output.linear_light = Some(true);
+            assert_eq!(output.output_transform(&stage), output_color(&stage, true));
+            output.preserve_rgb = true;
+            assert!(output.output_transform(&stage).is_none());
+            output.preserve_rgb = false;
+        }
+    }
+
+    /// Predicted file samples for a 0.5 gray patch in a linearized sRGB buffer.
+    #[test]
+    fn linearized_working_space_outputs_by_file_depth() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        for (attr, value) in [
+            ("working_space", Value::String("sRGB IEC61966-2.1".into())),
+            ("linearize", Value::Bool(true)),
+        ] {
+            reg.execute(
+                &mut stage,
+                &author,
+                "attr.set",
+                json!({"path":"/project","attr":attr,"value":value}),
+            )
+            .unwrap();
+        }
+        for (mode, png, tiff) in [
+            (Some(false), 188, 0.5),
+            (Some(true), 128, 0.5),
+            (None, 188, 0.5),
+        ] {
+            let gray = |format, bits| {
+                let mut output = ExportSettings::new(format, "image");
+                output.bits = Some(bits);
+                output.linear_light = mode;
+                output
+                    .output_transform(&stage)
+                    .map_or(0.5, |t| t.apply([0.5; 3])[0])
+            };
+            assert_eq!((gray(ExportFormat::Png, 8) * 255.).round() as u8, png);
+            assert!((gray(ExportFormat::Tiff, 32) - tiff).abs() < 0.00001);
+        }
     }
 
     /// A frame that takes longer to draw than an export waits, and once lacks something, is

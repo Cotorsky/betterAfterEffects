@@ -872,6 +872,7 @@ pub struct QueueOutput {
     /// ([`bae_render::export::ExportSettings::color_space`]); empty: the working space.
     pub color_space: String,
     pub preserve_rgb: bool,
+    pub linear_light: Option<bool>,
     /// Resize and Crop.
     pub geometry: OutputGeometry,
     /// Output Audio, sample rate, bit depth and channels.
@@ -1007,6 +1008,7 @@ impl QueueOutput {
             start_number: None,
             color_space: String::new(),
             preserve_rgb: false,
+            linear_light: None,
             geometry: OutputGeometry::default(),
             audio: QueueAudio::for_format(format),
             replace_agreed: None,
@@ -1034,6 +1036,7 @@ impl QueueOutput {
             && self.start_number.is_none()
             && self.color_space.is_empty()
             && !self.preserve_rgb
+            && self.linear_light.is_none()
             && !self.geometry.resize
             && !self.geometry.crop
             && (self.format.is_image() || self.audio == QueueAudio::for_format(self.format))
@@ -1915,6 +1918,7 @@ fn export_settings(
     }
     settings.color_space.clone_from(&job.color_space);
     settings.preserve_rgb = job.preserve_rgb;
+    settings.linear_light = job.linear_light;
     let g = &job.geometry;
     if g.resize
         && let Some(size) = g.size
@@ -4730,6 +4734,36 @@ mod tests {
         assert_eq!(
             export_settings(&module, "image.tif".into(), None, None),
             legacy
+        );
+    }
+
+    #[test]
+    fn output_linear_light_template_is_optional_and_resets_to_float_only() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        let baseline = export_settings(&module, "image.png".into(), None, None);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("linear_light").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        for linear in [true, false] {
+            old["linear_light"] = serde_json::json!(linear);
+            let custom: templates::Output = serde_json::from_value(old.clone()).unwrap();
+            custom.apply(&mut module);
+            assert!(!legacy.matches(&module));
+            assert_eq!(
+                serde_json::to_value(templates::Output::capture(&module)).unwrap()["linear_light"],
+                linear
+            );
+            assert_ne!(
+                export_settings(&module, "image.png".into(), None, None),
+                baseline
+            );
+        }
+        legacy.apply(&mut module);
+        assert!(module.plain());
+        assert_eq!(
+            export_settings(&module, "image.png".into(), None, None),
+            baseline
         );
     }
 
