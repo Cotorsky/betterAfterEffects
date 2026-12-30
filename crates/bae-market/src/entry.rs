@@ -37,7 +37,7 @@ fn missing(what: &str) -> Problem {
 /// `url` is where the package can be downloaded; without one it is copied into the folder. Is it
 /// in a release on GitHub and `follow` set, the versions after it are taken from there.
 /// `today` is `2026-12-28`. A version that is listed already is written anew. `shelves`: where it
-/// is listed; none given are those it has, or where its kind and category put it.
+/// is listed; none given are those it has, or what its manifest says.
 pub fn enter(
     staged: &Staged,
     package: &Path,
@@ -106,6 +106,12 @@ pub fn enter(
         (l.versions, l.shelves, l.sealed, l.site)
     });
     let shelves = match shelves {
+        [] if had.is_empty() => {
+            let places = manifest.shelves().into_iter().take(MOST_SHELVES);
+            places
+                .map(|(kind, category)| Shelf::new(kind, category.as_deref()))
+                .collect()
+        }
         [] => had,
         given => given.to_vec(),
     };
