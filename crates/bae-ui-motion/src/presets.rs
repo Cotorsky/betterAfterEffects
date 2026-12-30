@@ -317,6 +317,11 @@ impl PresetIndex {
     }
 
     /// The presets that come with every After Effects installed here.
+    /// All folders were looked through.
+    pub(crate) fn is_listed(&self) -> bool {
+        self.state.lock().unwrap().scanned.is_some()
+    }
+
     pub(crate) fn ae(&self) -> Arc<[AePresets]> {
         self.state.lock().unwrap().ae.clone()
     }

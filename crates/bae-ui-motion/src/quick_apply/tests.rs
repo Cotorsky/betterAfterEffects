@@ -935,6 +935,200 @@ fn chinese_for_quick_apply() {
     }
 }
 
+/// Plug-ins that are read only when a test says so, each with one effect.
+struct Unread {
+    go_on: std::sync::mpsc::Sender<()>,
+    scan: std::thread::JoinHandle<()>,
+}
+
+impl Unread {
+    /// `starts`: whether it turns out to be an effect.
+    fn new(fx: &mut Fx, names: &[&str], starts: bool) -> Self {
+        let defs = fx.app.registry::<bae_model::EffectDef>();
+        let (pending, scanner) = bae_app::PendingRegistrations::start();
+        let all = fx.app.resource::<bae_app::InstalledEffects>().unwrap();
+        all.read_by(pending.clone());
+        let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+        scanner.tells(names.iter().map(|name| bae_app::InstalledEffect {
+            match_name: format!("Vendor {name}"),
+            name: name.clone(),
+            category: "Vendor".into(),
+        }));
+        let (go_on, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Arc::new(Mutex::new(wait));
+        let scan = std::thread::spawn(move || {
+            scanner.run(names.into_iter().map(|name| {
+                let (defs, wait, match_name) =
+                    (defs.clone(), wait.clone(), format!("Vendor {name}"));
+                let load = move || {
+                    let _ = wait.lock().unwrap().recv();
+                    if starts {
+                        let id = bae_render::effect::registry_id(&match_name).into_owned();
+                        let def = vendor(&match_name, &name);
+                        defs.register(bae_app::Owner::plugin("vendor"), id, def)
+                            .unwrap();
+                    }
+                };
+                (vec![format!("Vendor {name}")], load)
+            }));
+        });
+        assert!(pending.wait_until_known(std::time::Duration::from_secs(5)));
+        Unread { go_on, scan }
+    }
+
+    fn read(self) {
+        drop(self.go_on);
+        self.scan.join().unwrap();
+    }
+}
+
+fn vendor(match_name: &str, name: &str) -> bae_model::EffectDef {
+    bae_model::EffectDef {
+        match_name: match_name.to_owned(),
+        name: name.to_owned(),
+        category: "Vendor".into(),
+        plugin: Some(bae_model::PluginRef {
+            id: "vendor".into(),
+            version: "1".into(),
+        }),
+        params: Vec::new(),
+        thread_safe: true,
+        gpu: false,
+    }
+}
+
+impl Fx {
+    /// Goes on for as long as a slow computer may need until something is asked for or `until`.
+    fn wait(&self, until: impl Fn(&Self) -> bool) -> Vec<Invocation> {
+        for _ in 0..200 {
+            let asked = self.frame(vec![]);
+            if !asked.is_empty() || until(self) {
+                return asked;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("nothing has come");
+    }
+}
+
+/// While plug-ins are read their effects are found all the same, once each, and the same ones are
+/// there when all are read. One that is used is read then, and goes where it was meant to go.
+#[test]
+fn effects_that_are_not_read_yet_are_found_and_put_on() {
+    let mut fx = Fx::new(&[0, 1]);
+    let layers = fx.layers();
+    let unread = Unread::new(&mut fx, &["Starglint", "Moonshine"], true);
+    fx.console();
+    let before = fx.all();
+    for name in ["Starglint", "Moonshine"] {
+        assert_eq!(before.iter().filter(|e| *e == name).count(), 1, "{name}");
+    }
+    fx.write("starg");
+    assert_eq!(fx.titles(), ["Starglint"]);
+    let asked = fx.press(Key::Enter, Modifiers::NONE);
+    assert!(
+        asked.is_empty() && !fx.is_open(),
+        "it is not there yet: {asked:?}"
+    );
+    // The user goes on meanwhile.
+    fx.session().lock().selected_layers = vec![layers[2].clone()];
+    unread.read();
+    let asked = fx.wait(|_| false);
+    assert_eq!(asked[0].id, "effect.apply");
+    assert_eq!(asked[0].params["match_name"], "Vendor Starglint");
+    assert_eq!(asked[0].params["layers"], json!(layers[..2]));
+    assert!(fx.frame(vec![]).is_empty(), "once");
+    fx.console();
+    assert_eq!(fx.all(), before);
+}
+
+/// One that turns out not to start is put nowhere and is no more in the list.
+#[test]
+fn an_effect_that_does_not_start_is_put_nowhere() {
+    let mut fx = Fx::new(&[0]);
+    let unread = Unread::new(&mut fx, &["Starglint"], false);
+    fx.console();
+    fx.write("starg");
+    fx.press(Key::Enter, Modifiers::NONE);
+    let quick = fx.quick();
+    let waits = || quick.readings.is_waited_for("Vendor Starglint");
+    assert!(waits());
+    unread.read();
+    assert!(fx.wait(|_| !waits()).is_empty());
+    fx.console();
+    assert!(!fx.all().contains(&"Starglint".to_owned()));
+}
+
+/// What is found while it is open comes into the list; what is typed and what is chosen stay.
+#[test]
+fn an_open_list_gets_what_is_new() {
+    let fx = Fx::new(&[0]);
+    fx.console();
+    fx.write("blur");
+    for _ in 0..12 {
+        fx.press(Key::ArrowDown, Modifiers::NONE);
+    }
+    let (titles, chosen) = (fx.titles(), fx.chosen());
+    let seen_at = || {
+        let quick = fx.quick();
+        let open = quick.open.lock().unwrap();
+        let open = open.as_ref().unwrap();
+        window::row_top(open, open.chosen) - open.offset
+    };
+    let before = seen_at();
+    let defs = fx
+        .app
+        .resource::<effects::EffectRegistries>()
+        .unwrap()
+        .defs
+        .clone();
+    let new = vendor("A Vendor", "Blur of a Vendor");
+    defs.register(bae_app::Owner::plugin("vendor"), "A%20Vendor", new)
+        .unwrap();
+    fx.wait(|fx| fx.titles().len() > titles.len());
+    assert_eq!(fx.titles().len(), titles.len() + 1);
+    let new = |title: &String| title == "Blur of a Vendor";
+    let at = fx.titles().iter().position(new).unwrap();
+    assert!(at < titles.iter().position(|t| *t == chosen).unwrap());
+    assert_eq!((fx.chosen(), seen_at()), (chosen, before));
+    let quick = fx.quick();
+    assert_eq!(quick.open.lock().unwrap().as_ref().unwrap().text, "blur");
+}
+
+/// The keys the user chose in FX Console open it, unless the user chose here already.
+#[test]
+fn the_keys_of_fx_console_are_taken_over() {
+    let key = |key: &str, shift| Keys {
+        ctrl: !shift,
+        shift,
+        key: key.into(),
+        ..Keys::default()
+    };
+    let has = |keys: &[&str]| {
+        let bind = |k: &&str| bae_ui::Binding::new(k, OPEN).params(console().params);
+        let mut bindings: Vec<_> = keys.iter().map(bind).collect();
+        bindings.push(bae_ui::Binding::new("Cmd+Enter", OPEN));
+        bae_ui::Keymap {
+            bindings,
+            ..Default::default()
+        }
+    };
+    let bound = |theirs: &Keys, keys: &[&str]| {
+        let bind = bind_theirs(theirs, &has(keys))?;
+        assert_eq!(bind.id, bae_ui::action::ids::BIND_KEY);
+        assert_eq!(bind.params["params"], json!({"console": true}));
+        Some(Chord::parse(bind.params["key"].as_str().unwrap()).unwrap())
+    };
+    let is = |key: &str| Some(Chord::parse(key).unwrap());
+    assert_eq!(bound(&key("Space", true), &[BESIDE]), is("Shift+Space"));
+    assert_eq!(bound(&key("Tab", false), &[BESIDE]), is("Ctrl+Tab"));
+    // As they come, chosen here, taken away here, unknown.
+    assert_eq!(bound(&key("Space", false), &[BESIDE]), None);
+    assert_eq!(bound(&key("Space", true), &["Shift+Tab"]), None);
+    assert_eq!(bound(&key("Space", true), &[]), None);
+    assert_eq!(bound(&key("No Key", true), &[BESIDE]), None);
+}
+
 /// With 1500 plug-in effects it opens and finds in little time. (The limits are for a program
 /// that is not optimized, on a slow computer.)
 #[test]

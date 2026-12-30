@@ -753,6 +753,7 @@ version = "0.2.11"
 dependencies = [
  "bae-anim",
  "bae-app",
+ "bae-catalog",
  "bae-color",
  "bae-gpu",
  "bae-i18n",

@@ -1,5 +1,6 @@
 //! What the user has set in FX Console, for the window of BAE's that takes its place: the keys
-//! it opens with, its shortcuts, favourites and blacklist. Its files are only read. They are in
+//! it opens with, its shortcuts, favourites and blacklist. BAE never starts the plug-in
+//! ([`bae_aex_host::scan::Found::fx_console`]), and its files are only read. They are in
 //! `VideoCopilot` in the user's application data, else in everybody's (as version 1.0.7 writes
 //! and reads them on macOS and Windows):
 //!
@@ -15,7 +16,22 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use bae_aex_host::stay::{Keys, keys};
+use super::keys;
+
+/// A combination of keys, the key by the name it has in BAE's shortcuts (`Space`, `A`, `F5`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Keys {
+    /// Ctrl is held.
+    pub ctrl: bool,
+    /// Shift is held.
+    pub shift: bool,
+    /// Alt, or Option, is held.
+    pub alt: bool,
+    /// Cmd, or the Windows key, is held.
+    pub command: bool,
+    /// The key itself, by its name.
+    pub key: String,
+}
 
 /// What the user has set in FX Console ([`super::console_settings`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -135,12 +151,7 @@ const COMMAND: u32 = 12;
 const SPACE: i32 = -0x58;
 const TAB: i32 = -0x57;
 
-/// The file's name without its ending, as the plug-in is installed.
-pub(super) fn is_it(plugin: &str) -> bool {
-    plugin.eq_ignore_ascii_case("FXConsole")
-}
-
-/// The keys it has now; those it comes with where nothing else is to be found.
+/// The keys it has; those it comes with where nothing else is to be found.
 pub(super) fn window_keys() -> Keys {
     let files = folders().into_iter().map(|at| at.join("effects_settings"));
     let file = files.into_iter().find(|file| file.is_file());
@@ -334,6 +345,5 @@ mod tests {
             .into_iter()
             .chain([3, 0, 0, 0, 255, 255, 255, 255]);
         assert_eq!(keys_in(&endless.collect::<Vec<_>>()), Some(own()));
-        assert!(is_it("FXConsole") && !is_it("Stays"));
     }
 }

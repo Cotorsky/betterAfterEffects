@@ -66,7 +66,7 @@ pub use panel::{
 };
 pub use read_only::ProjectReadOnly;
 pub use toolbar::Toolbar;
-pub use workbench::{LentKeys, ToolbarBadge, Workbench, WorkbenchContext, WorkbenchState};
+pub use workbench::{ToolbarBadge, Workbench, WorkbenchContext, WorkbenchState};
 pub use workspace::WorkspacePreset;
 
 /// Registers the shell's own actions and, after every module has built, a

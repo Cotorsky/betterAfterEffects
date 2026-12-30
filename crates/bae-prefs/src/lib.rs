@@ -497,8 +497,6 @@ pub mod keys {
     /// BAE: agents may connect to the running app over MCP (the Agent
     /// Activity panel switches it; AE has no such preference).
     pub const AGENT_MCP_ENDPOINT: &str = "agent.mcp_endpoint";
-    /// BAE: FX Console opens its own window with its shortcut, not Edit ▸ Quick Apply.
-    pub const CONSOLE_OWN_WINDOW: &str = "startup_repair.console_own_window";
     // Appearance
     /// BAE: the UI language (`system`, `zh-CN`, `en`).
     pub const LANGUAGE: &str = "appearance.language";

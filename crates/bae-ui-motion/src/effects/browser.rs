@@ -415,25 +415,60 @@ fn registry_rows(defs: &bae_app::Registry<EffectDef>) -> Vec<Row> {
         .map(|entry| entry.item())
         .filter(|def| {
             !catalogued.contains(def.match_name.as_str())
-                && def.category != bae_model::effect::UNLISTED
-                && !bae_model::effect::is_pseudo(&def.match_name)
-                && !bae_effects::is_preset_control(&def.match_name)
+                && is_listed(&def.match_name, &def.category)
         })
         .map(|def| {
-            let category = super::listed_category(&def.category);
-            let zh = i18n::translation(&def.name).unwrap_or(&def.name);
-            Row {
-                match_name: def.match_name.clone(),
-                name: tr(&def.name).to_owned(),
-                category: category.to_owned(),
-                folder: def
-                    .plugin
-                    .as_ref()
-                    .map_or_else(|| "Built-in Effects".into(), |p| p.id.clone()),
-                capabilities: 7 | if def.gpu { 8 } else { 0 },
-                names: names(&def.name, zh, category, &def.match_name),
-            }
+            let folder = def.plugin.as_ref();
+            let folder = folder.map_or_else(|| "Built-in Effects".into(), |p| p.id.clone());
+            let capabilities = 7 | if def.gpu { 8 } else { 0 };
+            row(
+                &def.match_name,
+                &def.name,
+                &def.category,
+                folder,
+                capabilities,
+            )
         })
+        .collect()
+}
+
+fn is_listed(match_name: &str, category: &str) -> bool {
+    category != bae_model::effect::UNLISTED
+        && !bae_model::effect::is_pseudo(match_name)
+        && !bae_effects::is_preset_control(match_name)
+}
+
+fn row(match_name: &str, name: &str, category: &str, folder: String, capabilities: u8) -> Row {
+    let category = super::listed_category(category);
+    let zh = i18n::translation(name).unwrap_or(name);
+    Row {
+        match_name: match_name.to_owned(),
+        name: tr(name).to_owned(),
+        category: category.to_owned(),
+        folder,
+        capabilities,
+        names: names(name, zh, category, match_name),
+    }
+}
+
+/// The rows of plug-ins' effects that are still to be read (`waiting`), beside those that are
+/// `listed`; each is as it will be then.
+pub(crate) fn not_read(
+    resources: &bae_app::Resources,
+    listed: &[Row],
+    waiting: &[bae_app::InstalledEffect],
+) -> Vec<Row> {
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    let manager = resources.get::<super::manager::Installed>();
+    let listed: HashSet<&str> = listed.iter().map(|r| r.match_name.as_str()).collect();
+    let new = waiting.iter().filter(|e| {
+        !listed.contains(e.match_name.as_str())
+            && !manager.is_some_and(|m| m.disabled(&e.match_name))
+            && is_listed(&e.match_name, &e.category)
+    });
+    new.map(|e| row(&e.match_name, &e.name, &e.category, String::new(), 7))
         .collect()
 }
 

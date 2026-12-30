@@ -5,8 +5,8 @@
 //! Cmd/Ctrl+Return, the keys of After Effects 26.2's own Quick Apply, opens the same with what that
 //! has more: the menus' commands, and a new layer for the effect when none is selected.
 //!
-//! It has no list of its own: the effects are those of Effects & Presets ([`browser::listed`]),
-//! the presets its index of files, the commands the registered menu items, with the menus' own
+//! It has no list of its own: the effects are those of Effects & Presets ([`browser::listed`]), and
+//! those of plug-ins that are still being read ([`unread`]), the presets its index of files, the commands the registered menu items, with the menus' own
 //! check of what can be clicked. What finds a name is [`bae_ui::find`]: in Chinese and in English,
 //! by any part, by pinyin and with a typing error or two.
 //!
@@ -17,19 +17,20 @@
 
 pub(crate) mod look;
 mod settings;
+mod unread;
 mod window;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use bae_aex::stay::{ConsoleItem, ConsoleSettings};
+use bae_aex::stay::{ConsoleItem, ConsoleSettings, Keys};
 use bae_app::Resources;
-use bae_model::ColdSort as _;
+use bae_model::{ColdSort as _, PrimPath};
 use bae_ui::files::{OpenRequest, SaveRequest, SharedFilePicker};
 use bae_ui::find::{BY_GROUP, LOOSE, Names, Query};
 use bae_ui::i18n::{self, Lang};
-use bae_ui::{ActionHandler, ActionInfo, DialogHost, Invocation, PanelContext, tr};
+use bae_ui::{ActionHandler, ActionInfo, Chord, DialogHost, Invocation, PanelContext, tr};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -53,8 +54,9 @@ const NUMBERS: usize = 9;
 #[serde(default)]
 struct Kept {
     settings: Settings,
-    /// What the user had set in FX Console was taken over.
+    /// What the user had set in FX Console was taken over, and the keys that open it.
     taken_over: bool,
+    keys_taken_over: bool,
 }
 
 /// What the settings window changes.
@@ -214,6 +216,9 @@ struct Open {
     held: bool,
     /// Its upper left corner, once it is drawn.
     at: Option<egui::Pos2>,
+    /// What `entries` were made of, and when.
+    version: unread::Version,
+    looked: std::time::Instant,
 }
 
 /// The dialogs and the action that opens them.
@@ -223,6 +228,7 @@ pub struct QuickApply {
     kept: Mutex<Kept>,
     open: Mutex<Option<Open>>,
     settings: Mutex<Option<settings::Open>>,
+    readings: unread::Readings,
 }
 
 /// Which kind of thing alone `text` asks for (`e:`, `p:`, `m:`, as in AE), and the rest.
@@ -252,16 +258,21 @@ fn zh(en: &str) -> &str {
 fn entries(menus: &Menus, cx: &PanelContext<'_>, front: Option<&str>, way: Way) -> Vec<Entry> {
     let mut out = Vec::new();
     let registries = effects::registries(cx.resources);
-    let known = |m: &str| registries.as_ref().is_some_and(|r| r.def(m).is_some());
+    let waiting = unread::waiting(cx.resources);
+    let waits: HashSet<&str> = waiting.iter().map(|e| e.match_name.as_str()).collect();
+    let known =
+        |m: &str| waits.contains(m) || registries.as_ref().is_some_and(|r| r.def(m).is_some());
     // Earlier versions of effects, there for old projects: AE does not list them.
     let of_ae: HashSet<&str> = effects::directory().iter().map(|e| e.match_name).collect();
     let old = |r: &effects::browser::Row| {
         r.category == OBSOLETE && !of_ae.contains(r.match_name.as_str())
     };
     let listed = effects::browser::listed(cx.resources);
+    let not_read = effects::browser::not_read(cx.resources, &listed, &waiting);
     out.extend(
         listed
             .iter()
+            .chain(&not_read)
             .filter(|r| known(&r.match_name) && !old(r))
             .map(|r| Entry {
                 what: What::Effect(r.match_name.clone()),
@@ -379,12 +390,8 @@ fn preset_key(source: &PresetSource) -> String {
 }
 
 impl Open {
-    fn new(way: Way, mut entries: Vec<Entry>, comp: bool, layers: bool, kept: &Kept) -> Self {
-        let left_out: HashSet<&str> = (kept.settings.blacklist.iter())
-            .map(|i| i.key.as_str())
-            .collect();
-        entries.retain(|e| !left_out.contains(e.key.as_str()));
-        Open {
+    fn new(way: Way, entries: Vec<Entry>, comp: bool, layers: bool, kept: &Kept) -> Self {
+        let mut open = Open {
             way,
             text: String::new(),
             entries,
@@ -398,7 +405,35 @@ impl Open {
             only: None,
             held: true,
             at: None,
-        }
+            version: unread::Version::default(),
+            looked: std::time::Instant::now(),
+        };
+        open.leave_out(kept);
+        open
+    }
+
+    /// Finds among `entries` from here on. What is chosen stays, and stays where it is seen.
+    fn renew(&mut self, entries: Vec<Entry>, kept: &Kept) {
+        let chosen = self.chosen().map(|e| e.key.clone());
+        let (row, seen_at) = (
+            self.chosen,
+            window::row_top(self, self.chosen) - self.offset,
+        );
+        self.entries = entries;
+        self.leave_out(kept);
+        self.find(kept);
+        let key = |i: &usize| Some(&self.entries[*i].key) == chosen.as_ref();
+        let last = self.hits.len().saturating_sub(1);
+        self.chosen = self.hits.iter().position(key).unwrap_or(row.min(last));
+        self.offset = (window::row_top(self, self.chosen) - seen_at).max(0.0);
+    }
+
+    /// Those on the blacklist are not found.
+    fn leave_out(&mut self, kept: &Kept) {
+        let left_out: HashSet<&str> = (kept.settings.blacklist.iter())
+            .map(|i| i.key.as_str())
+            .collect();
+        self.entries.retain(|e| !left_out.contains(e.key.as_str()));
     }
 
     /// Whether there is something to type for: a layer the effect could go on.
@@ -528,6 +563,7 @@ impl QuickApply {
             kept: Mutex::default(),
             open: Mutex::default(),
             settings: Mutex::default(),
+            readings: unread::Readings::default(),
         }
     }
 
@@ -537,9 +573,11 @@ impl QuickApply {
         let session = common::session(cx.resources);
         let comp = common::active_comp(cx.stage, &session).is_some();
         let layers = !effects::selected_layers(cx).is_empty();
+        let version = unread::Version::now(cx.resources);
         let entries = entries(&self.menus, cx, Some(cx.panel.kind()), way);
         self.take_over(cx.resources, &entries);
-        let open = Open::new(way, entries, comp, layers, &self.kept.lock().unwrap());
+        let mut open = Open::new(way, entries, comp, layers, &self.kept.lock().unwrap());
+        open.version = version;
         let (count, took) = (open.entries.len(), start.elapsed());
         tracing::debug!("quick apply: {count} things to find, ready in {took:?}");
         *self.open.lock().unwrap() = Some(open);
@@ -568,20 +606,32 @@ impl QuickApply {
             return;
         };
         let selected = effects::selected_layers(cx);
+        // (It goes on once its plug-in is read.)
+        let waits = match &what {
+            What::Effect(m) => self.readings.begin(cx, m, way, to, &selected),
+            _ => false,
+        };
+        if !waits {
+            self.put(cx, &what, way, to, &selected);
+        }
+    }
+
+    /// Puts an effect or a preset on `selected`, or on a new layer.
+    fn put(&self, cx: &mut PanelContext<'_>, what: &What, way: Way, to: To, selected: &[PrimPath]) {
         let new = to != To::Selected || selected.is_empty();
         let adjustment = to == To::Adjustment;
-        match &what {
+        match what {
             What::Effect(m) if new => effects::apply_to_new_layer(cx, m, adjustment),
             What::Preset(p) if new => presets::apply_to_new_layer(cx, p, &p.parts(), adjustment),
             // (The console leaves the panels as they are.)
             What::Effect(m) if way == Way::Console => {
-                effects::put_on(cx, &selected, m);
+                effects::put_on(cx, selected, m);
             }
             What::Preset(p) if way == Way::Console => {
-                presets::put_on_selection(cx, &selected, p, &p.parts());
+                presets::put_on_selection(cx, selected, p, &p.parts());
             }
-            What::Effect(m) => effects::apply(cx, &selected, m),
-            What::Preset(p) => presets::apply_to_selection(cx, &selected, p, &p.parts()),
+            What::Effect(m) => effects::apply(cx, selected, m),
+            What::Preset(p) => presets::apply_to_selection(cx, selected, p, &p.parts()),
             What::Command(_) => {}
         }
         self.keep(|_| {});
@@ -666,23 +716,38 @@ impl QuickApply {
     }
 
     /// Once: the shortcuts, favorites and blacklist of an FX Console that is installed, beside what
-    /// is set here.
+    /// is set here. (Not before all is known that can be in them.)
     fn take_over(&self, resources: &Resources, entries: &[Entry]) {
-        if self.kept.lock().unwrap().taken_over {
+        if self.kept.lock().unwrap().taken_over || !unread::all_known(resources) {
             return;
         }
         let Some(registries) = effects::registries(resources) else {
             return;
         };
-        let defs: Vec<_> = (registries.defs.snapshot().iter())
-            .map(|e| e.item().clone())
-            .collect();
-        let theirs = bae_aex::stay::console_settings(defs.iter().map(|d| &**d));
-        if let Some(theirs) = theirs {
+        let waiting = unread::waiting(resources);
+        let list =
+            |chinese| bae_effects::installed::list(&registries.defs, waiting.clone(), chinese);
+        let named = [false, true].into_iter().flat_map(list);
+        if let Some(theirs) = bae_aex::stay::console_settings(named) {
             self.keep(|kept| {
                 kept.settings.add(&theirs, entries);
                 kept.taken_over = true;
             });
+        }
+    }
+
+    /// Once: the keys the user chose in FX Console open the console here, too, unless others were
+    /// chosen here.
+    fn take_keys_over(&self, cx: &mut PanelContext<'_>) {
+        if self.kept.lock().unwrap().keys_taken_over {
+            return;
+        }
+        let (Some(keymap), Some(theirs)) = (cx.keymap, bae_aex::stay::console_keys()) else {
+            return;
+        };
+        self.keep(|kept| kept.keys_taken_over = true);
+        if let Some(bind) = bind_theirs(&theirs, keymap) {
+            cx.invoke_with(&bind.id, bind.params);
         }
     }
 
@@ -789,9 +854,12 @@ impl DialogHost for QuickApply {
     }
 
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
+        self.take_keys_over(cx);
+        self.put_what_was_read(ctx, cx);
         // (Not in the `if let`: the lock would be held as long as the window is drawn.)
         let open = self.open.lock().unwrap().take();
         if let Some(mut open) = open {
+            self.follow(ctx, cx, &mut open);
             let kept = self.kept.lock().unwrap().clone();
             match window::show(ctx, &mut open, &kept) {
                 Some(done) => self.done(cx, open, done),
@@ -811,6 +879,36 @@ impl DialogHost for QuickApply {
             }
         }
     }
+}
+
+/// The console alone, which has keys of its own.
+fn console() -> Invocation {
+    Invocation::with_params(OPEN, json!({"console": true}))
+}
+
+/// Gives the console the keys of FX Console, `theirs`; `None` where they are what it has, or where
+/// the user has given it others here, or BAE knows no such keys (the Windows key).
+fn bind_theirs(theirs: &Keys, keymap: &bae_ui::Keymap) -> Option<Invocation> {
+    const MAC: bool = cfg!(target_os = "macos");
+    if theirs.command && !MAC {
+        return None;
+    }
+    let theirs = Chord {
+        key: egui::Key::from_name(&theirs.key)?,
+        command: if MAC { theirs.command } else { theirs.ctrl },
+        mac_ctrl: MAC && theirs.ctrl,
+        shift: theirs.shift,
+        alt: theirs.alt,
+    };
+    let own = Chord::parse(BESIDE).ok()?;
+    let mut its = keymap
+        .bindings
+        .iter()
+        .filter(|b| b.invocation() == console());
+    let as_it_came = its.next().is_some_and(|b| b.chord == own) && its.next().is_none();
+    let bind = json!({"action": OPEN, "params": console().params, "key": theirs.to_string()});
+    (as_it_came && theirs != own)
+        .then(|| Invocation::with_params(bae_ui::action::ids::BIND_KEY, bind))
 }
 
 /// Whether its windows are in light colors.
@@ -847,6 +945,7 @@ pub fn register_quick_apply(app: &mut bae_app::App, file: PathBuf) {
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
     i18n::register(ZH);
     i18n::register(settings::ZH);
+    i18n::register(unread::ZH);
     let quick = Arc::new(QuickApply::new(Menus::of(app)));
     app.insert_resource(quick.clone());
     let _ = app.register(OPEN, ActionInfo::new("Quick Apply..."));

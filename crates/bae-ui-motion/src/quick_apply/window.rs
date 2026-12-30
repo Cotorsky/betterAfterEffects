@@ -425,6 +425,16 @@ fn numbers_row(ui: &Ui, row: Rect, settings: &Settings, look: &Look) -> Option<u
     clicked
 }
 
+/// Where `row` begins, from the top of the whole list.
+pub(super) fn row_top(open: &Open, row: usize) -> f32 {
+    top(&open.heads(), row)
+}
+
+fn top(heads: &[(usize, Kind)], row: usize) -> f32 {
+    let before = heads.iter().filter(|(at, _)| *at <= row).count();
+    row as f32 * ROW + before as f32 * HEAD
+}
+
 /// What was found; something when it is used with the mouse. With `settings` a row has a menu.
 pub(super) fn rows(
     ui: &Ui,
@@ -442,8 +452,7 @@ pub(super) fn rows(
     let width = list.width() - if more && !beside { TRACK } else { 0.0 };
     p.rect_filled(list, 0.0, look.list);
     let heads = open.heads();
-    let head_of = |row: usize| heads.iter().filter(|(at, _)| *at <= row).count();
-    let top_of = |row: usize| row as f32 * ROW + head_of(row) as f32 * HEAD;
+    let top_of = |row: usize| top(&heads, row);
 
     if std::mem::take(&mut open.reveal) {
         let top = top_of(open.chosen);

@@ -229,11 +229,7 @@ BAE_GROUPS = {
                 "预览和导出都用它，现在有 Crates Long Shadow。工程里存的还是插件的效果。",
         },
     ),
-    # Quick Search, where a plug-in has a window of its own for the same.
     "startup_repair": (
-        'Item::Group("Quick Search", &['
-        'Item::P(b("startup_repair.console_own_window", "Use FX Console\'s Own Window", false)'
-        '.hint("Off: its shortcut opens Quick Search. Its menu commands stay."))]), '
         'Item::Group("File Association", &['
         'Item::Info("Opens After Effects Projects (.aep):", "<AepDefaultApp>"), '
         'Item::Row(&[Item::Button("startup_repair.aep_set_bae", "Set to BAE"), '
@@ -243,10 +239,6 @@ BAE_GROUPS = {
         'Item::Only(Os::Windows, &Item::Info("In the page that opens, click .aep and choose an '
         'app.", ""))])',
         {
-            "Quick Search": "快速搜索",
-            "Use FX Console's Own Window": "用 FX Console 自己的窗口",
-            "Off: its shortcut opens Quick Search. Its menu commands stay.":
-                "关着时，它的快捷键弹出快速搜索；它的菜单命令照旧能用。",
             "File Association": "文件关联",
             "Opens After Effects Projects (.aep):": "打开 After Effects 项目 (.aep) 的应用:",
             "Set to BAE": "设为 BAE",

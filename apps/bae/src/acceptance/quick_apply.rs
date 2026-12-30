@@ -87,38 +87,16 @@ fn its_key_can_be_another_one() {
     assert!(is_open(&h));
 }
 
-/// A text field keeps Ctrl+Space for itself (an input method, an expression's words), and keys
-/// that are lent open it for as long as they are.
+/// In its own field the keys that open it are the field's: the letters go on.
 #[test]
-fn keys_that_are_lent_open_it_and_a_text_field_keeps_its_own() {
+fn its_field_keeps_the_keys_that_open_it() {
     let mut h = gui();
     comp_with(&mut h, &["shape:rect"]);
-    let lend = |h: &mut Ui, with: &[&str], without: &[&str]| {
-        let chord = |c: &&str| bae_ui::Chord::parse(c).unwrap();
-        let keys = bae_ui::LentKeys {
-            action: bae_ui_motion::QUICK_APPLY.to_owned(),
-            params: serde_json::json!({"console": true}),
-            with: with.iter().map(chord).collect(),
-            without: without.iter().map(chord).collect(),
-        };
-        h.state_mut().workspace.workbench().lend_keys(keys);
-    };
-    // What FX Console was changed to opens it in place of what it did.
-    lend(&mut h, &["Shift+Space"], &[]);
-    key(&mut h, Modifiers::SHIFT, Key::Space);
-    assert!(is_open(&h) && !h.state().is_playing());
-    // In its field the letters go on.
+    key(&mut h, CONTROL, Key::Space);
+    type_text(&mut h, "gs");
     key(&mut h, CONTROL, Key::Space);
     assert!(is_open(&h));
-    key(&mut h, Modifiers::NONE, Key::Escape);
-    // Left to the other program's window: nothing opens here.
-    lend(&mut h, &[], &["Ctrl+Space"]);
-    key(&mut h, CONTROL, Key::Space);
-    assert!(!is_open(&h));
-    key(&mut h, Modifiers::COMMAND, Key::Enter);
-    assert!(is_open(&h));
-    key(&mut h, Modifiers::NONE, Key::Escape);
-    lend(&mut h, &[], &[]);
-    key(&mut h, CONTROL, Key::Space);
-    assert!(is_open(&h));
+    type_text(&mut h, "mh");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(effects(&h), [vec![BLUR.to_owned()]]);
 }

@@ -48,8 +48,8 @@ pub(crate) struct RunState<'a, 'e, 't> {
     pub selected_keys: Vec<bae_motion::keys::KeyRef>,
     /// The run changed the selection: the view gets it when the run ends.
     pub selection_changed: bool,
-    /// The installed effects (`app.effects`).
-    pub effect_defs: Option<std::sync::Arc<bae_app::Registry<bae_model::EffectDef>>>,
+    /// The installed effects (`app.effects`), those of plug-ins still to be read included.
+    pub installed: Option<bae_app::InstalledEffects>,
     /// The comp `comp.openInViewer()` opened (`app.project.activeItem`).
     pub opened: Option<PrimPath>,
     /// Where the comp that was open when the run began is, once something moved.
@@ -2642,15 +2642,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             Ok(parts(args, &all, |p| p, |p| ae_item(stage, p)))
         }
         // `app.effects`: AE's list of installed effects.
-        "effectList" => Ok(Json::Array(s.effect_defs.as_ref().map_or_else(Vec::new, |defs| {
-            defs.snapshot()
-                .iter()
-                .map(|e| {
-                    let d = e.item();
-                    json!({"displayName": d.name, "matchName": d.match_name, "category": d.category, "version": ""})
-                })
-                .collect()
-        }))),
+        "effectList" => {
+            let all = s.installed.as_ref().map(|all| all.all(crate::FOUND_WITHIN));
+            let said = |e: bae_app::InstalledEffect| json!({"displayName": e.name, "matchName": e.match_name, "category": e.category, "version": ""});
+            Ok(all.unwrap_or_default().into_iter().map(said).collect())
+        }
         // The least and greatest number a property's values can be, `null`
         // where there is no limit ([`bae_anim::value_range`]).
         "range" => {
@@ -2830,7 +2826,10 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
         ),
         "knowsEffect" => {
             let name = string(args, "matchName")?;
-            Ok(json!((s.env.effects)(&name).is_some() || s.pseudo_effect(&name).is_some()))
+            // (A plug-in is not read for the question.)
+            let waiting = s.installed.as_ref().map_or_else(Vec::new, |all| all.waiting());
+            let waits = waiting.iter().any(|e| crate::is_called(e, &name));
+            Ok(json!(waits || (s.env.effects)(&name).is_some() || s.pseudo_effect(&name).is_some()))
         }
         "applyEffect" => {
             let name = string(args, "matchName")?;

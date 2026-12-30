@@ -1,5 +1,6 @@
-//! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): FX Console and others
-//! that ask AE for idle time. Which ones do is known once each was started; what they asked
+//! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): those that ask AE for idle
+//! time. FX Console, which is one, is not started: BAE has a window of its own for what it does,
+//! and takes over what is set in it ([`console_settings`]). Which ones do is known once each was started; what they asked
 //! for is kept with the file's stamp, so that of the others none is started again, and
 //! somebody without such a plug-in has no process more.
 //!
@@ -13,11 +14,10 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
-pub use bae_aex_host::stay::Keys;
 use bae_aex_host::stay::{Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::CompFacts;
-pub use fx_console::{ConsoleFavorite, ConsoleItem, ConsoleSettings, ConsoleShortcut};
+pub use fx_console::{ConsoleFavorite, ConsoleItem, ConsoleSettings, ConsoleShortcut, Keys};
 use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,7 @@ use crate::catalog::stamp;
 use crate::effect::comp_info;
 
 mod fx_console;
+mod keys;
 
 /// What is known of a general plug-in's file from when it was started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -97,7 +98,6 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
         active_comp: None,
         stamp: 0,
         chinese: false,
-        kept: Vec::new(),
     },
     residents: Vec::new(),
 });
@@ -130,63 +130,42 @@ pub fn tell(owner: usize, front: bool, active_comp: Option<&CompFacts>, stamp: u
         active_comp: active_comp.map(|c| comp_info(c, 1.0)),
         stamp,
         chinese,
-        kept: std::mem::take(&mut bae.now.kept),
     };
     for (.., resident) in &bae.residents {
         resident.tell(bae.now.clone());
     }
 }
 
-/// BAE acts on these combinations of keys itself from here on, and on no others: plug-ins that
-/// stay do not see them. They look at the keyboard on their own, some thirty times a second, so
-/// that what BAE makes of a key does not keep it from them (FX Console opens its window with
-/// Ctrl+Space). May be said at any time, before there are any too.
-pub fn keep_keys(keys: Vec<Keys>) {
-    let mut bae = BAE.lock();
-    if bae.now.kept == keys {
-        return;
-    }
-    bae.now.kept = keys;
-    for (.., resident) in &bae.residents {
-        resident.tell(bae.now.clone());
-    }
+/// FX Console is installed ([`bae_aex_host::scan::Found::fx_console`]).
+static FX_CONSOLE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn found_fx_console() {
+    FX_CONSOLE.store(true, Ordering::Release);
 }
 
-/// Whether there is a plug-in that stays.
-pub fn is_there() -> bool {
-    !BAE.lock().residents.is_empty()
-}
-
-/// The keys FX Console opens its window with, if it is there: BAE's own window is to open with
-/// them, too ([`keep_keys`]). The user can change them in After Effects meanwhile: asked each
-/// time BAE comes to the front, it reads a small file.
+/// The keys FX Console opens its window with in After Effects, if it is installed. Reads a small
+/// file.
 pub fn console_keys() -> Option<Keys> {
-    let there = |(_, name, _): &(u64, String, Resident)| fx_console::is_it(name);
-    let there = BAE.lock().residents.iter().any(there);
-    there.then(fx_console::window_keys)
+    (FX_CONSOLE.load(Ordering::Acquire)).then(fx_console::window_keys)
 }
 
-/// What the user has set in FX Console, if it is there: shortcuts, favourites, blacklist, for
-/// BAE's own window. Only read. `effects`: those there are, by whose names in After Effects'
-/// English and Chinese versions the match names are found (its files have no others).
-pub fn console_settings<'a>(
-    effects: impl IntoIterator<Item = &'a bae_model::EffectDef>,
+/// What the user has set in FX Console, if it is installed: shortcuts, favourites, blacklist, for
+/// BAE's own window. Only read. `effects`: all there are, once for each language their names can be
+/// in; by those names the match names are found (its files have no others).
+pub fn console_settings(
+    effects: impl IntoIterator<Item = bae_app::InstalledEffect>,
 ) -> Option<ConsoleSettings> {
-    let there = |(_, name, _): &(u64, String, Resident)| fx_console::is_it(name);
-    if !BAE.lock().residents.iter().any(there) {
+    if !FX_CONSOLE.load(Ordering::Acquire) {
         return None;
     }
     let mut names = std::collections::HashMap::new();
     for effect in effects {
-        for chinese in [false, true] {
-            let told = crate::catalog::as_in_ae(effect, chinese);
-            // (Two of one name: the one in a menu, which is the one FX Console shows.)
-            let shown = told.category != bae_model::effect::UNLISTED;
-            let known = names.entry(told.name.to_lowercase());
-            let known = known.or_insert_with(|| (false, told.match_name.clone()));
-            if shown && !known.0 {
-                *known = (true, told.match_name);
-            }
+        // (Two of one name: the one in a menu, which is the one FX Console shows.)
+        let shown = effect.category != bae_model::effect::UNLISTED;
+        let known = names.entry(effect.name.to_lowercase());
+        let known = known.or_insert_with(|| (false, effect.match_name.clone()));
+        if shown && !known.0 {
+            *known = (true, effect.match_name);
         }
     }
     let names = names.into_iter().map(|(name, (_, is))| (name, is));

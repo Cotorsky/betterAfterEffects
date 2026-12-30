@@ -162,8 +162,6 @@ pub struct Workbench {
     extensions_gen: u64,
     active: String,
     keymap: Keymap,
-    /// What [`Self::lend_keys`] was told.
-    lent: LentKeys,
     state: WorkbenchState,
     requests: PanelRequests,
     tool: usize,
@@ -369,7 +367,6 @@ impl Workbench {
             extensions_gen: u64::MAX,
             active: String::new(),
             keymap: Keymap::default(),
-            lent: LentKeys::default(),
             state,
             requests: PanelRequests::default(),
             tool: 1,
@@ -671,19 +668,6 @@ impl Workbench {
             Some(overrides) => base.with_overrides(overrides),
             None => base,
         };
-        let LentKeys {
-            action,
-            params,
-            with,
-            without,
-        } = &self.lent;
-        let bindings = &mut self.keymap.bindings;
-        bindings.retain(|b| {
-            !with.contains(&b.chord) && (b.action != *action || !without.contains(&b.chord))
-        });
-        let lent = with.iter().map(|chord| Binding::of(*chord, action));
-        let lent = lent.map(|b| b.params(params.clone()));
-        bindings.extend(lent);
     }
 
     /// Gives a command the one key of its own ([`ids::BIND_KEY`]).
@@ -715,16 +699,6 @@ impl Workbench {
         }
         self.set_keymap_overrides(&id, overrides);
         self.save_requested = true;
-    }
-
-    /// Keys the shell adds to the user's, or takes from them, for as long as another program's
-    /// window (a plug-in's) opens with them. They are not kept, and the shortcut editor does not
-    /// have them.
-    pub fn lend_keys(&mut self, keys: LentKeys) {
-        if self.lent != keys {
-            self.lent = keys;
-            self.rebuild_keymap();
-        }
     }
 
     /// Keymap `id` with the modules' extensions, without the user's changes.
@@ -1582,17 +1556,6 @@ pub fn ime_follows_caret(ctx: &Context) {
             ime.rect = ime.cursor_rect;
         }
     });
-}
-
-/// Keys beside the user's ([`Workbench::lend_keys`]).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LentKeys {
-    pub action: String,
-    pub params: serde_json::Value,
-    /// They run `action`, whatever else they are bound to.
-    pub with: Vec<Chord>,
-    /// They do not run it.
-    pub without: Vec<Chord>,
 }
 
 /// Chords a focused text field needs: plain typing, editing and navigation keys,

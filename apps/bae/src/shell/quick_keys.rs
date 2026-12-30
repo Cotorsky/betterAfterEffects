@@ -1,58 +1,10 @@
-//! The keys that open Edit ▸ Quick Apply where somebody else hears them as well: FX Console, which
-//! looks at the keyboard itself and opens a window of its own with them, and macOS, which changes
-//! the input method with Control+Space and gives it to no program.
+//! Control+Space opens the console of Edit ▸ Quick Apply also where macOS changes the input method
+//! with it and gives it to no program.
 
-use bae_aex::stay::{self, Keys};
-use bae_ui::{Chord, LentKeys};
+use bae_ui::Chord;
 use bae_ui_motion::QUICK_APPLY;
-use std::time::{Duration, Instant};
 
 use crate::ui::Workspace;
-
-/// Whose keys they are.
-#[derive(Default)]
-pub(super) struct QuickKeys {
-    /// What FX Console opens its window with, as it was asked last.
-    console: Option<Keys>,
-    asked: Option<Instant>,
-    front: bool,
-}
-
-impl QuickKeys {
-    /// Lets Quick Apply open with FX Console's keys, too, which plug-ins then do not see, nor the
-    /// others that open it; with `own_window` (Preferences) they are FX Console's alone, as long
-    /// as it is there. `front`: BAE is. In every round of the loop.
-    pub(super) fn follow(&mut self, workspace: &mut Workspace, own_window: bool, front: bool) {
-        let came = front && !std::mem::replace(&mut self.front, front);
-        if !stay::is_there() {
-            (self.console, self.asked) = (None, None);
-        } else if came || self.console.is_none() {
-            // (The user can have changed them in After Effects meanwhile. One that is just
-            // starting is not asked in every round.)
-            let since = self.asked.map(|at| at.elapsed());
-            if came || since.is_none_or(|since| since > Duration::from_secs(1)) {
-                self.asked = Some(Instant::now());
-                self.console = stay::console_keys();
-            }
-        }
-        let console = self.console.as_ref().and_then(chord).into_iter().collect();
-        let (with, without) = match own_window {
-            true => (Vec::new(), console),
-            false => (console, Vec::new()),
-        };
-        workspace.lend_keys(LentKeys {
-            action: QUICK_APPLY.to_owned(),
-            params: serde_json::json!({"console": true}),
-            with,
-            without,
-        });
-        let kept = match own_window {
-            true => Vec::new(),
-            false => opens(workspace).map(keys).collect(),
-        };
-        stay::keep_keys(kept);
-    }
-}
 
 /// The keys that open Quick Apply, its console or all of it.
 pub(super) fn opens(workspace: &Workspace) -> impl Iterator<Item = Chord> {
@@ -61,35 +13,8 @@ pub(super) fn opens(workspace: &Workspace) -> impl Iterator<Item = Chord> {
     its.map(|b| b.chord)
 }
 
-const MAC: bool = cfg!(target_os = "macos");
-
-/// `keys` as BAE has them. `None`: it knows no such keys (the Windows key).
-fn chord(keys: &Keys) -> Option<Chord> {
-    if keys.command && !MAC {
-        return None;
-    }
-    Some(Chord {
-        key: egui::Key::from_name(&keys.key)?,
-        command: if MAC { keys.command } else { keys.ctrl },
-        mac_ctrl: MAC && keys.ctrl,
-        shift: keys.shift,
-        alt: keys.alt,
-    })
-}
-
-fn keys(chord: Chord) -> Keys {
-    Keys {
-        ctrl: if MAC { chord.mac_ctrl } else { chord.command },
-        shift: chord.shift,
-        alt: chord.alt,
-        command: MAC && chord.command,
-        key: chord.key.name().to_owned(),
-    }
-}
-
 /// Control+Space where macOS takes it for itself: while Control is down, whether Space is pressed
 /// and the window does not hear of it.
-#[cfg(target_os = "macos")]
 pub(super) mod taken {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};

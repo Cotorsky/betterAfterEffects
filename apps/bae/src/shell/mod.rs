@@ -43,7 +43,7 @@ mod open_documents;
 mod play_report;
 mod pointer_size;
 mod project_read;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(target_os = "macos")]
 mod quick_keys;
 mod redraws;
 #[cfg(any(windows, test))]
@@ -747,8 +747,6 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     }
     let mut shell = Shell {
         aex_dialog: false,
-        #[cfg(any(target_os = "macos", windows))]
-        quick_keys: quick_keys::QuickKeys::default(),
         folders,
         folders_tried: false,
         aex_questions: None,
@@ -1015,8 +1013,6 @@ impl SmokeTest {
 
 struct Shell {
     aex_dialog: bool,
-    #[cfg(any(target_os = "macos", windows))]
-    quick_keys: quick_keys::QuickKeys,
     /// Preferences ▸ Plug-in & Script Folders.
     folders: Option<crate::folders::Searcher>,
     /// A search there took folders that are not kept yet.
@@ -3647,8 +3643,6 @@ impl Shell {
             let front = view.window.has_focus()
                 || self.floats.borrow().any_focused()
                 || bae_platform::process::is_in_front();
-            let own = (self.prefs.current()).bool(bae_prefs::keys::CONSOLE_OWN_WINDOW);
-            (self.quick_keys).follow(&mut self.workspace, own, front);
             bae_aex::stay::tell(owner, front, facts.as_ref(), stamp);
         }
         let mut changed = false;
@@ -5108,7 +5102,7 @@ fn pointer_over(window: &Window) -> Option<egui::Pos2> {
 }
 
 /// Opens Quick Apply with Control+Space also where the system changes the input method with it,
-/// as FX Console does. (A text field leaves it to that.)
+/// as FX Console does in After Effects. (A text field leaves it to that.)
 #[cfg(target_os = "macos")]
 fn look_for_control_space(
     event: &WindowEvent,
