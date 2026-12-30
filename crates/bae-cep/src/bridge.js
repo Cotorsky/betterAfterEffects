@@ -113,6 +113,21 @@
     },
   };
 
+  // `value` in the log: of an object that is no error, what is in it ("[object Object]" tells
+  // nobody what went wrong).
+  function said(value) {
+    var text = String(value);
+    if (text !== "[object Object]") return text;
+    try {
+      text = JSON.stringify(value, function (key, part) {
+        return part instanceof Error ? String(part) : typeof part === "function" ? "function" : part;
+      });
+    } catch (error) {
+      text = "{" + Object.keys(value).join(", ") + "}";
+    }
+    return text.length > 300 ? text.slice(0, 300) + "…" : text;
+  }
+
   // Uncaught errors reach BAE's log (CEP's debugging console is not there).
   window.addEventListener("error", function (event) {
     var where = (event.filename || "").split("/").pop();
@@ -121,7 +136,7 @@
   window.addEventListener("unhandledrejection", function (event) {
     var reason = event.reason;
     var frame = reason && reason.stack ? " @" + String(reason.stack).split("\n")[0] : "";
-    post({ op: "pageError", message: "unhandled rejection: " + String(reason) + frame });
+    post({ op: "pageError", message: "unhandled rejection: " + said(reason) + frame });
   });
 
   // Right-click: the menu the page set, else none (CEP shows no browser

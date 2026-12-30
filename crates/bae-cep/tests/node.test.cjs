@@ -595,6 +595,27 @@ test("what is missing is named", () => {
     'BAE has no invokeSync("noSuchCommand")', "BAE has no __adobe_cep__.imsFetchAccounts"]);
 });
 
+// Node 17.7.2: lists, constants and checks are there, what only Node uses says so when it is
+// called, and any other name is an error.
+test("process.binding gives old packages what they read", () => {
+  const load = page("win32", "C:\\CEP"), process = load("process");
+  const util = process.binding("util");
+  assert.equal(process.binding("util"), util);
+  assert.deepEqual([util.isDate(new Date()), util.isRegExp({}), util.isUint8Array(new Uint8Array(1)), util.isPromise(Promise.resolve())], [true, false, true, true]);
+  const { os, fs: files } = process.binding("constants");
+  assert.deepEqual([os.signals.SIGTERM, os.UV_UDP_REUSEADDR, files.O_RDONLY, files.S_IFDIR], [15, 4, 0, 16384]);
+  const uv = process.binding("uv");
+  assert.equal(uv.errname(uv.UV_ENOENT), "ENOENT");
+  // (Packages take the modules' names from here, or run a module's source again.)
+  const natives = process.binding("natives"), made = { exports: {} };
+  assert.ok("path" in natives && !("express" in natives));
+  new Function("module", "require", natives.path)(made, load);
+  assert.equal(made.exports, load("path"));
+  assert.throws(() => process.binding("nothing"), { name: "Error", message: "No such module: nothing" });
+  assert.throws(() => process.binding("toString"), { message: "No such module: toString" });
+  assert.throws(() => process.binding("tcp_wrap").TCP(), /process\.binding\('tcp_wrap'\)\.TCP/);
+});
+
 // After Effects 26.2, CEP 12: names.txt.
 test("everything After Effects' pages have is there", () => {
   const names = fs.readFileSync(path.join(__dirname, "names.txt"), "utf8").split("\n").filter(line => line && !line.startsWith("#"));
@@ -611,7 +632,9 @@ test("everything After Effects' pages have is there", () => {
       const [root, list] = line.split(": ");
       const [of, only] = root.split("@");
       if (only && only !== platform) continue;
-      const api = of.split(".").slice(1).reduce((o, key) => o && o[key], roots[of.split(".")[0]] || load(of.split(".")[0]));
+      const [, binding] = /^binding\((.*)\)$/.exec(of) || [];
+      const api = binding ? load("process").binding(binding)
+        : of.split(".").slice(1).reduce((o, key) => o && o[key], roots[of.split(".")[0]] || load(of.split(".")[0]));
       for (const name of list.split(" ")) if (!api || !(name in api) && api[name] === undefined) missing.push(of + "." + name);
     }
     assert.deepEqual(missing, [], platform);
