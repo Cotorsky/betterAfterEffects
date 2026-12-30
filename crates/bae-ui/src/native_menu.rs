@@ -596,7 +596,7 @@ mod tests {
                     phase: egui::TouchPhase::Move,
                 });
             }
-            let _ = ctx.run_ui(input, |ui| {
+            let mut output = ctx.run_ui(input, |ui| {
                 egui::Area::new(Id::new("wheel"))
                     .fixed_pos(Pos2::new(4.0, 4.0))
                     .show(ui.ctx(), |ui| {
@@ -609,6 +609,7 @@ mod tests {
                         });
                     });
             });
+            output.textures_delta.clear();
             if frame == 2 {
                 assert!(!visible);
             }

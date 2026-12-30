@@ -1059,8 +1059,15 @@ fn choice_dropdown(
                         return;
                     }
                 }
+                let split = columns.then(|| column_break(ui, items)).flatten();
+                // The scroll area's clip is fixed when it opens. Give it both columns.
+                if split.is_some() {
+                    ui.set_width(
+                        2.0 * dropdown_fit_width(ui, items).max(DROPDOWN_MENU_WIDTH)
+                            + ui.spacing().item_spacing.x,
+                    );
+                }
                 crate::native_menu::scroll_within_window(ui, |ui| {
-                    let split = columns.then(|| column_break(ui, items)).flatten();
                     let mut draw = |ui: &mut Ui, range: std::ops::Range<usize>| {
                         for i in range {
                             let item = items[i];
@@ -1078,10 +1085,6 @@ fn choice_dropdown(
                         }
                     };
                     if let Some(at) = split {
-                        ui.set_width(
-                            2.0 * dropdown_fit_width(ui, items).max(DROPDOWN_MENU_WIDTH)
-                                + ui.spacing().item_spacing.x,
-                        );
                         ui.columns(2, |cols| {
                             draw(&mut cols[0], 0..at);
                             draw(&mut cols[1], at + 1..items.len());
