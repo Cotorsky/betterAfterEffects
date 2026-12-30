@@ -85,8 +85,7 @@ test("a page may take every name BAE puts into it, and BAE's own go on", () => {
       const args = JSON.parse(body || "{}"), text = files[args.path];
       let result = { err: 3 };
       if (text !== undefined && this.url.endsWith("/fs/stat")) result = { err: 0, data: { isFile: true } };
-      if (text !== undefined && this.url.endsWith("/fs/readFile")) result = { err: 0, data: text };
-      if (this.url.includes("/files/") && text !== undefined) result = { err: 0, data: Buffer.from(text).toString("base64") };
+      if (text !== undefined && this.url.endsWith("/fs/readFile")) result = { err: 0, data: /base64/i.test(args.encoding) ? Buffer.from(text).toString("base64") : text };
       this.status = 200;
       this.responseText = JSON.stringify(result);
     }
