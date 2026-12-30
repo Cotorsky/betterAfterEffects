@@ -550,9 +550,9 @@ impl Panel for CharacterPanel {
                 (_, None) => "",
             };
             let resp = combo_sized(ui, shown, vec2(RIGHT - 94.0, 19.0), tr("Stroke"));
-            egui::Popup::menu(&resp)
-                .id(id.with("stroke_order"))
-                .show(|ui| {
+            bae_ui::native_menu::show_popup(
+                egui::Popup::menu(&resp).id(id.with("stroke_order")),
+                &mut |ui| {
                     // The first two are the characters' order (the layer back
                     // to Per Character Palette), the last two the layer's.
                     for (label, over, order) in [
@@ -578,7 +578,8 @@ impl Panel for CharacterPanel {
                             change["fill_and_stroke"] = json!(order);
                         }
                     }
-                });
+                },
+            );
         });
         ui.add_space(4.0);
         divider(ui);
@@ -1049,7 +1050,7 @@ pub(crate) fn presets(
         bae_ui::theme::color::ICON,
     );
     let mut picked = None;
-    egui::Popup::menu(&resp).id(id).show(|ui| {
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id), &mut |ui| {
         if let Some(a) = auto
             && ui.button(a).clicked()
         {
