@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import covered_panel as cover  # noqa: E402
 from bae_window import HOME_NEW_PROJECT, C, U, W, Bae, Results, click, until  # noqa: E402
 from docked_panel import COLORS, COMP, dock, own_windows, still, tab  # noqa: E402
-from extension_pages import FIELD, make, where  # noqa: E402, RESIZE
+from extension_pages import FIELD, RESIZE, make, where  # noqa: E402
 from panel_checks import unsigned  # noqa: E402
 from use_mouse import Mouse  # noqa: E402
 
