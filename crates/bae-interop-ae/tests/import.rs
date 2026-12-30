@@ -2866,7 +2866,14 @@ fn roto_brush_does_not_damage_the_aep() {
     assert_eq!(after(&theirs), [*b"Utf8", *b"Utf8"]);
     assert_eq!(mended(&theirs), None);
     let mut r = Run::new();
-    let report = import_aep(&mut r, "roto");
+    // patch compares two projections of an opened project. Importing into
+    // another project adds a folder absent from the original file.
+    let open = |bytes: &[u8], r: &mut Run| {
+        let doc = bae_interop_ae::aep::read_aep(bytes, "roto.aep").unwrap();
+        bae_interop_ae::open_document_into(&doc, Path::new("roto.aep"), &mut r.stage, &effects)
+            .unwrap()
+    };
+    let report = open(&theirs, &mut r);
     let defs = ae_defs(&theirs);
     let write = |r: &Run| {
         let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
@@ -2880,8 +2887,9 @@ fn roto_brush_does_not_damage_the_aep() {
 
     let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
     let effects = r.stage.children(&layers)[0].child("effects").unwrap();
+    let brush = r.stage.children(&effects)[0].clone();
     let off = bae_model::Op::SetValue {
-        path: r.stage.children(&effects)[0].clone(),
+        path: brush.clone(),
         attr: "enabled".into(),
         value: Some(Value::Bool(false)),
     };
@@ -2890,10 +2898,23 @@ fn roto_brush_does_not_damage_the_aep() {
         .transact(&author, "test", |tx| tx.apply(off))
         .unwrap();
     let changed = patch(&theirs, &new, &write(&r)).unwrap();
-    assert_eq!(after(&changed), [*b"Utf8", *b"LIST"]);
-    let whole = mended(&changed).expect("mended");
-    assert_eq!(after(&whole), [*b"Utf8", *b"Utf8"]);
-    assert_fresh_aep_round_trip("roto");
+    assert_eq!(after(&changed), [*b"Utf8", *b"Utf8"]);
+    assert_eq!(mended(&changed), None);
+
+    let mut back = Run::new();
+    let reopened = open(&changed, &mut back);
+    assert_eq!(reopened.comps, report.comps);
+    assert_eq!(back.stage.children(&effects), std::slice::from_ref(&brush));
+    for attr in ["name", "match_name", "enabled"] {
+        assert_eq!(
+            back.value(brush.as_str(), attr),
+            r.value(brush.as_str(), attr)
+        );
+    }
+    assert_eq!(
+        back.value(brush.as_str(), "enabled"),
+        Some(Value::Bool(false))
+    );
 }
 
 /// A layer of a 3D model's file (model_layer: a GLB After Effects imported) is one
