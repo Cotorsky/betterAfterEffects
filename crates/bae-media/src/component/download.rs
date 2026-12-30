@@ -84,6 +84,7 @@ pub(super) fn fetch(
         if progress.canceled() {
             return Err(io::ErrorKind::Interrupted.into());
         }
+        let since = std::time::Instant::now();
         let mut child = start(curl, source, path, quiet)?;
         let ended = loop {
             if let Some(status) = child.try_wait()? {
@@ -93,6 +94,10 @@ pub(super) fn fetch(
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(io::ErrorKind::Interrupted.into());
+            }
+            if there() == before && bae_platform::curl::waits_in_vain(since) {
+                let _ = child.kill();
+                child = start(curl, source, path, quiet)?;
             }
             progress.have.store(there(), Relaxed);
             std::thread::sleep(Duration::from_millis(100));

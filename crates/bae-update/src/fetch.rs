@@ -232,11 +232,12 @@ enum Says {
 
 /// One answer to [`latest`].
 fn says(url: &str) -> Result<Says, Problem> {
-    let answer = curl(url)
+    let mut command = curl(url);
+    command
         .args(["--write-out", "\n%{redirect_url}", "--max-time", "60"])
         .args(["--max-filesize", "65536"])
-        .arg(url)
-        .output()
+        .arg(url);
+    let answer = bae_platform::curl::answer(&mut command)
         .map_err(|e| Problem::NoConnection(e.to_string()))?;
     if !answer.status.success() {
         return Err(match failed(answer.status.code(), &answer.stderr) {
@@ -259,12 +260,13 @@ fn says(url: &str) -> Result<Says, Problem> {
 /// Where `url` leads in the end. That is how GitHub says which release is the newest, and what a
 /// repository is called now. [`Problem::NoPackage`]: there is nothing.
 pub fn leads_to(url: &str) -> Result<String, Problem> {
-    let answer = curl(url)
+    let mut command = curl(url);
+    command
         .args(["--head", "--location", "--max-redirs", "10"])
         .args(["--output", NOWHERE, "--max-time", "60"])
         .args(["--write-out", "%{url_effective}"])
-        .arg(url)
-        .output()
+        .arg(url);
+    let answer = bae_platform::curl::answer(&mut command)
         .map_err(|e| Problem::NoConnection(e.to_string()))?;
     match answer.status.success() {
         true => Ok(String::from_utf8_lossy(&answer.stdout).trim().to_owned()),
@@ -287,11 +289,12 @@ pub fn is_missing(url: &str) -> bool {
 
 /// The file at `url` as text, of at most `limit` bytes. For something small: it has a minute.
 pub fn text(url: &str, limit: u64) -> Result<String, Problem> {
-    let answer = curl(url)
+    let mut command = curl(url);
+    command
         .args(["--location", "--max-time", "60"])
         .args(["--max-filesize", &limit.to_string()])
-        .arg(url)
-        .output()
+        .arg(url);
+    let answer = bae_platform::curl::answer(&mut command)
         .map_err(|e| Problem::NoConnection(e.to_string()))?;
     match answer.status.success() {
         true => String::from_utf8(answer.stdout).map_err(|_| Problem::NotSigned),
