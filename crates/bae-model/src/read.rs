@@ -1,17 +1,16 @@
 //! Reading JSON with little code.
 //!
-//! A project is read from text, a command from a value, and `#[derive(Deserialize)]` writes a
-//! whole program for each; with `#[serde(flatten)]`, or a tag that may come after what it
-//! says the type of, it writes a third, for what was put aside in serde's own buffer. The types
-//! an attribute's value is made of took 0.6 MiB that way. The ones here say only what their
-//! fields are ([`fields!`], [`tokens!`]) and are read by the same few functions: what is accepted
-//! and what is an error stays as derived, a struct within another is read where it stands, and
-//! nothing is put aside.
+//! Read flattened text and prim fields directly, sharing their field tables between
+//! project and command deserializers. Keep serde's tagged reader for `Value`: when the
+//! payload precedes the type, its buffer preserves duplicate keys for validation.
 
 use std::fmt;
 use std::marker::PhantomData;
 
-use serde::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, Visitor};
+use serde::de::{
+    DeserializeSeed, Deserializer, EnumAccess, Error, IgnoredAny, MapAccess, SeqAccess,
+    VariantAccess, Visitor,
+};
 
 /// A struct that is read field by field ([`fields!`]).
 pub trait Fields: Sized {
@@ -19,6 +18,7 @@ pub trait Fields: Sized {
     /// How many fields it has, with those of the structs that are written as if theirs were
     /// its own.
     const COUNT: usize;
+    const OWN: &'static [&'static str];
 
     /// What it is when nothing is said.
     fn start() -> Self;
@@ -28,6 +28,7 @@ pub trait Fields: Sized {
     /// The field has to be there.
     fn needed(at: usize) -> bool;
     fn read<'de, A: MapAccess<'de>>(&mut self, at: usize, map: &mut A) -> Result<(), A::Error>;
+    fn positional<'de, A: SeqAccess<'de>>(seq: A) -> Result<Self, A::Error>;
 }
 
 /// Reads a struct; what it does not know is passed over.
@@ -37,6 +38,12 @@ pub fn read_fields<'de, T: Fields, D: Deserializer<'de>>(d: D) -> Result<T, D::E
         type Value = T;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             write!(f, "struct {}", T::NAME)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<T, A::Error> {
+            if T::COUNT != T::OWN.len() {
+                return Err(A::Error::invalid_type(serde::de::Unexpected::Seq, &self));
+            }
+            T::positional(seq)
         }
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<T, A::Error> {
             const { assert!(T::COUNT <= 64) };
@@ -58,7 +65,12 @@ pub fn read_fields<'de, T: Fields, D: Deserializer<'de>>(d: D) -> Result<T, D::E
             }
         }
     }
-    d.deserialize_map(Whole(PhantomData))
+    // Serde accepts an array for a plain struct, but not a flattened one.
+    if T::COUNT == T::OWN.len() {
+        d.deserialize_struct(T::NAME, T::OWN, Whole(PhantomData))
+    } else {
+        d.deserialize_map(Whole(PhantomData))
+    }
 }
 
 /// What a key is, without keeping it.
@@ -88,7 +100,13 @@ pub fn read_token<'de, D: Deserializer<'de>>(
     tokens: &'static [&'static str],
 ) -> Result<usize, D::Error> {
     struct Token(&'static str, &'static [&'static str]);
-    impl Visitor<'_> for Token {
+    impl<'de> DeserializeSeed<'de> for Token {
+        type Value = usize;
+        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<usize, D::Error> {
+            d.deserialize_identifier(self)
+        }
+    }
+    impl<'de> Visitor<'de> for Token {
         type Value = usize;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             write!(f, "enum {}", self.0)
@@ -97,8 +115,13 @@ pub fn read_token<'de, D: Deserializer<'de>>(
             let at = self.1.iter().position(|t| *t == token);
             at.ok_or_else(|| E::unknown_variant(token, self.1))
         }
+        fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<usize, A::Error> {
+            let (at, variant) = data.variant_seed(self)?;
+            variant.unit_variant()?;
+            Ok(at)
+        }
     }
-    d.deserialize_str(Token(name, tokens))
+    d.deserialize_enum(name, tokens, Token(name, tokens))
 }
 
 /// `Deserialize` for a struct whose fields are named, as `#[derive(Deserialize)]` has it with
@@ -109,6 +132,7 @@ macro_rules! fields {
     ($type:ident = $start:expr; $($field:ident)*; needs $($need:ident)*; within $($part:ident: $of:ty),*) => {
         impl $crate::read::Fields for $type {
             const NAME: &'static str = stringify!($type);
+            const OWN: &'static [&'static str] = Self::NAMES;
             const COUNT: usize = $type::NAMES.len() $(+ <$of as $crate::read::Fields>::COUNT)*;
 
             fn start() -> Self {
@@ -116,7 +140,12 @@ macro_rules! fields {
             }
 
             fn find(key: &str) -> Option<usize> {
-                let own = Self::NAMES.iter().position(|name| *name == key);
+                #[allow(non_camel_case_types)]
+                enum Index { $($field,)* }
+                let own = match key {
+                    $(stringify!($field) => Some(Index::$field as usize),)*
+                    _ => None,
+                };
                 #[allow(unused_mut, unused_assignments)]
                 let mut before = Self::NAMES.len();
                 $(
@@ -181,6 +210,24 @@ macro_rules! fields {
                 )*
                 unreachable!("field {at}")
             }
+
+            fn positional<'de, A: serde::de::SeqAccess<'de>>(mut seq: A) -> Result<Self, A::Error> {
+                let mut value = Self::start();
+                // Required fields, if any, precede the optional ones.
+                let mut read = 0;
+                $(
+                    let Some(field) = seq.next_element()? else {
+                        if Self::needed(read) {
+                            return Err(serde::de::Error::missing_field(Self::NAMES[read]));
+                        }
+                        return Ok(value);
+                    };
+                    value.$field = field;
+                    read += 1;
+                )*
+                debug_assert_eq!(read, Self::NAMES.len());
+                Ok(value)
+            }
         }
 
         impl $type {
@@ -233,6 +280,9 @@ pub(crate) mod tests {
 
     /// The names of `T`'s fields where its schema has them.
     fn every_field_of<T: Fields + JsonSchema>() {
+        if T::COUNT == T::OWN.len() {
+            assert!((0..T::COUNT).map(T::needed).rev().is_sorted());
+        }
         let schema = schemars::SchemaGenerator::default().into_root_schema_for::<T>();
         let said = schema.get("properties").unwrap().as_object().unwrap();
         let said: BTreeSet<&str> = said.keys().map(String::as_str).collect();
@@ -329,6 +379,35 @@ pub(crate) mod tests {
             }
         }
         text
+    }
+
+    #[test]
+    fn positional_fields_and_duplicate_payload_keys_follow_serde() {
+        assert_eq!(read::<TextBox>("[]").unwrap(), TextBox::default());
+        assert_eq!(
+            read::<ParagraphStyle>("[]").unwrap(),
+            ParagraphStyle::default()
+        );
+        assert_eq!(read::<PrimSpec>("[]").unwrap(), PrimSpec::default());
+        assert!(read::<TextStyle>(r#"["A"]"#).is_err());
+        let style = read::<TextStyle>(r#"["A",72]"#).unwrap();
+        assert_eq!(
+            style,
+            read::<TextStyle>(r#"{"font":"A","font_size":72}"#).unwrap()
+        );
+        assert!(read::<PrimTree>(r#"["a"]"#).is_err());
+        assert_eq!(
+            read::<TextJoin>(r#"{"bevel":null}"#).unwrap(),
+            TextJoin::Bevel
+        );
+        assert_eq!(
+            read::<Value>(r#"["float",1.5]"#).unwrap(),
+            Value::Float(1.5)
+        );
+        assert!(
+            from_str::<Value>(r#"{"value":{"den":1,"den":1,"num":30},"type":"frame_rate"}"#)
+                .is_err()
+        );
     }
 
     #[test]
