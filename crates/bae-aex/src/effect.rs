@@ -334,6 +334,12 @@ impl WarmUp {
     }
 }
 
+/// The synthetic ramp has no composition or layer stack. A plug-in
+/// requesting camera or lighting data needs a real frame for its first render.
+fn can_warm_up_without_scene(caps: &EffectCaps) -> bool {
+    !caps.uses_3d_camera && !caps.uses_3d_lights
+}
+
 /// The frame an effect's own runner warms up with before a viewer asks for
 /// one ([`Plugin::prepare`]): the small ramp, 8 bits, with the plug-in's
 /// own default values for its `params` parameters, on a layer of its size
@@ -4459,6 +4465,9 @@ impl Effect for AexEffect {
         if self.ours.as_ref().is_some_and(|ours| !ours.plugin_too) {
             return;
         }
+        if !can_warm_up_without_scene(&self.caps) {
+            return;
+        }
         self.plugin.prepare(|| default_warm_up(self.params.len()));
     }
 
@@ -6189,6 +6198,18 @@ mod tests {
         let state = plugin.state.lock();
         assert!(!state.disabled);
         assert!(state.crashes.is_empty());
+    }
+
+    #[test]
+    fn warm_up_ramp_requires_no_scene_dependencies() {
+        for (camera, lights) in [(false, false), (true, false), (false, true), (true, true)] {
+            let caps = EffectCaps {
+                uses_3d_camera: camera,
+                uses_3d_lights: lights,
+                ..EffectCaps::default()
+            };
+            assert_eq!(can_warm_up_without_scene(&caps), !(camera || lights));
+        }
     }
 
     /// Three plug-ins warm up at once while twice the room a runner needs is
