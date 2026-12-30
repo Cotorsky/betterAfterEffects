@@ -86,7 +86,21 @@ fn rank_pixel(p: vec2<i32>, threshold: f32, clip: bool) {
 const ONES: u32 = 0x40201u;
 const GUARDS: u32 = 256u * ONES;
 var<workgroup> keys: array<u32, 324>;
-var<workgroup> samples: array<vec4f, 324>;
+// A bin containing one distinct value can return the original channel
+// directly. Once writers disagree every later exchange also sees either
+// the conflict marker or a pending writer that will restore the marker.
+var<workgroup> values: array<atomic<u32>, 768>;
+const CONFLICT: u32 = 0xffffffffu;
+fn remember(index: u32, value: f32) {
+    // Reserve zero for an untouched bin. Finite values cannot encode CONFLICT.
+    let bits = bitcast<u32>(value) + 1u;
+    let old = atomicExchange(&values[index], bits);
+    if old != 0u && old != bits { atomicStore(&values[index], CONFLICT); }
+}
+
+// Each lane scans at most eleven columns. Group adjacent keys into
+// four-lane runs, padding absent samples with a key below any trial.
+var<workgroup> runs: array<array<vec4u, 3>, 144>;
 
 fn small_rank(id: vec3u, threshold: f32, clip: bool) {
     let p = frame.target_rect.min + vec2i(id.xy);
@@ -97,16 +111,34 @@ fn small_rank(id: vec3u, threshold: f32, clip: bool) {
     }
     let lane = vec2i(id.xy % vec2u(8u));
     let origin = p - lane - r;
+    let rect = bae_rect_input();
     let stride = 8 + 2 * r;
     for (var i = 8 * lane.y + lane.x; i < stride * stride; i += 64) {
-        let c = rank_load(origin + vec2i(i % stride, i / stride));
+        let q = origin + vec2i(i % stride, i / stride);
+        let c = rank_load(q);
         let b = vec3u(round(saturate(c.rgb) * 255.));
-        samples[i] = c;
-        keys[i] = GUARDS | b.x | (b.y << 9u) | (b.z << 18u);
+        remember(b.x, c.x);
+        remember(b.y + 256u, c.y);
+        remember(b.z + 512u, c.z);
+        let k = GUARDS | b.x | (b.y << 9u) | (b.z << 18u);
+        keys[i] = select(k, GUARDS, clip && !bae_rect_contains(rect, q));
+    }
+    workgroupBarrier();
+    for (var y = lane.y; y < stride; y += 8) {
+        let i = y * stride + lane.x;
+        let j = y * 8 + lane.x;
+        runs[j][0] = vec4u(keys[i], keys[i+1], keys[i+2], keys[i+3]);
+        runs[j][1] = vec4u(keys[i+4], GUARDS, GUARDS, GUARDS);
+        if r >= 3 { runs[j][1].y = keys[i+5]; runs[j][1].z = keys[i+6]; }
+        runs[j][2] = vec4u(GUARDS);
+        if r >= 4 {
+            runs[j][1].w = keys[i+7];
+            runs[j][2].x = keys[i+8];
+        }
+        if r == 5 { runs[j][2].y = keys[i+9]; runs[j][2].z = keys[i+10]; }
     }
     workgroupBarrier();
     if !bae_in_target(p) { return; }
-    let rect = bae_rect_input();
     let start = select(p - r, max(rect.min, p - r), clip) - origin;
     let end = select(p + r + 1, min(rect.max, p + r + 1), clip) - origin;
     let size = end - start;
@@ -115,34 +147,27 @@ fn small_rank(id: vec3u, threshold: f32, clip: bool) {
     // Keep a bit if at least ceil(n/2) samples meet that lower bound.
     for (var bit = 8u; bit > 0u; bit--) {
         let cutoff = bin | (ONES << (bit - 1u));
-        var total = (256u - votes) * ONES;
-        for (var y = start.y; y < end.y; y++) {
-            let row = y * stride;
-            for (var x = start.x; x < end.x; x++) {
-                total += ((keys[row + x] - cutoff) & GUARDS) >> 8u;
-            }
+        var sums = vec4u(0);
+        for (var y = lane.y; y <= lane.y + 2 * r; y++) {
+            let j = y * 8 + lane.x;
+            let a = (runs[j][0] - cutoff) & vec4u(GUARDS);
+            let b = (runs[j][1] - cutoff) & vec4u(GUARDS);
+            let c = (runs[j][2] - cutoff) & vec4u(GUARDS);
+            sums += (a + b + c) >> vec4u(8);
         }
+        let total = (256u - votes) * ONES + sums.x + sums.y + sums.z + sums.w;
         bin |= (total & GUARDS) >> (9u - bit);
     }
 
-    // Only the search is quantized. Resolve ties at the original precision
-    // before comparing with the dust threshold, including translucent edges.
-    var lo = vec3f(1e30);
-    var hi = -lo;
-    for (var y = start.y; y < end.y; y++) {
-        for (var x = start.x; x < end.x; x++) {
-            let i = y * stride + x;
-            let v = samples[i].rgb;
-            let same = (vec3u(keys[i] ^ bin) & vec3u(255u, 255u << 9u, 255u << 18u)) == vec3u(0);
-            lo = select(lo, min(lo, v), same);
-            hi = select(hi, max(hi, v), same);
-        }
-    }
-    if any(lo != hi) {
+    let raw = vec3u(
+        atomicLoad(&values[bin & 255u]),
+        atomicLoad(&values[256u + ((bin >> 9u) & 255u)]),
+        atomicLoad(&values[512u + (bin >> 18u)]));
+    if any(raw == vec3u(CONFLICT)) {
         rank_pixel(p, threshold, clip);
         return;
     }
-    store_rank(p, vec4f(lo, 0.), threshold);
+    store_rank(p, vec4f(bitcast<vec3f>(raw - 1u), 0.), threshold);
 }
 
 // Wide windows: a workgroup walks a tile of TILE x TILE pixels, right, then
