@@ -42,6 +42,7 @@ Tasks:
             --official          for everybody, by who publishes BAE: it updates itself
             --for-trying-updates  also one built with BAE_UPDATE_KEY or BAE_UPDATE_RELEASES
   list    Write files.json into a folder that is packed otherwise (see dist)
+            --check             whether packages, or what is installed, are BAE's own and complete
   bench   Run the workspace benchmarks (criterion)
             cargo xtask bench [<cargo bench options>] [-- <criterion args>]
   icons   Render the application icon into assets/icons/app/ (icns, ico, res, svg)

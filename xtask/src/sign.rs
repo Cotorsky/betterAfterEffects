@@ -213,14 +213,31 @@ fn says_it_is_official(package: &Path) -> Result<()> {
     if before || image && !cfg!(target_os = "macos") {
         return Ok(());
     }
+    is_official(package)
+}
+
+/// Whether BAE takes what is in `package`, or in a folder or a bundle, for its own: it says so, and
+/// every file is there as it was packed.
+pub(crate) fn is_official(package: &Path) -> Result<()> {
     let work = tempfile::tempdir()?;
-    let root = crate::delta::unpack(package, &work.path().join("package"))?;
+    let root = match package.is_dir() {
+        true => package.to_owned(),
+        false => crate::delta::unpack(package, &work.path().join("package"))?,
+    };
+    let at = package.display();
     let packed = bae_delta::Packed::read(&root);
+    let packed = packed.with_context(|| format!("{at} has no {}", bae_delta::PACKED))?;
     ensure!(
-        packed.is_ok_and(|packed| packed.official),
-        "{} does not say that it is BAE's own: pack it with cargo xtask dist --official",
-        package.display()
+        packed.official,
+        "{at} does not say that it is BAE's own: pack it with cargo xtask dist --official"
     );
+    if let Some(file) = packed.changed(&root) {
+        bail!("{at}: {file} is not as it was packed");
+    }
+    if let Some(file) = packed.files.keys().find(|file| !root.join(file).exists()) {
+        bail!("{at}: {file} is not there");
+    }
+    println!("{at}: official, {} files as packed", packed.files.len());
     Ok(())
 }
 
@@ -384,6 +401,11 @@ mod tests {
         assert!(refused.contains("--official"), "{refused}");
         bae_delta::Packed::write(&root, true).unwrap();
         signed("0.2.12").unwrap();
+        is_official(&root).unwrap();
+        fs::write(root.join("bae.exe"), "another one").unwrap();
+        assert!(signed("0.2.12").is_err());
+        fs::remove_file(root.join("bae.exe")).unwrap();
+        assert!(is_official(&root).is_err());
     }
 
     /// Each way a package can be wrong is said, with its name; the good one is not.

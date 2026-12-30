@@ -344,12 +344,21 @@ struct Binaries<'a> {
 }
 
 /// `cargo xtask list <folder> [--official]`: files.json for a program that is packed otherwise.
+/// `--check` looks at what is packed, or installed, instead ([`crate::sign::is_official`]).
 pub fn list(args: Vec<String>) -> Result<()> {
+    if let Some((_, packages)) = args.split_first().filter(|(first, _)| *first == "--check") {
+        return packages
+            .iter()
+            .try_for_each(|package| crate::sign::is_official(Path::new(package)));
+    }
     let official = args.iter().any(|arg| arg == "--official");
     let folders: Vec<_> = args.iter().filter(|arg| *arg != "--official").collect();
     match folders[..] {
         [folder] if Path::new(folder).is_dir() => write_list(Path::new(folder), official),
-        _ => bail!("Usage: cargo xtask list <folder that is packed> [--official]"),
+        _ => bail!(
+            "Usage: cargo xtask list <folder that is packed> [--official]\n       \
+             cargo xtask list --check <package, folder or BAE.app>..."
+        ),
     }
 }
 
