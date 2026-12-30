@@ -891,6 +891,11 @@ fn spare_beside(spare: u64, all: u64, rest: u64) -> u64 {
 static GPU_SAMPLE: parking_lot::Mutex<Option<(std::time::Instant, [u64; 3])>> =
     parking_lot::Mutex::new(None);
 
+/// A retry must plan with the budget left after the GPU finished and its caches were freed.
+pub(crate) fn discard_gpu_sample() {
+    *GPU_SAMPLE.lock() = None;
+}
+
 /// Bytes of GPU memory BAE may use (less while other programs need theirs), those it
 /// uses, and what else it has of the same memory where the GPU has none of its own. Asking
 /// the system takes as long as drawing a few layers, so it is asked once a second.
