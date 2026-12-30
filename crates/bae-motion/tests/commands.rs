@@ -5238,7 +5238,7 @@ fn a_channel_of_levels_keeps_its_numbers() {
     );
     let levels = p(out["effects"][0].as_str().unwrap());
     for command in ["attr.set_at", "attr.set"] {
-        let mut set = |fx: &mut Fx, id: u32, v: f64| {
+        let set = |fx: &mut Fx, id: u32, v: f64| {
             let mut edit =
                 json!({"path": levels, "attr": format!("param:{id:04}"), "value": Value::Float(v)});
             if command == "attr.set_at" {
