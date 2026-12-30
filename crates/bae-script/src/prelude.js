@@ -2380,7 +2380,7 @@
     hide(an, "_path", it.path);
     return an;
   }
-  // Its font axes (AE 26), by their places: a script can use them, only the menu adds them.
+  // Its font axes (AE 26), by their places.
   var FONT_AXIS = "animator:font_axis:";
   function fontAxes(animator, has, parent) {
     return has.filter(function (a) { return a.indexOf(FONT_AXIS) === 0; }).map(function (attr) {
@@ -2406,9 +2406,23 @@
       canAddProperty: function (name) { return ANIMATOR_PROPS.some(function (d) { return d[0] === name && d[2]; }); },
       addProperty: function (name) {
         var d = ANIMATOR_PROPS.filter(function (d) { return d[0] === name && d[2]; })[0];
-        if (!d) throw new Error("unknown text animator property " + name);
+        if (!d) throw new Error("After Effects error: Can not add a property with name \u201c" + name + "\u201d to this PropertyGroup.");
         H("invoke", { id: "text.animate", params: { animator: animator, property: d[2] } });
         return make(d);
+      },
+      // By its four letters (AE 26.2.1); one that is there already is that one.
+      addVariableFontAxis: function (tag) {
+        if (!arguments.length) throw new Error("After Effects error: Unable to call \u201caddVariableFontAxis\u201d because the call requires 1 parameter.");
+        tag = String(tag);
+        if (!/^[\x20-\x7e]{4}$/.test(tag)) throw new Error("After Effects error: Axis tag must be exactly 4 ASCII characters.");
+        function its() {
+          return fontAxes(animator, aeItem(folder, animator).attrs, ap).filter(function (p) { return p._a === FONT_AXIS + tag; })[0];
+        }
+        var there = its();
+        if (there) return there;
+        if (!H("hasFontAxis", { layer: layer._p, tag: tag })) throw new Error("After Effects error: Variable Font Axis was not found on current font.");
+        H("invoke", { id: "text.animate", params: { animator: animator, property: "font_axes", axes: [tag] } });
+        return its();
       },
     });
     return ap;

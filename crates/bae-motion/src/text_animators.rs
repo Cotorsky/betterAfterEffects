@@ -311,6 +311,11 @@ fn axes_of(
     tags.iter().map(axis).collect()
 }
 
+/// Whether the text of `layer` has a font with the axis `tag`.
+pub fn has_axis(stage: &bae_model::Stage, layer: &PrimPath, tag: &str) -> bool {
+    axes_of(stage, layer, &[tag.to_owned()]).is_ok()
+}
+
 /// Gives `animator` the axis `tag` where the font is on it, in After Effects' next free place. One
 /// it has stays as it is.
 fn add_axis(
