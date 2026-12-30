@@ -71,6 +71,97 @@ mod tests {
     use super::*;
     use bae_model::{AttrSpec, PrimSpec};
 
+    fn effect_with(cells: [usize; 2], kept: Value, grid: Value) -> PrimTree {
+        let mut spec = PrimSpec::default();
+        spec.attrs.insert(MESHES.into(), AttrSpec::with_value(kept));
+        for (id, value) in [
+            (ROWS, Value::Int(cells[1] as i64)),
+            (COLUMNS, Value::Int(cells[0] as i64)),
+            (MESH, grid),
+        ] {
+            spec.attrs
+                .insert(param_attr(id).into(), AttrSpec::with_value(value));
+        }
+        PrimTree {
+            name: "Warp".into(),
+            spec,
+            children: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rectangular_mesh_warp_keeps_rows_handles_and_keyframes() {
+        use bae_model::{Keyframe, Time};
+        for [columns, rows] in [[7, 13], [13, 7]] {
+            let cells = [columns, rows];
+            // AE's two counts, followed by the same row-major vertex records.
+            let ae = |m: &Mesh| {
+                let mut bytes = m.data();
+                bytes[..4].copy_from_slice(&((rows + 1) as u32).to_be_bytes());
+                bytes[4..8].copy_from_slice(&((columns + 1) as u32).to_be_bytes());
+                bytes
+            };
+            let still = Mesh::still(cells);
+            let mut moved = still.clone();
+            let i = 2 * (columns + 1) + 1;
+            moved.move_vertex(i, [0.03125, 0.015625]);
+            moved.move_handle(i, 2, [0., 0.015625], [640., 360.]);
+            let first = ae(&still);
+            let second = ae(&moved);
+            let kept = meshes(&[&first, &second, &first]);
+            assert_eq!(
+                kept,
+                Value::Bytes([still.data(), moved.data()].concat().into())
+            );
+            let a = grid(&first).unwrap();
+            let b = grid(&second).unwrap();
+            assert_eq!(a, Value::Bytes(still.grid().into()));
+            assert_eq!(
+                b,
+                Value::Bytes(Mesh::read(&moved.data()).unwrap().grid().into())
+            );
+            let mut effect = effect_with(cells, kept, a);
+            let key = param_attr(MESH);
+            effect
+                .spec
+                .attrs
+                .get_mut(&key)
+                .unwrap()
+                .keyframes
+                .insert(Time::ZERO, Keyframe::linear(b));
+            let written = as_ae_keeps(&effect);
+            let attr = &written.spec.attrs[&key];
+            assert_eq!(attr.value, Some(Value::Bytes(first.into())));
+            assert_eq!(
+                attr.keyframes[&Time::ZERO].value,
+                Value::Bytes(second.into())
+            );
+        }
+    }
+
+    #[test]
+    fn rectangular_mesh_warp_preserves_old_bae_and_original_ae_records() {
+        let cells = [7, 13];
+        let mut old = Mesh::still(cells);
+        old.move_vertex(9, [0.01, -0.02]);
+        let mut ae = old.data();
+        ae[..8].rotate_left(4);
+        // A native BAE mesh and an old import whose counts were interpreted
+        // backwards. Export must not mutate either stored grid or mesh.
+        for stored in [old.data(), ae.clone()] {
+            let mesh = Mesh::read(&stored).unwrap();
+            let original = Value::Bytes(mesh.grid().into());
+            let effect = effect_with(cells, Value::Bytes(stored.into()), original.clone());
+            let written = as_ae_keeps(&effect);
+            let key = param_attr(MESH);
+            assert_eq!(
+                written.spec.attrs[&key].value,
+                Some(Value::Bytes(ae.clone().into()))
+            );
+            assert_eq!(effect.spec.attrs[&key].value, Some(original));
+        }
+    }
+
     /// AE's own mesh is written as long as nobody changed its grid, else one of the grid.
     #[test]
     fn aes_mesh_is_written_while_its_grid_is_there() {
