@@ -2953,6 +2953,7 @@ pub(crate) fn run_worker(
         }
     };
     let _awake = bae_platform::KeepAwake::new("BAE renders the render queue");
+    let _queue = bae_aex::effect::rendering_queue();
     let mut last_percent = 0;
     let mut completed = 0usize;
     let mut succeeded = true;
