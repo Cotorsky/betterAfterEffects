@@ -37,6 +37,8 @@ fn animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers() {
     }
     h.session().lock().selected_layers = texts.clone();
     let cx = bae_ui::menu::MenuContext::new(&h.stage, &h.resources, "motion");
+    assert!(crate::menus::sync_font_axes(&menu, &cx));
+    assert!(!crate::menus::sync_font_axes(&menu, &cx));
     let all = menu.snapshot();
     let mut items = all.iter().filter(|e| e.item().params["axis"] == "XOPQ");
     let item = items.next().expect("Thick Stroke missing").item();
@@ -48,6 +50,15 @@ fn animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers() {
     );
     assert!(item.is_enabled(&cx));
     let inv = Invocation::with_params(&item.action, item.params.clone());
+    h.session().lock().selected_layers.clear();
+    assert!(crate::menus::sync_font_axes(&menu, &cx));
+    assert!(
+        !menu
+            .snapshot()
+            .iter()
+            .any(|e| e.item().params["axis"] == "XOPQ")
+    );
+    h.session().lock().selected_layers = texts.clone();
     let request = h.action(&mut tl, inv);
     assert_eq!(request.invocations.len(), 1);
     h.apply(&request);

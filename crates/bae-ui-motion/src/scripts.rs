@@ -157,6 +157,7 @@ pub const INSTALL_SCRIPT_FILE: &str = "motion.file.install_script_file";
 pub const INSTALL_SCRIPTUI_PANEL: &str = "motion.file.install_scriptui_panel";
 /// An installed script, `{"path": …}` (catalog action of the Scripts list).
 pub const RUN_INSTALLED: &str = "motion.file.run_script";
+const REPEAT_SCRIPT: &str = "motion.file.recent_script";
 /// Shows the report of the script that just ran.
 pub(super) const REPORT: &str = "motion.file.script_report";
 const EDITOR: &str = "motion.file.script_editor";
@@ -639,6 +640,7 @@ impl ActionHandler for ScriptActions {
             EDITOR.to_owned(),
             RUN_SCRIPT_FILE.to_owned(),
             RUN_INSTALLED.to_owned(),
+            REPEAT_SCRIPT.to_owned(),
             REPORT.to_owned(),
             INSTALL_SCRIPT_FILE.to_owned(),
             INSTALL_SCRIPTUI_PANEL.to_owned(),
@@ -654,6 +656,21 @@ impl ActionHandler for ScriptActions {
             EDITOR => cx.open_panel(bae_ui::PanelId::new(EDITOR_PANEL)),
             RUN_SCRIPT_FILE => {
                 if let Some(path) = pick(cx, "Run Script File...") {
+                    self.run_file(cx, &path);
+                }
+            }
+            REPEAT_SCRIPT => {
+                // A missing first item must never run another script instead.
+                // Drop the lock before run_file records this run.
+                let path = self
+                    .recent
+                    .lock()
+                    .unwrap()
+                    .entries
+                    .first()
+                    .filter(|entry| entry.available.load(Ordering::Relaxed))
+                    .map(|entry| entry.path.clone());
+                if let Some(path) = path {
                     self.run_file(cx, &path);
                 }
             }

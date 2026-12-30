@@ -4573,7 +4573,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             }
             match id {
                 // Variable Font Axes: the named axes (or all of them) of the
-                // fonts each layer uses, one undo step per layer.
+                // fonts each layer uses. A single axis can go to all compatible
+                // layers together; the command reads each layer's own value.
                 ids::ANIMATE_TEXT if inv.params.get("property") == Some(&json!("font_axes")) => {
                     let wanted = inv.params.get("axis").and_then(|v| v.as_str());
                     let jobs: Vec<(PrimPath, Vec<String>)> = texts
@@ -4590,6 +4591,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         .collect();
                     if jobs.is_empty() {
                         why::say(cx, id, why::NO_AXES);
+                    } else if let Some(tag) = wanted {
+                        let layers: Vec<_> = jobs.into_iter().map(|(layer, _)| layer).collect();
+                        cx.invoke_with(
+                            "text.animate",
+                            json!({"layers": layers, "property": "font_axes", "axes": [tag]}),
+                        );
+                        return true;
                     }
                     for (layer, axes) in jobs {
                         cx.invoke_with(
