@@ -1054,9 +1054,12 @@ impl RunState<'_, '_, '_> {
             .selected_props
             .iter()
             .any(|(p, a)| p == path && a == attr);
-        let spatial = spec.is_some_and(|s| {
-            bae_anim::schema::curve_kind(attr, s) != bae_anim::CurveKind::PerDimension
-        });
+        // (A place is one without a keyframe, too.)
+        let place = bae_anim::schema::is_place(attr) && spec.is_none_or(|s| !s.is_animated());
+        let spatial = place
+            || spec.is_some_and(|s| {
+                bae_anim::schema::curve_kind(attr, s) != bae_anim::CurveKind::PerDimension
+            });
         // AE's PropertyValueType, and whether values interpolate (else only
         // Hold keyframes are valid).
         let sampled = query::sample_attr(stage, path, attr, Time::ZERO).or_else(|| {
@@ -1080,7 +1083,8 @@ impl RunState<'_, '_, '_> {
         };
         let mut info = json!({
             "selected": selected,
-            "spatial": spatial,
+            // (AE says so of colours and paths, too.)
+            "spatial": value_type.ends_with("_SPATIAL") || matches!(value_type, "COLOR" | "SHAPE"),
             "valueType": value_type,
             "interpolates": interpolates,
             "expression": expr.map_or("", |e| e.source.as_str()),

@@ -120,6 +120,14 @@ pub(crate) fn new_key(attr: &str, spec: &AttrSpec, value: Value) -> Keyframe {
         return Keyframe::hold(value);
     }
     let mut k = Keyframe::linear(value);
+    // (As read from an AE project. With them BAE up to 0.2.11 draws an ease of it as well.)
+    if bae_anim::schema::is_place(attr)
+        && matches!(k.value, Value::Vec2(_) | Value::Vec3(_))
+        && (spec.keyframes.is_empty()
+            || bae_anim::schema::curve_kind(attr, spec) == bae_anim::CurveKind::Spatial)
+    {
+        (k.spatial_in, k.spatial_out) = (Some([0.0; 3]), Some([0.0; 3]));
+    }
     if !DEFAULT_SPATIAL_LINEAR.load(Ordering::Relaxed)
         && bae_anim::schema::curve_kind(attr, spec) == bae_anim::CurveKind::Spatial
     {

@@ -531,8 +531,8 @@
     for (var i = 0; i < FEATHER.length; i++) this[FEATHER[i]] = [];
   }
   function KeyframeEase(speed, influence) {
-    if (!Number.isFinite(speed) || !Number.isFinite(influence) || influence < 0.1 || influence > 100)
-      throw new RangeError("invalid keyframe speed or influence");
+    if (!Number.isFinite(speed) || !Number.isFinite(influence)) throw new RangeError("invalid keyframe speed or influence");
+    if (influence < 0.1 || influence > 100) g.__refuse("Constructor", 2, "Value " + influence + " out of range 0.1 to 100.");
     this.speed = speed;
     this.influence = influence;
   }
@@ -1299,10 +1299,16 @@
   INTERP[6613] = "bezier";
   INTERP[6614] = "hold";
 
-  function keyData(p, i) {
-    var k = member(keysOf(p), i - 1);
+  function keyData(p, i, name) {
+    var k = member(keysOf(p), i - 1), count = k ? 0 : size(keysOf(p));
+    if (!k && name && count) g.__refuse(name, 1, "Value " + i + " out of range 1 to " + count + ".");
     if (!k) throw new RangeError("invalid keyframe index");
     return k;
+  }
+  // Only a place has a path, and keys that rove on it.
+  function needsPath(p) {
+    if (!/_SPATIAL$/.test(propInfo(p).valueType))
+      throw new Error("After Effects error: This property does not have a spatial PropertyValueType (ThreeD_SPATIAL or TwoD_SPATIAL).");
   }
   // How long the way from `a` to `b` is with those tangents. A curve is measured in 127 steps, as
   // AE does it (26.2.1: four curves to the last of six digits).
@@ -1319,10 +1325,12 @@
     }
     return way;
   }
-  // A linear segment's speed per ease dimension (one, along the path, for
-  // spatial values).
-  function segmentSpeeds(a, b, dims) {
+  // A linear segment's speed per ease dimension: one along the path for a place, for a colour one in
+  // steps of 255, for a path 1 whatever the time.
+  function segmentSpeeds(a, b, dims, type) {
+    if (type === "SHAPE") return [1];
     var dt = b.time - a.time, va = [].concat(a.value), vb = [].concat(b.value);
+    if (type === "COLOR") return [wayBetween(va, [], [], vb) * 255 / dt];
     if (dims === 1 && va.length > 1) return [wayBetween(va, a.spatial_out || [], b.spatial_in || [], vb) / dt];
     return va.slice(0, dims).map(function (v, d) { return (vb[d] - v) / dt; });
   }
@@ -1346,12 +1354,13 @@
     // neighbours' slope); without one it reads as the curve uses it, 0 and
     // 33.33%.
     Property.prototype["key" + side + "TemporalEase"] = function (i) {
-      var k = keyData(this, i), e = k["ease_" + field];
-      if (e.length) return e.map(function (v) { return readEase(v.speed, v.influence); });
-      var keys = keysOf(this), type = interpolationOf(this, k, field);
+      var k = keyData(this, i, "key" + side + "TemporalEase"), e = k["ease_" + field], type = interpolationOf(this, k, field);
+      // (An ease from before the side was made linear or hold is none any more.)
+      if (e.length && type === "bezier") return e.slice(0, k.dimensions).map(function (v) { return readEase(v.speed, v.influence); });
+      var keys = keysOf(this);
       var a = side === "In" ? member(keys, i - 2) : k, b = side === "In" ? k : member(keys, i);
       var speeds = type === "linear" && a && b && a.interp_out !== "hold" && b.interp_in !== "hold"
-        ? segmentSpeeds(a, b, k.dimensions) : [];
+        ? segmentSpeeds(a, b, k.dimensions, propInfo(this).valueType) : [];
       var influence = type === "bezier" ? 100 / 3 : 100 / 6;
       return Array.from({length: k.dimensions}, function (_, d) {
         return readEase(speeds[d] || 0, influence);
@@ -1366,6 +1375,7 @@
    ["Roving", "roving", "roving"]].forEach(function (o) {
     Property.prototype["key" + o[0]] = function (i) { return keyData(this, i)[o[1]]; };
     Property.prototype["set" + o[0] + "AtKey"] = function (i, on) {
+      if (!/^Temporal/.test(o[0])) needsPath(this);
       var fields = {};
       fields[o[2]] = !!on;
       editKey(this, i, fields);
@@ -1379,6 +1389,7 @@
     };
   });
   Property.prototype.setSpatialTangentsAtKey = function (i, inTangent, outTangent) {
+    needsPath(this);
     var pad = function (t) { return [Number(t[0]) || 0, Number(t[1]) || 0, Number(t[2]) || 0]; };
     keyData(this, i);
     editKey(this, i, { spatial_in: pad(inTangent), spatial_out: pad(outTangent === undefined ? inTangent : outTangent) });
@@ -1468,10 +1479,16 @@
     return this._parent.property("ADBE Position_" + dimension);
   };
   Property.prototype.setTemporalEaseAtKey = function (i, incoming, outgoing) {
-    var dims = keyData(this, i).dimensions;
+    var dims = keyData(this, i, "setTemporalEaseAtKey").dimensions, info = propInfo(this);
     outgoing = outgoing === undefined ? incoming : outgoing;
-    if (incoming.length !== dims || outgoing.length !== dims) throw new RangeError("invalid number of ease dimensions");
-    editKey(this, i, { ease_in: incoming, ease_out: outgoing, interp_in: "bezier", interp_out: "bezier" });
+    if (!info.interpolates)
+      throw new Error("After Effects error: Can not set temporal ease. BEZIER interpolation required for ease, but not permitted for this property.");
+    [incoming, outgoing].forEach(function (eases, at) {
+      if (eases.length !== dims) g.__refuse("setTemporalEaseAtKey", at + 2, "Value array does not have " + dims + " elements.");
+    });
+    // What goes one way, along a path or between two colours, does not go back on it.
+    var ahead = function (e) { return { speed: info.spatial ? Math.max(0, e.speed) : e.speed, influence: e.influence }; };
+    editKey(this, i, { ease_in: Array.prototype.map.call(incoming, ahead), ease_out: Array.prototype.map.call(outgoing, ahead), interp_in: "bezier", interp_out: "bezier" });
   };
   var markersChosen = new Map();
   function markerProperty(owner) {

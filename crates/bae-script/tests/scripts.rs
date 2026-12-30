@@ -3396,6 +3396,89 @@ fn temporal_ease_of_keys_without_their_own() {
     );
 }
 
+/// Colours, an effect's points and where shapes are have one ease, along the way they go, as
+/// AE 26.2.1 has it: a panel that puts a curve on the selected keyframes gives one. (Its answers
+/// to the same script; a size has one for each of its numbers.)
+#[test]
+fn a_colour_and_a_place_have_one_ease() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 400, 300, 1, 6, 25), l = c.layers.addSolid([1, 0.5, 0], "S", 60, 60, 1), sh = c.layers.addShape(), E = function (s, i) { return new KeyframeEase(s, i); };
+        var kinds = ["ADBE Color Control", "ADBE Point Control", "ADBE Point3D Control"];
+        for (var n = 0; n < 3; n++) l.property("ADBE Effect Parade").addProperty(kinds[n]);
+        var g = sh.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group").property("ADBE Vectors Group"), rect = g.addProperty("ADBE Vector Shape - Rect");
+        var q = function (n) { return l.property("ADBE Effect Parade").property(n).property(1); };
+        function round(v) { if (!(v instanceof Array)) return Math.round(v * 1000) / 1000; for (var i = 0, o = []; i < v.length; i++) o.push(round(v[i])); return o; }
+        function eases(p) { var o = []; for (var k = 1; k <= p.numKeys; k++) { var a = p.keyInTemporalEase(k), b = p.keyOutTemporalEase(k); o.push(a.length + ": " + round([a[0].speed, a[0].influence, b[0].speed, b[0].influence]).join(" ")); } return o.join(", "); }
+        function no(what) { try { what(); return "went on"; } catch (e) { return e.message; } }
+        var props = [[q(1), [1, 0, 0, 1], [0, 0.5, 1, 1], [0.2, 0.2, 0.2, 0.5]], [q(2), [0, 0], [60, 80], [10, 80]], [q(3), [0, 0, 0], [60, 80, 10], [0, 0, 10]],
+            [rect.property("ADBE Vector Rect Position"), [0, 0], [60, 80], [10, 80]]], out = [];
+        for (var i = 0; i < props.length; i++) {
+            var p = props[i][0];
+            out.push(p.propertyValueType - 6400 + " " + p.isSpatial);
+            for (var k = 0; k < 3; k++) p.setValueAtTime(k, props[i][k + 1]);
+            var first = eases(p);
+            p.setTemporalEaseAtKey(1, [E(0, 16)], [E(0.5, 60)]); p.setTemporalEaseAtKey(2, [E(2, 26)], [E(-3, 16)]);
+            out.push(p.propertyValueType - 6400 + " " + p.isSpatial, first, eases(p), round([p.valueAtTime(0.25, false), p.valueAtTime(0.5, false), p.valueAtTime(1.25, false)]));
+            p.setInterpolationTypeAtKey(2, KeyframeInterpolationType.HOLD); out.push(eases(p));
+        }
+        var size = rect.property("ADBE Vector Rect Size"), box = l.property("ADBE Effect Parade").addProperty("ADBE Checkbox Control").property(1);
+        size.setValueAtTime(0, [0, 0]); size.setValueAtTime(1, [60, 80]); box.setValueAtTime(0, 0); box.setValueAtTime(1, 1);
+        out.concat([size.keyInTemporalEase(2).length, no(function () { size.setTemporalEaseAtKey(1, [E(0, 50)], [E(0, 50)]); }), no(function () { size.setSpatialTangentsAtKey(1, [1, 1], [1, 1]); }),
+            no(function () { size.setRovingAtKey(1, true); }), size.propertyValueType - 6400, no(function () { box.setTemporalEaseAtKey(1, [E(0, 50)], [E(0, 50)]); }), no(function () { E(0, 0); }),
+            no(function () { size.keyInTemporalEase(9); })])
+    "#);
+    let linear = |a: &str, b: &str| {
+        format!("1: 0 16.667 {a} 16.667, 1: {a} 16.667 {b} 16.667, 1: {b} 16.667 0 16.667")
+    };
+    let eased = |b: &str| format!("1: 0 16 0.5 60, 1: 2 26 0 16, 1: {b} 16.667 0 16.667");
+    let held = "1: 0 16 0.5 60, 1: 0 16.667 0 16.667, 1: 0 16.667 0 16.667";
+    assert_eq!(
+        out,
+        norm(json!([
+            "18 true",
+            "18 true",
+            linear("382.5", "257.537"),
+            eased("257.537"),
+            [
+                [0.934, 0.033, 0.066, 1.],
+                [0.699, 0.15, 0.301, 1.],
+                [0.036, 0.446, 0.856, 0.91]
+            ],
+            held,
+            "15 true",
+            "15 true",
+            linear("100", "50"),
+            eased("50"),
+            [[3.985, 5.314], [18.036, 24.048], [51.02, 80.]],
+            held,
+            "13 true",
+            "13 true",
+            linear("100.499", "100"),
+            eased("100"),
+            [
+                [3.985, 5.313, 0.664],
+                [18.036, 24.048, 3.006],
+                [49.224, 65.632, 10.]
+            ],
+            held,
+            "15 true",
+            "15 true",
+            linear("100", "50"),
+            eased("50"),
+            [[3.985, 5.314], [18.036, 24.048], [51.02, 80.]],
+            held,
+            2,
+            "After Effects error: Unable to call “setTemporalEaseAtKey” because of parameter 2. Value array does not have 2 elements.",
+            "After Effects error: This property does not have a spatial PropertyValueType (ThreeD_SPATIAL or TwoD_SPATIAL).",
+            "After Effects error: This property does not have a spatial PropertyValueType (ThreeD_SPATIAL or TwoD_SPATIAL).",
+            16,
+            "After Effects error: Can not set temporal ease. BEZIER interpolation required for ease, but not permitted for this property.",
+            "After Effects error: Unable to call “Constructor” because of parameter 2. Value 0 out of range 0.1 to 100.",
+            "After Effects error: Unable to call “keyInTemporalEase” because of parameter 1. Value 9 out of range 1 to 2."
+        ]))
+    );
+}
+
 #[test]
 fn light_options_use_ae_names_and_animate() {
     let mut fx = Fx::new();
