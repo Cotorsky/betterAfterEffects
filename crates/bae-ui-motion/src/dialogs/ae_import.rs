@@ -2,11 +2,13 @@
 //! project After Effects exported with `bridges/ae/bae-export.jsx` (which
 //! brings over more). File ▸ Import ▸ File… and dropped files route both here
 //! too, as AE imports a project dropped on it. The `ae.import` command does
-//! the import in one undo step. Only its actual result is shown.
+//! the import in one undo step. The worker reads and plans it once, including
+//! the report; no second pass through the project or its footage is needed.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
-use bae_interop_ae::{EntryKind, ImportReport};
+use bae_interop_ae::{EntryKind, ImportAe, ImportReport};
 use bae_ui::PanelContext;
 use bae_ui::files::{OpenRequest, SharedFilePicker};
 use bae_ui::tr;
@@ -44,26 +46,155 @@ pub(crate) fn import(cx: &mut PanelContext<'_>) {
 
 /// Imports the AE project at `file` (see [`bae_interop_ae::is_project_file`]).
 pub(crate) fn import_path(cx: &mut PanelContext<'_>, file: &Path) {
-    // Footage paths are also written relative to the saved project.
-    let project_dir = cx
-        .resources
-        .get::<bae_ui::files::ProjectFile>()
-        .and_then(|f| f.get())
-        .and_then(|loc| {
-            let packaged = loc
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("baez"));
-            if packaged {
-                loc.parent().map(std::path::Path::to_owned)
-            } else {
-                Some(loc)
-            }
-        });
-    let mut params = json!({ "file": file });
-    if let Some(dir) = &project_dir {
-        params["project_dir"] = json!(dir);
+    // Hosts without the motion module only accept ordinary command requests.
+    if cx.resources.get::<ImportAe>().is_none() {
+        cx.invoke_with(
+            "ae.import",
+            json!({"file": file, "project_dir": project_dir(cx)}),
+        );
+        return;
     }
-    cx.invoke_with("ae.import", params);
+    let dialogs = super::shared(cx.resources);
+    let mut dialogs = dialogs.lock();
+    let batch = dialogs.ae_import.get_or_insert_with(|| Batch {
+        stage_id: cx.stage.instance_id(),
+        ..Default::default()
+    });
+    batch.files.push_back(file.to_owned());
+}
+
+fn project(cx: &PanelContext<'_>) -> Option<PathBuf> {
+    cx.resources.get::<bae_ui::files::ProjectFile>()?.get()
+}
+
+fn project_dir(cx: &PanelContext<'_>) -> Option<PathBuf> {
+    let path = project(cx)?;
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("baez"))
+    {
+        path.parent().map(Path::to_owned)
+    } else {
+        Some(path)
+    }
+}
+
+/// Plan one input at a time: the next folder name depends on what the last
+/// command added. A cancelled worker has no access to the destination.
+#[derive(Debug, Default)]
+pub(crate) struct Batch {
+    stage_id: u64,
+    files: std::collections::VecDeque<PathBuf>,
+    reading: Option<mpsc::Receiver<Result<bae_interop_ae::PreparedImport, String>>>,
+    submitted: Option<(u64, mpsc::Receiver<ImportReport>)>,
+    done: usize,
+}
+
+const CHANGED: &str = "The project was closed or replaced. Import stopped.";
+const READING: &str = "Reading AE project {current} of {total}…";
+
+pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
+    let dialogs = super::shared(cx.resources);
+    let Some(mut batch) = dialogs.lock().ae_import.take() else {
+        return false;
+    };
+    let Some(import) = cx.resources.get::<ImportAe>() else {
+        return false;
+    };
+    let title = tr("Import AE Project");
+    let changed = batch.stage_id != cx.stage.instance_id();
+    if changed || bae_ui::ProjectReadOnly::of(cx.resources) {
+        import.discard();
+        let reason = if changed {
+            CHANGED
+        } else {
+            bae_ui::read_only::READ_ONLY
+        };
+        super::alert(cx, title, tr(reason).to_owned());
+        return false;
+    }
+    let frame = ctx.cumulative_frame_nr();
+    if let Some((sent, report)) = &batch.submitted {
+        // egui can do multiple passes before the host dispatches this frame.
+        if *sent == frame {
+            dialogs.lock().ae_import = Some(batch);
+            ctx.request_repaint();
+            return true;
+        }
+        import.discard();
+        let Ok(report) = report.try_recv() else {
+            return false;
+        };
+        if !cx.stage.has_prim(&report.folder) {
+            return false;
+        }
+        dialogs
+            .lock()
+            .waiting
+            .push_back(Dialog::AeImportReport(Box::new(report)));
+        batch.submitted = None;
+        batch.done += 1;
+        batch.files.pop_front();
+    }
+    let Some(file) = batch.files.front() else {
+        return false;
+    };
+    if batch.reading.is_none() {
+        let dir = project_dir(cx).map(|p| p.to_string_lossy().into_owned());
+        let work = import.prepare(cx.stage, file.to_string_lossy().into_owned(), dir);
+        // The desktop checks readability when describing a file error.
+        // Keep that work off the UI thread too.
+        let describe = cx.resources.get::<super::AeImportError>().map(|f| f.0);
+        let path = file.clone();
+        let (send, receive) = mpsc::channel();
+        let start = std::thread::Builder::new()
+            .name("bae-ae-import".into())
+            .spawn(move || {
+                let _ = send.send(work().map_err(|e| match describe {
+                    Some(explain) => explain(&path, &e.to_string()),
+                    None => e.to_string(),
+                }));
+                bae_gpu::warm_up::request_redraw();
+            });
+        if let Err(error) = start {
+            super::alert(cx, title, error.to_string());
+            return false;
+        }
+        batch.reading = Some(receive);
+    }
+    let result = batch.reading.as_ref().unwrap().try_recv();
+    match result {
+        Err(mpsc::TryRecvError::Empty) => {
+            let text = tr(READING)
+                .replace("{current}", &(batch.done + 1).to_string())
+                .replace("{total}", &(batch.done + batch.files.len()).to_string());
+            if bae_ui::dialog::busy(ctx, egui::Id::new("ae-import-progress"), title, &text, true) {
+                return false;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        }
+        Ok(Ok(prepared)) => {
+            let dir = project_dir(cx).map(|p| p.to_string_lossy().into_owned());
+            let (params, report) = import.queue_into(prepared, dir);
+            cx.invoke_with("ae.import", params);
+            batch.reading = None;
+            batch.submitted = Some((frame, report));
+            ctx.request_repaint();
+        }
+        error => {
+            let message = match error {
+                Ok(Err(message)) => message,
+                _ => tr("Could not read the AE project.").to_owned(),
+            };
+            super::alert(cx, title, message);
+            batch.reading = None;
+            batch.files.pop_front();
+            batch.done += 1;
+            ctx.request_repaint();
+        }
+    }
+    dialogs.lock().ae_import = Some(batch);
+    true
 }
 
 /// The effects here an AE project's `match_name` may be, when nobody can tell which: AE has room
@@ -157,19 +288,12 @@ impl super::SharedDialogs {
             .into_iter()
             .any(|k| report.of(k).next().is_some());
         if more {
-            d.waiting
-                .push_back(Dialog::AeImportReport(Box::new(report)));
+            d.ae_report = Some(Box::new(report));
         }
-    }
-
-    /// The report returned by the import command, after the transaction committed.
-    pub fn ae_project_imported(&self, report: ImportReport) {
-        self.lock()
-            .waiting
-            .push_back(Dialog::AeImportReport(Box::new(report)));
     }
 }
 
+/// Section titles, in the report's order.
 fn section(kind: EntryKind) -> &'static str {
     match kind {
         EntryKind::Footage => "Footage not found",
@@ -275,11 +399,14 @@ const SEVERAL: &str = "After Effects keeps only the beginning of the name, and t
 
 /// Chinese strings (AE's Simplified Chinese terms).
 pub(crate) const ZH: &[(&str, &str)] = &[
-    (
-        "Marker parameter name too long",
-        "标记的提示点参数名称过长，已跳过该参数",
-    ),
     ("Import AE Project", "导入 AE 工程"),
+    (CHANGED, "工程已关闭或切换，导入已停止。"),
+    (READING, "正在读取 AE 工程（{current}/{total}）…"),
+    ("Could not read the AE project.", "无法读取 AE 工程。"),
+    (
+        "Import expired. Choose the project again.",
+        "导入已失效，请重新选择工程。",
+    ),
     ("Open Project", "打开项目"),
     (
         "{comps} comps, {layers} layers, {keys} keyframes, {expressions} expressions and {effects} effects opened.",

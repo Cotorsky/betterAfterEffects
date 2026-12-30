@@ -566,11 +566,7 @@ impl Gui {
                 // until the next change.
                 let ran = match crate::script_commands::runs_script(&inv) {
                     true => self.run_script(inv.params.clone(), false).0,
-                    false => self.workspace.command_result(
-                        self.app.resources(),
-                        &inv,
-                        self.doc.run_with_output(&inv),
-                    ),
+                    false => self.doc.run(&inv),
                 };
                 let outcome = match ran {
                     Outcome::Changed => {
@@ -595,6 +591,7 @@ impl Gui {
                     }
                     Outcome::ReadOnly => "read-only".to_owned(),
                     Outcome::Failed(error) => {
+                        self.workspace.import_failed(&inv, &error);
                         let failure = Some(crate::ui::failure_notice(&error));
                         let text = self.step_notice.after(&inv, failure);
                         self.status.notice = text.unwrap_or_default();
