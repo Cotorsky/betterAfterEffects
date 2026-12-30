@@ -244,7 +244,9 @@ On Windows, if you see "Windows protected your PC", click More info, then Run an
 
 ## For developers
 
-[Building and running](docs/BUILDING.md) · [Vision](docs/VISION.md) · [Architecture](docs/ARCHITECTURE.md) · [Workstreams](docs/WORKSTREAMS.md) · [Rules for agents](AGENTS.md) (in Chinese)
+**[Submit a plug-in](docs/plugins/market.en.md)**: put your effects, presets, templates and scripts into the plug-in market of BAE.
+
+[Have your AI change BAE](docs/user/change-bae.en.md) · [Building and running](docs/BUILDING.md) · [Vision](docs/VISION.md) · [Architecture](docs/ARCHITECTURE.md) · [Workstreams](docs/WORKSTREAMS.md) · [Rules for agents](AGENTS.md) (in Chinese)
 
 ## License
 
