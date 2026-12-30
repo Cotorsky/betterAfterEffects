@@ -112,6 +112,21 @@ fn masks_group() {
 }
 
 #[test]
+fn a_mask_and_its_group_are_cleared_once() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    let item = mask(&mut h);
+    let mut tl = h.bars();
+    h.session().lock().selected_groups = vec![format!("{layer}#masks"), format!("{layer}#{item}")];
+    let r = h.action(&mut tl, Invocation::new(ids::DELETE));
+    assert_eq!(r.invocations[0].params["prims"], json!([item]));
+    h.apply(&r);
+    assert!(h.stage.has_prim(&layer) && !h.stage.has_prim(&item));
+    h.undo();
+    assert!(h.stage.has_prim(&item));
+}
+
+#[test]
 fn single_mask() {
     let mut h = H::new();
     let layer = h.layer.clone();
@@ -207,8 +222,7 @@ fn text_selector() {
     assert!(!h.stage.has_prim(&sel) && h.stage.has_prim(&animator));
 }
 
-#[test]
-fn time_remap_without_selected_keys() {
+fn remap() -> (H, TimelinePanel, PrimPath) {
     let mut h = H::new();
     let inner = h.run("comp.create", json!({"width": 64, "height": 36, "fps": 30}));
     let layer = path(
@@ -220,6 +234,34 @@ fn time_remap_without_selected_keys() {
     let mut tl = TimelinePanel::default();
     h.session().lock().selected_layers = vec![layer.clone()];
     h.apply(&h.action(&mut tl, Invocation::new(ids::TIME_REMAP)));
+    (h, tl, layer)
+}
+
+#[test]
+fn clearing_time_remap_and_another_key_undoes_in_one_step() {
+    let (mut h, mut tl, layer) = remap();
+    h.layer = layer.clone();
+    h.keys(ROT, &[(0., float(0.)), (1., float(90.))]);
+    let mut keys = vec![h.key(ROT, 0.)];
+    keys.extend(
+        h.spec("time_remap")
+            .keyframes
+            .keys()
+            .map(|t| KeyRef::new(layer.clone(), "time_remap", *t)),
+    );
+    h.session().lock().selected_keys = keys;
+    clear(&mut h, &mut tl, &layer);
+    assert!(!query::is_remapped(&h.stage, &layer));
+    assert_eq!(h.spec(ROT).keyframes.len(), 1);
+    h.undo();
+    assert!(query::is_remapped(&h.stage, &layer));
+    assert_eq!(h.spec("time_remap").keyframes.len(), 2);
+    assert_eq!(h.spec(ROT).keyframes.len(), 2);
+}
+
+#[test]
+fn time_remap_without_selected_keys() {
+    let (mut h, mut tl, layer) = remap();
     h.session().lock().selected_props = vec![(layer.clone(), "time_remap".into())];
     clear(&mut h, &mut tl, &layer);
     assert!(!query::is_remapped(&h.stage, &layer));

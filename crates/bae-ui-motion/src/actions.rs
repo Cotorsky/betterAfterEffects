@@ -3997,6 +3997,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 }
             }
         }
+        content.cold_sort();
+        content.dedup();
     }
     // AE: Duplicate on a top-level group (Effects, like Contents, Masks and
     // Transform) duplicates the layer.
@@ -4594,7 +4596,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 before: query::comp_layers(stage, &info.path),
             });
         }
-        ids::DELETE => {
+        ids::DELETE => cx.one_step(|cx| {
             // Clearing Time Remap, including its last key, switches it off.
             // A partial key selection still goes through key.delete.
             let mut keys = keys;
@@ -4631,7 +4633,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 keys.retain(|k| k.attr != "time_remap" || !remapped.contains(&k.path));
                 s.selected_keys.clear();
                 if keys.is_empty() {
-                    return true;
+                    return;
                 }
             }
             if !keys.is_empty() {
@@ -4658,7 +4660,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 );
                 s.selected_layers.clear();
             }
-        }
+        }),
         ids::EASE if !keys.is_empty() => {
             let mode = inv
                 .params
