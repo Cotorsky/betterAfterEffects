@@ -12,15 +12,17 @@
 
 <p align="center"><sub><a href="README.md">中文</a> · English</sub></p>
 
-## BetterEffects 0.2.7 · Cotorsky edition for Windows
+## BetterEffects 0.2.10 · Cotorsky edition for Windows
 
-This branch adds cross-frame caching, nested composition lookahead and optional GPU effect adapters to BetterEffects 0.2.7. It is distributed as source for Windows users working with AE projects, plug-ins and script panels.
+This branch adds cross-frame caching, nested composition lookahead and optional GPU effect adapters for Windows. This update focuses on Twixtor Pro worker reuse and 4K frame transfers. It preserves the project's optical flow mode and sampling times.
+
+**Branches**　`main` tracks upstream 0.2.10. The `cotorsky` branch distributes the Windows customizations as source on that same base. Official installers and in-app upstream updates do not include these changes.
 
 | Goal | Where to start |
 | --- | --- |
 | Use the Windows customizations | Select `cotorsky` and build the app and plug-in runner together using the steps below |
 | Install a prebuilt release | `main` tracks [upstream BetterEffects](https://github.com/FELIXDAD/BetterEffects). [Official releases](https://github.com/FELIXDAD/BetterEffects/releases) include Windows and macOS packages |
-| Upgrade an earlier custom build | [Integration notes](local/windows/README.md) · [Upstream 0.2.7 changes](docs/releases/0.2.7.md) |
+| Upgrade an earlier custom build | [Upgrade notes](#upgrading-a-custom-build) · [Windows build details](local/windows/README.md) |
 | Use the separate AE 2027 tools | [Adapters, warm-up and restoration](local/windows/plugins/README.md) |
 
 ### Build and launch on Windows
@@ -47,12 +49,19 @@ Replace the sample project, composition and output path with your own. This exam
 
 After checking media, fonts, effects and the rendered frames, replace `--frames 0-11` with `--frames all` for a full export. In the console, `eval` measures composition evaluation and `render` measures per-frame rendering. Add `--json` to inspect structured diagnostics for missing effects or footage.
 
-### Upgrading from 0.2.6
+### Upgrading a custom build
 
-- **Upstream support.** Version 0.2.7 handles adjustment-layer blending, source duration limits, hidden precomposition culling and reuse of plug-in pre-render responses. The corresponding custom patches have been removed.
-- **Panels.** CEP now uses the built-in host interfaces. If you injected scripts into earlier BAE extension copies, back up those copies and restore their original entry pages. Load the original textevo2 script directly. [Other panel changes](#script-panel-fixes-and-cep-compatibility)
-- **Compatibility retained.** When two pseudo effects share a name but use different parameter IDs, the instance definition takes precedence. The rectangular mesh and Windows MP4 timing corrections remain in place.
-- **Check before exporting.** The host update can change how older projects render adjustment layers, masks, time remapping and transparent edges. Compare representative frames from a copy before replacing your working setup.
+Back up the application folder and workspaces. Build the application and runner together from one commit and replace both. Keep the verified third-party plug-ins in place. Use the same project copy for a short PNG comparison of fonts, masks, retiming and transparent edges.
+
+| Upstream version | Features provided by upstream |
+| --- | --- |
+| [0.2.8](docs/releases/0.2.8.md) | Expression references after renaming, deep Duik chains, Deep Glow 2 at zero exposure and project recovery after a Windows graphics driver failure |
+| [0.2.9](docs/releases/0.2.9.md) | FX Console duplicate insertion fix, Chinese search and snapshots, legacy plug-in APIs, masked per-character 3D text and footage in/out points |
+| [0.2.10](docs/releases/0.2.10.md) | Outlines for fonts with embedded bitmaps such as SimSun, plus fixes for saving AEP files with certain Roto Brush edits or variable font axes |
+
+**AEP round trips**　Keep the original AEP and work on a copy. Version 0.2.10 improves saving, but some brush edits and repairs to older files still need verification in AE. Check Roto Brush strokes and variable font axis names. Round-tripping through .bae can still lose strokes. [Upstream limitations](docs/releases/0.2.10.md)
+
+The workspace importer now preserves CEP tabs directly and includes the original textevo2 panel. Existing layouts need no reimport. Adjustment-layer blending, precomp boundaries and pre-render request reuse continue to use upstream code.
 
 ## What Cotorsky added
 
@@ -66,7 +75,9 @@ After checking media, fonts, effects and the rendered frames, replace `--frames 
 
 ### Project fidelity and memory use in BAE
 
-- **Retimed footage.** BAE can reuse completed frames for verified Twixtor Pro builds. When VRAM runs low, it reduces lookahead and can keep a few results in system memory. It trims the cache when RAM runs low. [Temporal cache](crates/bae-aex/src/effect/temporal_cache.rs)
+- **Twixtor Pro workers.** On Windows, verified plug-in builds reuse worker threads across iterations. Each batch keeps its original partitions, worker indices and synchronization points. [Worker scheduling](crates/bae-aex-runner/src/host/temporal_workers.rs)
+- **4K inputs and temporal caching.** As the sampling window moves, matching converted inputs can shift within host memory, reducing GPU readback. Under VRAM pressure BAE reduces lookahead and can keep a few completed samples in RAM. [Input transfers](crates/bae-aex/src/effect/temporal_inputs.rs) · [Cache limits](crates/bae-aex/src/effect/temporal_cache.rs)
+- **Optical flow mode.** `BAE_AEX_STAGED=1` controls host transfers. The project controls the plug-in's `Use GPU` setting. Switching CPU and GPU modes can change pixels. Individual optimizations fall back when versions, dependencies or memory conditions do not qualify.
 - **Meshes and gradients.** Rectangular meshes use the correct row and column order. YY_Ramp+ preserves full layer bounds in AE. [Mesh Warp](crates/bae-model/src/mesh_warp.rs) · [Gradient bounds](local/windows/plugins/fourfx/src/ramp_bounds.rs)
 - **Video decoding.** The Windows decoder corrects a late first frame in affected MP4 files and avoids applying the offset twice after a seek. [Media Foundation timestamps](crates/bae-media/src/media_foundation/mod.rs)
 
@@ -118,12 +129,12 @@ When BAE opens an AE script panel, missing APIs can leave buttons invisible, int
 | --- | --- |
 | Explode Shape Layers | Supplies JSON, handles quoted commands and maps seven custom-drawn buttons to native BAE icon buttons while retaining hover images and click handlers. |
 | TextExploder | Adds JSON parsing and serialization and handles quoted arguments for external commands so the character-splitting controls can appear. |
-| textevo2 | Uses the native 0.2.7 window bounds and layout implementation without a loader. |
+| textevo2 | Uses the native window bounds and layout implementation without a loader. |
 | iExpressions 3 | Paginates the license text while retaining the original checkbox and confirmation controls. Open the panel manually. This fix covers only the license screen. |
 
-**CEP extension panels.** BetterEffects 0.2.7 handles child processes, host names and HTTP request timeouts through its [native CEP bridge](crates/bae-cep/src/node_more.js). The previous script injection is no longer needed.
+**CEP extension panels.** BetterEffects handles child processes, host names and HTTP request timeouts through its [native CEP bridge](crates/bae-cep/src/node_more.js). The previous script injection is no longer needed.
 
-**Scope.** These changes address panel startup and control display. Individual editing operations have not all been verified. Supply your own scripts, extensions and licenses. Earlier builds had compatibility issues with AutoSway and Universe Dashboard. The upstream FX Console plug-in supports Ctrl+Space in 0.2.7. Its legacy JSX panel is separate.
+**Scope.** These fixes cover panel startup and control display. Individual editing operations still need validation. Supply your own scripts, extensions and licenses. AutoSway and Universe Dashboard need further compatibility testing. Use Ctrl+Space for the resident FX Console plug-in. The legacy JSX panel is separate.
 
 ### Windows workspace
 

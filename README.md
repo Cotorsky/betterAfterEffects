@@ -13,15 +13,17 @@
 
 <p align="center"><sub>中文 · <a href="README.en.md">English</a></sub></p>
 
-## BetterEffects 0.2.7 · Cotorsky Windows 定制版
+## BetterEffects 0.2.10 · Cotorsky Windows 定制版
 
-本分支面向在 Windows 上使用 AE 工程、第三方效果和脚本面板的用户。它在官方 0.2.7 的基础上增加了跨帧缓存、嵌套合成预计算和可选的 GPU 效果适配器。定制功能以源码发布。
+这个分支为 Windows 上的 AE 工程增加了跨帧缓存、嵌套合成预计算和可选的 GPU 效果适配器。本次重点优化 Twixtor Pro 的单帧计算与 4K 输入传输，保留工程中的光流模式和原始采样时间。
+
+**当前版本**　`main` 与官方 0.2.10 同步。`cotorsky` 在相同版本上维护定制代码，以源码发布。官方安装包和应用内官方更新不包含这里的定制功能。
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
 | 使用 Windows 定制功能 | 选择 `cotorsky` 分支，按下方步骤编译主程序和插件进程 |
 | 直接安装官方版 | `main` 跟踪[上游项目](https://github.com/FELIXDAD/BetterEffects)。[官方下载](https://github.com/FELIXDAD/BetterEffects/releases)提供 Windows 和 macOS 安装包 |
-| 从旧定制版升级 | [查看合并说明](local/windows/README.md) · [官方 0.2.7 变更](docs/releases/0.2.7.md) |
+| 从旧定制版升级 | [查看本次合并与升级说明](#从旧定制版升级) · [Windows 构建细节](local/windows/README.md) |
 | 在 AE 2027 中使用独立插件和脚本 | [查看适配器、预热与还原步骤](local/windows/plugins/README.md) |
 
 ### 从源码启动
@@ -48,12 +50,19 @@ $env:BAE_AEX_STAGED = '1'
 
 确认素材、字体、插件和画面后，可将 `--frames 0-11` 换成 `--frames all`。终端中的 `eval` 表示合成求值时间，`render` 表示单帧渲染时间。排查缺失效果或离线素材时可加 `--json` 查看结构化报告。
 
-### 从 0.2.6 迁移
+### 从旧定制版升级
 
-- **交给上游处理**　调整图层混合、预合成时长边界、不可见预合成剔除和预渲染请求复用由 0.2.7 统一处理。旧版专用补丁已移除。
-- **面板**　CEP 直接使用内置主机接口。旧版手动注入过脚本的用户，请先备份 BAE 的扩展副本，再恢复其原始入口页面。textevo2 可以直接加载原始脚本。[其他面板说明](#script-panel-修复与-cep-扩展兼容)
-- **保留的兼容处理**　若两个伪效果同名但参数编号不同，优先按当前实例的定义读取。矩形网格和特定 MP4 的时间戳仍有独立修正。
-- **导出前复核**　旧工程的调整图层、遮罩、时间重映射和透明边缘可能因宿主升级发生变化。先用工程副本核对代表帧，再决定是否替换工作环境。
+先备份程序目录和工作区，再从同一提交构建并更换主程序与插件进程。第三方插件沿用已验证的安装。升级前后可用同一份工程副本导出短 PNG 序列，对比字体、遮罩、光流和透明边缘。
+
+| 上游版本 | 此分支直接使用的官方实现 |
+| --- | --- |
+| [0.2.8](docs/releases/0.2.8.md) | 重命名时更新表达式引用，支持更深的 Duik 依赖链，修正 Deep Glow 2 零曝光，改善 Windows 显卡异常后的工程恢复 |
+| [0.2.9](docs/releases/0.2.9.md) | 修正 FX Console 重复加效果，支持中文搜索和快照，补齐旧插件接口，改善逐字 3D 蒙版与素材入出点保存 |
+| [0.2.10](docs/releases/0.2.10.md) | 修复宋体等含位图字体的轮廓绘制，以及部分 Roto 笔刷和可变字体轴导致的 AEP 保存问题 |
+
+**AEP 往返限制**　请保留原始 AEP，先在副本上操作。0.2.10 改进了保存流程，但部分笔刷修改和旧文件修复仍需在 AE 里复核。尤其要检查 Roto 笔触和可变字体轴名称。含笔触的工程从 .bae 存回 .aep 仍有丢失风险。[上游限制](docs/releases/0.2.10.md)
+
+工作区导入现在直接保留 CEP 标签和原版 textevo2。升级现有工作区无需重新导入。调整图层混合、预合成边界和预渲染请求复用继续由上游负责。
 
 ## Cotorsky 的开发内容
 
@@ -67,7 +76,9 @@ $env:BAE_AEX_STAGED = '1'
 
 ### BAE 工程还原与资源管理
 
-- **变速镜头**　经版本校验的 Twixtor Pro 可复用已算好的帧。显存紧张时，BAE 缩减提前计算的帧数，并可将少量已完成的结果暂存在内存中。系统内存不足时进一步回收缓存。[跨帧缓存](crates/bae-aex/src/effect/temporal_cache.rs)
+- **Twixtor Pro 单帧计算**　在通过版本校验的 Windows 插件进程内复用工作线程，保留每批任务的分块、编号及同步顺序。[线程调度](crates/bae-aex-runner/src/host/temporal_workers.rs)
+- **4K 输入与跨帧缓存**　当采样时间窗口移动时，复用内容和转换方式都一致的输入。有效图像可以在内存中移位，减少 GPU 回读。显存紧张时缩减提前计算，并可将少量已完成的结果暂存在系统内存。[输入传输](crates/bae-aex/src/effect/temporal_inputs.rs) · [缓存与内存限制](crates/bae-aex/src/effect/temporal_cache.rs)
+- **光流模式**　`BAE_AEX_STAGED=1` 控制宿主的图像传输。插件内的 `Use GPU` 由工程决定。切换插件的 CPU 与 GPU 路径可能改变像素。未知版本、依赖不明确或资源不足时相应优化会停用。
 - **网格与渐变**　修正非方形网格的行列顺序，保留 YY_Ramp+ 在 AE 中的完整图层边界。[网格变形](crates/bae-model/src/mesh_warp.rs) · [渐变边界](local/windows/plugins/fourfx/src/ramp_bounds.rs)
 - **视频解码**　修正 Windows 读取部分 MP4 时首帧偏晚的问题，避免跳转后重复扣除时间偏移。[Media Foundation 时间戳处理](crates/bae-media/src/media_foundation/mod.rs)
 
@@ -119,12 +130,12 @@ $env:BAE_AEX_STAGED = '1'
 | --- | --- |
 | Explode Shape Layers | 补齐 JSON 接口，处理带引号的命令调用。将 7 个自绘按钮映射为 BAE 原生图标按钮，保留悬停图标和点击操作。 |
 | TextExploder | 补齐 JSON 解析与序列化，修正带引号的外部命令参数，让字符拆分控件正常显示。 |
-| textevo2 | 使用 0.2.7 的原生窗口边界和布局接口，无需加载脚本。 |
+| textevo2 | 使用原生窗口边界和布局接口，无需加载脚本。 |
 | iExpressions 3 | 将许可页的长文本分页，保留原有勾选与确认操作。面板需手动打开，修复范围仅限许可页显示。 |
 
-**CEP 扩展面板**　0.2.7 内置子进程调用、主机名读取和 HTTP 请求超时支持。扩展使用 [BAE 的原生接口](crates/bae-cep/src/node_more.js)，无需向页面注入旧版兼容脚本。
+**CEP 扩展面板**　BAE 内置子进程调用、主机名读取和 HTTP 请求超时支持。扩展使用 [BAE 的原生接口](crates/bae-cep/src/node_more.js)，无需向页面注入旧版兼容脚本。
 
-**使用范围**　这些修复针对面板加载和控件显示，未逐项验证所有编辑功能。第三方脚本、扩展及授权需自行准备。早期适配时，AutoSway 和 Universe Dashboard 存在兼容性问题。0.2.7 已支持 FX Console 常驻插件的 Ctrl+空格搜索。旧版 JSX 面板仍单独处理。
+**使用范围**　面板修复覆盖启动和控件显示，未逐项验证编辑功能。请自行准备第三方脚本、扩展和许可。AutoSway 和 Universe Dashboard 的兼容性仍需复核。FX Console 使用常驻插件的 Ctrl+空格入口，旧版 JSX 面板独立处理。
 
 ### Windows 工作环境
 
