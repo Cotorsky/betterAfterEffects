@@ -133,7 +133,7 @@ fn labeled(x: f32, y: f32, w: f32, h: f32, cap: Cap, en: &'static str, zh: &'sta
 }
 
 // Unshifted legends for the four printable rows, in physical key order.
-// AE changes the keycaps only. Key events and stored chords stay untouched.
+// The shortcut table follows the printed letters. Stored chords stay untouched.
 fn legends(code: &str) -> [&'static str; 4] {
     match code {
         "sv" => [
@@ -240,6 +240,20 @@ pub fn layout(code: &str) -> Vec<KeyCap> {
             } else {
                 &letters[start..start + ch.len_utf8()]
             };
+            // The visual keyboard uses logical keys for lookup, clicking and drops.
+            // Keep each key unique, including the three-key cycle around French M.
+            item.cap = Cap::Key(match (code, key) {
+                ("de", Y) => Z,
+                ("de", Z) => Y,
+                ("fr", Q) => A,
+                ("fr", A) => Q,
+                ("fr", W) => Z,
+                ("fr", Z) => W,
+                ("fr", Semicolon) => M,
+                ("fr", M) => Comma,
+                ("fr", Comma) => Semicolon,
+                _ => key,
+            });
             item.label = Some((name, name));
         }
         item
@@ -640,14 +654,19 @@ mod tests {
             );
             let caps = layout(code);
             assert_eq!(us.len(), caps.len());
-            for (base, cap) in us.iter().zip(&caps) {
-                assert_eq!(base.cap, cap.cap, "{code}");
-                assert_eq!(base.key(), cap.key(), "{code}");
-                if cap.cap == Cap::Key(key) {
-                    assert_eq!(cap.name(), expected, "{code}");
+            let index = us.iter().position(|k| k.key() == Some(key)).unwrap();
+            assert_eq!(caps[index].name(), expected, "{code}");
+            let mut keys = std::collections::HashSet::new();
+            for cap in &caps {
+                if let Some(k) = cap.key() {
+                    assert!(keys.insert(k), "{code}: {k:?}");
+                    let name = cap.name();
+                    if name.len() == 1 && name.as_bytes()[0].is_ascii_uppercase() {
+                        assert_eq!(name, text::key_name(k), "{code}");
+                    }
                 }
             }
-            assert!(caps.iter().any(|c| c.cap == Cap::Key(key)));
+            assert_eq!(keys, us.iter().filter_map(KeyCap::key).collect());
         }
         assert_eq!(
             layout("en")
