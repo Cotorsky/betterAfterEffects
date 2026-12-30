@@ -33,10 +33,16 @@ Each change builds on the upstream 0.2.10 implementation and can be reviewed ind
 | Scenario | What changed here | What was checked |
 | --- | --- | --- |
 | [Animated variable font axes](crates/bae-interop-ae/src/aep/update.rs) | Recover a missing four-character axis tag such as `wght` from the first complete two-component key. Static properties keep their own path. | The repaired fixture matches the undamaged file byte for byte. Tests also cover empty lists, truncated data and unexpected strides. |
-| [Incremental Roto Brush saves](crates/bae-interop-ae/tests/import.rs) | Preserve original text bytes when the source contains the record and the exported property omits it. Write the record only once. | Open a project, disable a brush and reopen the result. Check brush count, name, identity and enabled state. |
+| [Roto Brush round trips](crates/bae-interop-ae/src/aep/roto.rs) | Keep the original text record on incremental saves. Store strokes, algorithm version and quality controls per effect instance in `.bae` files. | Inspect Classic foreground strokes and settings in AE 2027 and compare color and alpha frame by frame. [Regression tests](crates/bae-interop-ae/tests/import.rs) |
 | [Fonts with monochrome bitmaps](crates/bae-text/src/render.rs) | Use Vello’s outline resolver for glyphs with outlines. This keeps placement, strokes, faux bold and slant consistent. Color glyphs keep their picture path. | Keep the original GPU test’s 2/255 alpha tolerance and check missing glyph positions and Windows fonts. |
 
-**Round-trip limits.** Keep the original AEP. The brush fix covers incremental saves with the source available. A detour through `.bae` can still lose strokes. These file tests use BAE for writing and reading. Verify delivery files in your target AE version. [AE interoperability](docs/user/ae-interop.md)
+### Keeping Roto Brush strokes across applications
+
+Open the original AEP that still contains the strokes in this build and save a new `.bae`. For delivery, reopen the `.bae` and export a new AEP. Check the strokes, algorithm version and matte edges in the AE Layer panel.
+
+**BAE preview and rendering still do not apply these strokes.** Upgrading cannot recover data that an older build already dropped from a `.bae`. Keep the original AEP and verify frozen caches and other brush modes separately.
+
+The reader and writer adapt parts of upstream [#3119](https://github.com/FELIXDAD/BetterEffects/pull/3119) and [#3145](https://github.com/FELIXDAD/BetterEffects/pull/3145) with additional handling for AE 2027’s `/mk_quality` and five group terminators. [AE interoperability](docs/user/ae-interop.md)
 
 ## Rendering
 

@@ -33,10 +33,16 @@
 | 场景 | 此分支做了什么 | 验证范围 |
 | --- | --- | --- |
 | [带关键帧的可变字体轴](crates/bae-interop-ae/src/aep/update.rs) | 修复缺少轴名称的旧 AEP 时，从首条完整的二维关键帧中取回 `wght` 等四字符标识。静态轴仍走原来的读取路径 | 仓库样例修复后与完整文件逐字节一致，另测空列表、截断和意外步长 |
-| [Roto 笔刷增量保存](crates/bae-interop-ae/tests/import.rs) | 原文件带有文字记录且写出的属性缺少这段内容时，沿用原始字节。已有记录只写一次 | 用打开工程的流程修改开关，重新读入后核对笔刷数量、名称、标识和启用状态 |
+| [Roto 笔刷往返保存](crates/bae-interop-ae/src/aep/roto.rs) | 增量保存时保留原始文字记录。另存为 `.bae` 时按效果实例保留笔触数据、算法版本和质量参数 | 在 AE 2027 检查 Classic 前景笔触及参数，逐帧对比颜色和透明度。[回归测试](crates/bae-interop-ae/tests/import.rs) |
 | [带黑白点阵的字体](crates/bae-text/src/render.rs) | 把有轮廓的字形交给 Vello 统一解算，保持字形位置、描边与粗斜体变换一致。彩色字形继续走图片路径 | 保留原 GPU 测试的 2/255 透明度差上限，另测缺字位置和 Windows 字体 |
 
-**AEP 往返边界**　请保留原始 AEP。Roto 修复仅覆盖有源文件的增量保存，不能保证经过 `.bae` 后仍能恢复全部笔触。这里的文件测试由 BAE 写入、读回，未逐项用真实 AE 验收。交付前请在目标版本 AE 中复核。[工程互操作说明](docs/user/ae-interop.md)
+### 在 AE 和 BAE 之间保留 Roto 笔触
+
+用本分支的修复版打开含笔触的原始 AEP，另存为新的 `.bae`。交回 AE 时，重新打开这份 `.bae` 并导出新的 AEP。在 AE 图层面板检查笔触、算法版本和透明边缘。
+
+**BAE 预览和渲染仍不使用这些笔触。** 旧版 `.bae` 如果已经丢失笔触，升级无法恢复缺失的数据。请保留原始 AEP，冻结缓存和其他笔刷模式需另行核对。
+
+读写模块采用了上游 [#3119](https://github.com/FELIXDAD/BetterEffects/pull/3119) 和 [#3145](https://github.com/FELIXDAD/BetterEffects/pull/3145) 的部分实现，另外适配了 AE 2027 新增的 `/mk_quality` 和五个分组结束标记。[工程互操作说明](docs/user/ae-interop.md)
 
 ## 渲染优化
 

@@ -167,7 +167,7 @@ fn controllers_as_theirs(out: &mut [u8], files: Files<'_>) {
 
 /// Roto Brush. After Effects has a text of its own between the effect's name and
 /// the effect, and opens no file without one ("file data missing", AE 26.2.1).
-const ROTO: &str = "ADBE Samurai";
+use super::roto::EFFECT as ROTO;
 
 /// `file` as AE opens it. What BAE wrote until 0.2 says of a list with more
 /// than 4 records that there is room for 4, and leaves a plug-in's sliders

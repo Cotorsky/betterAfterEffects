@@ -2847,10 +2847,42 @@ fn the_obsolete_texts_round_trip() {
     assert_eq!(of(103), None);
 }
 
-/// After Effects has a text of its own between the name of a Roto Brush and the effect
-/// (roto: an empty one, before a stroke is drawn), and says that data of the file is missing
-/// where there is none (26.2.1). BAE does not know it: it is put back whenever a file is saved,
-/// into a new one, into After Effects' own whose brush was changed, and into one saved before.
+/// The `.aep` `file` without the pieces `drop` says yes to: by the name said last before each,
+/// and its tag.
+fn without(file: &[u8], drop: &dyn Fn(&[u8], &[u8]) -> bool) -> Vec<u8> {
+    fn inside(chunks: &[u8], drop: &dyn Fn(&[u8], &[u8]) -> bool) -> Vec<u8> {
+        let (mut at, mut out, mut name) = (0, Vec::new(), &[][..]);
+        while at + 8 <= chunks.len() {
+            let size = u32::from_be_bytes(chunks[at + 4..at + 8].try_into().unwrap()) as usize;
+            let (tag, data) = (&chunks[at..at + 4], &chunks[at + 8..at + 8 + size]);
+            at += 8 + size.next_multiple_of(2);
+            if drop(name, tag) {
+                continue;
+            }
+            if tag == b"tdmn" {
+                name = data;
+            }
+            let data = match tag {
+                b"LIST" if !data.starts_with(b"btdk") => {
+                    [&data[..4], &inside(&data[4..], drop)].concat()
+                }
+                _ => data.to_vec(),
+            };
+            out.extend(tag);
+            out.extend((data.len() as u32).to_be_bytes());
+            out.extend(&data);
+            out.resize(out.len().next_multiple_of(2), 0);
+        }
+        out
+    }
+    let end = 8 + u32::from_be_bytes(file[4..8].try_into().unwrap()) as usize;
+    let chunks = inside(&file[12..end], drop);
+    let length = ((chunks.len() + 4) as u32).to_be_bytes();
+    [b"RIFX", &length[..], &file[8..12], &chunks, &file[end..]].concat()
+}
+
+/// A Roto Brush keeps its original label through incremental and full writes.
+/// Old files without it still need repair for After Effects to open them.
 #[test]
 fn roto_brush_does_not_damage_the_aep() {
     use bae_interop_ae::aep::{encode, mended, patch};
@@ -2880,8 +2912,13 @@ fn roto_brush_does_not_damage_the_aep() {
         encode(&doc, &defs).unwrap()
     };
     let new = write(&r);
-    assert_eq!(after(&new), [*b"LIST"]);
-    let whole = mended(&new).expect("mended");
+    assert_eq!(after(&new), [*b"Utf8"]);
+    assert_eq!(mended(&new), None);
+    // As BAE wrote it until 0.2.9.
+    let text = |name: &[u8], tag: &[u8]| name.starts_with(b"ADBE Samurai\0") && tag == b"Utf8";
+    let damaged = without(&new, &text);
+    assert_eq!(after(&damaged), [*b"LIST"]);
+    let whole = mended(&damaged).expect("mended");
     assert_eq!(after(&whole), [*b"Utf8"]);
     assert_eq!(mended(&whole), None);
 
@@ -2915,6 +2952,189 @@ fn roto_brush_does_not_damage_the_aep() {
         back.value(brush.as_str(), "enabled"),
         Some(Value::Bool(false))
     );
+    assert_fresh_aep_round_trip("roto");
+
+    // The strokes, and what After Effects says of them, go through a project of BAE's too.
+    let said = "3,,1,0,1,46,0,0,0,1,24,2077252342,0,0,";
+    assert_eq!(
+        r.value(brush.as_str(), "ae:rotoStrokes"),
+        None,
+        "none is drawn"
+    );
+    // (A group in it, as each stroke is.)
+    let strokes = [
+        &b"tdsb\0\0\0\x04\0\0\0\x01"[..],
+        b"tdmn\0\0\0\x10ADBE Paint Atom\0LIST\0\0\0\x04tdgp",
+        b"tdmn\0\0\0\x10ADBE Group End\0\0",
+    ];
+    let strokes = Value::Bytes(strokes.concat().into());
+    for (attr, value) in [
+        ("ae:rotoStrokes", strokes.clone()),
+        ("ae:rotoText", Value::String(said.into())),
+    ] {
+        let op = bae_model::Op::SetValue {
+            path: brush.clone(),
+            attr: attr.into(),
+            value: Some(value),
+        };
+        r.stage
+            .transact(&author, "test", |tx| tx.apply(op))
+            .unwrap();
+    }
+    // Close the .bae and write a fresh AEP without relying on the source file.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("brush.bae");
+    bae_model::Project::from_stage(r.stage)
+        .save_as(&path)
+        .unwrap();
+    let saved = bae_model::Project::open(&path).unwrap();
+    let doc = bae_interop_ae::export::export(&saved.stage, &Default::default());
+    let new = encode(&doc, &|_: &str| None).unwrap();
+    let mut back = Run::new();
+    let report = open(&new, &mut back);
+    let brush = back.stage.children(&effects)[0].clone();
+    let there = |attr: &str| back.value(brush.as_str(), attr);
+    assert_eq!(there("ae:rotoStrokes"), Some(strokes));
+    assert_eq!(there("ae:rotoText"), Some(Value::String(said.into())));
+    let told = format!("{report:?}");
+    assert!(told.contains("BAE does not use them"), "{told}");
+    // (Nothing is lost where it is saved as a project of BAE's.)
+    let layer = back.stage.children(&layers)[0].clone();
+    assert_eq!(
+        back.value(layer.as_str(), bae_interop_ae::aep::UNREAD),
+        None
+    );
+}
+
+/// Exercise AE 27's additional parameter names without shipping an AE project.
+/// Reuse the old fixture's quality popup and group rows as carriers. Each name
+/// must survive in the value stream as well as in the saved parameter table.
+#[test]
+fn ae27_quality_avoids_the_strokes_display_row_and_survives_a_fresh_write() {
+    let mut bytes = fixture_bytes("roto");
+    let renamed = [
+        ("/fm_quality", "/mk_quality"),
+        ("/10", "/11"),
+        ("/18", "/19"),
+        ("/29", "/30"),
+        ("/35", "/36"),
+        ("/42", "/43"),
+    ];
+    for (old, new) in renamed {
+        let key = format!("{old}\0");
+        let mut start = 0;
+        while let Some(at) = bytes[start..]
+            .windows(key.len())
+            .position(|v| v == key.as_bytes())
+        {
+            start += at;
+            bytes[start..start + new.len()].copy_from_slice(new.as_bytes());
+            start += key.len();
+        }
+    }
+    // ID 44 is reserved for the Strokes display group in BAE's inspector.
+    let definitions = ae_defs(&bytes)("ADBE Samurai").unwrap();
+    assert!(definitions.param(44).is_none());
+    assert!(matches!(
+        definitions.param(45).unwrap().kind,
+        ParamKind::Popup { .. }
+    ));
+    let mut r = Run::new();
+    let doc = bae_interop_ae::aep::read_aep(&bytes, "roto.aep").unwrap();
+    let report =
+        bae_interop_ae::open_document_into(&doc, Path::new("roto.aep"), &mut r.stage, &effects)
+            .unwrap();
+    let layers = report.comps[0].child("layers").unwrap();
+    let layer = r.stage.children(&layers).remove(0);
+    assert_eq!(r.value(layer.as_str(), bae_interop_ae::aep::UNREAD), None);
+    let brush = r.stage.children(&layer.child("effects").unwrap()).remove(0);
+    let op = bae_model::Op::SetValue {
+        path: brush,
+        attr: bae_model::effect::param_attr(45),
+        value: Some(Value::Float(2.)),
+    };
+    r.stage
+        .transact(&r.author, "quality", |tx| tx.apply(op))
+        .unwrap();
+    let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
+    let back = bae_interop_ae::aep::encode(&doc, &|_: &str| None).unwrap();
+    for (_, name) in renamed {
+        let mut marker = name.as_bytes().to_vec();
+        marker.resize(40, 0);
+        marker.extend(b"LIST");
+        assert!(back.windows(marker.len()).any(|w| w == marker), "{name}");
+    }
+}
+
+/// Named Roto Brush settings are read, editable, and written back in AE form.
+#[test]
+fn the_parameters_of_a_roto_brush_are_put_into_aes_file() {
+    use bae_interop_ae::aep;
+    use bae_model::effect::param_attr;
+    let theirs = fixture_bytes("roto");
+    let path = Path::new("roto.aep");
+    let open = |bytes: &[u8]| {
+        let doc = aep::read_aep(bytes, "roto.aep").unwrap();
+        let mut r = Run::new();
+        bae_interop_ae::open_document_into(&doc, path, &mut r.stage, &effects).unwrap();
+        r
+    };
+    let mut r = open(&theirs);
+    let layer = r
+        .stage
+        .children(&PrimPath::new("/Roto/layers").unwrap())
+        .remove(0);
+    let brush = r.stage.children(&layer.child("effects").unwrap()).remove(0);
+    // Edge Detection, as the script that made the file set it.
+    let value = |r: &Run, id: u32| {
+        let value = r.value(brush.as_str(), &param_attr(id));
+        value.and_then(|v| v.as_f64())
+    };
+    assert_eq!(value(&r, 9), Some(3.));
+    assert_eq!(r.value(layer.as_str(), aep::UNREAD), None);
+    let author = r.author.clone();
+    let set = |r: &mut Run, attr: &str, value: Value| {
+        let op = bae_model::Op::SetValue {
+            path: brush.clone(),
+            attr: attr.into(),
+            value: Some(value),
+        };
+        r.stage
+            .transact(&author, "test", |tx| tx.apply(op))
+            .unwrap();
+    };
+    let defs = ae_defs(&theirs);
+    let model = |r: &Run| bae_interop_ae::export::export(&r.stage, &Default::default());
+    let opened = model(&r);
+    // Every one that has a number, at another value than its own.
+    let brushes = defs("ADBE Samurai").unwrap();
+    let mut given = Vec::new();
+    for p in &brushes.params {
+        let now = p.default.as_ref().and_then(|v| v.as_f64()).unwrap_or(0.);
+        let other = match &p.kind {
+            ParamKind::Checkbox => 1. - now,
+            ParamKind::Popup { options } => (now % options.len() as f64) + 1.,
+            ParamKind::Slider { valid_max, .. } if now + 1. > *valid_max => now - 1.,
+            ParamKind::Slider { .. } => now + 1.,
+            _ => continue,
+        };
+        set(&mut r, &param_attr(p.id), Value::Float(other));
+        given.push((p.id, other));
+    }
+    assert!(given.len() > 25, "{given:?}");
+    let changed = model(&r);
+    let file = aep::encode_edits(&theirs, &opened, &changed, &defs).unwrap();
+    let file = aep::mended(&file).unwrap_or(file);
+    let back = open(&file);
+    for (id, wanted) in &given {
+        let found = value(&back, *id);
+        // (A switch comes back as one.)
+        let found = found.or_else(|| {
+            let v = back.value(brush.as_str(), &param_attr(*id))?.as_bool()?;
+            Some(f64::from(u8::from(v)))
+        });
+        assert_eq!(found, Some(*wanted), "{id}");
+    }
 }
 
 /// A layer of a 3D model's file (model_layer: a GLB After Effects imported) is one
