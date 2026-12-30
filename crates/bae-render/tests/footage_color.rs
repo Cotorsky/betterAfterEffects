@@ -1104,3 +1104,99 @@ fn unmanaged_float_tiff_round_trips_three_gray_levels() {
         );
     }
 }
+
+fn rgb_input_profile(space: &bae_color::ColorSpace) -> Vec<u8> {
+    use bae_color::{Adaptation, builtin, math, primaries::white};
+    let gamut = space.gamut().unwrap();
+    let xyz = math::mul(
+        &Adaptation::Bradford.matrix(gamut.white, white::D50),
+        &gamut.rgb_to_xyz(),
+    );
+    let columns = [0, 1, 2].map(|c| xyz.map(|row| row[c]));
+    if space == &builtin::ADOBE_RGB {
+        return bae_model::icc::rgb_profile("Camera", columns, &[563]);
+    }
+    if space == &builtin::SRGB {
+        let table: Vec<_> = (0..256)
+            .map(|i| {
+                (space.transfer().unwrap().decode(f64::from(i) / 255.) * 65535.).round() as u16
+            })
+            .collect();
+        return bae_model::icc::rgb_profile("Generic", columns, &table);
+    }
+    // A type 3 parametric curve shared by all three channels.
+    let mut profile = bae_model::icc::rgb_profile("Phone", columns, &[0; 10]);
+    let offset = u32::from_be_bytes(profile[208..212].try_into().unwrap()) as usize;
+    profile[offset..offset + 4].copy_from_slice(b"para");
+    profile[offset + 8..offset + 12].copy_from_slice(&[0, 3, 0, 0]);
+    for (i, p) in [2.4_f64, 1. / 1.055, 0.055 / 1.055, 1. / 12.92, 0.04045]
+        .iter()
+        .enumerate()
+    {
+        let at = offset + 12 + i * 4;
+        profile[at..at + 4].copy_from_slice(&((p * 65536.).round() as i32).to_be_bytes());
+    }
+    profile
+}
+
+#[test]
+fn third_party_rgb_profiles_only_change_managed_images() {
+    use bae_color::builtin;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = Renderer::new(gpu);
+    let dir = tempfile::tempdir().unwrap();
+    let rate = FrameRate::FPS_24;
+    let data = [128, 128, 128, 255, 192, 64, 128, 255, 64, 192, 96, 255];
+    let frame = CpuFrame {
+        width: 3,
+        height: 1,
+        format: PixelFormat::Rgba8,
+        data: data.to_vec(),
+        alpha: AlphaMode::Straight,
+        color: ColorInfo::srgb(),
+        pixel_aspect: PixelAspect::SQUARE,
+    };
+    for (i, space) in [builtin::ADOBE_RGB, builtin::DISPLAY_P3, builtin::SRGB]
+        .iter()
+        .enumerate()
+    {
+        let path = dir.path().join(format!("patch{i}.png"));
+        let mut settings =
+            EncodeSettings::new(&path, VideoCodec::Png, 3, 1, rate).with_alpha(AlphaMode::Straight);
+        settings.color.icc_profile = Some(rgb_input_profile(space).into());
+        bae_media::export::write_image_file(&settings, &path, &frame).unwrap();
+        let mut scene = SceneBuilder::new();
+        let project = scene.prim("/project", "Project").unwrap();
+        let comp = scene
+            .comp("read", 3, 1, rate, rate.frame_to_time(1))
+            .unwrap();
+        let asset = scene
+            .footage_asset("image", &path, None, Some([3, 1]))
+            .unwrap();
+        scene
+            .layer(&comp, "image", "footage", Some(&asset))
+            .unwrap();
+        for target in ["", SRGB_NAME, "Rec.709 Gamma 2.4"] {
+            scene
+                .set(&project, "working_space", Value::String(target.into()))
+                .unwrap();
+            let transform = bae_color::ae_working_space(target)
+                .map(|dst| space.transform_to(&dst).unwrap())
+                .unwrap_or_default();
+            let pixels = shown(&mut renderer, &scene, &comp, BitDepth::Bpc16);
+            eprintln!("{} -> {target}: {pixels:?}", space.name);
+            for (rgb, p) in pixels.iter().zip(data.chunks_exact(4)) {
+                let expected = transform.apply([p[0], p[1], p[2]].map(|x| f32::from(x) / 255.));
+                for (got, want) in rgb.iter().zip(expected) {
+                    assert!(
+                        (got - want.clamp(0., 1.)).abs() <= 1. / 255.,
+                        "{} -> {target}: {rgb:?} vs {expected:?}",
+                        space.name
+                    );
+                }
+            }
+        }
+    }
+}
