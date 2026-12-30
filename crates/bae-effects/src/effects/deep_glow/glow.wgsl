@@ -19,9 +19,10 @@ struct Glow {
     // Below x nothing glows, from y on everything; how much its saturation
     // counts (z), or that it does not have any (w).
     cut: vec4<f32>,
-    // Which way a blur goes (xy); how far each channel's light is moved (xyz).
+    // Which way a blur goes (xy); how far right each channel's light is moved (xyz).
     along: vec4<f32>,
-    // Colours of dim and bright light; how much of the first (w).
+    // Colours of dim and bright light; how much of the first (w). Where channels are
+    // moved: how far down (the second's xyz).
     tint: vec4<f32>,
     outer: vec4<f32>,
     // Tint's way (0: none) and tone curve (0: none), how much of the curve; how the
@@ -45,6 +46,7 @@ const UNMULT: u32 = 2u;
 const CUT: u32 = 8u;
 const LUMINANCE: u32 = 16u;
 const INPUT: u32 = 32u;
+const FIRST: u32 = 64u;
 
 fn has(flag: u32) -> bool {
     return (u.origin.w & flag) != 0u;
@@ -116,7 +118,11 @@ fn gathered(p: vec2<f32>) -> vec3<f32> {
 fn first_moved(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(vec2<i32>(id.xy) >= u.dst.zw) { return; }
     let p = vec2<f32>(2 * (vec2<i32>(id.xy) + u.dst.xy) + 1 - u.a.xy);
-    let sum = vec3(gathered(p - u.along.x).r, gathered(p - u.along.y).g, gathered(p - u.along.z).b);
+    let sum = vec3(
+        gathered(p - vec2(u.along.x, u.outer.x)).r,
+        gathered(p - vec2(u.along.y, u.outer.y)).g,
+        gathered(p - vec2(u.along.z, u.outer.z)).b,
+    );
     textureStore(out, id.xy, vec4(sum, 1.0));
 }
 
@@ -265,6 +271,27 @@ fn tinted(g: vec3<f32>) -> vec3<f32> {
     return max(g + (r - g) * u.tint.w, vec3(0.0));
 }
 
+// The numbers `z` of a glow under the first Deep Glow's tint.
+fn tinted_numbers(z: vec3<f32>) -> vec3<f32> {
+    let c = u.tint.rgb;
+    var r = z * c;
+    if u.tone.x == 2.0 { r = select(1.0 - 2.0 * (1.0 - z) * (1.0 - c), 2.0 * r, z < vec3(0.5)); }
+    if u.tone.x == 3.0 {
+        let h = min(z, vec3(1.0));
+        r = (1.0 - 2.0 * c) * h * h + 2.0 * h * c;
+    }
+    return max(mix(z, r, u.tint.w), vec3(0.0));
+}
+
+// The colour at `p` between the pixels of the picture.
+fn between(p: vec2<f32>) -> vec3<f32> {
+    let q = vec2<i32>(floor(p));
+    let f = p - floor(p);
+    let up = mix(pixel(q), pixel(q + vec2(1, 0)), f.x);
+    let down = mix(pixel(q + vec2(0, 1)), pixel(q + vec2(1, 1)), f.x);
+    return mix(up, down, f.y).rgb;
+}
+
 fn hable(x: vec3<f32>) -> vec3<f32> {
     return (x * (0.15 * x + 0.05) + 0.004) / (x * (0.15 * x + 0.5) + 0.06) - 0.02 / 0.3;
 }
@@ -297,6 +324,15 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         if u.origin.z == 1u { c = vec4(c.rgb * c.a, c.a); }
     }
     if has(INPUT) {
+        if has(FIRST) {
+            let p = vec2<f32>(q);
+            c = vec4(
+                between(p - vec2(u.along.x, u.outer.x)).r,
+                between(p - vec2(u.along.y, u.outer.y)).g,
+                between(p - vec2(u.along.z, u.outer.z)).b,
+                c.a,
+            );
+        }
         var on = vec3(1.0);
         if has(CUT) { on = passed(c.rgb); }
         textureStore(out, id.xy, fx_stored(vec4(c.rgb * on, 1.0), u32(u.tone.w)));
@@ -305,10 +341,11 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
     let opacity = u.values.w;
     let under = c.rgb * opacity;
     var over = max(enlarged(t), vec3(0.0)) * u.values.y;
-    if u.tone.x > 0.0 { over = tinted(over); }
+    if u.tone.x > 0.0 && !has(FIRST) { over = tinted(over); }
     if u.tone.y > 0.0 { over = mix(over, toned(over), u.tone.z); }
     if has(SCREEN) { over = min(over, vec3(1.0)); }
     over = powers(over, u.values.z);
+    if u.tone.x > 0.0 && has(FIRST) { over = tinted_numbers(over); }
     var sum = under + over;
     if has(SCREEN) { sum -= under * over; }
     var alpha = 1.0;
