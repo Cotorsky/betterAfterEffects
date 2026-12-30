@@ -1098,6 +1098,11 @@ impl ExportFormat {
         )
     }
 
+    /// These formats lock Convert To Linear Light to On for 32 bpc.
+    pub fn float_output(self, bits: Option<u8>) -> bool {
+        self == Self::Exr || self == Self::Tiff && bits == Some(32)
+    }
+
     /// The compression used when none is given.
     pub fn default_compression(self) -> &'static str {
         match self {
@@ -1440,10 +1445,9 @@ impl ExportSettings {
         if self.preserve_rgb && crate::input::project_working_space(stage).is_managed() {
             return None;
         }
-        let float = self.format == ExportFormat::Exr
-            || (self.format == ExportFormat::Tiff && self.bits == Some(32));
+        let float = self.format.float_output(self.bits);
         let linear = match self.linear_light {
-            Some(on) if crate::input::project_working_space(stage).is_managed() => on,
+            Some(on) if crate::input::project_working_space(stage).is_managed() => float || on,
             _ => float,
         };
         output_color_in(stage, linear, &self.color_space)

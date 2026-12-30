@@ -1007,6 +1007,9 @@ impl OutputModule {
         session: &crate::session::SharedSession,
     ) -> bool {
         let id = Id::new("bae-ui-motion.output-module");
+        if self.o.format.float_output(Some(self.o.bits)) {
+            self.linear_light = None;
+        }
         let working = bae_render::project_working_space(cx.stage);
         self.working_space = working.space.map(|s| s.name.into_owned());
         self.ocio = working.ocio;
@@ -1589,15 +1592,13 @@ impl OutputModule {
     fn color_tab(&mut self, ui: &mut Ui) {
         let working = self.working_space.as_deref();
         dialog::group_box(ui, GroupTitle::Text(tr("Color Space")), |ui| {
-            dialog::enabled_ui(ui, working.is_some(), |ui| {
-                dialog::line(ui, 24.0, |ui| {
-                    dialog::at_x(ui, 131.0);
-                    bae_ui::widgets::checkbox(
-                        ui,
-                        &mut self.preserve_rgb,
-                        tr("Preserve RGB (disable color management conversions for this item)"),
-                    );
-                });
+            dialog::line(ui, 24.0, |ui| {
+                dialog::at_x(ui, 131.0);
+                bae_ui::widgets::checkbox(
+                    ui,
+                    &mut self.preserve_rgb,
+                    tr("Preserve RGB (disable color management conversions for this item)"),
+                );
             });
             ui.add_space(12.0);
             dialog::enabled_ui(ui, !self.preserve_rgb, |ui| {
@@ -1630,7 +1631,10 @@ impl OutputModule {
                     bae_ui::widgets::checkbox(ui, &mut self.all_spaces, tr("Show all"));
                 });
             });
-            let can_linearize = working.is_some() && self.ocio.is_none() && !self.preserve_rgb;
+            let can_linearize = working.is_some()
+                && self.ocio.is_none()
+                && !self.preserve_rgb
+                && !self.o.format.float_output(Some(self.o.bits));
             dialog::enabled_ui(ui, can_linearize, |ui| {
                 ui.add_space(13.0);
                 dialog::line(ui, 24.0, |ui| {
