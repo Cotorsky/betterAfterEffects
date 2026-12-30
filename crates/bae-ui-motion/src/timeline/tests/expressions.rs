@@ -374,6 +374,7 @@ fn escape_cancels_graph_expression_but_clicking_away_commits() {
 #[test]
 fn a_property_is_linked_to_a_slider_by_its_own_pick_whip() {
     let mut h = H::new();
+    super::reveal::with_effects(&mut h);
     let layer = h.layer.clone();
     h.keys(ROT, &[(0.0, float(0.0)), (1.0, float(90.0))]);
     h.keys(
