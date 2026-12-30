@@ -2490,8 +2490,16 @@ mod tests {
         let (opened, (source, _)) = load_ae(&film, &defs).unwrap();
         assert_eq!(files(&opened.project)[item], shown(&moved));
         let project = opened.project;
+        let queue = |s: &AepSource| {
+            s.model.root("project").unwrap().spec.attrs["ae:renderQueue"]
+                .value
+                .clone()
+                .unwrap()
+        };
+        let original = queue(&source);
         let at = |path: &Path| {
-            let (opened, _) = load_ae(path, &defs).unwrap();
+            let (opened, (saved, _)) = load_ae(path, &defs).unwrap();
+            assert_eq!(queue(&saved), original);
             files(&opened.project)[item].clone()
         };
         let older = there.join("Older.aep");
