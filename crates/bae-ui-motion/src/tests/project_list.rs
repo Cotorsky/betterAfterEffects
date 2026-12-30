@@ -364,3 +364,27 @@ fn icon_view_folder_breadcrumb_and_zoom() {
     );
     assert!(panel.save_state().unwrap()["icon_size"].as_f64().unwrap() > size);
 }
+
+#[test]
+fn returning_to_the_list_reveals_only_the_selected_icons_ancestors() {
+    use crate::render_queue::keys;
+    let mut h = folders(["Shots".into(), "Other".into()]);
+    h.run("folder.create", json!({"name":"Inside","parent":"/Shots"}));
+    h.run("folder.create", json!({"name":"Hidden","parent":"/Other"}));
+    let path = |name| PrimPath::new(name).unwrap();
+    let mut panel = ProjectPanel::default();
+    drawn(&h, &mut panel, vec![]);
+    h.session().lock().selected_items = vec![path("/Shots"), path("/Other")];
+    h.action(&mut panel, Invocation::new(keys::TWIRL_CLOSED));
+    assert_eq!(shown(&h, &panel), ["Other", "Shots"]);
+    toggle_view(&h, &mut panel);
+    let at = place(&drawn(&h, &mut panel, vec![]), "Shots").center();
+    click(&h, &mut panel, at);
+    click(&h, &mut panel, at);
+    let child = place(&drawn(&h, &mut panel, vec![]), "Inside").center();
+    click(&h, &mut panel, child);
+    toggle_view(&h, &mut panel);
+    let mut other = ProjectPanel::default();
+    drawn(&h, &mut other, vec![]);
+    assert_eq!(shown(&h, &other), ["Other", "Shots", "Inside"]);
+}
