@@ -2695,6 +2695,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             };
             Ok(range.map_or(Json::Null, |(min, max)| json!([min, max])))
         }
+        // Whether a font of the text layer has the axis: an animator can have it then.
+        "hasFontAxis" => {
+            let (layer, tag) = (path(args, "layer")?, string(args, "tag")?);
+            Ok(bae_motion::text_animators::has_axis(s.stage(), &layer, &tag).into())
+        }
         // The AE properties of a prim type: matchName paths and attributes.
         "aeProps" => {
             let ty = string(args, "type")?;

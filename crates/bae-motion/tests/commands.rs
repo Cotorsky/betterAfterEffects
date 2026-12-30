@@ -1234,7 +1234,8 @@ fn comp_settings_resize_keeps_layers_in_place_and_undo_restores() {
 }
 
 /// A comp's default camera keeps its zoom when the comp is resized (AE 26.2.1: 1080 across made
-/// 2160 is still seen with 1500), and one with a place of its own its place around the middle.
+/// 2160 is still seen with 1500) and goes as far as the layers do, turned or not: by half the
+/// change from the middle, not at all from the top left, as a script resizes it.
 #[test]
 fn a_resized_comp_keeps_its_default_camera() {
     let mut fx = Fx::new();
@@ -1253,16 +1254,35 @@ fn a_resized_comp_keeps_its_default_camera() {
     assert_eq!(kept(&fx, "position"), None);
     resize(&mut fx, json!({"width": 1000, "pixel_aspect": 2.0}));
     assert_eq!(kept(&fx, "zoom"), of_1920);
+    // (In the middle, where it is by itself.)
+    assert_eq!(kept(&fx, "position"), None);
     let at = |v: [f64; 3]| Some(Value::Vec3(v));
+    let zoom = 1920.0 * 50.0 / 36.0;
+    resize(&mut fx, json!({"width": 1200, "anchor": "top_left"}));
+    assert_eq!(kept(&fx, "position"), at([500.0, 1080.0, -zoom]));
+    assert_eq!(kept(&fx, "point_of_interest"), at([500.0, 1080.0, 0.0]));
     fx.run(
         "attr.set",
-        json!({"path": comp, "attr": "default_camera:position", "value": {"type": "vec3", "value": [500, 1080, -900]}}),
+        json!({"path": comp, "attr": "default_camera:position", "value": {"type": "vec3", "value": [300, 1000, -900]}}),
     );
-    resize(
-        &mut fx,
-        json!({"width": 1200, "height": 2000, "anchor": "top_left"}),
+    resize(&mut fx, json!({"width": 1000, "height": 2000}));
+    assert_eq!(kept(&fx, "position"), at([200.0, 920.0, -900.0]));
+    assert_eq!(
+        kept(&fx, "point_of_interest"),
+        at([400.0, 1000.0, 0.0]),
+        "by half"
     );
-    assert_eq!(kept(&fx, "position"), at([600.0, 1000.0, -900.0]));
+    resize(&mut fx, json!({"width": 700, "anchor": "bottom_right"}));
+    assert_eq!(kept(&fx, "position"), at([-100.0, 920.0, -900.0]));
+    resize(&mut fx, json!({"pixel_aspect": 1.0}));
+    assert_eq!(kept(&fx, "position"), at([-100.0, 920.0, -900.0]));
+    // Cropped, as the layers, too.
+    fx.run(
+        "comp.crop",
+        json!({"comp": comp, "rect": [150, 25, 350, 175]}),
+    );
+    assert_eq!(kept(&fx, "position"), at([-250.0, 895.0, -900.0]));
+    assert_eq!(kept(&fx, "zoom"), of_1920);
 }
 
 #[test]

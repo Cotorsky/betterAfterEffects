@@ -493,7 +493,9 @@ impl TimelinePanel {
                 );
             }
         }
-        self.columns.header_controls(ui, colrow, cols);
+        let gpu = cx.resources.get::<std::sync::Arc<bae_gpu::GpuContext>>();
+        let whole = gpu.is_none_or(|gpu| gpu.capabilities().timestamps_inside_encoders);
+        self.columns.header_controls(ui, colrow, cols, whole);
 
         ui.set_clip_rect(clip);
     }
