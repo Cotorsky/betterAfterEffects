@@ -102,6 +102,19 @@ fn check_layer(
         ),
         (matte, "A track matte clips the combined image."),
         (
+            v.attr_names().into_iter().any(|a| {
+                a.starts_with(bae_model::essential::OVERRIDE_PREFIX)
+                    && (v.value(a).is_some() || animated(&v, a))
+            }),
+            "Essential Properties override the source composition.",
+        ),
+        (
+            animated(&v, "audio:levels")
+                || v.value("audio:levels")
+                    .is_some_and(|levels| levels != &Value::Vec2([0.; 2])),
+            "Audio levels apply to the entire pre-comp.",
+        ),
+        (
             query::is_remapped(stage, path),
             "Time remapping changes the source time.",
         ),

@@ -103,6 +103,14 @@ pub(crate) fn confirm(
 
 pub(crate) const ZH: &[(&str, &str)] = &[
     (
+        "Essential Properties override the source composition.",
+        "该实例的基本属性覆盖了源合成中的设置。",
+    ),
+    (
+        "Audio levels apply to the entire pre-comp.",
+        "音频电平作用于整个预合成。",
+    ),
+    (
         "These layers will follow a null with the original parent’s transform.",
         "以下图层将改用空对象作父级，保留原来的父级变换。",
     ),

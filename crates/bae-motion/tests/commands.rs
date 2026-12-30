@@ -6062,7 +6062,7 @@ fn unprecompose_clips_and_retimes_without_moving_local_keys() {
 fn unprecompose_diagnoses_the_entire_selection_before_any_edit() {
     let mut fx = Fx::new();
     let (parent, source) = (fx.comp(), fx.comp());
-    fx.layer(&source, "solid", json!({}));
+    let card = fx.layer(&source, "solid", json!({}));
     fx.layer(&source, "solid", json!({}));
     let clean = fx.layer(&parent, "pre_comp", json!({"source":source}));
     let bad = fx.layer(
@@ -6071,7 +6071,17 @@ fn unprecompose_diagnoses_the_entire_selection_before_any_edit() {
         json!({"source":source,"name":"Problem"}),
     );
     let stack = query::comp_layers(&fx.stage, &parent);
+    fx.run(
+        "essential.add",
+        json!({"path":card,"attr":"transform:opacity"}),
+    );
+    let attr = bae_model::essential::properties(&fx.stage, &source)[0].override_attr();
+    fx.run(
+        "attr.set_at",
+        json!({"path":bad,"attr":attr,"time":0,"value":Value::Float(25.)}),
+    );
     for (attr, value) in [
+        ("audio:levels", Value::Vec2([-2., -2.])),
         ("time_remap_enabled", Value::Bool(true)),
         ("three_d", Value::Bool(true)),
         ("motion_blur", Value::Bool(true)),
@@ -6103,6 +6113,8 @@ fn unprecompose_diagnoses_the_entire_selection_before_any_edit() {
         .unwrap_err();
     for reason in [
         "Problem",
+        "Audio levels",
+        "Essential Properties",
         "Time remapping",
         "3D",
         "Motion blur",
