@@ -678,14 +678,17 @@ fn glow(
     }
     let [inner, outer] = look.colors;
     let step = Step {
+        weights: [plan.near as f32, 0.0],
         values: [
-            0.0,
+            look.gamma as f32,
             look.exposure as f32,
             (1.0 / look.gamma) as f32,
             look.source as f32,
         ],
         tint: [inner[0], inner[1], inner[2], look.tint_strength as f32],
-        outer,
+        // (The first one's tint has no second colour.)
+        outer: if look.first { shifted.outer } else { outer },
+        along: shifted.along,
         tone: [
             look.tint as f32,
             look.tone as f32,

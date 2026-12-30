@@ -292,6 +292,17 @@ fn between(p: vec2<f32>) -> vec3<f32> {
     return mix(up, down, f.y).rgb;
 }
 
+// Pixel `q` of the picture (`c`) with its channels moved.
+fn parted(q: vec2<i32>, c: vec3<f32>) -> vec3<f32> {
+    if all(u.along.xyz == vec3(0.0)) && all(u.outer.xyz == vec3(0.0)) { return c; }
+    let p = vec2<f32>(q);
+    return vec3(
+        between(p - vec2(u.along.x, u.outer.x)).r,
+        between(p - vec2(u.along.y, u.outer.y)).g,
+        between(p - vec2(u.along.z, u.outer.z)).b,
+    );
+}
+
 fn hable(x: vec3<f32>) -> vec3<f32> {
     return (x * (0.15 * x + 0.05) + 0.004) / (x * (0.15 * x + 0.5) + 0.06) - 0.02 / 0.3;
 }
@@ -324,15 +335,7 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         if u.origin.z == 1u { c = vec4(c.rgb * c.a, c.a); }
     }
     if has(INPUT) {
-        if has(FIRST) {
-            let p = vec2<f32>(q);
-            c = vec4(
-                between(p - vec2(u.along.x, u.outer.x)).r,
-                between(p - vec2(u.along.y, u.outer.y)).g,
-                between(p - vec2(u.along.z, u.outer.z)).b,
-                c.a,
-            );
-        }
+        if has(FIRST) { c = vec4(parted(q, c.rgb), c.a); }
         var on = vec3(1.0);
         if has(CUT) { on = passed(c.rgb); }
         textureStore(out, id.xy, fx_stored(vec4(c.rgb * on, 1.0), u32(u.tone.w)));
@@ -340,7 +343,9 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let opacity = u.values.w;
     let under = c.rgb * opacity;
-    var over = max(enlarged(t), vec3(0.0)) * u.values.y;
+    var over = max(enlarged(t), vec3(0.0));
+    if u.weight.x > 0.0 { over = joined(light(vec4(parted(q, c.rgb), c.a)), u.weight.xxx, over); }
+    over *= u.values.y;
     if u.tone.x > 0.0 && !has(FIRST) { over = tinted(over); }
     if u.tone.y > 0.0 { over = mix(over, toned(over), u.tone.z); }
     if has(SCREEN) { over = min(over, vec3(1.0)); }
