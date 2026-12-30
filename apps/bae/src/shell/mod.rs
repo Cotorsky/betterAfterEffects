@@ -1235,7 +1235,7 @@ impl Shell {
         // resizing, rounded corners and shadow.
         let attributes = egui_winit::create_winit_window_attributes(
             &egui::Context::default(),
-            bae_ui::titlebar::viewport_builder(bae_platform::APP_NAME),
+            bae_ui::titlebar::viewport_builder(&self.document.title()),
         );
         // Hidden until the accesskit adapter exists (it must be created before
         // the window is first shown); `resumed` shows it.
