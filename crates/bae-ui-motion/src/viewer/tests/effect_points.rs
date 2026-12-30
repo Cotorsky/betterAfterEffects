@@ -359,7 +359,8 @@ fn cryptomatte_click_commits_one_stable_object_id() {
         layers: [(layer, Arc::new(info))].into(),
     }));
     h.tools().lock().set(Tool::Selection);
-    h.session().lock().selected_effects = vec![effect.clone()];
+    // Selection Mode still picks when only the layer is selected.
+    h.session().lock().selected_effects.clear();
     for (x, mods, ids) in [
         (400., Modifiers::NONE, vec![99]),
         (200., Modifiers::SHIFT, vec![98, 99]),
@@ -372,6 +373,16 @@ fn cryptomatte_click_commits_one_stable_object_id() {
         assert_eq!(sel.objects.into_iter().collect::<Vec<_>>(), ids);
         assert_eq!(sel.layer, "Object");
     }
+    h.run("attr.set",json!({"path":effect,"attr":bae_model::effect::param_attr(3),"value":{"type":"bool","value":false}}));
+    h.frame(Vec::new(), Modifiers::NONE);
+    let result = h.click(400., 125., Modifiers::NONE);
+    h.apply(&result);
+    let value = h.value(&effect, &bae_model::effect::param_attr(1));
+    assert_eq!(
+        exr_controls::read::<CryptoSelection>(value.as_ref()).objects,
+        [98].into()
+    );
+    h.session().lock().selected_effects = vec![effect.clone()];
     // Set to a pass this footage has not, as from another project: a click chooses anew.
     let gone = exr_controls::value(&CryptoSelection {
         layer: "Gone".into(),

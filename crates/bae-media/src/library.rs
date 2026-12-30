@@ -3426,6 +3426,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn exr_sequence_channels_follow_the_preview_scale_and_frame() {
+        use exr::prelude::{Image, SpecificChannels, Vec2, WritableImage as _};
+        let Some(ctx) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let gpu = MediaGpu::new(ctx);
+        let dir = tempfile::tempdir().unwrap();
+        let path = |i| dir.path().join(format!("preview_{i:04}.exr"));
+        let rate = crate::FrameRate::FPS_30;
+        let open = OpenOptions::sequence(rate);
+        let library =
+            MediaLibrary::new(MediaFormats::builtin(), Arc::new(FrameCache::new(1 << 20)));
+        for i in 0..2 {
+            let channels = SpecificChannels::rgba(|_: Vec2<usize>| (0f32, 0f32, 0f32, 1f32));
+            Image::from_channels((16, 16), channels)
+                .write()
+                .to_file(path(i))
+                .unwrap();
+        }
+        let full = FrameRequest::new(0);
+        let half = FrameRequest {
+            downscale: 2,
+            ..full
+        };
+        let frame = library
+            .frame_at(&path(0), &open, &half, Time::ZERO, &gpu)
+            .unwrap();
+        let cached = |i| library.cached_channels(&path(0), &open, &full, rate.frame_to_time(i));
+        assert!(Arc::ptr_eq(
+            &cached(0).unwrap(),
+            &frame.channels.unwrap().info
+        ));
+        assert!(cached(1).is_none());
+    }
+
     /// The read-ahead gives a frame up, and the frame is wanted again before
     /// the queue knows of that. An export drew colour bars for it, with
     /// "cancelled" for a reason.

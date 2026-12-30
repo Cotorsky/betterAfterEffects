@@ -155,6 +155,27 @@ mod tests {
         assert!(decode("Cryptomatte-0001", &record).is_none());
     }
 
+    #[test]
+    fn imports_counted_mattes_with_or_without_a_manifest() {
+        let list = b"bird , <3f800000>";
+        for (manifest, expected) in [
+            ("", exr::name_id("bird")),
+            (r#"{"bird":"40000000"}"#, 2f32.to_bits()),
+        ] {
+            let mut record = vec![0; 112];
+            record[..4].copy_from_slice(b"cry1");
+            record[96..100].copy_from_slice(&(manifest.len() as u32).to_le_bytes());
+            record[104..108].copy_from_slice(&(list.len() as u32).to_le_bytes());
+            record.extend(manifest.as_bytes());
+            record.extend(list);
+            let value = decode("Cryptomatte-0001", &record).unwrap();
+            let sel: CryptoSelection = exr::read(Some(&value));
+            assert_eq!(sel.objects, [expected, 1f32.to_bits()].into());
+            record.pop();
+            assert!(decode("Cryptomatte-0001", &record).is_none());
+        }
+    }
+
     /// AE saves the names it shows: plain, quoted with escapes, and `<hex>`
     /// for an unnamed ID; a name the manifest lacks is hashed.
     #[test]
