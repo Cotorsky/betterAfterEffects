@@ -26,21 +26,17 @@ fn falling(id: u32, t: f32) -> Sprite {
     var size = f(2);
     var drift = 0.;
     if !rain {
-        let frequency_scale = 1. + (s.z - .5) * f(14) * .02;
-        var phase = TAU * (s.y + t * f(13) * frequency_scale);
+        var phase = TAU * (s.y + t * f(13) * (1. + (s.z - .5) * f(14) * .02));
         if f(15) > 0. { phase += sin(t * .61 + q.y * TAU); }
-        let amount_scale = 1. + (s.x - .5) * f(12) * .02;
-        let offset = sin(phase) * f(11) * amount_scale;
-        at.x += offset;
-        var flatten = .6 + .4 * sin(phase * .7 + q.x * TAU);
+        at.x += sin(phase) * f(11) * (1. + (s.x - .5) * f(12) * .02);
         if !old && f(15) == 0. {
-            // Regular wiggle sweeps from the previous position. Flat flakes
-            // turn edge-on at the centre of that swing, even at zero amplitude.
-            let prior = sin(phase - TAU * cfg.moment * f(13) * frequency_scale);
-            drift = prior * f(11) * amount_scale - offset;
-            flatten = 1. - abs(prior);
+            // With regular wiggle the streak runs all the way back to
+            // the previous horizontal position, even with no wind.
+            let turn = TAU * cfg.moment * f(13) * (1. + (s.z - .5) * f(14) * .02);
+            drift = (sin(phase - turn) - sin(phase)) * f(11) * (1. + (s.x - .5) * f(12) * .02);
         }
-        size *= (1. + (s.x - .5) * f(3) * .02) * (1. - f(16) * .01 * flatten);
+        // Flat ones turn, and show less of themselves for a while.
+        size *= (1. + (s.x - .5) * f(3) * .02) * (1. - f(16) * .01 * (.6 + .4 * sin(phase * .7 + q.x * TAU)));
     }
     at = (fract(at / box_ + .5) - .5) * box_;
     let ground = .005 * select(f(29), f(20), rain) * box_.y;
@@ -51,7 +47,8 @@ fn falling(id: u32, t: f32) -> Sprite {
         there *= 1. - source_at(clamp(seen, vec2f(.5), cfg.size - .5)).a;
     }
     // It is drawn as far as it went in a frame, no thinner than a pixel to each side.
-    let back = (vec2f(drift, 0.) - cfg.moment * way) * near * select(1., 0., old && !rain);
+    var back = -cfg.moment * way * near * select(1., 0., old && !rain);
+    if !rain && !old && f(15) == 0. { back.x += drift * near; }
     let radius = max(0., size) * near;
     let wide = max(radius, 1.);
     let reach = select(vec2f(f(22), f(23)), vec2f(f(12), f(13)), rain);
