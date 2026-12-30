@@ -6,6 +6,7 @@ The project stays open and unsaved during a visit to Home. The other checks read
 the native menu, the names of the icons and the project's actual mask points.
 """
 
+import json
 import os
 import sys
 
@@ -14,7 +15,7 @@ from PIL import Image
 from bae_window import Bae, Results, until, write
 from guides_and_axes import result
 from market_typing import field
-from use_mouse import FIND, RIGHT, Mouse, press
+from use_mouse import FIND, RIGHT, TIMELINE, Mouse, press
 
 
 def home(d):
@@ -78,6 +79,54 @@ def icons(d):
         assert d.rects(f"^{label}$", RIGHT), f"missing {label} for {query}"
 
 
+def visible_keys(d):
+    # Same label on two visible keys and a third on a closed row.
+    d.ready('var l = c.layer("Red"); l.selected = true; var t = l.property("Transform");'
+            ' var p = t.property("Position"); p.setLabelAtKey(1, 3); p.setLabelAtKey(2, 3);'
+            ' var r = t.property("Rotation"); r.setValueAtTime(1, 30); r.setLabelAtKey(1, 3)')
+    keys = d.show("Red", "P", "Position · Keyframe")
+    assert len(keys) == 2, keys
+    left, top, right, bottom = keys[0]
+    for scope in ("Selected Layers", "All Layers"):
+        d.hand.click(((left + right) / 2, (top + bottom) / 2))
+        d.settle()
+        d.menu("Edit", "Select Keyframe Label Group", "Visible Keyframes on " + scope)
+        selected = json.loads(d.selection())["keyframes"]
+        d.bae.shot("visible-" + scope)
+        assert len(selected) == 2, selected
+
+
+def animator(d):
+    d.ready('var l = c.layer("Words"); l.selected = true;'
+            ' var t = l.property("ADBE Text Properties").property("ADBE Text Document");'
+            ' var v = t.value; v.font = "Bahnschrift"; t.setValue(v)')
+    d.menu("Animation", "Animate Text", "Position")
+    d.hand.click(d.middle("^Search$", TIMELINE))
+    d.settle()
+    write("Range Selector")
+    d.settle()
+    props = FIND.splitlines()[0] + (
+        ' var a = c.layer("Words").property("ADBE Text Properties").property("ADBE Text Animators").property(1);'
+        ' var p = a.property("ADBE Text Animator Properties");'
+    )
+    count = int(result(d, props + "p.numProperties"))
+    for name, match in (("Blur", "ADBE Text Blur"), ("Weight", "ADBE Text VF Axis 1")):
+        d.hand.click(d.middle("“Words” · Add:$", TIMELINE))
+        d.settle()
+        d.hand.click(d.middle("^Property$"))
+        d.settle()
+        if name == "Weight":
+            d.hand.click(d.middle("^Variable Font Axes$"))
+            d.settle()
+        d.bae.shot("add-" + name)
+        d.hand.click(d.middle(f"^{name}$"))
+        d.settle()
+        assert result(d, props + f'p.property("{match}").matchName') == match, name
+        press("Ctrl+Z")
+        d.settle()
+        assert int(result(d, props + "p.numProperties")) == count, name
+
+
 def main():
     exe, out = map(os.path.abspath, sys.argv[1:3])
     os.makedirs(out, exist_ok=True)
@@ -93,7 +142,7 @@ def main():
     d.scene()
     until(lambda: d.rects("“Blue” · Duration Bar$"), 30, "the project in the Timeline")
     d.pace()
-    for check in [home, settings, mask, precomp, icons]:
+    for check in [home, settings, mask, precomp, icons, visible_keys, animator]:
         try:
             check(d)
             results.add(True, check.__name__)
