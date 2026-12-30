@@ -2472,6 +2472,7 @@
     if (typeof options === "function") listener = options;
     if (listener) this.on("connection", listener);
     this.listening = false;
+    this._open = new Set();
   }
   nodeUtil.inherits(Server, EventEmitter);
   Server.prototype.listen = function (port, host) {
@@ -2495,8 +2496,15 @@
       endpoints.delete(this._info.id);
       tcp("close", { id: this._info.id });
     }
-    queueMicrotask(() => this.emit("close"));
+    // (It is closed once the last who connected has gone, as in Node.)
+    this._closing = true;
+    queueMicrotask(() => this._closed());
     return this;
+  };
+  Server.prototype._closed = function () {
+    if (!this._closing || this._open.size) return;
+    this._closing = false;
+    this.emit("close");
   };
   function Socket() {
     if (!(this instanceof Socket)) return new Socket();
@@ -2572,6 +2580,11 @@
       else endpoint.emit("error", error);
     } else if (event.socket) {
       var socket = new Socket();
+      endpoint._open.add(socket);
+      socket.once("close", function () {
+        endpoint._open.delete(socket);
+        queueMicrotask(function () { endpoint._closed(); });
+      });
       socket._attach(event.socket);
       endpoint.emit("connection", socket);
     } else if (event.end) {

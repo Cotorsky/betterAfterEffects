@@ -1209,7 +1209,8 @@
   }
   Object.setPrototypeOf(HttpServer.prototype, node.Server.prototype);
   HttpServer.prototype.setTimeout = function () { return this; };
-  HttpServer.prototype.closeAllConnections = HttpServer.prototype.closeIdleConnections = function () {};
+  HttpServer.prototype.closeAllConnections = function () { for (const socket of [...this._open]) socket.destroy(); };
+  HttpServer.prototype.closeIdleConnections = function () {};
 
   class HttpsAgent extends Agent {
     constructor(options) { super(Object.assign({ defaultPort: 443, protocol: "https:" }, options)); }
@@ -1538,7 +1539,7 @@
   net.Stream = net.Socket;
   // (A page that goes away takes them with it: nothing is held open for them.)
   const itself = { ref() { return this; }, unref() { return this; } };
-  Object.assign(net.Server.prototype, itself, { getConnections(callback) { queueMicrotask(() => callback(null, 0)); } });
+  Object.assign(net.Server.prototype, itself, { getConnections(callback) { queueMicrotask(() => callback(null, this._open.size)); } });
   Object.assign(net.Socket.prototype, itself, {
     setKeepAlive() { return this; },
     setTimeout(ms, callback) {

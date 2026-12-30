@@ -24,6 +24,7 @@ function page(platform, root, web = {}) {
         result = { data: zlib[args.op + "Sync"](Buffer.from(args.data, "base64")).toString("base64") };
       }
       if (this.url.endsWith("/net/lookup")) result = { data: [{ address: "127.0.0.1", family: 4 }] };
+      else if (this.url.includes("/net/") && web.net) result = web.net(this.url.split("/").pop(), args);
       if (this.url.includes("/files/")) result = web.files(this.url.split("/").pop(), args);
       if (this.url.includes("/fd/")) result = web.fdRequest(this.url.split("/").pop(), args);
       const text = web.reads && web.reads[args.path];
@@ -51,6 +52,27 @@ function page(platform, root, web = {}) {
   ctx.require.window = ctx;
   return ctx.require;
 }
+
+test("a server is closed once the last who connected has gone, as in Node", async () => {
+  const asked = [], net = op => { asked.push(op); return op === "listen" ? { id: 1, local: { address: "127.0.0.1", port: 9 } } : {}; };
+  const load = page("darwin", "/panel", { net }), said = [], turn = () => new Promise(done => setTimeout(done, 5));
+  const server = load("net").createServer(peer => peer.on("data", () => {}).on("close", () => said.push("the peer")));
+  server.listen(9);
+  load.window.__baeSocket({ id: 1, socket: { id: 2, local: {}, peer: {} } });
+  await turn();
+  server.getConnections((error, count) => said.push(count));
+  server.close(() => said.push("closed"));
+  await turn();
+  assert.deepEqual(said, [1]);
+  load.window.__baeSocket({ id: 2, end: true });
+  await turn();
+  assert.deepEqual(said, [1, "the peer", "closed"]);
+  // Nobody there: at once.
+  const other = load("net").createServer();
+  other.listen(9); other.close(() => said.push("the other"));
+  await turn();
+  assert.equal(said.at(-1), "the other");
+});
 
 // What Node 17.7.2 says of the same.
 test("a module's timers are Node's, and the page can stop them", async () => {
