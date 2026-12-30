@@ -2178,6 +2178,7 @@ pub struct Runner {
     /// The general plug-in it starts for its own ([`crate::general`]).
     starting: Option<PathBuf>,
     /// The plug-in file it was started for, if BAE looks for windows of its.
+    #[cfg_attr(not(windows), allow(dead_code))]
     plugin: Option<PathBuf>,
     /// Nobody sees its windows.
     unseen: bool,
