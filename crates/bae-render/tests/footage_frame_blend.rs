@@ -383,7 +383,7 @@ fn a_scrolling_grid_is_as_sharp_as_the_original_crops() {
         for purpose in [RenderPurpose::Preview, RenderPurpose::Final] {
             let expected = draw(&mut renderer, control, 0, purpose);
             let actual = draw(&mut renderer, &long, *y, purpose);
-            let read = |frame| {
+            let read = |frame: &bae_render::RenderedFrame| {
                 renderer
                     .read_rgba8(frame, OutputAlpha::Straight)
                     .unwrap()
