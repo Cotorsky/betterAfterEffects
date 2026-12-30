@@ -233,13 +233,13 @@ impl Writer {
             super::color::write(&input, &settings.color)?;
             input.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, input_range.0 as u32)?;
             output.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
-            if settings.codec == VideoCodec::Hevc {
-                let profile = if ten_bit {
-                    eAVEncH265VProfile_Main_420_10
-                } else {
-                    eAVEncH265VProfile_Main_420_8
-                };
-                output.SetUINT32(&MF_MT_MPEG2_PROFILE, profile.0 as u32)?;
+            if ten_bit {
+                output.SetUINT32(
+                    &MF_MT_MPEG2_PROFILE,
+                    eAVEncH265VProfile_Main_420_10.0 as u32,
+                )?;
+            } else if settings.codec == VideoCodec::Hevc && MfWriterFormat::software_hevc_only() {
+                output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8.0 as u32)?;
             }
             let bit_rate: u32 = settings
                 .bit_rate
