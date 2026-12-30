@@ -112,6 +112,23 @@ mod tests {
     use crate::{AlphaMode, ColorInfo, PixelFormat};
 
     #[test]
+    fn exif_moves_pixels_without_changing_samples() {
+        for (i, expected) in [
+            "abcdef", "cbafed", "fedcba", "defabc", "adbecf", "daebfc", "fcebda", "cfbead",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let orientation = Orientation::exif(i as u32 + 1);
+            let input = b"abcdef".iter().flat_map(|&v| [v; 4]).collect();
+            let output = orientation.pixels(input, 3, 2, 4);
+            let bytes: Vec<_> = expected.bytes().flat_map(|v| [v; 4]).collect();
+            assert_eq!(output, bytes);
+            assert_eq!(orientation.size(3, 2), if i < 4 { (3, 2) } else { (2, 3) });
+        }
+    }
+
+    #[test]
     fn orientation_handles_all_rotations_and_reflections() {
         for (matrix, expected) in [
             ([1, 0, 0, 1], "abcdef"),
