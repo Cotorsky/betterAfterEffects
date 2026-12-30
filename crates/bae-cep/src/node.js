@@ -2286,7 +2286,9 @@
   var endpoints = new Map();
   function socketError(op, code, at) {
     var where = at && (at.path || (at.port ? (at.host || "127.0.0.1") + ":" + at.port : ""));
-    var error = Object.assign(new Error(op + " " + code + (where ? " " + where : "")), { code, syscall: op });
+    // (Of a server it is said in words, too.)
+    var words = op === "listen" && { EADDRINUSE: "address already in use", EADDRNOTAVAIL: "address not available", EACCES: "permission denied" }[code];
+    var error = Object.assign(new Error(op + " " + code + (words ? ": " + words : "") + (where ? " " + where : "")), { code, syscall: op });
     if (errno[code] !== undefined) error.errno = errno[code];
     if (where) Object.assign(error, at.path ? { address: at.path } : { address: at.host || "127.0.0.1", port: at.port });
     return error;
