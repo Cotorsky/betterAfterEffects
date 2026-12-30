@@ -1201,9 +1201,11 @@ impl RunState<'_, '_, '_> {
             }
         } else {
             let template = self.sample(&path, &attr, t);
-            // (The depth of a Scale of two numbers is 100 %, AE.)
-            let deep = match value.as_array().map(Vec::as_slice) {
-                Some([x, y]) if attr == "transform:scale" => Some(json!([x, y, 100])),
+            // (The depth of a layer's Scale of two numbers is 100 %, AE. A shape group's has none.)
+            let deep = match (value.as_array().map(Vec::as_slice), &template) {
+                (Some([x, y]), Some(Value::Vec3(_))) if attr == "transform:scale" => {
+                    Some(json!([x, y, 100]))
+                }
                 _ => None,
             };
             let value = deep.as_ref().unwrap_or(value);
