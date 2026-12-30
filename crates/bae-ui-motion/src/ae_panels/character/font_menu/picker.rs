@@ -282,11 +282,19 @@ impl Picker {
                     let visuals = ui.style().interact_selectable(&response, selected);
                     ui.painter().rect_filled(row, 3.0, visuals.bg_fill);
                 }
-                let ink = ui.visuals().text_color();
+                let colors = if selected {
+                    [color::ON_ACCENT; 3]
+                } else {
+                    [
+                        ui.visuals().text_color(),
+                        color::ACCENT_HOVER,
+                        color::ICON_DIM,
+                    ]
+                };
                 let mut text = row.shrink2(vec2(4.0, 0.0));
                 text.max.x -= height * super::ASPECT;
-                draw_name(ui, text, name, f, hit, self.query.len());
-                super::sample(ui, row, index, height, ink);
+                draw_name(ui, text, name, f, hit, self.query.len(), colors);
+                super::sample(ui, row, index, height, colors[0]);
                 if response.clicked() {
                     pick = Some(i);
                 }
@@ -474,8 +482,15 @@ fn paint_star(ui: &Ui, response: &egui::Response, on: bool) {
     }
 }
 
-fn draw_name(ui: &Ui, rect: Rect, name: &str, family: &Family, hit: Hit, len: usize) {
-    let ink = ui.visuals().text_color();
+fn draw_name(
+    ui: &Ui,
+    rect: Rect,
+    name: &str,
+    family: &Family,
+    hit: Hit,
+    len: usize,
+    [ink, matched, alias]: [egui::Color32; 3],
+) {
     let pos = pos2(rect.left(), rect.center().y);
     if len == 0 {
         bae_ui::widgets::clipped_text(ui.painter(), pos, name, theme::body(), ink, rect.width());
@@ -495,11 +510,11 @@ fn draw_name(ui: &Ui, rect: Rect, name: &str, family: &Family, hit: Hit, len: us
         )
     };
     append(&text[..range.start], ink);
-    append(&text[range.clone()], color::ACCENT_HOVER);
+    append(&text[range.clone()], matched);
     append(&text[range.end..], ink);
     if name != text {
         append("  ", ink);
-        append(name, color::ICON_DIM);
+        append(name, alias);
     }
     let galley = ui.painter().layout_job(job);
     let offset = galley
