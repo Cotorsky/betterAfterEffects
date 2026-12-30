@@ -5695,12 +5695,6 @@ impl Module {
         module.global = out.global_data;
         module.out_flags = out.out_flags as u32;
         module.out_flags2 = out.out_flags2 as u32;
-        let sound = ae::PF_OutFlag_AUDIO_EFFECT_TOO as u32
-            | ae::PF_OutFlag_AUDIO_EFFECT_ONLY as u32
-            | ae::PF_OutFlag_I_SYNTHESIZE_AUDIO as u32;
-        if module.out_flags & sound != 0 {
-            crate::gaps::not_yet("changed sound");
-        }
         // Param 0 is the layer the effect is on.
         // SAFETY: an all-zero PF_ParamDef is a valid layer param.
         setup.added.push(unsafe { std::mem::zeroed() });
