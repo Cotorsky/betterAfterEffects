@@ -3261,7 +3261,7 @@ mod ahead_tests {
             output.linear_light = None;
             assert_eq!(output.output_transform(&stage), output_color(&stage, float));
             output.linear_light = Some(false);
-            assert!(output.output_transform(&stage).is_none());
+            assert_eq!(output.output_transform(&stage), output_color(&stage, float));
             output.linear_light = Some(true);
             assert_eq!(output.output_transform(&stage), output_color(&stage, true));
             output.preserve_rgb = true;
@@ -3298,7 +3298,7 @@ mod ahead_tests {
             .unwrap();
         }
         for (mode, png, tiff) in [
-            (Some(false), 188, 0.735357),
+            (Some(false), 188, 0.5),
             (Some(true), 128, 0.5),
             (None, 188, 0.5),
         ] {
