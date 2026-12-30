@@ -4016,6 +4016,64 @@ fn items_dropped_on_a_comp_become_its_layers() {
     assert!(layers(&h, &film).is_empty(), "both in one step");
 }
 
+/// One item dropped on footage with Alt/Option takes its place in every layer and is selected;
+/// without Alt nothing changes, nor on a comp (AE 26.2.1).
+#[test]
+fn an_item_dropped_on_footage_with_alt_takes_its_place() {
+    use crate::project::ItemDrag;
+    let mut h = Harness::new();
+    let (comp, layer, _) = h.comp_with_layers();
+    let source = |h: &Harness| {
+        let view = h.stage.prim(&layer).unwrap();
+        view.value("source").and_then(Value::as_prim_ref).cloned()
+    };
+    let old = source(&h).unwrap();
+    let plate = json!({"kind": "solid", "name": "Plate", "width": 8, "height": 8});
+    let new = h.run("item.new", plate)["item"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let new = PrimPath::new(&new).unwrap();
+    h.session().lock().selected_items = vec![old.clone()];
+    let mut project = ProjectPanel::default();
+    crate::drag_feedback::install(&h.ctx);
+    h.frame("project", &mut project, Vec::new());
+    let mut drop = |h: &mut Harness, on: &PrimPath, alt: bool| -> Vec<String> {
+        let mut rows = project.footage_rows.iter().chain(&project.comp_rows);
+        let at = rows.find(|(_, item)| item == on).expect("drawn").0.center();
+        egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(vec![new.clone()]));
+        let held = egui::Modifiers {
+            alt,
+            ..Default::default()
+        };
+        let mut events = vec![Event::ModifiersChanged(held)];
+        pointer(&mut events, at, None);
+        h.frame("project", &mut project, events);
+        let mut events = vec![Event::ModifiersChanged(held)];
+        pointer(&mut events, at, Some(false));
+        let r = h.frame("project", &mut project, events);
+        let ids = r.invocations.iter().map(|i| i.id.clone()).collect();
+        if alt {
+            h.apply(r);
+        }
+        h.frame(
+            "project",
+            &mut project,
+            vec![Event::ModifiersChanged(Default::default())],
+        );
+        ids
+    };
+    assert!(!drop(&mut h, &old, false).contains(&"item.replace_usage".to_owned()));
+    assert_eq!(source(&h), Some(old.clone()));
+    assert!(drop(&mut h, &comp, true).is_empty(), "a comp");
+    assert_eq!(drop(&mut h, &old, true), ["item.replace_usage"]);
+    assert_eq!(source(&h), Some(new.clone()));
+    assert_eq!(h.session().lock().selected_items, vec![new.clone()]);
+    assert!(h.stage.has_prim(&old), "it stays in the project");
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(source(&h), Some(old));
+}
+
 /// AE: a comp or footage item dropped on the Project panel's New Composition
 /// button makes a comp from it at once (its settings, the item as its layer)
 /// and opens it; a folder is not taken; several items open the New Comp from
@@ -5411,6 +5469,13 @@ fn layer_time_menu() {
         &pre,
         "time_remap_enabled"
     ));
+    assert!(
+        matches!(
+            h.session().lock().reveal.get(&pre),
+            Some(crate::session::Reveal::Attrs(v)) if v.iter().any(|a| a == "time_remap")
+        ),
+        "Ctrl+Alt+T reveals the Time Remap keyframes in the timeline"
+    );
     let r = h.action(&mut viewer, Invocation::new(ids::TIME_REMAP));
     assert_eq!(r.invocations[0].params["enabled"], false, "a toggle");
     let r = h.action(&mut viewer, Invocation::new(ids::FREEZE_FRAME));

@@ -1626,6 +1626,44 @@ pub(crate) fn edit_peers(
     out
 }
 
+/// The properties the stopwatch and the diamond of `attr` of `path` answer for: itself,
+/// its [`edit_peers`] and, when it is selected, every other selected property that can have
+/// keyframes, of whatever kind (AE 26.2.1).
+pub(crate) fn keyed_together(
+    stage: &Stage,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+) -> Vec<(PrimPath, String)> {
+    let peers = edit_peers(stage, session, path, attr);
+    let mut out = vec![(path.clone(), attr.to_owned())];
+    out.extend(peers.into_iter().map(|p| (p, attr.to_owned())));
+    let selected = session.lock().selected_props.clone();
+    if selected.contains(&out[0]) {
+        for prop in selected {
+            let (p, a) = &prop;
+            if !out.contains(&prop)
+                && query::locked_layer_of(stage, p).is_none()
+                && has_stopwatch(stage, p, a)
+            {
+                out.push(prop);
+            }
+        }
+    }
+    out
+}
+
+/// Whether `attr` of `path` can have keyframes. (Another item in one pre-comp layer only has no
+/// stopwatch in AE, nor has an effect's layer.)
+pub(crate) fn has_stopwatch(stage: &Stage, path: &PrimPath, attr: &str) -> bool {
+    let animated = || query::attr_spec(stage, path, attr).is_some_and(|s| s.is_animated());
+    bae_model::essential::media_property(stage, path, attr).is_none()
+        && (crate::effects::layer_stage(stage, path, attr).is_none() || animated())
+        && stage
+            .prim(path)
+            .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr))
+}
+
 fn match_name(stage: &Stage, path: &PrimPath) -> Option<String> {
     let view = stage.prim(path)?;
     query::static_value(&view, "match_name").and_then(|v| v.as_str().map(str::to_owned))
