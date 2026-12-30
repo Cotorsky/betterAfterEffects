@@ -1052,7 +1052,7 @@ fn register_controls(fx: &Fx) {
             gpu: false,
         };
         let id = name.replace(' ', "%20");
-        fx.defs.register(Owner::Core, &id, control).unwrap();
+        fx.defs.register(Owner::Core, id.as_str(), control).unwrap();
     }
 }
 
