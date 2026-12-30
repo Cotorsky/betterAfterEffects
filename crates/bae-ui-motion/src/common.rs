@@ -322,10 +322,18 @@ pub(crate) fn font_axis_name(tag: &str) -> &str {
     }
 }
 
+/// What a font axis of BAE up to 0.2.11 is, said over its name.
+pub(crate) const OFFSET_AXIS: &str = "Added to where the font is on this axis. A font axis added now is the axis' own number, as in After Effects.";
+
 pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool) -> String {
     // A variable font axis: AE's "Font Axis @0" with the axis's name.
+    let axis = |title: &str, tag| bae_ui::tr(title).replace("@0", bae_ui::tr(font_axis_name(tag)));
+    if let Some(tag) = attr.strip_prefix(bae_model::font_axis::PREFIX) {
+        return axis("Font Axis @0", tag);
+    }
+    // One of BAE up to 0.2.11 ([`OFFSET_AXIS`]).
     if let Some(tag) = attr.strip_prefix(bae_model::schema::TEXT_AXIS_PREFIX) {
-        return bae_ui::tr("Font Axis @0").replace("@0", bae_ui::tr(font_axis_name(tag)));
+        return axis("Font Axis @0 (offset)", tag);
     }
     let fixed = match attr {
         "audio:levels" => "Audio Levels",
@@ -520,6 +528,7 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
         "colors" => "Colors",
         "opacity" if prim_type == Some(&PrimType::MASK) => "Mask Opacity",
         "opacity" => "Opacity",
+        bae_model::effect::OPACITY_ATTR => "Effect Opacity",
         "width" => "Stroke Width",
         "path" if prim_type == Some(&PrimType::MASK) => "Mask Path",
         "path" => "Path",
@@ -638,6 +647,7 @@ fn suffix(attr: &str) -> &'static str {
         "transform:scale"
         | "transform:opacity"
         | "opacity"
+        | bae_model::effect::OPACITY_ATTR
         | "roundness"
         | "inner_roundness"
         | "outer_roundness"
@@ -678,7 +688,7 @@ fn suffix(attr: &str) -> &'static str {
 
 fn decimals(attr: &str) -> usize {
     match attr {
-        "transform:opacity" | "opacity" | "points" => 0,
+        "transform:opacity" | "opacity" | bae_model::effect::OPACITY_ATTR | "points" => 0,
         LEVELS => 2,
         _ => 1,
     }
@@ -724,6 +734,12 @@ pub(crate) fn goto(ui: &mut Ui, x: f32) {
 /// The least and greatest number of `attr` of the prim at `path`.
 pub(crate) fn value_range(stage: &Stage, path: &PrimPath, attr: &str) -> Option<(f64, f64)> {
     bae_anim::value_range(&stage.prim(path)?, attr)
+}
+
+/// The decimals of a font axis that is only a few long (Skia's Weight, 0.48 to 3.2); `None`: as any.
+pub(crate) fn axis_places(attr: &str, range: Option<(f64, f64)>) -> Option<usize> {
+    let axis = attr.starts_with(bae_model::font_axis::PREFIX);
+    (axis && range.is_some_and(|(least, most)| most - least < 5.0)).then_some(2)
 }
 
 /// How a value editor draws its numbers.
@@ -948,7 +964,8 @@ pub(crate) fn value_editor_styled(
     let own = under.and_then(numbers);
     // Numbers of a proportion keep the one they have as the drag of one of them begins: of
     // each other's last values there is none left once they come to 0.
-    let linked = (attr.ends_with("scale") || attr == "size") && !style.unlinked;
+    let chained = attr.ends_with("scale") || matches!(attr, "size" | "feather");
+    let linked = chained && !style.unlinked;
     let begun = id.with("begun");
     let start = ui
         .data(|d| d.get_temp::<[f64; 3]>(begun))
@@ -1230,6 +1247,33 @@ pub(crate) fn apply_edit_with(
     edit: Edit,
     also: &[PrimPath],
 ) {
+    edit_all(cx, session, path, attr, t, edit, also, None);
+}
+
+/// [`apply_edit`] whose command also gives another attribute of `path` its value.
+pub(crate) fn apply_edit_beside(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+    t: Time,
+    edit: Edit,
+    beside: (&str, Value),
+) {
+    edit_all(cx, session, path, attr, t, edit, &[], Some(beside));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn edit_all(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+    t: Time,
+    edit: Edit,
+    also: &[PrimPath],
+    beside: Option<(&str, Value)>,
+) {
     let peers_of = |stage: &Stage| {
         let mut peers = edit_peers(stage, session, path, attr);
         for p in also {
@@ -1337,6 +1381,9 @@ pub(crate) fn apply_edit_with(
                     json!({"path": p, "attr": attr, "time": time, "value": v})
                 })
                 .chain(also_keys)
+                .chain(beside.map(
+                    |(attr, value)| json!({"path": path, "attr": attr, "time": kt, "value": value}),
+                ))
                 .collect();
             keep_selected(cx.stage, session, &edits);
             // Timeline ▸ Enable Auto-keyframe keys numbers, vectors and
@@ -1536,6 +1583,44 @@ pub(crate) fn edit_peers(
             && seen.insert(p.clone())
     });
     out
+}
+
+/// The properties the stopwatch and the diamond of `attr` of `path` answer for: itself,
+/// its [`edit_peers`] and, when it is selected, every other selected property that can have
+/// keyframes, of whatever kind (AE 26.2.1).
+pub(crate) fn keyed_together(
+    stage: &Stage,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+) -> Vec<(PrimPath, String)> {
+    let peers = edit_peers(stage, session, path, attr);
+    let mut out = vec![(path.clone(), attr.to_owned())];
+    out.extend(peers.into_iter().map(|p| (p, attr.to_owned())));
+    let selected = session.lock().selected_props.clone();
+    if selected.contains(&out[0]) {
+        for prop in selected {
+            let (p, a) = &prop;
+            if !out.contains(&prop)
+                && query::locked_layer_of(stage, p).is_none()
+                && has_stopwatch(stage, p, a)
+            {
+                out.push(prop);
+            }
+        }
+    }
+    out
+}
+
+/// Whether `attr` of `path` can have keyframes. (Another item in one pre-comp layer only has no
+/// stopwatch in AE, nor has an effect's layer.)
+pub(crate) fn has_stopwatch(stage: &Stage, path: &PrimPath, attr: &str) -> bool {
+    let animated = || query::attr_spec(stage, path, attr).is_some_and(|s| s.is_animated());
+    bae_model::essential::media_property(stage, path, attr).is_none()
+        && (crate::effects::layer_stage(stage, path, attr).is_none() || animated())
+        && stage
+            .prim(path)
+            .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr))
 }
 
 fn match_name(stage: &Stage, path: &PrimPath) -> Option<String> {

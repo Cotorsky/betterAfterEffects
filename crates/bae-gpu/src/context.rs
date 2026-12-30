@@ -479,6 +479,7 @@ fn open(
         // out of this future, so `new_headless_async` stays `Send`.
         let _creating = DEVICE_CREATION.lock();
         crate::memory::begin(adapter, is_software(&info));
+        crate::software_card::begin(is_software(&info));
         let (device, queue) = request_device(adapter, &device_desc)?;
         if info.backend == wgpu::Backend::Dx12 {
             warm_up_shader_conversion(&device);
@@ -941,6 +942,18 @@ impl GpuContext {
         self.queue
             .on_submitted_work_done(move || flag.store(true, Ordering::Release));
         self.wait_until(|| done.load(Ordering::Acquire))
+    }
+
+    /// [`Self::wait_idle`], for `limit` at most.
+    pub fn wait_idle_at_most(&self, limit: std::time::Duration) -> Result<(), GpuError> {
+        let (done, until) = (
+            Arc::new(AtomicBool::new(false)),
+            std::time::Instant::now() + limit,
+        );
+        let flag = done.clone();
+        self.queue
+            .on_submitted_work_done(move || flag.store(true, Ordering::Release));
+        self.wait_until(|| done.load(Ordering::Acquire) || std::time::Instant::now() >= until)
     }
 
     /// Polls without blocking, sleeping briefly in between, until `ready`

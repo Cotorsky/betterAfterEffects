@@ -32,6 +32,7 @@ mod playback_survey;
 mod playback_views;
 mod playback_worker;
 mod project_columns;
+mod project_drops;
 mod project_rows;
 mod says_why;
 mod track_survey;
@@ -3193,6 +3194,40 @@ fn precompose_dialog_options() {
     assert_eq!(query::comp_layers(&h.stage, &active).len(), 2);
 }
 
+/// Open New Composition is checked again in the next run (AE 26.2.1), also when Pre-compose is
+/// the first dialog of it.
+#[test]
+fn precompose_opens_the_new_comp_in_the_next_run_too() {
+    use crate::dialogs::Dialog;
+    let folder = std::env::temp_dir().join(format!("bae-precompose-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let dirs = bae_platform::AppDirs::under_root(&folder);
+    let file = dirs.config_file(crate::dialogs::memory::FILE_NAME);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    for (was, set) in [(false, true), (true, true), (true, false), (false, false)] {
+        // A run.
+        let mut h = Harness::new();
+        h.resources.insert(dirs.clone());
+        let (_, solid, _) = h.comp_with_layers();
+        let mut viewer = CompositionViewer::new(None);
+        h.frame("composition", &mut viewer, Vec::new());
+        h.session().lock().selected_layers = vec![solid];
+        let pre = Invocation::new(crate::actions::ids::PRE_COMPOSE);
+        h.action(&mut viewer, pre);
+        {
+            let d = h.dialogs();
+            let mut d = d.lock();
+            let Some(Dialog::Precompose(p)) = d.open.as_mut() else {
+                panic!("Pre-compose is not open");
+            };
+            assert_eq!(p.open_new, was);
+            p.open_new = set;
+        }
+        assert_eq!(h.answer_dialog(egui::Key::Enter).invocations.len(), 1);
+    }
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// A valid 1×1 RGBA PNG.
 pub(super) const PNG_1X1: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
@@ -3979,6 +4014,64 @@ fn items_dropped_on_a_comp_become_its_layers() {
     h.stage.undo(&h.author).unwrap();
     h.stage.undo(&h.author).unwrap();
     assert!(layers(&h, &film).is_empty(), "both in one step");
+}
+
+/// One item dropped on footage with Alt/Option takes its place in every layer and is selected;
+/// without Alt nothing changes, nor on a comp (AE 26.2.1).
+#[test]
+fn an_item_dropped_on_footage_with_alt_takes_its_place() {
+    use crate::project::ItemDrag;
+    let mut h = Harness::new();
+    let (comp, layer, _) = h.comp_with_layers();
+    let source = |h: &Harness| {
+        let view = h.stage.prim(&layer).unwrap();
+        view.value("source").and_then(Value::as_prim_ref).cloned()
+    };
+    let old = source(&h).unwrap();
+    let plate = json!({"kind": "solid", "name": "Plate", "width": 8, "height": 8});
+    let new = h.run("item.new", plate)["item"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let new = PrimPath::new(&new).unwrap();
+    h.session().lock().selected_items = vec![old.clone()];
+    let mut project = ProjectPanel::default();
+    crate::drag_feedback::install(&h.ctx);
+    h.frame("project", &mut project, Vec::new());
+    let mut drop = |h: &mut Harness, on: &PrimPath, alt: bool| -> Vec<String> {
+        let mut rows = project.footage_rows.iter().chain(&project.comp_rows);
+        let at = rows.find(|(_, item)| item == on).expect("drawn").0.center();
+        egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(vec![new.clone()]));
+        let held = egui::Modifiers {
+            alt,
+            ..Default::default()
+        };
+        let mut events = vec![Event::ModifiersChanged(held)];
+        pointer(&mut events, at, None);
+        h.frame("project", &mut project, events);
+        let mut events = vec![Event::ModifiersChanged(held)];
+        pointer(&mut events, at, Some(false));
+        let r = h.frame("project", &mut project, events);
+        let ids = r.invocations.iter().map(|i| i.id.clone()).collect();
+        if alt {
+            h.apply(r);
+        }
+        h.frame(
+            "project",
+            &mut project,
+            vec![Event::ModifiersChanged(Default::default())],
+        );
+        ids
+    };
+    assert!(!drop(&mut h, &old, false).contains(&"item.replace_usage".to_owned()));
+    assert_eq!(source(&h), Some(old.clone()));
+    assert!(drop(&mut h, &comp, true).is_empty(), "a comp");
+    assert_eq!(drop(&mut h, &old, true), ["item.replace_usage"]);
+    assert_eq!(source(&h), Some(new.clone()));
+    assert_eq!(h.session().lock().selected_items, vec![new.clone()]);
+    assert!(h.stage.has_prim(&old), "it stays in the project");
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(source(&h), Some(old));
 }
 
 /// AE: a comp or footage item dropped on the Project panel's New Composition
@@ -5376,6 +5469,13 @@ fn layer_time_menu() {
         &pre,
         "time_remap_enabled"
     ));
+    assert!(
+        matches!(
+            h.session().lock().reveal.get(&pre),
+            Some(crate::session::Reveal::Attrs(v)) if v.iter().any(|a| a == "time_remap")
+        ),
+        "Ctrl+Alt+T reveals the Time Remap keyframes in the timeline"
+    );
     let r = h.action(&mut viewer, Invocation::new(ids::TIME_REMAP));
     assert_eq!(r.invocations[0].params["enabled"], false, "a toggle");
     let r = h.action(&mut viewer, Invocation::new(ids::FREEZE_FRAME));
@@ -5488,7 +5588,17 @@ fn brush_drag_in_the_layer_panel_paints_one_stroke() {
     };
     let fx = crate::props::effect_nodes(&h.stage, &solid);
     let (_, rows) = label(&fx[0]);
-    let (brush, parts) = label(rows.last().unwrap());
+    let [.., brush, compositing] = &rows[..] else {
+        panic!("{rows:?}")
+    };
+    let (compositing, options) = label(compositing);
+    assert_eq!(
+        compositing, "Compositing Options",
+        "every effect has them last"
+    );
+    let options: Vec<String> = options.iter().map(|n| label(n).0).collect();
+    assert_eq!(options, ["Effect Opacity"]);
+    let (brush, parts) = label(brush);
     assert_eq!(brush, "Brush 1");
     let names: Vec<String> = parts.iter().map(|n| label(n).0).collect();
     assert_eq!(names, ["Path", "Stroke Options", "Transform: Brush 1"]);

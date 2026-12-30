@@ -141,18 +141,13 @@ impl TimelinePanel {
                 }
                 _ => color::PANEL,
             };
-            p.rect_filled(outline, 0.0, bg);
-            // AE: the time graph is #262626 for layers and properties; a
-            // selected layer's row is highlighted across it.
-            p.rect_filled(
-                graph,
-                0.0,
-                if matches!(row.kind, RowKind::Layer) && layer_selected {
-                    color::ROW_SELECTED
-                } else {
-                    color::TIMELINE_BG
-                },
-            );
+            p.rect_filled(rect, 0.0, bg);
+            // AE: the time graph is #262626 for layers and properties, from the comp's first
+            // frame to its last; a selected layer's row is highlighted across it.
+            if !matches!(row.kind, RowKind::Layer) || !layer_selected {
+                let [first, last] = [Time::ZERO, info.duration].map(|t| axis.x(t));
+                super::no_comp::ground(p, graph, first, last);
+            }
             if !matches!(row.kind, RowKind::Waveform { line } if line + 1 < WAVEFORM_ROWS) {
                 p.hline(
                     rect.x_range(),
@@ -263,13 +258,7 @@ impl TimelinePanel {
                     pos2(l + cols.right(Column::Av) + 7.0, cy),
                     vec2(12.0, 12.0),
                 );
-                let folded = self.is_folded(layer, &session.lock());
-                // U on a layer without keyframes: closed (AE).
-                let empty = self.shows_nothing(layer);
-                let open = !folded
-                    && !empty
-                    && (self.expanded.contains(layer.as_str())
-                        || session.lock().reveal.contains_key(layer));
+                let open = self.is_open(layer, &session.lock());
                 icons::paint(
                     ui.painter(),
                     tw,
@@ -297,21 +286,8 @@ impl TimelinePanel {
                     )
                     .clicked()
                 {
-                    session.lock().hidden_rows.remove(layer);
-                    // A folded layer opens showing all its properties.
-                    if folded || empty {
-                        session.lock().reveal.remove(layer);
-                        self.folded.remove(layer);
-                        self.expanded.insert(layer.to_string());
-                    } else if ui.input(|i| i.modifiers.command) {
-                        // AE: Cmd/Ctrl-click twirls the layer and all of it.
-                        session.lock().reveal.remove(layer);
-                        self.toggle_all(stage, layer, layer.as_str());
-                    } else if session.lock().reveal.remove(layer).is_some() {
-                        self.expanded.remove(layer.as_str());
-                    } else {
-                        self.toggle(layer.as_str());
-                    }
+                    let deep = ui.input(|i| i.modifiers.command);
+                    self.twirl(stage, session, layer, !open, deep);
                 }
                 // AE 26: the layer's type before its name (T, a star, the
                 // solid's color …).
@@ -786,6 +762,12 @@ impl TimelinePanel {
                     let title = bae_ui::a11y::context(&[&layer_ctx, tr(label)]);
                     self.eye(ui, cx, cols, rect, base, &title, &prim);
                 }
+                let effect = crate::session::group_prim(id)
+                    .filter(|p| bae_motion::effect::layer_of_effect(p).is_some());
+                if let Some(effect) = &effect {
+                    let title = bae_ui::a11y::context(&[&layer_ctx, tr(label)]);
+                    self.fx_switch(ui, cx, session, cols, rect, base, &title, effect);
+                }
                 // A paint stroke's eye, blend mode and duration bar (AE).
                 let stroke = crate::session::group_prim(id).filter(|p| {
                     let view = stage.prim(p);
@@ -868,8 +850,6 @@ impl TimelinePanel {
                     }
                 }
                 let selected = session.lock().selected_groups.contains(id);
-                let effect = crate::session::group_prim(id)
-                    .filter(|p| bae_motion::effect::layer_of_effect(p).is_some());
                 let name = ui
                     .interact(
                         Rect::from_min_max(
@@ -1265,9 +1245,9 @@ impl TimelinePanel {
                     }
                 }
                 Some(KeyNav::Toggle) => {
-                    // AE: one of several selected layers answers for all of them.
-                    let peers = common::edit_peers(stage, session, path, attr);
-                    let props = std::iter::once(path).chain(&peers).map(|p| (p, attr));
+                    // AE: one of several selected layers or properties answers for all of them.
+                    let props = common::keyed_together(stage, session, path, attr);
+                    let props = props.iter().map(|(p, a)| (p, a.as_str()));
                     common::set_keys_here(cx, props, !on_key, now);
                 }
                 None => {}
@@ -1284,12 +1264,7 @@ impl TimelinePanel {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sw).id_salt(id.with("sw")));
         // Another Project item in this pre-comp layer only.
         let media = bae_model::essential::media_property(stage, path, attr);
-        // (Nor has an effect's layer one in AE.)
-        let animatable = media.is_none()
-            && (animated || crate::effects::layer_stage(stage, path, attr).is_none())
-            && stage
-                .prim(path)
-                .is_some_and(|v| bae_model::schema::is_animatable(v.prim_type(), attr));
+        let animatable = common::has_stopwatch(stage, path, attr);
         #[cfg(test)]
         self.last_swept.push((
             path.clone(),
@@ -1308,9 +1283,9 @@ impl TimelinePanel {
             if ui.input(|i| i.modifiers.alt) {
                 crate::expr::add_or_remove(cx, session, path, attr);
             } else {
-                // AE: one of several selected layers answers for all of them.
-                let peers = common::edit_peers(stage, session, path, attr);
-                let props = std::iter::once(path).chain(&peers).map(|p| (p, attr));
+                // AE: one of several selected layers or properties answers for all of them.
+                let props = common::keyed_together(stage, session, path, attr);
+                let props = props.iter().map(|(p, a)| (p, a.as_str()));
                 common::set_stopwatches(cx, props, !animated, now);
             }
         }
@@ -1419,6 +1394,10 @@ impl TimelinePanel {
         let nresp = ui
             .interact(name_rect, id.with("name"), Sense::click_and_drag())
             .labeled_toggle(egui::WidgetType::SelectableLabel, &prop_name, selected_prop);
+        let nresp = match attr.starts_with(bae_model::schema::TEXT_AXIS_PREFIX) {
+            true => nresp.on_hover_text(tr(common::OFFSET_AXIS)),
+            false => nresp,
+        };
         // Marks after the name (after the name's own response, so hovering
         // them shows whose): the source marker when a stronger sublayer
         // decides the value, an editing mark per person changing it now.
@@ -1488,6 +1467,8 @@ impl TimelinePanel {
         // Value.
         let eval = self.eval.get(cx.stage);
         let value = common::shown_value(eval, stage, session, path, attr, now);
+        let of = stage.prim(path).and_then(|v| v.prim_type().cloned());
+        let is_mask = attr == "path" && of == Some(bae_model::PrimType::MASK);
         if let Some(media) = &media {
             let vr = Rect::from_min_max(
                 pos2(l + cols.x(Column::Switches), rect.top()),
@@ -1538,8 +1519,9 @@ impl TimelinePanel {
                     .id_salt(id.with("val")),
             );
             common::clone_source_picker(&mut child, cx, path, id.with("source"));
-        } else if attr == "colors" {
-            // A gradient's Colors: AE's "Edit Gradient..." opens the editor.
+        } else if attr == "colors" || is_mask {
+            // A gradient's Colors: AE's "Edit Gradient..." opens the editor; a mask's
+            // Mask Path: "Shape..." opens the Mask Shape dialog.
             let vr = Rect::from_min_max(
                 pos2(l + cols.x(Column::Switches), rect.top()),
                 pos2(l + cols.end - 2.0, rect.bottom()),
@@ -1550,16 +1532,23 @@ impl TimelinePanel {
                     .layout(egui::Layout::left_to_right(egui::Align::Center))
                     .id_salt(id.with("val")),
             );
-            if widgets::link(&mut child, tr("Edit Gradient..."))
+            let opens = tr(["Edit Gradient...", "Shape..."][usize::from(is_mask)]);
+            if widgets::link(&mut child, opens)
                 .labeled(egui::WidgetType::Button, &prop_name)
                 .clicked()
                 && query::locked_layer_of(stage, path).is_none()
             {
-                crate::dialogs::gradient_editor(cx, std::slice::from_ref(path), now);
+                let these = std::slice::from_ref(path);
+                if is_mask {
+                    let kind = crate::dialogs::MaskKind::Shape;
+                    crate::dialogs::mask_value(cx, &info.path, these, now, kind);
+                } else {
+                    crate::dialogs::gradient_editor(cx, these, now);
+                }
             }
         } else if let Some(value) = value {
-            // AE: Scale's and Size's chain opens the Switches column, the
-            // value after it.
+            // AE: Scale's, Size's and Mask Feather's chain opens the Switches column,
+            // the value after it.
             let chained = query::chain_attr(stage, path, attr).is_some();
             let mut vr = Rect::from_min_max(
                 pos2(l + cols.x(Column::Switches), rect.top()),
@@ -1792,6 +1781,7 @@ impl TimelinePanel {
                     common::NumStyle {
                         unlinked: chained && !query::constrained(stage, path, attr),
                         range: common::value_range(stage, path, attr),
+                        places: common::axis_places(attr, common::value_range(stage, path, attr)),
                         ..Default::default()
                     },
                 )
@@ -1821,6 +1811,42 @@ impl TimelinePanel {
                     );
                 });
             }
+        }
+        // Its own pick whip under the layer's, with an expression or without (AE 26.2.1): what it is
+        // dropped on is what the property follows from then on.
+        if animatable && !locked && cols.visible(Column::Parent) {
+            let whip = Rect::from_min_size(
+                pos2(l + cols.x(Column::Parent) + PARENT_PAD, cy - 7.0),
+                vec2(14.0, 14.0),
+            );
+            icons::paint(ui.painter(), whip, Icon::Pickwhip, color::ICON);
+            let tip = tr("Property Pick Whip");
+            let resp = ui
+                .interact(
+                    Rect::from_x_y_ranges(whip.left() - 2.0..=whip.right() + 4.0, rect.y_range()),
+                    id.with("link"),
+                    Sense::drag(),
+                )
+                .labeled(
+                    egui::WidgetType::Button,
+                    &bae_ui::a11y::context(&[&prop_name, tip]),
+                );
+            #[cfg(test)]
+            self.last_links
+                .push((path.clone(), attr.to_owned(), whip.center()));
+            if resp.drag_started_by(egui::PointerButton::Primary) {
+                let w = crate::expr::Whip {
+                    path: path.clone(),
+                    attr: attr.to_owned(),
+                    insert: None,
+                };
+                egui::DragAndDrop::set_payload(ui.ctx(), w.clone());
+                self.drag = Some(Drag::ExprWhip {
+                    whip: w,
+                    origin: whip.center(),
+                });
+            }
+            resp.on_hover_text(tip);
         }
         // Keyframes (layer bar mode; the Graph Editor draws its own).
         if !self.graph_mode {

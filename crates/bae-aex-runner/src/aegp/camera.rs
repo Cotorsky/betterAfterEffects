@@ -249,7 +249,7 @@ pub(super) unsafe extern "C" fn effect_camera_matrix(
             let (world, id) = (slot.when.layer.to_world, slot.when.layer.id);
             wants_keys = slot.keys.is_none() && (untold || at.is_some() && then_zoom.is_none());
             if let (Some(t), None, false) = (at, then_zoom, wants_keys) {
-                let then = frame.then_at(t, "a camera's zoom with an expression");
+                let then = frame.then_at(t, "a camera's zoom with an expression", id);
                 then_zoom = then.and_then(|m| {
                     let streams = &m.slot(id)?.streams;
                     let stream = streams.iter().find(|s| s.which == zoom)?;
@@ -548,6 +548,33 @@ mod tests {
                 assert_eq!(wanted, (!said).then_some(LayerDetail::Facts));
             });
         }
+    }
+
+    /// A plug-in that takes hold of a sound may go by where it is: it gets all BAE knows of the
+    /// layers, and its frame is drawn again when one is moved.
+    #[test]
+    fn a_plug_in_that_takes_a_sound_asks_about_the_layers() {
+        let mut layers = comp(true);
+        for l in &mut layers {
+            l.facts = None;
+            l.kind = LayerKind::Av;
+        }
+        layers[0].kind = LayerKind::Sound;
+        let mut pixels = [0u8; 64];
+        let mut input = World {
+            width: 4,
+            height: 4,
+            depth: Depth::Eight,
+            origin: [0, 0],
+            pixels: &mut pixels,
+        };
+        Call::running_frame(when(), &mut input, &mut [], &layers, true, |call| {
+            let frame = call.frame.as_mut().unwrap();
+            assert!(frame.layer_handle(1).is_some());
+            assert_eq!(frame.layers_wanted, None);
+            assert!(frame.layer_handle(5).is_some());
+            assert_eq!(frame.layers_wanted, Some(LayerDetail::Facts));
+        });
     }
 
     /// The effect sees the comp's camera layer, or AE's default camera

@@ -23,7 +23,7 @@ pub mod vm;
 use std::path::Path;
 
 pub use heap::{Obj, Value};
-pub use parser::{SyntaxError, parse, parse_host};
+pub use parser::{Mixed, OWN, SyntaxError, parse, parse_host, read_otherwise};
 pub use vm::{ErrorKind, NativeCall, NativeFn, Vm};
 
 /// An error a script ended with.
@@ -217,6 +217,7 @@ impl Engine {
     /// number.
     fn script_error(&mut self, thrown: &Value, file: &str, jsxbin: bool) -> ScriptError {
         let line = self.vm.throw_line;
+        let mut file = file.to_owned();
         let (message, line, number) = match thrown {
             Value::Object(o) if self.vm.heap.get(*o).class == heap::Class::Error => {
                 let text = self.display(thrown);
@@ -226,6 +227,13 @@ impl Engine {
                 };
                 let l = own_number(self.vm.names.line);
                 let number = own_number(self.vm.names.number);
+                // (The file it was thrown in: `$.evalFile` runs others.)
+                if let Some(own @ Value::String(_)) = self
+                    .vm
+                    .get_own(*o, heap::Key::Atom(self.vm.names.file_name))
+                {
+                    file = self.display(&own);
+                }
                 (text, l.unwrap_or(line), number)
             }
             other => (
@@ -237,7 +245,7 @@ impl Engine {
         ScriptError {
             message,
             line,
-            file: file.to_owned(),
+            file,
             number,
             jsxbin,
         }

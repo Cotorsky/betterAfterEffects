@@ -274,6 +274,42 @@ fn engine_expression(engine: &str, source: &str) -> (f64, Option<(String, Option
     (comp.layers[0].transform.rotation.z, error)
 }
 
+/// Projects from before AE's JavaScript engine (16.0) stay on the ExtendScript one, which goes
+/// through conditions and `&&` with `||` from left to right and does without some semicolons. What
+/// AE 26.2.1 says to each; the second number is its JavaScript engine's.
+#[test]
+fn older_projects_read_expressions_as_their_engine_did() {
+    for (source, older, newer) in [
+        ("1 ? 10 : 1 ? 20 : 30", 20.0, Some(10.0)),
+        ("1 ? 10 : 0 ? 20 : 30", 20.0, Some(10.0)),
+        ("0 ? 10 : 1 ? 20 : 0 ? 30 : 40", 30.0, Some(20.0)),
+        ("(1 ? 10 : 0) ? 20 : 30", 20.0, Some(20.0)),
+        ("1 ? 10 : (1 ? 20 : 30)", 10.0, Some(10.0)),
+        ("1 || 0 && 0 ? 5 : 6", 6.0, Some(5.0)),
+        ("1 | 2 & 0", 0.0, Some(1.0)),
+        ("value + 1 || 0 && 0", 0.0, Some(1.0)),
+        ("if (1 || 0 && 0) 5 else 6", 6.0, None),
+        ("if (0) { 5 }; else { 6 }", 6.0, None),
+        ("var r = 1; 1 && r = 5; r", 5.0, None),
+        ("var f = function(){return 4} f()", 4.0, None),
+        ("\"\"\"ab\"\"\".length", 2.0, None),
+        ("var a = 2;\na == 1 ? 3 : a == 2 ? 4 : 5", 4.0, Some(4.0)),
+    ] {
+        assert_eq!(
+            engine_expression("extendscript", source),
+            (older, None),
+            "{source}"
+        );
+        if let Some(newer) = newer {
+            assert_eq!(
+                engine_expression("javascript", source),
+                (newer, None),
+                "{source}"
+            );
+        }
+    }
+}
+
 #[test]
 fn extendscript_projects_reject_later_syntax_as_ae_does() {
     // AE 26.2.1's ExtendScript engine (the JavaScript engine runs them all).
@@ -473,6 +509,37 @@ fn loops_cover_each_mode_in_both_directions() {
                 (comp.layers[0].transform.rotation.z - expected).abs() < 0.01,
                 "{method} {mode}"
             );
+        }
+    }
+}
+
+/// A loop of what has no keyframes is an error, with one keyframe it is not (AE 26.2.1).
+#[test]
+fn a_loop_without_keyframes_is_an_error() {
+    let evaluated = |call: String, keys: &[f64]| {
+        let s = stage(|b| {
+            let l = b.layer(MAIN, "Still", "null");
+            let mut rotation = AttrSpec::default();
+            for t in keys {
+                rotation.keyframes.insert(secs(*t), Keyframe::linear(30.0));
+            }
+            rotation.expression = Some(Expression::new(call));
+            b.spec(&l, "transform:rotation", rotation);
+        });
+        eval(&s, 1.0)
+    };
+    for method in ["loopIn", "loopOut", "loopInDuration", "loopOutDuration"] {
+        for args in ["", "'cycle'", "'pingpong'", "'offset'", "'continue'"] {
+            let call = format!("{method}({args})");
+            let errors = evaluated(call.clone(), &[]).errors;
+            let said = errors.first().map(|e| e.message.as_str());
+            assert!(
+                said.is_some_and(|m| m.contains("no keyframes")),
+                "{call}: {errors:?}"
+            );
+            let comp = evaluated(call.clone(), &[0.5]);
+            assert!(comp.errors.is_empty(), "{call}: {:?}", comp.errors);
+            assert_eq!(comp.layers[0].transform.rotation.z, 30.0, "{call}");
         }
     }
 }
