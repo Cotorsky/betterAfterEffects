@@ -46,8 +46,8 @@ pub use bounds::{
 };
 pub use curve::{Curve, CurveKind, progress};
 pub use effect_params::{
-    EffectParams, curve_of, default_effect_names, keyed_value, meet_effect, set_effect_params,
-    value_range,
+    EffectParams, chinese_param_names, curve_of, default_effect_names, effect_names, keyed_value,
+    meet_effect, set_effect_params, value_range,
 };
 pub use error::EvalError;
 pub use eval::{
