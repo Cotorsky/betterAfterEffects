@@ -2709,6 +2709,44 @@ fn set_expressions_edits_several_properties_in_one_step() {
     );
 }
 
+/// AE 26.2.1: the next number is the one after the highest, whatever was removed or renamed.
+#[test]
+fn text_animators_are_numbered() {
+    use bae_motion::text_animators::{animators_of, shown_name};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let text = fx.layer(&comp, "text", json!({"text": "Hello"}));
+    let add = |fx: &mut Fx| {
+        let params = json!({"layers": [text], "property": "opacity"});
+        fx.run("text.animate", params);
+    };
+    let names = |fx: &Fx| -> Vec<String> {
+        let all = animators_of(&fx.stage, &text);
+        all.iter().map(|a| shown_name(&fx.stage, a)).collect()
+    };
+    let name = |fx: &mut Fx, at: usize, name: &str| {
+        let path = &animators_of(&fx.stage, &text)[at];
+        let value = json!({"type": "string", "value": name});
+        let params = json!({"path": path, "attr": "name", "value": value});
+        fx.run("attr.set", params);
+    };
+    for _ in 0..3 {
+        add(&mut fx);
+    }
+    assert_eq!(names(&fx), ["Animator 1", "Animator 2", "Animator 3"]);
+    let first = animators_of(&fx.stage, &text).remove(0);
+    fx.run("prim.delete", json!({"path": first}));
+    add(&mut fx);
+    assert_eq!(names(&fx), ["Animator 2", "Animator 3", "Animator 4"]);
+    name(&mut fx, 2, "Mine");
+    // As the window made them before: they go by their place.
+    name(&mut fx, 0, "");
+    name(&mut fx, 1, "");
+    assert_eq!(names(&fx), ["Animator 1", "Animator 2", "Mine"]);
+    add(&mut fx);
+    assert_eq!(names(&fx)[3], "Animator 3");
+}
+
 #[test]
 fn text_animators_animate_add_selector_and_remove() {
     use bae_motion::text_animators::{animators_of, selectors_of};

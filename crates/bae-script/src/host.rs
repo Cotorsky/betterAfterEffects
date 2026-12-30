@@ -561,10 +561,15 @@ fn ae_item(stage: &Stage, path: &PrimPath) -> Json {
     let Some(v) = stage.prim(path) else {
         return Json::Null;
     };
+    let name = if v.is_a(&PrimType::TEXT_ANIMATOR) {
+        bae_motion::text_animators::shown_name(stage, path)
+    } else {
+        query::display_name(&v)
+    };
     json!({
         "path": path,
         "type": v.prim_type().map(PrimType::as_str),
-        "name": query::display_name(&v),
+        "name": name,
         "matchName": ae_item_name(stage, path),
         "attrs": v.attr_names(),
     })
@@ -2731,13 +2736,14 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let layer = path(args, "layer")?;
             let folder = layer.child(bae_motion::text_animators::ANIMATORS).map_err(|e| e.to_string())?;
             let n = bae_motion::text_animators::animators_of(s.stage(), &layer).len() + 1;
-            let name = query::unique_child_name(s.stage(), &folder, &format!("animator_{n}"));
-            let created = s.invoke("text.create_animator", json!({"layer": layer, "name": name}))?;
+            let name = bae_motion::text_animators::next_name(s.stage(), &layer);
+            let segment = query::unique_child_name(s.stage(), &folder, &format!("animator_{n}"));
+            let created = s.invoke("text.create_animator", json!({"layer": layer, "name": segment}))?;
             let animator = PrimPath::new(created["path"].as_str().ok_or("no animator")?).map_err(|e| e.to_string())?;
             for selector in bae_motion::text_animators::selectors_of(s.stage(), &animator) {
                 s.invoke("prim.delete", json!({"path": selector}))?;
             }
-            s.invoke("attr.set", json!({"path": animator, "attr": "name", "value": {"type": "string", "value": format!("Animator {n}")}}))?;
+            s.invoke("attr.set", json!({"path": animator, "attr": "name", "value": {"type": "string", "value": name}}))?;
             Ok(json!(animator))
         }
         "addKey" => s.add_key(args),

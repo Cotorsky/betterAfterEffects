@@ -1143,15 +1143,11 @@
   // ask by both, in a Chinese AE too, which for effects and their parameters knows only its own.
   // `en`: another name than `_n`, where that goes with the layer.
   function chinese(p, en) { return p._zh || __lib.chinese(p._m, en || p._n); }
-  // (Asked once a second at most: a script goes through thousands of names.)
-  var inZh, askedAt = -1, clock = Date.now;
+  // (Asked once until the project or the run is another: a script goes through thousands of names.)
   function inChinese() {
-    var now = clock();
-    if (askedAt < 0 || now < askedAt || now - askedAt > 1000) {
-      inZh = H("locale") === "zh_CN";
-      askedAt = now;
-    }
-    return inZh;
+    var r = reads();
+    if (r.chinese === undefined) r.chinese = H("locale") === "zh_CN";
+    return r.chinese;
   }
   function shown(p, en) { return inChinese() && chinese(p, en) || en || p._n; }
   // Every name `p` can be asked for by, the one it shows first.

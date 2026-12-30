@@ -1107,8 +1107,7 @@ mod tests {
             }
             var layers = [solid, text, shape, c.layers.addCamera("K", [1, 1]), c.layers.addLight("L", [1, 1]), c.layers.addNull()];
             for (i = 0; i < layers.length; i++) walk(layers[i]);
-            [n > 400, lost.join("
-")]"#;
+            [n > 400, lost.join("\n")]"#;
         for chinese in [false, true] {
             assert_eq!(said(chinese, source), serde_json::json!([true, ""]));
         }

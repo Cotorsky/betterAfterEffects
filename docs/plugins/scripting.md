@@ -141,6 +141,7 @@ BAE 可以运行 After Effects 风格的脚本：用 JavaScript 写，对象模�
 | `effect("Slider Control")("Slider")` | 返回 `null` | 找得到 |
 | `layer.property("Position")`，不经过“变换” | 找得到 | 找得到 |
 | `layer.property("位置")`，不经过“变换” | 返回 `null` | 返回 `null` |
+| `contents("填充 1")`、`("动画制作工具 1")` 这类带编号的名字 | 只认做它时界面的语言 | 一样 |
 | `Effects.addProperty("滑块控制")` | 可以 | 可以 |
 | 内容、动画制作工具、蒙版的 `addProperty("填充")` 这类中文名 | 不可以，用 match name | 不可以，用 match name |
 
