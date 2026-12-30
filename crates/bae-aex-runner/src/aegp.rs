@@ -1805,6 +1805,11 @@ static OWN: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::
 /// [`INSTALLED`] with every effect BAE has; those that have a key keep it.
 fn every_installed() -> std::sync::MutexGuard<'static, Vec<[String; 3]>> {
     static ASKED: std::sync::Once = std::sync::Once::new();
+    let known = || INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
+    // (In here already, or on the way: a window of the plug-in's was told something.)
+    if crate::general::asks() {
+        return known();
+    }
     ASKED.call_once(|| {
         let every = crate::general::effects();
         let own = every.iter().filter(|(_, own)| *own);
@@ -1814,7 +1819,7 @@ fn every_installed() -> std::sync::MutexGuard<'static, Vec<[String; 3]>> {
         let known: std::collections::HashSet<String> = all.iter().map(|n| n[0].clone()).collect();
         all.extend(every.filter(|n| !known.contains(&n[0])));
     });
-    INSTALLED.lock().unwrap_or_else(|e| e.into_inner())
+    known()
 }
 
 /// AEGP_GetIsInternalEffect: whether it comes with After Effects.
