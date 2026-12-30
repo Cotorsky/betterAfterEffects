@@ -1447,6 +1447,8 @@ pub struct ExportSettings {
     pub color_space: String,
     /// Keep working buffer values in color-managed projects.
     pub preserve_rgb: bool,
+    /// RGB output profile outside OCIO. Empty means the working space.
+    pub output_profile: String,
     /// Convert to linear light. None keeps the original floating-point output rule.
     pub linear_light: Option<bool>,
     /// Encoder threads for image sequences; `None`: one per core.
@@ -1488,16 +1490,70 @@ pub struct ExportSettings {
 }
 
 impl ExportSettings {
-    fn output_transform(&self, stage: &Stage) -> Option<bae_color::ColorTransform> {
-        if self.preserve_rgb && crate::input::project_working_space(stage).is_managed() {
-            return None;
+    /// Preflight without building display LUTs on the UI thread.
+    pub fn validate_output_target(&self, stage: &Stage) -> Result<(), &str> {
+        if self.preserve_rgb || (self.color_space.is_empty() && self.output_profile.is_empty()) {
+            return Ok(());
         }
+        let working = crate::input::project_working_space(stage);
+        if let Some(name) = &working.ocio {
+            let chosen = self.color_space.as_str();
+            if !chosen.is_empty() {
+                let config = bae_color::ocio::config(name).map_err(|_| chosen)?;
+                let source = working.space.as_ref().ok_or(chosen)?;
+                if !config.can_output(&source.name, chosen) {
+                    return Err(chosen);
+                }
+            }
+        } else if !self.output_profile.is_empty() {
+            self.output_transform(stage)?;
+        }
+        Ok(())
+    }
+
+    /// Resolve explicit output targets before writing any file. The two
+    /// engines have separate namespaces, even for apparently identical names.
+    pub fn output_transform(
+        &self,
+        stage: &Stage,
+    ) -> Result<Option<bae_color::ColorTransform>, &str> {
+        let working = crate::input::project_working_space(stage);
         let float = self.format.float_output(self.bits);
-        let linear = match self.linear_light {
-            Some(on) if crate::input::project_working_space(stage).is_managed() => float || on,
-            _ => float,
-        };
-        output_color_in(stage, linear, &self.color_space)
+        if self.preserve_rgb && working.is_managed() {
+            return Ok(None);
+        }
+        if let Some(name) = &working.ocio {
+            let chosen = self.color_space.as_str();
+            if chosen.is_empty() {
+                return Ok(None);
+            }
+            let config = bae_color::ocio::config(name).map_err(|_| chosen)?;
+            let source = working.space.as_ref().ok_or(chosen)?;
+            let transform = config.into_output(&source.name, chosen).ok_or(chosen)?;
+            return Ok((!transform.is_identity()).then_some(transform));
+        }
+        if !working.is_managed() || self.output_profile.is_empty() {
+            let linear = if working.is_managed() {
+                float || self.linear_light == Some(true)
+            } else {
+                float
+            };
+            return Ok(output_color_in(stage, linear, ""));
+        }
+        let name = self.output_profile.as_str();
+        if name.starts_with("ocio:") {
+            return Err(name);
+        }
+        let mut target = bae_color::ae_working_space(name)
+            .filter(|space| space.gamut().is_some())
+            .ok_or(name)?;
+        if float || self.linear_light == Some(true) {
+            target = target.linearized().ok_or(name)?;
+        }
+        let transform = bae_color::ColorContext::new(working)
+            .output_transform(&target)
+            .map_err(|_| name)?;
+        Ok((!transform.is_identity()).then_some(transform))
     }
 
     /// Settings with defaults for `format` writing to `path`.
@@ -1510,6 +1566,7 @@ impl ExportSettings {
             start_number: None,
             color_space: String::new(),
             preserve_rgb: false,
+            output_profile: String::new(),
             linear_light: None,
             threads: None,
             frames_in_flight: READBACK_DEPTH,
@@ -2993,7 +3050,11 @@ fn export_continuous(
     let most = READBACK_DEPTH.min(bae_gpu::level::now().frames);
     let depth = job.settings.frames_in_flight.clamp(1, most);
     let mut readback = ExportReadback::new(renderer.gpu().clone(), depth);
-    readback.set_output_color(job.settings.output_transform(job.stage).as_ref());
+    let transform = job
+        .settings
+        .output_transform(job.stage)
+        .map_err(|name| RenderError::Other(format!("Unavailable output color space: {name}")))?;
+    readback.set_output_color(transform.as_ref());
     let mut run = Run {
         start_number: job.settings.start_number,
         readback,
@@ -3279,7 +3340,7 @@ mod ahead_tests {
         settings.bits = Some(32);
         settings.preserve_rgb = true;
         assert_eq!(
-            settings.output_transform(&stage),
+            settings.output_transform(&stage).unwrap(),
             output_color(&stage, true)
         );
         let reg = CommandRegistry::with_builtins();
@@ -3292,9 +3353,9 @@ mod ahead_tests {
         )
         .unwrap();
         reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
-        assert!(settings.output_transform(&stage).is_none());
+        assert!(settings.output_transform(&stage).unwrap().is_none());
         settings.preserve_rgb = false;
-        let default = settings.output_transform(&stage);
+        let default = settings.output_transform(&stage).unwrap();
         assert_eq!(default, output_color(&stage, true));
         let gray = default.unwrap().apply([0.5; 3]);
         assert!((gray[0] - 0.21404114).abs() < 0.000001);
@@ -3308,7 +3369,10 @@ mod ahead_tests {
         let mut output = ExportSettings::new(ExportFormat::Tiff, "test.tif");
         output.bits = Some(32);
         output.linear_light = Some(false);
-        assert_eq!(output.output_transform(&stage), output_color(&stage, true));
+        assert_eq!(
+            output.output_transform(&stage).unwrap(),
+            output_color(&stage, true)
+        );
         let reg = CommandRegistry::with_builtins();
         let author = AuthorId::new("user:test").unwrap();
         reg.execute(
@@ -3328,13 +3392,22 @@ mod ahead_tests {
             output.format = format;
             output.bits = Some(bits);
             output.linear_light = None;
-            assert_eq!(output.output_transform(&stage), output_color(&stage, float));
+            assert_eq!(
+                output.output_transform(&stage).unwrap(),
+                output_color(&stage, float)
+            );
             output.linear_light = Some(false);
-            assert_eq!(output.output_transform(&stage), output_color(&stage, float));
+            assert_eq!(
+                output.output_transform(&stage).unwrap(),
+                output_color(&stage, float)
+            );
             output.linear_light = Some(true);
-            assert_eq!(output.output_transform(&stage), output_color(&stage, true));
+            assert_eq!(
+                output.output_transform(&stage).unwrap(),
+                output_color(&stage, true)
+            );
             output.preserve_rgb = true;
-            assert!(output.output_transform(&stage).is_none());
+            assert!(output.output_transform(&stage).unwrap().is_none());
             output.preserve_rgb = false;
         }
     }
@@ -3377,11 +3450,80 @@ mod ahead_tests {
                 output.linear_light = mode;
                 output
                     .output_transform(&stage)
+                    .unwrap()
                     .map_or(0.5, |t| t.apply([0.5; 3])[0])
             };
             assert_eq!((gray(ExportFormat::Png, 8) * 255.).round() as u8, png);
             assert!((gray(ExportFormat::Tiff, 32) - tiff).abs() < 0.00001);
         }
+    }
+
+    #[test]
+    fn output_profile_resolves_before_render_and_keeps_old_pixels() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
+        let mut output = ExportSettings::new(ExportFormat::Png, "image.png");
+        output.color_space = "Unavailable OCIO view".into();
+        assert_eq!(
+            output.output_transform(&stage).unwrap(),
+            output_color(&stage, false)
+        );
+        output.output_profile = "image P3".into();
+        let transform = output.output_transform(&stage).unwrap().unwrap();
+        let red = transform.apply([1., 0., 0.]);
+        assert!((red[0] - 0.91749).abs() < 0.002 && red[1] > 0.19);
+        output.output_profile = "Removed".into();
+        assert_eq!(output.validate_output_target(&stage), Err("Removed"));
+        assert_eq!(output.output_transform(&stage), Err("Removed"));
+        output.preserve_rgb = true;
+        assert_eq!(output.output_transform(&stage), Ok(None));
+    }
+
+    #[test]
+    fn aces_empty_output_keeps_the_legacy_transform() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        for (attr, value) in [
+            ("working_space", "ACES/ACES - ACEScg"),
+            (
+                "ae:colorManagement",
+                r#"{"colorManagementSystem":1,"ocioConfigurationFile":"ACES 1.2"}"#,
+            ),
+        ] {
+            let params = json!({"path":"/project","attr":attr,"value":Value::String(value.into())});
+            reg.execute(&mut stage, &author, "attr.set", params)
+                .unwrap();
+        }
+        assert!(crate::input::project_working_space(&stage).ocio.is_some());
+        let mut output = ExportSettings::new(ExportFormat::Png, "image.png");
+        output.output_profile = "image P3".into();
+        assert_eq!(
+            output.output_transform(&stage).unwrap(),
+            output_color_in(&stage, false, "")
+        );
+        output.color_space = "Lost view".into();
+        assert_eq!(output.validate_output_target(&stage), Err("Lost view"));
     }
 
     /// A frame that takes longer to draw than an export waits, and once lacks something, is
