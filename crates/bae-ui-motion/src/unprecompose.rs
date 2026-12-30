@@ -1,7 +1,7 @@
 //! Layer > Un-precompose. In the shared shortcut, shape groups take precedence.
 
 use crate::session::{Pending, SharedSession};
-use bae_model::Stage;
+use bae_model::{PrimPath, Stage};
 use bae_motion::query;
 use bae_ui::{PanelContext, tr};
 
@@ -33,6 +33,41 @@ pub(crate) fn run(cx: &mut PanelContext<'_>, session: &SharedSession) {
         crate::dialogs::alert(cx, tr(TITLE), lines.join("\n"));
         return;
     }
+    let Some(comp) = query::owning_comp(cx.stage, &layers[0]) else {
+        return;
+    };
+    let mut links = Vec::new();
+    for child in query::comp_layers(cx.stage, &comp) {
+        if let Some(parent) = cx
+            .stage
+            .prim(&child)
+            .and_then(|v| v.value("parent")?.as_prim_ref())
+            && layers.contains(parent)
+            && !layers.contains(&child)
+        {
+            links.push(format!(
+                "{} → {}",
+                query::display_name_of(cx.stage, &child),
+                query::display_name_of(cx.stage, parent)
+            ));
+        }
+    }
+    if links.is_empty() {
+        invoke(cx, session, &layers);
+    } else {
+        let message = format!(
+            "{}\n{}",
+            tr("These layers will follow a null with the original parent’s transform."),
+            links.join("\n")
+        );
+        crate::dialogs::open(
+            cx.resources,
+            crate::dialogs::Dialog::ReparentOnExpand { layers, message },
+        );
+    }
+}
+
+fn invoke(cx: &mut PanelContext<'_>, session: &SharedSession, layers: &[PrimPath]) {
     if let Some(comp) = query::owning_comp(cx.stage, &layers[0]) {
         let before = query::comp_layers(cx.stage, &comp);
         session.lock().expect(Pending::NewLayers { comp, before });
@@ -40,7 +75,37 @@ pub(crate) fn run(cx: &mut PanelContext<'_>, session: &SharedSession) {
     }
 }
 
+pub(crate) fn confirm(
+    ctx: &egui::Context,
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    layers: &[PrimPath],
+    message: &str,
+) -> bool {
+    use bae_ui::dialog::{self, Outcome};
+    let id = egui::Id::new("bae-ui-motion.unprecompose");
+    match dialog::window(ctx, id, tr(TITLE), |ui| {
+        ui.set_max_width(420.);
+        egui::ScrollArea::vertical()
+            .max_height(280.)
+            .show(ui, |ui| ui.label(message));
+        dialog::buttons_labeled(ui, true, tr(TITLE), tr("Cancel"))
+    }) {
+        Some(Outcome::Ok) => {
+            invoke(cx, session, layers);
+            false
+        }
+        Some(Outcome::Cancel) => false,
+        Some(Outcome::None) => true,
+        None => !dialog::closed_by_title_bar(ctx, id),
+    }
+}
+
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "These layers will follow a null with the original parent’s transform.",
+        "以下图层将改用空对象作父级，保留原来的父级变换。",
+    ),
     (
         "The picture would change. No layers were expanded.",
         "无法保证画面一致，未解开预合成。",

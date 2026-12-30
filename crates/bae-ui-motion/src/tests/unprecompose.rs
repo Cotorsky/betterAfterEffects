@@ -95,3 +95,38 @@ fn unprecompose_all_frames_match_and_export_as_ordinary_layers() {
         }
     }
 }
+
+#[test]
+fn unprecompose_lists_external_children_before_reparenting() {
+    let (mut h, parent, instance) = scene();
+    let child = h.run(
+        "layer.create",
+        json!({"comp":parent,"kind":"shape","name":"Follower"}),
+    )["path"]
+        .clone();
+    h.run(
+        "attr.set",
+        json!({"path":child,"attr":"parent","value":Value::PrimRef(instance.clone())}),
+    );
+    let id = PanelId::new("timeline");
+    let mut requests = PanelRequests::default();
+    let mut cx = PanelContext::new(
+        &id,
+        "timeline",
+        &h.stage,
+        &h.author,
+        &h.resources,
+        &mut requests,
+    );
+    crate::unprecompose::run(&mut cx, &h.session());
+    assert!(requests.invocations.is_empty());
+    let dialogs = crate::dialogs::shared(&h.resources);
+    let Some(crate::dialogs::Dialog::ReparentOnExpand { layers, message }) =
+        dialogs.lock().open.take()
+    else {
+        panic!("missing parent list");
+    };
+    assert_eq!(layers, [instance.clone()]);
+    assert!(message.contains("Follower"));
+    assert!(h.stage.has_prim(&instance));
+}
