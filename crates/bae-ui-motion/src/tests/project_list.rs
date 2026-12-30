@@ -377,10 +377,13 @@ fn returning_to_the_list_reveals_only_the_selected_icons_ancestors() {
     h.session().lock().selected_items = vec![path("/Shots"), path("/Other")];
     h.action(&mut panel, Invocation::new(keys::TWIRL_CLOSED));
     assert_eq!(shown(&h, &panel), ["Other", "Shots"]);
+    // The info area also draws the first selected name. Click the tile, not that label.
+    h.session().lock().selected_items.clear();
     toggle_view(&h, &mut panel);
     let at = place(&drawn(&h, &mut panel, vec![]), "Shots").center();
     click(&h, &mut panel, at);
     click(&h, &mut panel, at);
+    assert_eq!(shown(&h, &panel), ["Inside"]);
     let child = place(&drawn(&h, &mut panel, vec![]), "Inside").center();
     click(&h, &mut panel, child);
     toggle_view(&h, &mut panel);
