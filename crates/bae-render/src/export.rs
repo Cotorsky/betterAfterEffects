@@ -3270,6 +3270,51 @@ mod ahead_tests {
         }
     }
 
+    /// Predicted file samples for a 0.5 gray patch in a linearized sRGB buffer.
+    #[test]
+    fn linearized_working_space_outputs_by_file_depth() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        for (attr, value) in [
+            ("working_space", Value::String("sRGB IEC61966-2.1".into())),
+            ("linearize", Value::Bool(true)),
+        ] {
+            reg.execute(
+                &mut stage,
+                &author,
+                "attr.set",
+                json!({"path":"/project","attr":attr,"value":value}),
+            )
+            .unwrap();
+        }
+        for (mode, png, tiff) in [
+            (Some(false), 188, 0.735357),
+            (Some(true), 128, 0.5),
+            (None, 188, 0.5),
+        ] {
+            let gray = |format, bits| {
+                let mut output = ExportSettings::new(format, "image");
+                output.bits = Some(bits);
+                output.linear_light = mode;
+                output
+                    .output_transform(&stage)
+                    .map_or(0.5, |t| t.apply([0.5; 3])[0])
+            };
+            assert_eq!((gray(ExportFormat::Png, 8) * 255.).round() as u8, png);
+            assert!((gray(ExportFormat::Tiff, 32) - tiff).abs() < 0.00001);
+        }
+    }
+
     /// A frame that takes longer to draw than an export waits, and once lacks something, is
     /// drawn again and good; one that always lacks something fails.
     #[test]
