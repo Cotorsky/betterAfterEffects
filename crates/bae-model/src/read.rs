@@ -1,6 +1,6 @@
 //! Reading JSON with little code.
 //!
-//! Read flattened text and prim fields directly, sharing their field tables between
+//! Read flattened text fields directly, sharing their field tables between
 //! project and command deserializers. Keep serde's tagged reader for `Value`: when the
 //! payload precedes the type, its buffer preserves duplicate keys for validation.
 
@@ -310,8 +310,6 @@ pub(crate) mod tests {
         every_field_of::<TextStyle>();
         every_field_of::<ParagraphStyle>();
         every_field_of::<TextDocument>();
-        every_field_of::<PrimSpec>();
-        every_field_of::<PrimTree>();
     }
 
     fn every_token_of<T: Tokens + Serialize + DeserializeOwned + JsonSchema + PartialEq + Debug>() {
@@ -512,6 +510,18 @@ pub(crate) mod tests {
                 assert!(read::<Value>(&not).is_err(), "{not}");
             }
         }
+    }
+
+    #[test]
+    fn flattened_prim_values_keep_their_numeric_variant_tags() {
+        // Serde's flatten buffer accepts the variant index here. Reading the
+        // attribute directly from JSON would reject these old inputs.
+        let json =
+            r#"{"name":"a","attrs":{"x":{"value":[1,2],"keyframes":{"0":{"value":[1,2]}}}}}"#;
+        let tree = read::<PrimTree>(json).unwrap();
+        let attribute = tree.spec.attrs.get("x").unwrap();
+        assert_eq!(attribute.value, Some(Value::Int(2)));
+        assert_eq!(attribute.keyframes[&Time::ZERO].value, Value::Int(2));
     }
 
     #[test]

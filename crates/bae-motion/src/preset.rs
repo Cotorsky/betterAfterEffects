@@ -66,15 +66,15 @@ pub fn read_preset(
     #[derive(Deserialize)]
     struct File {
         format: String,
+        #[serde(flatten)]
+        content: PresetContent,
     }
-    // (Not the two in one: what is `flatten`ed is read into a buffer first, by a reader of its
-    // own for all a preset can hold.)
-    let not_one = |_| "the file is not an animation preset".to_owned();
-    let file: File = bae_model::read_json(bytes).map_err(not_one)?;
+    let file: File = bae_model::read_json(bytes)
+        .map_err(|_| "the file is not an animation preset".to_owned())?;
     if file.format != "bae-animation-preset" {
         return Err("the file is not an animation preset".into());
     }
-    let mut content: PresetContent = bae_model::read_json(bytes).map_err(not_one)?;
+    let mut content = file.content;
     let is_control = |e: &PresetEffect| {
         defs(&e.match_name).is_some_and(|d| d.category == bae_model::effect::EXPRESSION_CONTROLS)
     };
