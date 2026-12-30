@@ -414,6 +414,9 @@ pub struct RenderLayer {
     /// depends only on the switches that could make it show
     /// ([`Dependency::INACTIVE`]), not on its content.
     pub inert: bool,
+    /// A layer that is only heard: whatever it says, no picture changes but that of an effect
+    /// that listens or asks about it.
+    pub sound: bool,
     /// A pre-comp that was left out, as nobody sees it: its comp is there without its layers
     /// ([`bae_anim::EvaluatedComp::unseen`]). Who needs its picture after all asks for the comp
     /// again ([`crate::graph::CompFrames::comp_beyond`]).
@@ -626,6 +629,7 @@ impl RenderLayer {
             visible: true,
             active: true,
             inert: false,
+            sound: false,
             unseen: false,
             adjustment: false,
             masks: Vec::new(),
@@ -1221,10 +1225,15 @@ pub struct RenderMask {
 impl RenderMask {
     pub(crate) fn hash_into(&self, h: &mut impl Hasher) {
         self.path.hash(h);
-        hash_bezier(&self.shape, h);
         self.mode.hash(h);
         self.inverted.hash(h);
         self.opacity.to_bits().hash(h);
+        self.hash_shape_into(h);
+    }
+
+    /// Of what its coverage is made of.
+    pub(crate) fn hash_shape_into(&self, h: &mut impl Hasher) {
+        hash_bezier(&self.shape, h);
         self.feather.map(f32::to_bits).hash(h);
         self.expansion.to_bits().hash(h);
         self.linear_falloff.hash(h);
