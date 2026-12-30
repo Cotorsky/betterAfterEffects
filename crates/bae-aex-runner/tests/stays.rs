@@ -11,6 +11,10 @@ use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
 use bae_aex_host::stay::{MenuCommand, Now, Resident, Serves};
 use install::{RUNNER, install};
 
+/// BAE comes to run this script so much later.
+const SLOW: &str = "'slow'";
+const TAKES: Duration = Duration::from_secs(3);
+
 /// BAE for the plug-in.
 struct Bae {
     ended: Sender<String>,
@@ -19,6 +23,9 @@ struct Bae {
 
 impl Serves for Bae {
     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome {
+        if asked.source == SLOW {
+            std::thread::sleep(TAKES);
+        }
         (Ok(format!("ran {}", asked.source)), 7)
     }
 
@@ -87,12 +94,17 @@ impl Trial {
     }
 
     fn front(&self, front: bool) {
+        self.is(front, false);
+    }
+
+    fn is(&self, front: bool, rests: bool) {
         self.resident.tell(Now {
             front,
             active_comp: None,
             stamp: 1,
             selected: 0,
             chinese: false,
+            rests,
         });
     }
 
@@ -162,6 +174,15 @@ fn it_is_called_while_bae_is_in_front() {
     trial.front(true);
     until("calls again", || trial.calls() > calls);
 
+    // A window of the system's is open in BAE.
+    trial.is(true, true);
+    std::thread::sleep(Duration::from_millis(300));
+    let calls = trial.calls();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(trial.calls(), calls);
+    trial.front(true);
+    until("calls after it", || trial.calls() > calls);
+
     let Trial {
         resident,
         log,
@@ -172,6 +193,37 @@ fn it_is_called_while_bae_is_in_front() {
     until("its end", || {
         std::fs::read_to_string(&log).is_ok_and(|log| log.ends_with("over\n"))
     });
+}
+
+/// While it waits for BAE to run a script its windows are told what others send them: Windows
+/// has a system's window that opens in BAE wait for them.
+#[cfg(windows)]
+#[test]
+fn its_windows_hear_while_a_script_waits() {
+    use windows_sys::Win32::UI::WindowsAndMessaging as ui;
+
+    let _alone = alone();
+    let trial = Trial::start(0);
+    trial.front(true);
+    until("the first calls", || trial.calls() > 3);
+    let name = windows_sys::core::w!("BaeTestStays");
+    // SAFETY: a name of a class; gives a window or null.
+    let window = unsafe { ui::FindWindowW(name, std::ptr::null()) };
+    assert!(!window.is_null());
+    trial.does(&format!("script {SLOW}"));
+    std::thread::sleep(Duration::from_millis(500));
+    let calls = trial.calls();
+    for _ in 0..5 {
+        let (began, mut said) = (Instant::now(), 0);
+        // SAFETY: a message without data to the window above, and an out value.
+        let heard = unsafe {
+            ui::SendMessageTimeoutW(window, ui::WM_NULL, 0, 0, ui::SMTO_NORMAL, 1000, &mut said)
+        };
+        assert_ne!(heard, 0);
+        assert!(began.elapsed() < Duration::from_millis(300));
+    }
+    assert_eq!(trial.calls(), calls, "it waited no longer");
+    trial.waits_for(&format!("script 0 ran {SLOW}"));
 }
 
 /// A command of its in the menus runs when the user chooses it, and shows its panel; BAE

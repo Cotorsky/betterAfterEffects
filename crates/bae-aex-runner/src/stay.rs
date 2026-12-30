@@ -88,6 +88,12 @@ fn bae_in_front() -> bool {
     now.as_ref().is_some_and(|now| now.front)
 }
 
+/// Whether BAE is in a window of the system's.
+fn bae_rests() -> bool {
+    let now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
+    now.as_ref().is_some_and(|now| now.rests)
+}
+
 /// Starts `plugin` and goes on until BAE ends: what BAE says comes through `input`, and what
 /// is said to it goes where [`general::Turn::through`] sends it. `owner` is BAE's main window
 /// on Windows; `end` ends the process.
@@ -95,7 +101,10 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
     let _ = END.set(end);
     let (answers, answered) = channel();
     let mut turn = general::turn();
+    #[cfg(not(windows))]
     turn.hears(move || answered.recv().ok());
+    #[cfg(windows)]
+    turn.hears(move || app::wait_for(&answered));
     turn.works(true);
     drop(turn);
     app::begin(owner);
@@ -115,6 +124,8 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
                 }
                 Ok(answer) => {
                     let _ = answers.send(answer);
+                    #[cfg(windows)]
+                    app::answered();
                 }
                 Err(e) => eprintln!("bae-aex-runner: bad request: {e}"),
             }
@@ -137,6 +148,9 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
     };
     general::turn().say(&reply);
     let mut script = |source: &str| {
+        if general::asks() {
+            return Err("the plug-in waits for another script".into());
+        }
         let asked = aegp::script(source);
         match general::turn().ask(&asked) {
             Some(Request::ScriptDone { result, stamp }) => {
@@ -174,11 +188,16 @@ fn tick() -> Next {
     static RUNS: AtomicBool = AtomicBool::new(false);
     static QUIET: Mutex<Option<Instant>> = Mutex::new(None);
     // A hook that shows a window and waits for it is in here again and again meanwhile.
-    if RUNS.swap(true, Ordering::Relaxed) {
+    if general::asks() || RUNS.swap(true, Ordering::Relaxed) {
         return Next::Again;
     }
     if OVER.load(Ordering::Relaxed) {
         finish();
+    }
+    // (What is new waits: BAE says how it is once more when its window is closed.)
+    if bae_rests() {
+        RUNS.store(false, Ordering::Relaxed);
+        return Next::Again;
     }
     if NEW.swap(false, Ordering::Relaxed) {
         let now = NOW.lock().unwrap_or_else(PoisonError::into_inner).clone();

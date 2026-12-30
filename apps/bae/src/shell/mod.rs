@@ -68,6 +68,8 @@ mod window_state;
 
 // The menu acceptance tests check the same labels as the native menu.
 #[cfg(all(test, any(target_os = "macos", windows)))]
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) use dialogs::in_a_window;
 pub(crate) use menu::undo_redo_text;
 
 use std::process::ExitCode;
@@ -2969,6 +2971,7 @@ impl Shell {
             } else if request == bae_ui::settings::IMPORT_SKIN {
                 self.import_skin();
             } else if request == crate::ae_import::CHOOSE_FOLDER {
+                let _away = dialogs::in_a_window();
                 let mut dialog = rfd::FileDialog::new();
                 if let Some(view) = &self.view {
                     dialog = dialog.set_parent(&*view.window);
@@ -2985,6 +2988,7 @@ impl Shell {
                         .pick_project()
                         .map(|p| crate::document::project_path(&p))
                 } else {
+                    let _away = dialogs::in_a_window();
                     let mut dialog = rfd::FileDialog::new();
                     if let Some(view) = &self.view {
                         dialog = dialog.set_parent(&*view.window);
@@ -3038,6 +3042,7 @@ impl Shell {
                 folder.map(|f| folders::without(draft, &f))
             }
             ADD => {
+                let _away = dialogs::in_a_window();
                 let mut dialog = rfd::FileDialog::new();
                 if let Some(view) = &self.view {
                     dialog = dialog.set_parent(&*view.window);
@@ -3058,6 +3063,7 @@ impl Shell {
     /// Preferences ▸ Appearance ▸ Skin ▸ Import…: a skin file becomes a
     /// custom skin (selected in the dialog, kept on OK).
     fn import_skin(&mut self) {
+        let _away = dialogs::in_a_window();
         let mut dialog = rfd::FileDialog::new().add_filter(tr("BAE Skin"), &["toml"]);
         if let Some(view) = &self.view {
             dialog = dialog.set_parent(&*view.window);
@@ -3081,6 +3087,7 @@ impl Shell {
         let Some((name, text)) = self.workspace.skin_to_export() else {
             return;
         };
+        let _away = dialogs::in_a_window();
         let mut dialog = rfd::FileDialog::new()
             .add_filter(tr("BAE Skin"), &["toml"])
             .set_file_name(format!("{name}.toml"));

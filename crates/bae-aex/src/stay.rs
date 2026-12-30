@@ -177,6 +177,7 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
         stamp: 0,
         selected: 0,
         chinese: false,
+        rests: false,
     },
     residents: Vec::new(),
 });
@@ -223,7 +224,17 @@ pub fn tell(
         stamp,
         selected,
         chinese,
+        rests: false,
     };
+    for (.., resident) in &bae.residents {
+        resident.tell(bae.now.clone());
+    }
+}
+
+/// BAE is in a window of the system's (`rests`), or no longer ([`crate::effect::scripts::away`]).
+pub(crate) fn rest(rests: bool) {
+    let mut bae = BAE.lock();
+    bae.now.rests = rests;
     for (.., resident) in &bae.residents {
         resident.tell(bae.now.clone());
     }
