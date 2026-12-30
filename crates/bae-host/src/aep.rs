@@ -724,7 +724,29 @@ fn made(
     let failed = effects.unanswered.lock().unwrap();
     if !failed.is_empty() {
         let names = failed.iter().cloned().collect::<Vec<_>>().join(", ");
+        // Only instances without private data need the default-state query.
+        // A second instance of the same effect may already have saved data.
         notes.push(plug_in_note(&names, false));
+        let mut kept = std::collections::BTreeSet::new();
+        for path in stage.traverse() {
+            if let Some(effect) = stage.prim(&path)
+                && effect.is_a(&bae_model::PrimType::EFFECT)
+                && matches!(
+                    effect.value(bae_model::effect::STATE_ATTR),
+                    Some(bae_model::Value::Bytes(_))
+                )
+                && let Some(name) = effect.value("match_name").and_then(|v| v.as_str())
+                && failed.contains(name)
+            {
+                kept.insert(name.to_owned());
+            }
+        }
+        if !kept.is_empty() {
+            notes.push(plug_in_note(
+                &kept.into_iter().collect::<Vec<_>>().join(", "),
+                true,
+            ));
+        }
     }
     Ok(Made {
         written: written.unwrap_or_else(|| model.clone()),
@@ -933,8 +955,13 @@ impl<F: Fn(&str) -> Option<bae_model::EffectDef>> aep::EffectDefs for AppEffects
     }
 }
 
-fn plug_in_note(names: &str, _existing: bool) -> String {
-    tr("No reply from {names}. Existing plug-in data was kept.").replace("{names}", names)
+fn plug_in_note(names: &str, existing: bool) -> String {
+    let text = if existing {
+        tr("No reply from {names}. Existing plug-in data was kept.")
+    } else {
+        tr("No reply from {names}. New plug-in data was not written. Save again to include it.")
+    };
+    text.replace("{names}", names)
 }
 
 /// Asks the plug-ins of the effects that have nothing of their plug-in's own

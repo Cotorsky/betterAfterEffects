@@ -1752,6 +1752,8 @@ pub enum Reply {
     },
     /// The user closed the dialog.
     Dialog(DialogResult),
+    /// The save's private runner has loaded the effect for a new instance.
+    StateReady,
     /// The output is in the shared memory.
     Rendered,
     /// [`Self::Rendered`], but the plug-in asked for values BAE did not send, and got the
@@ -2497,10 +2499,11 @@ impl Runner {
         before: SoundBefore<'_>,
     ) -> Result<DialogResult, RunnerError> {
         let within = (!dialog.action.may_take_long()).then_some(self.answer_within);
-        // A save asks for default state in the background. No window or
-        // intermediate reply should renew its wait indefinitely.
-        let state_deadline = (dialog.action == DialogAction::New)
-            .then(|| std::time::Instant::now() + self.answer_within.min(Duration::from_secs(3)));
+        // A new instance has its own runner. Allow a normal cold start,
+        // then time only its state request, even across intermediate replies.
+        let mut loading = dialog.action == DialogAction::New;
+        let mut state_timeout = self.load_timeout;
+        let mut state_deadline = loading.then(|| std::time::Instant::now() + state_timeout);
         let _turn = within.map(|_| self.turn());
         let instance = dialog.instance;
         self.serves = serves(&plugin, effect);
@@ -2517,9 +2520,7 @@ impl Runner {
                 (Some(deadline), _) => {
                     let Some(left) = deadline.checked_duration_since(std::time::Instant::now())
                     else {
-                        return Err(
-                            self.not_answering(self.answer_within.min(Duration::from_secs(3)))
-                        );
+                        return Err(self.not_answering(state_timeout));
                     };
                     self.receive(left)?
                 }
@@ -2535,6 +2536,11 @@ impl Runner {
                 }
             };
             match reply {
+                Reply::StateReady if loading => {
+                    loading = false;
+                    state_timeout = self.answer_within.min(Duration::from_secs(20));
+                    state_deadline = Some(std::time::Instant::now() + state_timeout);
+                }
                 Reply::Dialog(mut result) => {
                     if left_out {
                         // The project keeps what it has.

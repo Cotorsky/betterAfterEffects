@@ -105,6 +105,9 @@ use bae_ui::action::ids;
 use bae_ui::dialog::{Alert, AlertButton, AlertKind};
 
 fn save_notice_text(automatic: bool, when: &str, notes: &[String]) -> String {
+    if notes.iter().any(|note| note.starts_with(tr("Saved."))) {
+        return notes.join("  ");
+    }
     let text = if automatic {
         tr("Auto-saved {time}")
     } else {
