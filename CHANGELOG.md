@@ -11,7 +11,7 @@
 - CC Bend It 选 Legal 时，起点前的弯曲范围会受起点到终点的距离限制。
 - CC Power Pin 把一个角拖进另外三个角围成的三角形时，画面会贴近对角线，避免翻折。
 - CC Sphere 在整数位深下会分别限制球体前后两面的亮度，透过前面看到的背面会变暗。
-- CC Glass、CC Blobbylize 和 CC Glass Wipe 会读到透明贴图里保留的颜色，透明边缘的凹凸和转场会变。
+- CC Glass 和 CC Blobbylize 另选图层作贴图时，以及 CC Glass Wipe 读取渐变图时，会保留透明区的颜色，透明边缘的凹凸和转场会变。
 - CC WarpoMatic 在透明和不透明图像之间过渡时，半透明区域的颜色会变。
 - CC Threads 两根线交叠时会更实，CC Scatterize 只扭转不散射时会保留更多透明度。
 - 湍流杂色用颜色减淡时，半透明区域的暗色会保留下来。
