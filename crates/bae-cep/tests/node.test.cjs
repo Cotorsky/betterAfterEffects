@@ -595,6 +595,38 @@ test("what is missing is named", () => {
     'BAE has no invokeSync("noSuchCommand")', "BAE has no __adobe_cep__.imsFetchAccounts"]);
 });
 
+// What a user sends us is the log: a panel that stays empty has to leave there why.
+test("what goes wrong in a page is told, each thing once", () => {
+  const posted = [], heard = {}, shown = [];
+  const ctx = { BAE_CONSTANTS: { hostOrigin: "bae-cep://localhost", extensionFolder: "/x" }, document: { addEventListener() {} },
+    addEventListener: (kind, listener) => (heard[kind] = heard[kind] || []).push(listener), XMLHttpRequest: transport(posted),
+    fetch() {}, setTimeout, location: { href: "file:///x/index.html", protocol: "file:" }, localStorage: {},
+    console: { error: (...args) => shown.push(args), warn() {}, log() {} } };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
+  const send = (kind, event) => heard[kind].forEach(listener => listener(event));
+  const error = Object.assign(new TypeError("no list"), { stack: "TypeError: no list\n    at open (file:///x/js/app.js:12:7)" });
+  send("unhandledrejection", { reason: { code: 7, inner: error, retry() {} } });
+  send("unhandledrejection", { reason: error });
+  send("error", { target: { tagName: "SCRIPT", src: "file:///x/js/vendor.js" } });
+  send("error", { message: "Uncaught SyntaxError: 'gc'", filename: "file:///x/js/panel.js", lineno: 1, target: ctx });
+  ctx.console.error("cannot start:", error, { step: 2 });
+  ctx.console.error("cannot start:", error, { step: 2 });
+  const told = posted.filter(one => one.op === "pageError").map(one => one.message);
+  assert.deepEqual(told, [
+    'unhandled rejection: {"code":7,"inner":"TypeError: no list","retry":"function"}',
+    "unhandled rejection: TypeError: no list (app.js:12:7)",
+    "<script> could not load js/vendor.js",
+    "Uncaught SyntaxError: 'gc' (panel.js:1)",
+    'console.error: cannot start: TypeError: no list (app.js:12:7) {"step":2}',
+  ]);
+  assert.equal(shown.length, 2);
+  for (let i = 0; i < 99; i++) ctx.console.warn("again " + i);
+  const last = posted.filter(one => one.op === "pageError");
+  assert.equal(last.length, 60);
+  assert.match(last[59].message, /no more of this page is logged/);
+});
+
 // Node 17.7.2: lists, constants and checks are there, what only Node uses says so when it is
 // called, and any other name is an error.
 test("process.binding gives old packages what they read", () => {

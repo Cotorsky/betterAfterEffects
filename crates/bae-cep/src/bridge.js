@@ -113,14 +113,18 @@
     },
   };
 
-  // `value` in the log: of an object that is no error, what is in it ("[object Object]" tells
-  // nobody what went wrong).
+  // `value` in the log: an error with the place it is from, of another object what is in it
+  // ("[object Object]" tells nobody what went wrong).
   function said(value) {
     var text = String(value);
+    if (value && typeof value === "object" && typeof value.stack === "string") {
+      var place = /[^\s\/()@]+:\d+:\d+/.exec(value.stack);
+      return place && text.indexOf(place[0]) < 0 ? text + " (" + place[0] + ")" : text;
+    }
     if (text !== "[object Object]") return text;
     try {
       text = JSON.stringify(value, function (key, part) {
-        return part instanceof Error ? String(part) : typeof part === "function" ? "function" : part;
+        return part && typeof part.stack === "string" ? String(part) : typeof part === "function" ? "function" : part;
       });
     } catch (error) {
       text = "{" + Object.keys(value).join(", ") + "}";
@@ -128,15 +132,39 @@
     return text.length > 300 ? text.slice(0, 300) + "…" : text;
   }
 
-  // Uncaught errors reach BAE's log (CEP's debugging console is not there).
+  // What goes wrong in a page reaches BAE's log (CEP's debugging console is not there): each
+  // thing once, and not without end.
+  var logged = {}, room = 60;
+  function log(message) {
+    if (logged[message] || room <= 0) return;
+    logged[message] = true;
+    post({ op: "pageError", message: --room ? message : message + " (no more of this page is logged)" });
+  }
   window.addEventListener("error", function (event) {
+    if (!event.message) return;
     var where = (event.filename || "").split("/").pop();
-    post({ op: "pageError", message: event.message + (where ? " (" + where + ":" + event.lineno + ")" : "") });
+    log(event.message + (where ? " (" + where + ":" + event.lineno + ")" : ""));
+  });
+  // (A file of the page that is not there tells only its element.)
+  window.addEventListener("error", function (event) {
+    var from = event.target, file = from && from !== window && (from.src || from.href);
+    if (typeof file === "string" && file) {
+      log("<" + String(from.tagName).toLowerCase() + "> could not load " + (/^data:/.test(file) ? "its data" : file.split("/").slice(-2).join("/").slice(0, 200)));
+    }
+  }, true);
+  // A panel that catches an error and goes on with an empty window says so in the console.
+  if (window.console) ["error", "warn"].forEach(function (kind) {
+    var own = console[kind];
+    if (typeof own !== "function") return;
+    console[kind] = function () {
+      try {
+        log("console." + kind + ": " + Array.prototype.map.call(arguments, said).join(" ").slice(0, 500));
+      } catch (error) {} // (What cannot be made a text is not worth an error.)
+      return own.apply(console, arguments);
+    };
   });
   window.addEventListener("unhandledrejection", function (event) {
-    var reason = event.reason;
-    var frame = reason && reason.stack ? " @" + String(reason.stack).split("\n")[0] : "";
-    post({ op: "pageError", message: "unhandled rejection: " + said(reason) + frame });
+    log("unhandled rejection: " + said(event.reason));
   });
 
   // Right-click: the menu the page set, else none (CEP shows no browser
