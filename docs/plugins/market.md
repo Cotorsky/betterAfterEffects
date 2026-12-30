@@ -1,5 +1,7 @@
 # 把插件放进插件市场
 
+> **规范还在定，先别发布。**种类、分类、装好以后放在哪，这几条还会改。现在可以自己做、自己用，也可以让别人从你的 GitHub 地址安装；往插件市场投稿等定稿，定了会写在这里。
+
 照着做，十分钟能发出第一个。要有：一个写好的插件（没有就先看[快速开始](quickstart.md)）、一个 GitHub 账号、BAE 0.2.7 或更新的版本。
 
 ## 1. 补上市场要的东西
@@ -55,6 +57,8 @@ bae plugin check com.example.halftone
 bae plugin pack com.example.halftone      # 得到 com.example.halftone-1.0.0.baeplugin 和 bae-plugin.json
 bae plugin install com.example.halftone-1.0.0.baeplugin   # 自己先装上试试
 ```
+
+`check` 先看能不能装上，再看合不合规矩：分类在不在“效果”菜单里、中英文名字写全没有、上架还缺什么、预设有没有用到别人插件的效果。每一条都写明哪里不对、改成什么。有两种只是提醒，不改也能上架：没写中文名（上架时我们可以帮你补），和“菜单位置不起作用了”。别的不改，上不了架。
 
 `bae` 就是 BAE 本身：macOS 是 `/Applications/BAE.app/Contents/MacOS/bae`，Windows 是安装文件夹里的 `bae.exe`。
 

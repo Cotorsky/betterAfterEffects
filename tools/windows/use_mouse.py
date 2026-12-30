@@ -365,7 +365,8 @@ CASES = []
 
 
 def case(group, does, ae, want="project", select="", at=0.6, undos=1):
-    """`want`: what must change: `project`, `selection`, `panels`, `picture`; a word that must come after the colon."""
+    """`want`: what must change: `project`, `selection`, `panels`, `picture`; a word that must come after the colon.
+    `itself`: what is done looks for itself, and says what it saw."""
 
     def add(do):
         CASES.append((group, does, ae, want, select, at, undos, do))
@@ -390,6 +391,32 @@ def _(d):
 def _(d):
     x, y = d.layer("Red")
     d.hand.drag(d.row("Picture"), (x, y - 8))
+
+
+@case("project", "an item dragged onto a comp in the list", "a new layer of it, on top", "project:order 1 Picture")
+def _(d):
+    d.hand.drag(d.row("Picture"), d.row("MOUSE"))
+
+
+@case("project", "a column's title dragged, Esc before it is let go", "the columns are as they were", "itself")
+def _(d):
+    def titles():
+        named = [n for n in d.panels.read() if n[0].startswith("Project Columns · ") and n[3] > n[1]]
+        return [n[0].split(" · ")[1] for n in sorted(named, key=lambda n: n[1])]
+
+    was, h = titles(), d.hand
+    y = d.middle("^Project Columns · Size$")[1]
+    h.go(d.middle("^Project Columns · Type$"))
+    h.press()
+    time.sleep(3 * h.frame)
+    h.go((d.rect("^Project Columns · Size$")[2] - 6, y), 12)
+    time.sleep(4 * h.frame)
+    press("Esc")
+    time.sleep(3 * h.frame)
+    h.release()
+    d.settle(4)
+    assert titles() == was, f"{was} became {titles()}"
+    return [f"still {was}"]
 
 
 @case("project", "an item dragged onto New Composition", "a comp of its size with it in", "project:(Comp")
@@ -558,6 +585,19 @@ def _(d):
     x0, _, x1, _ = d.bar("Red")
     y = (top + bottom) / 2
     d.hand.drag((x0 + (x1 - x0) * 0.15, y), (x0 + (x1 - x0) * 0.6, y))
+
+
+@case("timeline", "the mountains under the time graph clicked", "half the time is shown around the current one, then all of it", "itself")
+def _(d):
+    whole, starts = d.bar("Red"), [d.bar("Blue")[0]]
+    for name in ("In", "Out"):
+        d.hand.click(d.middle(rf"^Zoom {name} \(Time\)$"))
+        d.settle(3)
+        starts.append(d.bar("Blue")[0])
+    # (At 0.6 s of 4, a layer that starts at 0.4 s: 0.05 of the width from the current time, then twice that.)
+    moved = [(starts[0] - x) / (whole[2] - whole[0]) for x in starts[1:]]
+    assert abs(moved[0] - 0.05) < 0.01 and abs(moved[1]) < 0.005, f"the layer's start moved by {moved} of the width"
+    return [f"the layer's start moved by {moved[0]:.3f} of the width and back"]
 
 
 @case("timeline", "a stopwatch clicked", "a keyframe at this time", "project", select=picked("Blue"))
@@ -1006,7 +1046,8 @@ Mouse.find_effect, Mouse.effect_controls = find_effect, effect_controls
 
 # What everybody does all day: what a release is tried with (`--often`).
 OFTEN = {
-    "an item dragged into the timeline", "an item dragged into a folder", "a file dragged from the Explorer",
+    "an item dragged into the timeline", "an item dragged into a folder", "an item dragged onto a comp in the list",
+    "a file dragged from the Explorer", "the mountains under the time graph clicked",
     "a comp double-clicked", "a layer's bar dragged", "a layer's end dragged", "a layer dragged above another",
     "a keyframe dragged", "the end of the work area dragged from the end of the comp", "the time dragged in the ruler",
     "a stopwatch clicked", "an eye clicked", "Inverted clicked in a mask's row", "a value dragged", "a value clicked and typed over",
@@ -1082,7 +1123,7 @@ def main():
             d.view = None
             d.ready(select, at)
             was, before, rows, shown = d.project(), d.selection(), d.panels.read(), ImageGrab.grab()
-            do(d)
+            said = do(d)
             end = time.time() + (25 if want == "rendered" else 5)
             while time.time() < end and want in ("project", "selection"):
                 if (d.project(), d.selection())[want == "selection"] != (was, before)[want == "selection"]:
@@ -1092,6 +1133,8 @@ def main():
             now, picks = d.project(), d.selection()
             bae.shot(re.sub(r"\W+", "_", does))
             of = {"project": lines(was, now), "selection": lines(before, picks)}
+            if want == "itself":
+                of["itself"] = said
             if want == "panels":
                 of["panels"] = names(rows, d.panels.read())
             if want == "picture":

@@ -1,5 +1,7 @@
 //! The time header (current time, ruler, work area, CTI) and the footer.
 
+use bae_model::FrameRate;
+
 use super::*;
 
 /// AE 26's Frame Render Time value.
@@ -56,9 +58,9 @@ fn handle_caps(p: &egui::Painter, bar: Rect, w: f32) {
 const ZOOM_TRACK: egui::Color32 = egui::Color32::from_rgb(0x4b, 0x4b, 0x4b);
 
 /// Ruler step in frames so labels are at least `min_px` apart.
-pub(super) fn ruler_step(axis: &TimeAxis, info: &CompInfo, min_px: f32) -> i64 {
-    let fps = info.frame_rate.as_f64().round().max(1.0) as i64;
-    let frame_px = (info.frame_duration().0 as f64 / axis.per_point()) as f32;
+pub(crate) fn ruler_step(per_point: f64, rate: FrameRate, min_px: f32) -> i64 {
+    let fps = rate.as_f64().round().max(1.0) as i64;
+    let frame_px = (rate.frame_to_time(1).0 as f64 / per_point) as f32;
     let candidates = [
         1,
         2,
@@ -84,8 +86,8 @@ pub(super) fn ruler_step(axis: &TimeAxis, info: &CompInfo, min_px: f32) -> i64 {
 /// AE 26's ruler labels: seconds and frames ("00:15f", "01:00f") while the
 /// step is under a second, whole seconds ("05s") above; minutes in front past
 /// one ("1:05s").
-pub(super) fn ruler_label(frame: i64, info: &CompInfo, step: i64) -> String {
-    let fps = info.frame_rate.as_f64().round().max(1.0) as i64;
+pub(crate) fn ruler_label(frame: i64, rate: FrameRate, step: i64) -> String {
+    let fps = rate.as_f64().round().max(1.0) as i64;
     let (secs, f) = (frame.div_euclid(fps), frame.rem_euclid(fps));
     let (m, s) = (secs / 60, secs % 60);
     let sec = if m > 0 {
@@ -586,7 +588,7 @@ impl TimelinePanel {
         );
         // Ticks: labels centred over them (AE).
         // AE puts labels about 50 pt apart.
-        let step = ruler_step(axis, info, 48.0);
+        let step = ruler_step(axis.per_point(), info.frame_rate, 48.0);
         let first = info.frame_rate.time_to_frame(axis.start) / step * step;
         let mut f = first;
         let tick_y = head.top() + 30.0;
@@ -610,7 +612,7 @@ impl TimelinePanel {
                 if frames_first {
                     (start_frame + f).to_string()
                 } else {
-                    ruler_label(start_frame + f, info, step)
+                    ruler_label(start_frame + f, info.frame_rate, step)
                 },
                 theme::small(),
                 color::TEXT,
@@ -861,18 +863,35 @@ impl TimelinePanel {
         // Zoom slider (AE 26): small mountain, a ring on a thin track, big
         // mountain, at the time graph's left.
         let gl = graph_left;
-        icons::paint(
-            &p,
-            Rect::from_center_size(pos2(gl + 8.0, mid), vec2(12.0, 12.0)),
-            Icon::MountainSmall,
-            color::ICON,
-        );
-        icons::paint(
-            &p,
-            Rect::from_center_size(pos2(gl + 92.0, mid), vec2(14.0, 14.0)),
-            Icon::MountainLarge,
-            color::ICON,
-        );
+        #[cfg(test)]
+        self.last_mountains.clear();
+        for (x, size, icon, times, says) in [
+            (8.0, 12.0, Icon::MountainSmall, 0.5, "Zoom Out (Time)"),
+            (92.0, 14.0, Icon::MountainLarge, 2.0, "Zoom In (Time)"),
+        ] {
+            let at = pos2(gl + x, mid);
+            let zone = Rect::from_center_size(at, vec2(16.0, 14.0));
+            let resp = ui
+                .interact(zone, ui.id().with(says), Sense::click())
+                .labeled(egui::WidgetType::Button, tr(says))
+                .on_hover_text(tr(says));
+            let shade = match resp.hovered() {
+                true => color::TEXT_STRONG,
+                false => color::ICON,
+            };
+            icons::paint(
+                &p,
+                Rect::from_center_size(at, vec2(size, size)),
+                icon,
+                shade,
+            );
+            // (Held, it still is one step, when it is let go: AE 26.2.1.)
+            if resp.clicked() {
+                self.zoom_by(times, info, now);
+            }
+            #[cfg(test)]
+            self.last_mountains.push(zone);
+        }
         let (from, to) = (gl + 25.5, gl + 75.0);
         let track = Rect::from_min_max(pos2(from, mid - 0.5), pos2(to + 4.0, mid + 1.5));
         let zone = Rect::from_min_max(pos2(from - 6.0, mid - 7.0), pos2(to + 6.0, mid + 7.0));

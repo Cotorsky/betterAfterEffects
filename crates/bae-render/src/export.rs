@@ -2298,6 +2298,9 @@ pub struct ExportReport {
     /// bars (a missing file, a codec the system lacks, a frame the decoder
     /// failed on). Each is also among the warnings.
     pub failed_footage: Vec<FailedFootage>,
+    /// Characters that are missing in the pictures of text layers. Each is also among the
+    /// warnings.
+    pub undrawn_text: Vec<crate::UndrawnText>,
     /// Stopped through the cancel flag: `frames` are the ones rendered before
     /// (all written), the rest of the range was not rendered.
     pub stopped: bool,
@@ -2945,6 +2948,7 @@ fn export_continuous(
     let mut failures: std::collections::BTreeMap<crate::effect::EffectFailure, Vec<i64>> =
         std::collections::BTreeMap::new();
     let mut short_effects: Vec<ShortEffect> = Vec::new();
+    let mut undrawn_text: Vec<crate::UndrawnText> = Vec::new();
     let mut stopped = false;
     // sampleImage: export waits for the sampled pixels (the preview never does).
     let mut samples = Arc::new(bae_anim::ImageSamples::new());
@@ -3068,6 +3072,9 @@ fn export_continuous(
                     }),
                 }
             }
+            for text in &rendered.undrawn_text {
+                crate::undrawn::add(&mut undrawn_text, text);
+            }
             run.note_bars(&rendered, number, job.settings)?;
             let render = t1.elapsed();
             run.stats.eval += eval;
@@ -3176,6 +3183,7 @@ fn export_continuous(
     // them.
     warnings.retain(|w| !w.contains("colour bars are drawn"));
     warnings.extend(failed_footage.iter().map(FailedFootage::warning));
+    warnings.extend(undrawn_text.iter().map(crate::UndrawnText::warning));
     if written.no_constant_bit_rate {
         warnings.push(NO_CONSTANT_BIT_RATE.to_owned());
     }
@@ -3186,6 +3194,7 @@ fn export_continuous(
         failed_effects,
         short_effects,
         failed_footage,
+        undrawn_text,
         stopped,
         no_constant_bit_rate: written.no_constant_bit_rate,
     })

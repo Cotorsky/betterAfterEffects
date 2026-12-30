@@ -313,13 +313,9 @@ impl Command for CreateLayer {
         let name = match p.name.filter(|n| !n.trim().is_empty()) {
             Some(n) => n,
             None => match (kind, &p.source, &p.text) {
-                (LayerKind::Text, _, Some(t)) if !t.trim().is_empty() => t
-                    .lines()
-                    .next()
-                    .unwrap_or(crate::names::localized("Text"))
-                    .chars()
-                    .take(64)
-                    .collect(),
+                (LayerKind::Text, _, Some(t)) => {
+                    crate::text::layer_name(tx.stage(), &p.comp, None, t)
+                }
                 (_, Some(src), _) => query::display_name_of(tx.stage(), src),
                 _ => crate::names::next_numbered(
                     tx,
@@ -944,7 +940,7 @@ pub(crate) fn place(
 
 /// Moves a layer in its comp. The out point moves too, past the comp's end if
 /// need be (AE); a layer that ended with the comp gets an out point of its own.
-fn move_in_time(
+pub(crate) fn move_in_time(
     tx: &mut Transaction<'_>,
     layer: &PrimPath,
     delta: Time,
@@ -991,7 +987,7 @@ pub(crate) fn duplicate_layer_at(
 
 /// Layers copied together: a copy whose parent or track matte was copied, too,
 /// gets that one's copy (AE; layers that effects name stay the originals).
-fn link_copies(
+pub(crate) fn link_copies(
     tx: &mut Transaction<'_>,
     originals: &[PrimPath],
     copies: &[PrimPath],
