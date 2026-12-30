@@ -1734,6 +1734,145 @@ mod tests {
         }
     }
 
+    fn sample_picture(width: u32, height: u32) -> CpuFrame {
+        CpuFrame {
+            width,
+            height,
+            format: PixelFormat::Rgba8,
+            data: vec![255; width as usize * height as usize * 4],
+            alpha: AlphaMode::Opaque,
+            color: ColorInfo::srgb(),
+            pixel_aspect: PixelAspect::SQUARE,
+        }
+    }
+
+    #[test]
+    fn oversized_stills_cover_the_last_row_and_respect_cropped_alpha() {
+        let Some(ctx) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let limit = ctx.limits().max_texture_dimension_2d;
+        let gpu = MediaGpu::new(ctx);
+        let request = FrameRequest {
+            compact: true,
+            ..FrameRequest::new(0)
+        };
+        let width = limit + 15;
+        let mut frame = sample_picture(width, 3);
+        frame.alpha = AlphaMode::Straight;
+        for px in frame.data.chunks_exact_mut(4) {
+            px.copy_from_slice(&[255, 0, 0, 128]);
+        }
+        let part = crate::compact::Part {
+            origin: [1, 1],
+            picture: [width + 2, 5],
+        };
+        let picture = Compact::of_part(frame, part, &request);
+        let frame = gpu.upload_compact(&picture, &request).unwrap();
+        assert!(frame.part.is_none());
+        let back = gpu.read_back(&frame).unwrap();
+        assert_eq!((back.width, back.height), ((width + 2).div_ceil(2), 3));
+        for (x, y, want) in [
+            (0, 0, 0.1255),
+            (512, 1, 0.502),
+            (back.width - 2, 1, 0.502),
+            (back.width - 1, 1, 0.),
+            (1, 2, 0.),
+        ] {
+            let [r, _, _, a] = back.pixel_f32(x, y);
+            assert!(
+                (r - want).abs() < 0.001 && (a - want).abs() < 0.001,
+                "{x} {y}: {r} {a}"
+            );
+        }
+        let request = FrameRequest {
+            downscale: 4,
+            ..request
+        };
+        let pixels = sample_picture(1, width);
+        let result = gpu.upload_still(&pixels, &request).unwrap();
+        assert_eq!((result.width(), result.height()), (1, width.div_ceil(4)));
+        assert_eq!(
+            gpu.read_back(&result)
+                .unwrap()
+                .pixel_f32(0, result.height() - 1),
+            [1.; 4]
+        );
+    }
+
+    #[test]
+    #[ignore = "measures the ordinary upload with and without the oversized path"]
+    fn measure_ordinary_still_upload() {
+        let Some(ctx) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let gpu = MediaGpu::new(ctx.clone());
+        let request = FrameRequest {
+            compact: true,
+            ..FrameRequest::new(0)
+        };
+        let picture = Compact::of(sample_picture(1920, 1080), &request);
+        let upload = || {
+            let frame = gpu.upload_compact(&picture, &request).unwrap();
+            ctx.wait_idle().unwrap();
+            assert_eq!(frame.byte_size(), 1920 * 1080 * 4);
+        };
+        upload();
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            upload();
+        }
+        eprintln!(
+            "1920x1080 mean upload {:.3} ms",
+            start.elapsed().as_secs_f64() * 50.
+        );
+    }
+
+    #[test]
+    #[ignore = "large image peak memory and upload time"]
+    fn measure_tall_still_upload() {
+        let Some(ctx) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let gpu = MediaGpu::new(ctx.clone());
+        let request = FrameRequest {
+            compact: true,
+            ..FrameRequest::new(0)
+        };
+        let mut frame = sample_picture(1920, 30000);
+        for px in frame.data[1920 * 4 * 29996..].chunks_exact_mut(4) {
+            px.copy_from_slice(&[0, 255, 0, 255]);
+        }
+        let picture = Compact::of(frame, &request);
+        let start = std::time::Instant::now();
+        let result = gpu.upload_compact(&picture, &request).unwrap();
+        ctx.wait_idle().unwrap();
+        eprintln!(
+            "1920x30000 limit {} upload {:.3} ms, GPU picture {} bytes, peak uploads {} bytes",
+            ctx.limits().max_texture_dimension_2d,
+            start.elapsed().as_secs_f64() * 1000.,
+            result.byte_size(),
+            gpu.uploads().1
+        );
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            eprintln!(
+                "before readback {:?}",
+                status.lines().find(|line| line.starts_with("VmHWM"))
+            );
+        }
+        let d = 30000_u32.div_ceil(ctx.limits().max_texture_dimension_2d);
+        assert_eq!(
+            (result.width(), result.height()),
+            (1920_u32.div_ceil(d), 30000_u32.div_ceil(d))
+        );
+        let image = gpu.read_back(&result).unwrap();
+        assert_eq!(image.pixel_f32(0, 0), [1.; 4]);
+        assert_eq!(
+            image.pixel_f32(image.width - 1, image.height - 1),
+            [0., 1., 0., 1.]
+        );
+    }
+
     #[test]
     fn downscaled_frames_average_their_pixels() {
         let Some(ctx) = bae_gpu::testing::shared_context() else {
