@@ -5128,7 +5128,9 @@ pub(crate) fn module_of(path: &Path) -> *mut c_void {
 fn main_window() -> Option<*mut c_void> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, HWND_MESSAGE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, HWND_MESSAGE, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_POPUP,
+    };
 
     thread_local! {
         static WINDOW: HWND = {
@@ -5136,7 +5138,10 @@ fn main_window() -> Option<*mut c_void> {
             // visible UI, and the window retains no pointers into the runner.
             unsafe {
                 CreateWindowExW(
-                    0, windows_sys::core::w!("STATIC"), null(), 0, 0, 0, 0, 0,
+                    0, windows_sys::core::w!("STATIC"), null(),
+                    // No caption or frame taking up the client area. A plug-in can
+                    // set a pixel format and use its own GL context on this DC.
+                    WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 1, 1,
                     HWND_MESSAGE, null_mut(), null_mut(), null(),
                 )
             }
@@ -11168,6 +11173,55 @@ pub(crate) mod tests {
             assert_ne!(IsWindow(window), 0);
             assert_eq!(IsWindowVisible(window), 0);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fallback_main_window_can_host_a_plugins_own_gl_context() {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
+        use windows_sys::Win32::Graphics::OpenGL::*;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, IsWindowVisible};
+
+        let window = main_window().unwrap();
+        let mut area = RECT::default();
+        let format = PIXELFORMATDESCRIPTOR {
+            nSize: size_of::<PIXELFORMATDESCRIPTOR>() as u16,
+            nVersion: 1,
+            dwFlags: PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL,
+            iPixelType: PFD_TYPE_RGBA,
+            cColorBits: 24,
+            ..Default::default()
+        };
+        // SAFETY: this test thread owns the fallback and the DC and context used here.
+        unsafe {
+            assert_eq!(IsWindowVisible(window), 0);
+            assert_ne!(GetClientRect(window, &mut area), 0);
+            eprintln!(
+                "client {}x{}, current {:?}",
+                area.right,
+                area.bottom,
+                wglGetCurrentContext()
+            );
+            let dc = GetDC(window);
+            assert!(!dc.is_null());
+            let index = ChoosePixelFormat(dc, &format);
+            assert_ne!(index, 0);
+            assert_ne!(SetPixelFormat(dc, index, &format), 0);
+            let gl = wglCreateContext(dc);
+            assert!(!gl.is_null());
+            assert_ne!(wglMakeCurrent(dc, gl), 0);
+            let version = glGetString(GL_VERSION);
+            assert!(!version.is_null());
+            eprintln!("OpenGL {:?}", std::ffi::CStr::from_ptr(version.cast()));
+            assert_ne!(
+                wglMakeCurrent(std::ptr::null_mut(), std::ptr::null_mut()),
+                0
+            );
+            assert_ne!(wglDeleteContext(gl), 0);
+            ReleaseDC(window, dc);
+        }
+        assert!(area.right > 0 && area.bottom > 0);
     }
 
     #[cfg(windows)]
