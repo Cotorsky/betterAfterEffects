@@ -187,7 +187,7 @@ mod tests {
         for (depth, expected) in [(0., [1.; 4]), (100., [1., 0.5, 0., 0.5])] {
             let mut fx = modulator(vec![1., 250., 0., depth], vec![]);
             let out = fx.effect.render(block, &mut |_, _| vec![1.; 8]).unwrap();
-            for (sample, level) in out.chunks_exact(2).zip(expected) {
+            for (sample, level) in out.as_chunks::<2>().0.iter().zip(expected) {
                 assert!((sample[0] - level).abs() < 0.00001);
             }
         }

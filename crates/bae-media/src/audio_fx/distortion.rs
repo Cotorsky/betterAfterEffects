@@ -1,5 +1,48 @@
 use super::Processor;
 
+// Lambert's continued fraction for atan(t)/t, through 11^2:
+// 1 / (1 + t^2 / (3 + 4t^2 / (5 + ...))). Expand once at compile
+// time so the two channels can evaluate the polynomials in parallel.
+const fn atan_ratio() -> ([f64; 7], [f64; 7]) {
+    let mut top = [0.; 7];
+    let mut bottom = [0.; 7];
+    top[0] = 1.;
+    bottom[0] = 23.;
+    let mut n = 11;
+    while n > 0 {
+        let mut next = [0.; 7];
+        let mut k = 0;
+        while k < 7 {
+            next[k] = (2 * n - 1) as f64 * bottom[k];
+            if k > 0 {
+                next[k] += (n * n) as f64 * top[k - 1];
+            }
+            k += 1;
+        }
+        top = bottom;
+        bottom = next;
+        n -= 1;
+    }
+    (top, bottom)
+}
+
+fn soft_clip(x: f64) -> f64 {
+    if x == 0. {
+        return x;
+    }
+    // Subtract pi/4 to bound the argument by one even at maximum drive.
+    // The normalized error at either endpoint is below 6e-10.
+    let t = (x.abs() - 1.) / (x.abs() + 1.);
+    let v = t * t;
+    const RATIO: ([f64; 7], [f64; 7]) = atan_ratio();
+    let poly = |c: [f64; 7]| {
+        let v2 = v * v;
+        let v4 = v2 * v2;
+        (c[0] + c[1] * v) + (c[2] + c[3] * v) * v2 + ((c[4] + c[5] * v) + c[6] * v2) * v4
+    };
+    (0.5 + std::f64::consts::FRAC_2_PI * t * poly(RATIO.0) / poly(RATIO.1)).copysign(x)
+}
+
 #[derive(Default)]
 pub(super) struct Distortion {
     remaining: u32,
@@ -25,7 +68,7 @@ impl Processor for Distortion {
             self.remaining -= 1;
             return self.held;
         }
-        use std::f64::consts::{FRAC_2_PI, PI};
+        use std::f64::consts::PI;
         self.remaining = self.hold - 1;
         if frame == [0.; 2] {
             self.held = frame;
@@ -35,7 +78,7 @@ impl Processor for Distortion {
             let dry = f64::from(sample);
             let x = dry * self.drive;
             let shaped = match p[7] as u32 {
-                1 => FRAC_2_PI * x.atan(),
+                1 => soft_clip(x),
                 2 => x,
                 3 => x.tanh(),
                 4 => x.sin(),
@@ -65,4 +108,14 @@ fn bitcrusher_holds_the_quantized_stereo_sample() {
         assert_eq!(fx.apply([0.9; 2], &parameters, 48000), [0.25, -0.625]);
     }
     assert_eq!(fx.apply([0.9; 2], &parameters, 48000), [0.875; 2]);
+}
+
+#[test]
+fn soft_clip_tracks_atan_across_the_drive_range() {
+    for n in -32768..=32768 {
+        let x = f64::from(n) / 64.;
+        let expected = std::f64::consts::FRAC_2_PI * x.atan();
+        assert!((soft_clip(x) - expected).abs() < 6e-10);
+    }
+    assert_eq!(soft_clip(0.), 0.);
 }
