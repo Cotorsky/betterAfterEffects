@@ -1646,6 +1646,12 @@ impl Workspace {
         self.workbench.keymap()
     }
 
+    /// Keys beside the user's ([`Workbench::lend_keys`]).
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn lend_keys(&mut self, keys: bae_ui::LentKeys) {
+        self.workbench.lend_keys(keys);
+    }
+
     /// Remember the workspace independently of project edits and undo.
     pub fn remember_project_workspace(&self, doc: &mut Document) {
         doc.set_manifest_field("workspace", Some(self.active_workspace().into()));

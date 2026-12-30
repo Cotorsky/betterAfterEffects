@@ -47,9 +47,9 @@ fn is_cjk(c: char) -> bool {
 fn latin_words(text: &str) -> Vec<String> {
     // Whole English phrases AE's official Chinese shows as they are
     // (docs/reference/ae/ui/preferences-dialog.json: the Project page's group
-    // titles, titleZh "Project Options" / "Solids Folder").
+    // titles, titleZh "Project Options" / "Solids Folder"), and what a plug-in is called.
     let mut text = text.to_owned();
-    for phrase in ["Project Options", "Solids Folder"] {
+    for phrase in ["Project Options", "Solids Folder", "FX Console"] {
         text = text.replace(phrase, " ");
     }
     // Data, not words: colour codes (#2D2D2D) and numbers with a unit (50mm, 8bpc).

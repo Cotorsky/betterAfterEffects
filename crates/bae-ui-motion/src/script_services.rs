@@ -5,6 +5,7 @@ mod footage_tests;
 mod sockets;
 #[cfg(test)]
 pub(crate) mod test_app;
+pub(crate) use actions::Menus;
 pub use actions::{Requests, keep_project};
 use bae_model::ColdSort as _;
 use std::collections::BTreeMap;
@@ -473,7 +474,7 @@ impl Desktop {
 
     /// Draws the first frame of a comp of `stage`, any stage; on any thread.
     pub fn draw(&self, stage: &Stage, comp: &PrimPath) -> Result<crate::artwork::Drawn> {
-        let image = self.frame(stage, comp, bae_model::Time::ZERO)?;
+        let image = self.frame(stage, comp, bae_model::Time::ZERO, None)?;
         Ok(crate::artwork::Drawn {
             size: [image.width, image.height],
             pixels: image.data,
@@ -490,7 +491,7 @@ impl Desktop {
             .map_err(|e| e.to_string())?;
         let time = bae_model::Time::from_seconds(args["time"].as_f64().ok_or("expected a time")?);
         let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
-        let mut image = self.frame(stage, &comp, time)?;
+        let mut image = self.frame(stage, &comp, time, None)?;
         if path.extension().is_some_and(|e| e == "rgba") {
             let size = [image.width, image.height].map(u32::to_le_bytes);
             image.data.extend(size.concat());
@@ -501,12 +502,28 @@ impl Desktop {
         Ok(Value::Null)
     }
 
-    /// A frame's working values, straight RGBA with 8 bits a channel.
+    /// A frame as the Composition panel shows it: with OCIO through the project's display and
+    /// view. On any thread, for any stage.
+    /// `factor`: every how many pixels one is drawn.
+    pub(crate) fn picture(
+        &self,
+        stage: &Stage,
+        comp: &PrimPath,
+        time: bae_model::Time,
+        factor: u32,
+    ) -> Result<bae_gpu::transfer::ImageData> {
+        bae_text::read_font_names();
+        self.frame(stage, comp, time, Some(factor))
+    }
+
+    /// A frame's working values, straight RGBA with 8 bits a channel; `shown`: the values on the
+    /// screen, every so many pixels.
     fn frame(
         &self,
         stage: &Stage,
         comp: &PrimPath,
         time: bae_model::Time,
+        shown: Option<u32>,
     ) -> Result<bae_gpu::transfer::ImageData> {
         let samples = Arc::new(bae_anim::ImageSamples::new());
         let mut drawn = None;
@@ -527,6 +544,7 @@ impl Desktop {
                 let request = bae_render::RenderRequest {
                     purpose: bae_render::RenderPurpose::Final,
                     depth: crate::project::render_depth(stage),
+                    resolution: bae_render::Resolution::Custom(shown.unwrap_or(1)),
                     ..bae_render::RenderRequest::full()
                 };
                 let mut frames = bae_render::eval::EvaluatorFrames {
@@ -536,10 +554,16 @@ impl Desktop {
                 let frame = engine
                     .renderer
                     .render_frame_with(&rc, &request, Some(&mut frames))?;
+                let view = shown
+                    .map(|_| bae_motion::project_settings::display_color_space(stage))
+                    .and_then(|v| bae_render::export::output_color_in(stage, false, &v));
+                engine.renderer.set_display_transform(view.as_ref());
                 engine
                     .renderer
                     .read_rgba8(&frame, bae_render::OutputAlpha::Straight)
-            })?;
+            });
+            engine.renderer.set_display_transform(None);
+            let image = image?;
             drawn = Some(image);
             Ok(())
         })?;

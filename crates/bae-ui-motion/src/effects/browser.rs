@@ -6,14 +6,15 @@
 //! Effects BAE does not implement are greyed.
 
 use crate::presets::{IndexedPreset, PresetIndex, PresetSource};
-use bae_model::ColdSort as _;
+use bae_model::{ColdSort as _, EffectDef};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
+use bae_ui::find::{Names, Query};
 use bae_ui::theme::color;
 use bae_ui::widgets;
-use bae_ui::{Invocation, Panel, PanelContext, TabInfo, tr};
+use bae_ui::{Invocation, Panel, PanelContext, TabInfo, i18n, tr};
 use egui::{Sense, Ui, vec2};
 
 use super::EffectDrag;
@@ -39,6 +40,15 @@ pub struct EffectsPanel {
     fold: i32,
     /// Scroll the selection into view.
     reveal: bool,
+    /// The effects the search finds, as places in [`listed`]'s list.
+    found: Option<Found>,
+}
+
+/// What `query` finds in `rows`.
+struct Found {
+    query: Query,
+    rows: Arc<[Row]>,
+    hits: Vec<usize>,
 }
 
 /// A row of the list.
@@ -398,7 +408,7 @@ const PRESETS: &str = "* Animation Presets";
 /// with the projects that use them (AE lists only its own and the user's
 /// PresetEffects.xml), and AE's preset controls only with presets: no list
 /// shows either, nor plug-in effects whose makers took them out of use.
-fn registry_rows(defs: &bae_app::Registry<bae_model::EffectDef>) -> Vec<Row> {
+fn registry_rows(defs: &bae_app::Registry<EffectDef>) -> Vec<Row> {
     let catalogued: HashSet<_> = super::directory().iter().map(|e| e.match_name).collect();
     defs.snapshot()
         .iter()
@@ -409,40 +419,101 @@ fn registry_rows(defs: &bae_app::Registry<bae_model::EffectDef>) -> Vec<Row> {
                 && !bae_model::effect::is_pseudo(&def.match_name)
                 && !bae_effects::is_preset_control(&def.match_name)
         })
-        .map(|def| Row {
-            match_name: def.match_name.clone(),
-            name: tr(&def.name).to_owned(),
-            category: super::listed_category(&def.category).to_owned(),
-            folder: def
-                .plugin
-                .as_ref()
-                .map_or_else(|| "Built-in Effects".into(), |p| p.id.clone()),
-            capabilities: 7 | if def.gpu { 8 } else { 0 },
-            extra: def.name.clone(),
+        .map(|def| {
+            let category = super::listed_category(&def.category);
+            let zh = i18n::translation(&def.name).unwrap_or(&def.name);
+            Row {
+                match_name: def.match_name.clone(),
+                name: tr(&def.name).to_owned(),
+                category: category.to_owned(),
+                folder: def
+                    .plugin
+                    .as_ref()
+                    .map_or_else(|| "Built-in Effects".into(), |p| p.id.clone()),
+                capabilities: 7 | if def.gpu { 8 } else { 0 },
+                names: names(&def.name, zh, category, &def.match_name),
+            }
         })
         .collect()
 }
 
 /// One effect row: an AE effect or a registered effect AE does not have.
-struct Row {
-    match_name: String,
+pub(crate) struct Row {
+    pub match_name: String,
     /// Shown name.
-    name: String,
+    pub name: String,
     /// Category (English key).
-    category: String,
+    pub category: String,
     folder: String,
     capabilities: u8,
-    /// The other language's name (search matches both).
-    extra: String,
+    /// What finds it: its names in both languages and its match name.
+    pub names: Arc<Names>,
 }
 
-impl Row {
-    fn matches(&self, query: &str) -> bool {
-        query.is_empty()
-            || self.name.to_lowercase().contains(query)
-            || self.extra.to_lowercase().contains(query)
-            || self.match_name.to_lowercase().contains(query)
+/// What an effect is found by.
+fn names(en: &str, zh: &str, category: &str, match_name: &str) -> Arc<Names> {
+    let categories = [category, i18n::translation(category).unwrap_or(category)];
+    let mut names = [(en, categories[0]), (zh, categories[1])];
+    if i18n::lang() == i18n::Lang::Zh {
+        names.swap(0, 1);
     }
+    // (What AE's Chinese has in English only now, by the name it had there before.)
+    let before = match match_name {
+        "ADBE Spill2" => Some(("高级溢出抑制器", "")),
+        "ADBE KeyCleaner" => Some(("抠像清除器", "")),
+        _ => None,
+    };
+    let names = names.into_iter().chain(before);
+    Arc::new(Names::new(names).with_code(match_name))
+}
+
+/// The effects Effects & Presets and Quick Apply list: AE's, whether BAE has them or not, and the
+/// registered ones AE does not have (plug-ins, BAE's own). Made again when effects are loaded or
+/// unloaded, or the language is another.
+pub(crate) fn listed(resources: &bae_app::Resources) -> Arc<[Row]> {
+    struct Listed {
+        /// (Held, so that no other registry takes its address.)
+        defs: Option<Arc<bae_app::Registry<EffectDef>>>,
+        generation: u64,
+        lang: i18n::Lang,
+        rows: Arc<[Row]>,
+    }
+    thread_local! {
+        static LISTED: std::cell::RefCell<Option<Listed>> = const { std::cell::RefCell::new(None) };
+    }
+    let defs = super::registries(resources).map(|r| r.defs);
+    let generation = defs.as_ref().map_or(0, |d| d.generation());
+    let lang = i18n::lang();
+    LISTED.with_borrow_mut(|listed| {
+        let address = |d: &Option<Arc<_>>| d.as_ref().map(Arc::as_ptr);
+        if let Some(l) = listed
+            && address(&l.defs) == address(&defs)
+            && (l.generation, l.lang) == (generation, lang)
+        {
+            return l.rows.clone();
+        }
+        let manager = resources.get::<super::manager::Installed>();
+        let ae = super::directory()
+            .iter()
+            .filter(|e| !manager.is_some_and(|m| m.disabled(e.match_name)))
+            .map(|e| Row {
+                match_name: e.match_name.to_owned(),
+                name: tr(e.name).to_owned(),
+                category: e.category.to_owned(),
+                folder: "Built-in Effects".into(),
+                capabilities: e.capabilities,
+                names: names(e.name, e.name_zh, e.category, e.match_name),
+            });
+        let own = defs.as_ref().map(|d| registry_rows(d)).unwrap_or_default();
+        let rows: Arc<[Row]> = ae.chain(own).collect();
+        *listed = Some(Listed {
+            defs,
+            generation,
+            lang,
+            rows: rows.clone(),
+        });
+        rows
+    })
 }
 
 /// How far the lines about scripts keep from the edges of the panel.
@@ -613,26 +684,24 @@ impl Panel for EffectsPanel {
         // AE's effects, plus registered effects AE does not have (plugins)
         // under their own category; availability is read from the registry
         // every frame, so effects loaded or unloaded later show at once.
-        let manager = cx.resources.get::<super::manager::Installed>();
-        let mut rows: Vec<Row> = super::directory()
-            .iter()
-            .filter(|e| !manager.is_some_and(|m| m.disabled(e.match_name)))
-            .map(|e| Row {
-                match_name: e.match_name.to_owned(),
-                name: tr(e.name).to_owned(),
-                category: e.category.to_owned(),
-                folder: "Built-in Effects".into(),
-                capabilities: e.capabilities,
-                extra: format!("{} {}", e.name, e.name_zh),
-            })
-            .collect();
-        if let Some(r) = &registries {
-            rows.extend(registry_rows(&r.defs));
-        }
+        let listed = listed(cx.resources);
         let query = self.search.trim().to_lowercase();
         self.begin_query(&query);
+        let typed = Query::new(&query);
+        let found = self.found.take();
+        let found = found.filter(|f| f.query == typed && Arc::ptr_eq(&f.rows, &listed));
+        let found = found.unwrap_or_else(|| Found {
+            hits: (0..listed.len())
+                .filter(|i| typed.names(&listed[*i].names))
+                .collect(),
+            query: typed,
+            rows: listed.clone(),
+        });
         let depth = project_depth(cx.stage);
-        rows.retain(|r| r.matches(&query) && self.options.accepts(r.capabilities, depth));
+        let rows = found.hits.iter().map(|i| &listed[*i]);
+        let rows = rows.filter(|r| self.options.accepts(r.capabilities, depth));
+        let rows: Vec<&Row> = rows.collect();
+        self.found = Some(found);
         let ((presets, users), ae) = cx
             .resources
             .get::<Arc<PresetIndex>>()
@@ -652,11 +721,11 @@ impl Panel for EffectsPanel {
             self.selection = None;
         }
         // Categories sorted by their shown names (AE sorts by localized name).
-        let mut by_category: BTreeMap<String, (String, Vec<Row>)> = BTreeMap::new();
+        let mut by_category: BTreeMap<String, (String, Vec<&Row>)> = BTreeMap::new();
         for row in rows {
             let group = match self.options.grouping {
-                Grouping::Categories => &row.category,
-                Grouping::Folders => &row.folder,
+                Grouping::Categories => row.category.as_str(),
+                Grouping::Folders => row.folder.as_str(),
                 Grouping::Alphabetical => "",
             };
             by_category
@@ -844,14 +913,14 @@ mod tests {
         use bae_render::effect::registry_id;
         let mut app = bae_app::AppBuilder::new();
         app.add_module(bae_effects::EffectsModule);
-        let defs = app.build().registry::<bae_model::EffectDef>();
+        let defs = app.build().registry::<EffectDef>();
         let owner = bae_app::Owner::plugin("vendor");
         for (m, plugin, category) in [
             ("Vendor Glow", true, ""),
             ("Vendor Edge", false, ""),
             ("Vendor Old", true, bae_model::effect::UNLISTED),
         ] {
-            let def = bae_model::EffectDef {
+            let def = EffectDef {
                 match_name: m.into(),
                 name: m.into(),
                 category: category.into(),

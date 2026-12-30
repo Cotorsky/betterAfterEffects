@@ -1782,7 +1782,7 @@ fn unique_name(output: &str, used: &std::collections::HashSet<String>) -> String
 }
 
 /// A file-name-safe version of a comp name.
-fn sanitize(name: &str) -> String {
+pub(crate) fn sanitize(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| match c {

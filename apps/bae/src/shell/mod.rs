@@ -43,6 +43,8 @@ mod open_documents;
 mod play_report;
 mod pointer_size;
 mod project_read;
+#[cfg(any(target_os = "macos", windows))]
+mod quick_keys;
 mod redraws;
 #[cfg(any(windows, test))]
 mod save_guard;
@@ -254,9 +256,12 @@ enum UserEvent {
         dir: std::path::PathBuf,
         free: u64,
     },
-    /// A native menu item was chosen; with the modifiers of the key press when
-    /// its key equivalent fired ([`menu::key_equivalent_modifiers`]).
-    Menu(muda::MenuEvent, Option<egui::Modifiers>),
+    /// A native menu item was chosen; with the key press when its key
+    /// equivalent fired ([`menu::key_equivalent_press`]).
+    Menu(muda::MenuEvent, Option<menu::KeyPress>),
+    /// Control+Space was pressed, and the system kept it ([`quick_keys::taken`]).
+    #[cfg(target_os = "macos")]
+    ControlSpace,
     /// The GPU device was lost (not destroyed on purpose).
     DeviceLost,
     /// A screen reader or UI automation client asked for the accessibility
@@ -499,7 +504,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     {
         let proxy = proxy.clone();
         muda::MenuEvent::set_event_handler(Some(move |event| {
-            let keys = menu::key_equivalent_modifiers();
+            let keys = menu::key_equivalent_press();
             menu::picked();
             let _ = proxy.send_event(UserEvent::Menu(event, keys));
         }));
@@ -740,6 +745,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     }
     let mut shell = Shell {
         aex_dialog: false,
+        #[cfg(any(target_os = "macos", windows))]
+        quick_keys: quick_keys::QuickKeys::default(),
         folders,
         folders_tried: false,
         aex_questions: None,
@@ -1005,6 +1012,8 @@ impl SmokeTest {
 
 struct Shell {
     aex_dialog: bool,
+    #[cfg(any(target_os = "macos", windows))]
+    quick_keys: quick_keys::QuickKeys,
     /// Preferences ▸ Plug-in & Script Folders.
     folders: Option<crate::folders::Searcher>,
     /// A search there took folders that are not kept yet.
@@ -1374,6 +1383,9 @@ impl Shell {
         egui_ctx.set_embed_viewports(!native_floating);
         if native_floating {
             floating::Floats::install(&self.floats);
+        }
+        if cfg!(any(windows, target_os = "macos")) && self.smoke.is_none() {
+            bae_ui::native_menu::shown_everywhere(&egui_ctx);
         }
         {
             // A floating window's pass runs in the main window's: any
@@ -3624,6 +3636,8 @@ impl Shell {
             let front = view.window.has_focus()
                 || self.floats.borrow().any_focused()
                 || bae_platform::process::is_in_front();
+            let own = (self.prefs.current()).bool(bae_prefs::keys::CONSOLE_OWN_WINDOW);
+            (self.quick_keys).follow(&mut self.workspace, own, front);
             bae_aex::stay::tell(owner, front, facts.as_ref(), stamp);
         }
         let mut changed = false;
@@ -4455,10 +4469,8 @@ impl Shell {
             invocations.extend(open_files_invocation(&floats.take_dropped()));
             (floats.take_drawn(), floats.take_deltas())
         };
-        if native_floating {
-            self.native_menus
-                .extend(bae_ui::native_menu::take_requests(&view.egui_ctx));
-        }
+        self.native_menus
+            .extend(bae_ui::native_menu::take_requests(&view.egui_ctx));
         #[cfg(target_os = "macos")]
         {
             menu::sync_title_theme(&view.window);
@@ -5084,6 +5096,37 @@ fn pointer_over(window: &Window) -> Option<egui::Pos2> {
     }
 }
 
+/// Opens Quick Apply with Control+Space also where the system changes the input method with it,
+/// as FX Console does. (A text field leaves it to that.)
+#[cfg(target_os = "macos")]
+fn look_for_control_space(
+    event: &WindowEvent,
+    view: &WindowView,
+    workspace: &Workspace,
+    proxy: &Proxy,
+) {
+    use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+    match event {
+        WindowEvent::KeyboardInput { event: key, .. }
+            if key.physical_key == PhysicalKey::Code(KeyCode::Space) =>
+        {
+            quick_keys::taken::came();
+        }
+        WindowEvent::ModifiersChanged(m) if m.state() == ModifiersState::CONTROL => {
+            let mut own = bae_ui::Chord::key(egui::Key::Space);
+            own.mac_ctrl = true;
+            let bound = quick_keys::opens(workspace).any(|c| c == own);
+            if bound && !view.egui_ctx.text_edit_focused() {
+                let proxy = proxy.clone();
+                quick_keys::taken::look(move || {
+                    let _ = proxy.send_event(UserEvent::ControlSpace);
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Gives `event` to a window's egui state, with the shell's key fixes
 /// (Shift+numpad keys, numpad keys of their own); returns egui-winit's
 /// response and where the event's egui events start in the state's input.
@@ -5561,6 +5604,8 @@ impl ApplicationHandler<UserEvent> for Shell {
         if let Some(at) = pointer_unsaid(&event, &view.window, &view.egui_ctx) {
             view.egui_state.egui_input_mut().events.push(at);
         }
+        #[cfg(target_os = "macos")]
+        look_for_control_space(&event, view, &self.workspace, &self.proxy);
         #[cfg(windows)]
         let typing =
             matches!(event, WindowEvent::KeyboardInput { .. }) && view.egui_ctx.text_edit_focused();
@@ -5668,6 +5713,18 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.workspace.cache_free_space(&dir, free);
                 self.request_redraw();
             }
+            #[cfg(target_os = "macos")]
+            UserEvent::ControlSpace => {
+                let params = serde_json::json!({"console": true});
+                let inv = Invocation::with_params(bae_ui_motion::QUICK_APPLY, params);
+                if self
+                    .workspace
+                    .accepts_native_menu(self.app.resources(), &inv)
+                {
+                    self.pending.push(inv);
+                    self.request_redraw();
+                }
+            }
             UserEvent::Menu(event, keys) => {
                 menu::arrived();
                 let id = event.id.as_ref();
@@ -5683,7 +5740,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 // The key equivalent fired on a chord with more modifiers than
                 // its own (⌃⌥8 on the ⌃8 item): the UI's keymap gets that press.
                 let chord = self.menu.as_ref().and_then(|m| m.contributed_chord(id));
-                if let Some(press) = menu::key_press_for_ui(chord, keys)
+                let view = self.view.as_ref();
+                let typing = view.is_some_and(|v| v.egui_ctx.text_edit_focused());
+                let asks = bae_ui_motion::quick_apply_asks_for_a_key(self.app.resources());
+                if let Some(press) = menu::key_press_for_ui(chord, keys, typing, asks)
                     && let Some(view) = self.view.as_mut()
                 {
                     view.egui_state.egui_input_mut().events.push(press);

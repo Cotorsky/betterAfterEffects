@@ -50,6 +50,7 @@ pub mod fonts_used;
 pub mod footage_panel;
 mod footage_status;
 mod frame_cost;
+mod frames;
 mod gpu_preview;
 mod graph;
 mod i18n;
@@ -77,11 +78,15 @@ mod pick;
 mod playback;
 mod prefs;
 mod presets;
+mod quick_apply;
 mod vision_bake;
+pub use bae_catalog::QUICK_APPLY;
+pub use frames::register_frame_gallery;
 pub use presets::{
     FindPlugged, PluggedPreset, RecentPresets, WritePreset, presets_changed, register_preset_index,
     register_preset_writer, register_recent_presets,
 };
+pub use quick_apply::{QuickApply, quick_apply_asks_for_a_key, register_quick_apply};
 pub use vision_bake::last_failure as generation_failure;
 pub mod presence;
 mod preview_snapshot;
@@ -192,6 +197,7 @@ const MODULES: &[fn(&mut AppBuilder)] = &[
     tracker::register,
     ae_panels::register,
     presets::register,
+    quick_apply::register,
     scopes::register,
     media_browser::register,
     flowchart::register,
@@ -380,6 +386,8 @@ impl AppModule for MotionUiModule {
         let folders = folders.unwrap_or_default();
         scriptui::install(app, &folders);
         script_services::install(app);
+        // (It draws with the scripts' renderer.)
+        frames::register(app);
         let menu = app.registry::<MenuItemSpec>();
         scripts::register_menu(&menu, &owner, &folders);
         let _ = app.register("script_editor", scripts::editor_panel());
