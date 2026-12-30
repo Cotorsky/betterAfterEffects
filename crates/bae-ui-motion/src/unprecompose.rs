@@ -122,6 +122,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "The source composition preserves its own frame rate.",
         "源合成保留了自身的帧速率。",
     ),
+    (
+        "Reversed pre-comp timing changes which boundary frames are visible.",
+        "预合成时间反向后，解开会改变出入点处可见的帧。",
+    ),
     ("Select pre-comp layers only.", "请只选择预合成图层。"),
     ("The pre-comp layer is locked.", "预合成图层已锁定。"),
     (

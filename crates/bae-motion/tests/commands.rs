@@ -6155,3 +6155,24 @@ fn unprecompose_keeps_stack_order_and_is_one_undo_for_several_instances() {
     fx.stage.redo(&fx.author).unwrap();
     assert_eq!(query::comp_layers(&fx.stage, &parent), after);
 }
+
+#[test]
+fn unprecompose_does_not_reverse_half_open_visibility_ranges() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    let card = fx.layer(&source, "solid", json!({}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    for (path, attr, value) in [
+        (&card, "out_point", Value::Time(Time(SEC))),
+        (&instance, "start_time", Value::Time(Time(2 * SEC))),
+        (&instance, "stretch", Value::Float(-100.)),
+    ] {
+        fx.run("attr.set", json!({"path":path,"attr":attr,"value":value}));
+    }
+    let before = fx.stage.revision();
+    let error = fx
+        .try_run("layer.unprecompose", json!({"layers":[instance]}))
+        .unwrap_err();
+    assert!(error.contains("Reversed"), "{error}");
+    assert_eq!(fx.stage.revision(), before);
+}

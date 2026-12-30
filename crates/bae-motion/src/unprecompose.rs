@@ -78,6 +78,15 @@ fn check_layer(
         return;
     };
     let collapsed = on(&v, "collapse_transformation");
+    let outer = query::layer_timing(stage, path);
+    // Reversing [in, out) would need (out, in]. Sorting the endpoints changes
+    // both boundary frames. A normal layer cannot express those open ends.
+    if outer.stretch_percent() < 0. {
+        add(
+            path,
+            "Reversed pre-comp timing changes which boundary frames are visible.",
+        );
+    }
     let opacity = v
         .value("transform:opacity")
         .and_then(Value::as_f64)
@@ -178,9 +187,8 @@ fn check_layer(
         if on(&child, "solo") {
             add(l, "Solo would change which layers are visible.");
         }
-        let stretch = query::layer_timing(stage, path).stretch_percent()
-            * query::layer_timing(stage, l).stretch_percent()
-            / 100.;
+        let stretch =
+            outer.stretch_percent() * query::layer_timing(stage, l).stretch_percent() / 100.;
         if !(1.0..=9900.0).contains(&stretch.abs()) {
             add(l, "Combined time stretch is outside the supported range.");
         }

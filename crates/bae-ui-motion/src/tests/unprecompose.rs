@@ -54,6 +54,13 @@ fn unprecompose_shortcut_is_for_precomp_instances() {
 fn unprecompose_all_frames_match_and_export_as_ordinary_layers() {
     let (mut h, comp, instance) = scene();
     let dest = std::env::var_os("BAE_EXPANDED_FIXTURE").map(std::path::PathBuf::from);
+    if dest.is_none()
+        && bae_gpu::wgpu::Instance::enabled_backend_features().is_empty()
+        && std::env::var_os(bae_gpu::testing::REQUIRE_GPU_ENV).is_none()
+    {
+        eprintln!("skipping render comparison without a compiled GPU backend");
+        return;
+    }
     let Some(gpu) = bae_gpu::testing::shared_context() else {
         assert!(dest.is_none(), "fixture requested but there is no GPU");
         return;
