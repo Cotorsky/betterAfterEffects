@@ -41,6 +41,8 @@ const CONTRIBUTED: &str = "bae.menu:";
 const RECENT: &str = "bae.recent:";
 /// The File submenu that lists the recent projects.
 const OPEN_RECENT: &str = "Open Recent";
+const RECENT_FOOTAGE: &str = "bae.recent-footage:";
+const IMPORT_RECENT: &str = "Import Recent Footage";
 const RECENT_PRESET: &str = "bae.recent-preset:";
 const RECENT_PRESETS: &str = "Recent Animation Presets";
 /// Prefix of File ▸ Branches ▸ Switch To's items (then their index).
@@ -479,6 +481,8 @@ pub struct AppMenu {
     assign: Option<Submenu>,
     /// File ▸ Open Recent and the projects it lists.
     recent: Option<(Submenu, Vec<std::path::PathBuf>)>,
+    /// File ▸ Import Recent Footage and the paths the user can choose.
+    footage: Option<(Submenu, Arc<[std::path::PathBuf]>, bool)>,
     /// Animation ▸ Recent Animation Presets and the list generation it shows.
     recent_presets: Option<(Submenu, Option<u64>)>,
     /// File ▸ Branches ▸ Switch To and the lines it lists.
@@ -534,6 +538,7 @@ impl AppMenu {
             reset: None,
             assign: special.assign,
             recent: special.recent.map(|sub| (sub, Vec::new())),
+            footage: special.footage.map(|sub| (sub, Arc::default(), false)),
             recent_presets: special.recent_presets.map(|sub| (sub, None)),
             lines: special.lines.map(|sub| (sub, Vec::new())),
             assign_slots: Vec::new(),
@@ -636,6 +641,7 @@ impl AppMenu {
             self.set_lines(lines.unwrap_or_default());
         }
         if !unchanged.contains("Animation") {
+            self.footage = special.footage.map(|sub| (sub, Arc::default(), false));
             self.recent_presets = special.recent_presets.map(|sub| (sub, None));
         }
         if !unchanged.contains("Window") {
@@ -689,6 +695,10 @@ impl AppMenu {
         if menu_id.starts_with(RECENT) {
             return recent_invocation(&self.recent.as_ref()?.1, menu_id);
         }
+        if let Some(index) = menu_id.strip_prefix(RECENT_FOOTAGE) {
+            let path = self.footage.as_ref()?.1.get(index.parse::<usize>().ok()?)?;
+            return Some(bae_ui_motion::import::RecentFootage::invocation(path));
+        }
         if let Some(index) = menu_id.strip_prefix(RECENT_PRESET) {
             return Some(Invocation::with_params(
                 bae_ui_motion::effects::LAST_PRESET,
@@ -721,6 +731,34 @@ impl AppMenu {
             let _ = sub.append(&item);
         }
         sub.set_enabled(!paths.is_empty());
+        *shown = paths;
+    }
+
+    pub fn sync_recent_footage(&mut self, resources: &bae_app::Resources) {
+        let Some((sub, shown, enabled)) = &mut self.footage else {
+            return;
+        };
+        let Some(recent) = resources.get::<bae_ui_motion::import::RecentFootage>() else {
+            sub.set_enabled(false);
+            return;
+        };
+        let paths = recent.paths();
+        let on = !paths.is_empty() && !bae_ui::ProjectReadOnly::of(resources);
+        if Arc::ptr_eq(shown, &paths) && *enabled == on {
+            return;
+        }
+        while sub.remove_at(0).is_some() {}
+        for (i, path) in paths.iter().enumerate() {
+            let item = MenuItem::with_id(
+                format!("{RECENT_FOOTAGE}{i}"),
+                native_text(&path.display().to_string()),
+                on,
+                None,
+            );
+            let _ = sub.append(&item);
+        }
+        sub.set_enabled(on);
+        *enabled = on;
         *shown = paths;
     }
 
@@ -1088,6 +1126,7 @@ fn line_invocation(lines: &[MenuLine], menu_id: &str) -> Option<Invocation> {
 struct Special {
     assign: Option<Submenu>,
     recent: Option<Submenu>,
+    footage: Option<Submenu>,
     recent_presets: Option<Submenu>,
     lines: Option<Submenu>,
 }
@@ -1191,6 +1230,8 @@ fn append_entries(
                 if title == OPEN_RECENT {
                     // Its items are the recent projects (AppMenu::set_recent).
                     special.recent = Some(sub.clone());
+                } else if title == IMPORT_RECENT {
+                    special.footage = Some(sub.clone());
                 } else if title == RECENT_PRESETS {
                     // AppMenu::sync_recent_presets fills it.
                     special.recent_presets = Some(sub.clone());
