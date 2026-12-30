@@ -3676,7 +3676,9 @@ mod ahead_tests {
         assert_eq!(output.output_transform(stage).unwrap(), original);
         let curve = |bytes: &[u8]| {
             let tag = bytes[132..]
-                .chunks_exact(12)
+                .as_chunks::<12>()
+                .0
+                .iter()
                 .find(|entry| &entry[..4] == b"rTRC")
                 .unwrap();
             u32::from_be_bytes(tag[4..8].try_into().unwrap()) as usize
