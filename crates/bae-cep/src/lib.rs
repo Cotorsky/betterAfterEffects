@@ -39,6 +39,8 @@ pub mod manifest;
 pub mod menu;
 pub mod net;
 pub mod node;
+#[cfg(windows)]
+mod pipes;
 pub mod process;
 pub mod rsa;
 pub mod signature;

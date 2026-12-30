@@ -1737,6 +1737,14 @@ fn a_function_is_in_its_file() {
         "outer.jsx",
     ];
     assert_eq!(e.display(&v), expected.join("|"));
+    // Nor does an error that ends the script lose where it was.
+    std::fs::write(&inner, "\n\n  nothing.x();").unwrap();
+    let mut ended = |source: &str| match e.run(source, "outer.jsx") {
+        Ok(_) => panic!("it went on"),
+        Err(e) => (e.file, e.line),
+    };
+    assert_eq!(ended(&format!("\n$.evalFile({path:?})")), (path.clone(), 3));
+    assert_eq!(ended("nothing.x()"), ("outer.jsx".into(), 1));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

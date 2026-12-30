@@ -429,10 +429,14 @@ impl CepViews {
         let builder = {
             use wry::WebViewBuilderExtWindows as _;
             // wry's own, and what module scripts and drawn pictures of file: pages need.
-            builder.with_additional_browser_args(
-                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-                 --autoplay-policy=no-user-gesture-required --allow-file-access-from-files",
-            )
+            builder
+                .with_additional_browser_args(
+                    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+                     --autoplay-policy=no-user-gesture-required --allow-file-access-from-files",
+                )
+                // A panel is no browser: F5 and Ctrl+R in one of its fields would open it anew,
+                // Ctrl+P print it. (What edits text stays.)
+                .with_browser_accelerator_keys(false)
         };
         let stored = pages.host.wants_stored();
         let builder = builder

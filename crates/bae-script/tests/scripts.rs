@@ -629,6 +629,33 @@ fn layers_have_their_values_by_short_names() {
     );
 }
 
+/// BAE's log has the line an extension's host script stopped at: the panel only says that it
+/// does not work, and After Effects' own words do not say where.
+#[test]
+fn a_report_says_which_line_stopped_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = dir.path().join("host.jsx");
+    std::fs::write(&host, "var a = 1;\r\n  var b = a.nothing.at.all;\r\nvar c;").unwrap();
+    let mut fx = Fx::new();
+    let load = format!("$.evalFile({});", json!(host.to_str().unwrap()));
+    let failed = fx.script(&load, json!({}));
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("TypeError at line 2: undefined is not an object")
+    );
+    assert_eq!(
+        failed.error_at.as_deref(),
+        Some("host.jsx:2: var b = a.nothing.at.all;")
+    );
+    // Once: the next run has none of it, whether it stops or not.
+    assert_eq!(fx.script("1", json!({})).error_at, None);
+    let typed = fx.script("nothing.at.all", json!({}));
+    assert!(
+        typed.error.is_some() && typed.error_at.is_none(),
+        "{typed:?}"
+    );
+}
+
 /// Who walks through a layer asks everything for names of its own. What nothing has is
 /// undefined, and what one layer's group does not have another one's still can.
 #[test]
