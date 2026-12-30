@@ -1,0 +1,261 @@
+"""How the keys go that open the console beside the pointer, in BAE's window (Windows).
+
+    python tools/windows/quick_apply_keys.py path/to/bae.exe out_folder project.aep
+
+BAE in Chinese: Ctrl+Space with the focus in each of the panels and in a text field, with no layer
+selected, pressed again and again, held down, and typed on at once; the arrows; and all the same with
+Microsoft's Pinyin, where Ctrl+Space is also the input method's: who gets it, and whether Chinese is
+still on afterwards. What the console does with what is typed: quick_apply.py.
+See bae_window.py: only for a computer nobody uses. Prints a RESULT line for each case and ends with 1
+where one is not as it should be. Screenshots go to the folder.
+"""
+
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bae_window import CTRL, ENTER, ESC, click, ime_state, key, press, until, use_chinese  # noqa: E402
+from quick_apply import CIRCLES, DOWN, FIND, NAME, SHIFT, SPACE, Quick, both, letters  # noqa: E402
+
+UP, A, BACK = 0x26, ord("A"), 0x08
+KEYS = (CTRL, SPACE)
+NO_LAYER = "没有选中图层。"
+EFFECTS_OF = FIND + """var o = [];
+for (var i = 1; i <= c.numLayers; i++) { var l = c.layer(i), p = l.property("ADBE Effect Parade");
+  for (var k = 1; l.name == "圆 1" && p && k <= p.numProperties; k++) o.push(p.property(k).name); }
+"NAMES[" + o.join(",") + "]";"""
+
+
+class Keys(Quick):
+    def tab(self, panel):
+        """The place of `panel`'s name in its tab: a click there gives it the keys and changes nothing else."""
+        def there():
+            for name, left, top, _, bottom in self.panels.read():
+                if panel in name and name.endswith("面板菜单"):
+                    return left - 12, (top + bottom) / 2
+            return None
+
+        found = until(there, 20, None)
+        if not found:
+            print("panels:", [n for n in self.shown() if n.endswith("面板菜单")])
+        return found
+
+    def field(self):
+        """The search of the panel "效果和预设"."""
+        x, y = self.tab("效果和预设")
+        fields = [n for n in self.panels.read() if n[0].startswith("搜索") and n[2] > y]
+        print("fields:", fields)
+        near = min(fields, key=lambda n: abs((n[1] + n[3]) / 2 - x) + n[2] - y, default=None)
+        return near and ((near[1] + near[3]) / 2, (near[2] + near[4]) / 2)
+
+    def rows(self):
+        """What the console lists, from the top."""
+        seen = self.panels.read()
+        box = next((n for n in seen if n[0] == NAME), None)
+        if not box:
+            return []
+        # (The rows begin at the edge of the console, 54 points before the field.)
+        edge = box[1] - 54 * self.bae.scale()
+        inside = [n for n in seen if n[2] >= box[4] and abs(n[1] - edge) < 4]
+        return [n[0] for n in sorted(inside, key=lambda n: n[2])]
+
+    def nothing_left(self, before, what):
+        """The console is gone and the layers are as `before`."""
+        gone, now = self.closed(), self.layers()
+        self.results.add(gone and now == before, f"{what} | closed: {gone} | the layers are as before: {now == before}")
+
+
+def panels(quick):
+    """From each panel; and in a text field, whose keys they are."""
+    for panel in ("合成", "时间轴", "项目", "效果和预设"):
+        at = quick.tab(panel)
+        if not at:
+            quick.results.add(False, f"focus in {panel} | no such panel")
+            continue
+        quick.used(f"focus in {panel}", CIRCLES, lambda: letters("gsmh"), (ENTER,), both, "高斯模糊", KEYS, lambda: click(*at))
+    field = quick.field()
+    if not field:
+        return quick.results.add(False, "text field | none is there")
+    before = quick.layers()
+    click(*field)
+    letters("blur")
+    time.sleep(1)
+    press(*KEYS)
+    time.sleep(5)
+    opened = NAME in quick.shown()
+    quick.bae.shot("text_field")
+    quick.results.add(not opened, f"text field | it keeps Ctrl+Space, the console opens: {opened}")
+    press(ESC)
+    if opened:
+        quick.closed()
+        click(*field)
+    press(CTRL, A)
+    press(BACK)
+    quick.focus()
+    quick.results.add(quick.open(*KEYS), "text field | from the timeline it opens again")
+    press(ESC)
+    quick.nothing_left(before, "text field")
+
+
+def no_layer(quick):
+    quick.select("false")
+    before = quick.layers()
+    press(*KEYS)
+    said = until(lambda: NO_LAYER in quick.shown(), 40, None)
+    letters("gsmh")
+    press(ENTER)
+    time.sleep(3)
+    stays = NO_LAYER in quick.shown()
+    quick.bae.shot("no_layer")
+    press(ESC)
+    gone = until(lambda: NO_LAYER not in quick.shown(), 40, None)
+    same = quick.layers() == before
+    quick.results.add(bool(said and stays and gone and same),
+                      f"no layer | it says so: {bool(said)} | stays with letters and Enter: {stays} | Esc closes it: {bool(gone)} | the layers are as before: {same}")
+
+
+def arrows(quick):
+    quick.select(CIRCLES)
+    before = quick.layers()
+    quick.open(*KEYS)
+    letters("mohu")
+    rows = until(lambda: len(quick.rows()) > 3 and quick.rows(), 40, None) or []
+    for step in (DOWN, DOWN, DOWN, UP):
+        press(step)
+    time.sleep(2)
+    quick.bae.shot("arrows")
+    press(ENTER)
+    quick.became(lambda now: now != before)
+    got = quick.script(EFFECTS_OF).partition("NAMES[")[2].partition("]")[0]
+    want = rows[2] if len(rows) > 2 else None
+    back = quick.closed() and quick.undone(before)
+    quick.results.add(got == want and back, f"arrows | three down, one up of {rows[:5]}: {got} | one undo takes it back: {back}")
+
+
+def fast(quick):
+    """No waiting between the keys: a frame can come after several of them."""
+    # Again and again while it is open: one console, and nothing typed into it.
+    quick.select(CIRCLES)
+    before = quick.layers()
+    for _ in range(4):
+        press(*KEYS)
+    there = until(lambda: NAME in quick.shown(), 40, None)
+    letters("gsmh")
+    time.sleep(2)
+    found = "高斯模糊" in quick.rows()
+    quick.bae.shot("again")
+    press(ESC)
+    quick.results.add(bool(there) and found, f"pressed four times | open: {bool(there)} | nothing of it is in the field: {found}")
+    quick.nothing_left(before, "pressed four times")
+    # Held down, as Windows repeats it.
+    key(CTRL)
+    for _ in range(20):
+        key(SPACE)
+        time.sleep(0.03)
+    key(SPACE, True)
+    key(CTRL, True)
+    there = until(lambda: NAME in quick.shown(), 40, None)
+    press(ESC)
+    quick.results.add(bool(there), f"held down | open: {bool(there)}")
+    quick.nothing_left(before, "held down")
+    # Opened and closed.
+    for _ in range(10):
+        press(*KEYS)
+        time.sleep(0.1)
+        press(ESC)
+        time.sleep(0.1)
+    time.sleep(2)
+    quick.nothing_left(before, "ten times open and closed")
+    # Typed on at once, as somebody does who knows what comes.
+    for pause in (0.3, 0.1, 0.0):
+        press(*KEYS)
+        time.sleep(pause)
+        letters("gsmh")
+        press(ENTER)
+        after = quick.became(both, 20)
+        gone = quick.closed()
+        quick.bae.shot(f"at_once_{pause:.1f}")
+        if not gone:
+            press(ESC)
+            quick.closed()
+        back = after == before or quick.undone(before)
+        quick.results.add(both(after) and gone and back, f"typed on after {pause} s | layers: {after} | one undo takes it back: {back}")
+
+
+def pinyin(quick):
+    """Ctrl+Space turns the Chinese input method off and on where something is typed. In the panels it
+    opens the console all the same, and what is typed there is Chinese or letters as it was."""
+    window, results = quick.bae.window, quick.results
+    if not use_chinese(window):
+        return results.skipped("Chinese input method | not on this computer")
+    states = {}
+    for turn in ("as it is", "after Shift"):
+        states[turn] = []
+        for panel in ("时间轴", "效果和预设", "项目"):
+            quick.select(CIRCLES)
+            click(*(quick.tab(panel) or (0, 0)))
+            before = ime_state(window)
+            opened = quick.open(*KEYS)
+            time.sleep(1)
+            states[turn].append(ime_state(window))
+            press(ESC)
+            closed = quick.closed()
+            after = ime_state(window)
+            fine = opened and closed and before == after
+            results.add(fine, f"pinyin, {turn}, focus in {panel} | opens: {opened} | (open, Chinese) {before} > {states[turn][-1]} > {after}")
+        same = len(set(states[turn])) == 1
+        results.add(same, f"pinyin, {turn} | the field is as it was each time: {states[turn]}")
+        # (Shift changes between Chinese and letters in a field.)
+        quick.open(*KEYS)
+        press(SHIFT)
+        time.sleep(1)
+        press(ESC)
+        quick.closed()
+    results.add(states["as it is"] != states["after Shift"], "pinyin | Shift in the field changed it, and it stayed so")
+
+    # In the field it is the input method's, as in any field.
+    quick.open(*KEYS)
+    first = ime_state(window)
+    press(*KEYS)
+    time.sleep(1)
+    second = ime_state(window)
+    press(*KEYS)
+    time.sleep(1)
+    third = ime_state(window)
+    still = NAME in quick.shown()
+    press(ESC)
+    quick.closed()
+    results.add(still, f"pinyin | pressed again while it is open: {first} > {second} > {third} | still open: {still}")
+
+    # Composing: the letters are looked for as they come; the first Enter is the input method's.
+    def composed():
+        letters("gsmh")
+        time.sleep(2)
+        quick.bae.shot("pinyin_composing")
+        press(ENTER)
+
+    def characters():
+        letters("gaosimohu")
+        time.sleep(1)
+        press(SPACE)
+
+    quick.used("pinyin_letters", CIRCLES, composed, (ENTER,), both, "高斯模糊", KEYS)
+    quick.used("pinyin_characters", CIRCLES, characters, (ENTER,), both, "高斯模糊", KEYS)
+
+
+def main():
+    quick = Keys(sys.argv[1], os.path.abspath(sys.argv[2]))
+    for part in (panels, no_layer, arrows, fast, pinyin):
+        print("--", part.__name__, flush=True)
+        try:
+            part(quick)
+        except Exception as error:  # noqa: BLE001 (what comes after it is looked at all the same)
+            quick.bae.shot(part.__name__ + "_error")
+            quick.results.add(False, f"{part.__name__} | {error!r}")
+            press(ESC)
+    quick.results.end(quick.bae)
+
+
+if __name__ == "__main__":
+    main()

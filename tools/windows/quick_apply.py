@@ -2,10 +2,10 @@
 
     python tools/windows/quick_apply.py path/to/bae.exe out_folder project.aep
 
-BAE in Chinese: Ctrl+Enter or Ctrl+Space, some letters, Enter, and what became of the layers; the
-same with the Chinese input method composing; an effect on a number key, and one from the menu of
-the right button, which is the system's; frames kept with the
-camera, one above the other in the gallery, and one of them copied.
+BAE in Chinese: Ctrl+Enter or Ctrl+Space, some letters, Enter, and what became of the layers; an
+effect on a number key, and one from the menu of the right button, which is the system's; frames
+kept with the camera, one above the other in the gallery, and one of them copied. How the keys go
+(where the focus is, pressed fast, with a Chinese input method): quick_apply_keys.py.
 See bae_window.py: only for a computer nobody uses. Prints a RESULT
 line for each case and ends with 1 where one is not as it should be. Screenshots go to the folder.
 """
@@ -17,7 +17,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bae_window import CTRL, ENTER, ESC, HOME_NEW_PROJECT, PLACES, Bae, Results, click, key, press, until, use_chinese, use_english, ime_state  # noqa: E402
+from bae_window import CTRL, ENTER, ESC, HOME_NEW_PROJECT, PLACES, Bae, Results, click, key, press, until  # noqa: E402
 from press_keys import Panels  # noqa: E402
 
 ALT, DOWN, SPACE, SHIFT = 0x12, 0x28, 0x20, 0x10
@@ -50,8 +50,10 @@ CIRCLES = "c.layer(i).name.indexOf('圆') == 0"
 
 
 class Quick:
-    def __init__(self, exe, out):
-        self.bae = Bae(os.path.abspath(exe), out, {"appearance.language": "zh-CN"}, "info,bae_ui_motion=debug")
+    def __init__(self, exe, out, **settings):
+        self.results = Results()
+        settings = {"appearance.language": "zh-CN", **settings}
+        self.bae = Bae(os.path.abspath(exe), out, settings, "info,bae_ui_motion=debug")
         until(self.bae.endpoint, 60, "endpoint")
         time.sleep(6)
         self.bae.front()
@@ -112,6 +114,36 @@ class Quick:
         until(lambda: good(self.layers()), seconds, None)
         return self.layers()
 
+    def used(self, name, selected, type_it, keys, good, tell=None, by=(CTRL, ENTER), focus=None):
+        """Opens it with `selected` layers (after `focus`), types, presses `keys`: the layers have to
+        become `good`, and one Ctrl+Z has to take that back."""
+        self.select(selected)
+        if focus:
+            focus()
+        before = self.layers()
+        if not self.open(*by):
+            self.bae.shot(name + "_not_open")
+            return self.results.add(False, f"{name} | the keys opened nothing")
+        type_it()
+        time.sleep(2)
+        seen = self.shown()
+        self.bae.shot(name)
+        press(*keys)
+        after = self.became(good)
+        gone = self.closed()
+        self.bae.shot(name + "_after")
+        back = self.undone(before)
+        fine = good(after) and gone and back and (tell is None or tell in seen)
+        self.results.add(fine, f"{name} | layers: {after} | closed: {gone} | one undo takes it back: {back}")
+
+    def undone(self, before):
+        """One Ctrl+Z: whether the layers are as they were `before` (they are, for what comes next)."""
+        press(CTRL, ord("Z"))
+        back = self.became(lambda now: now == before) == before
+        if not back:
+            self.script("app.executeCommand(16);")
+        return back
+
 
 def letters(text):
     for c in text:
@@ -119,44 +151,22 @@ def letters(text):
         time.sleep(0.05)
 
 
+def both(layers):
+    """The blur is on the two circles, and nothing else has happened."""
+    has = {name: effects for name, _, effects in layers}
+    return len(layers) == 4 and all(has.get(n) == [BLUR] for n in ("圆 1", "圆 2"))
+
+
 def main():
     exe, out = sys.argv[1:3]
-    results = Results()
     quick = Quick(exe, os.path.abspath(out))
-    bae = quick.bae
+    bae, results, used = quick.bae, quick.results, quick.used
     bae.shot("project")
-    effects = lambda layers, name: next((e for n, _, e in layers if n == name), None)
 
-    def used(name, selected, type_it, keys, good, tell=None, by=(CTRL, ENTER)):
-        """Opens it with `selected` layers, types, presses `keys`: the layers have to become `good`,
-        and one Ctrl+Z has to take that back."""
-        quick.select(selected)
-        before = quick.layers()
-        if not quick.open(*by):
-            bae.shot(name + "_not_open")
-            return results.add(False, f"{name} | the keys opened nothing")
-        type_it()
-        time.sleep(2)
-        seen = quick.shown()
-        bae.shot(name)
-        press(*keys)
-        after = quick.became(good)
-        gone = quick.closed()
-        bae.shot(name + "_after")
-        press(CTRL, ord("Z"))
-        back = quick.became(lambda now: now == before)
-        fine = good(after) and gone and back == before and (tell is None or tell in seen)
-        results.add(fine, f"{name} | layers: {after} | closed: {gone} | one undo takes it back: {back == before}")
-        if back != before:
-            quick.script("app.executeCommand(16);")
-
-    both = lambda layers: all(effects(layers, n) == [BLUR] for n in ("圆 1", "圆 2")) and len(layers) == 4
     used("initials", CIRCLES, lambda: letters("gsmh"), (ENTER,), both, "高斯模糊")
     used("english", CIRCLES, lambda: letters("gaussian"), (ENTER,), both, "高斯模糊")
     used("ctrl_space", CIRCLES, lambda: letters("gsmh"), (ENTER,), both, "高斯模糊", (CTRL, SPACE))
     used("mistyped", CIRCLES, lambda: letters("gaosimehu"), (ENTER,), both, "高斯模糊")
-    with_pinyin(quick, bae, results, used, both)
-    use_english(bae.window)
     top = lambda name, adjustment, effect, count: lambda layers: (
         len(layers) == count and any(n == name and a == adjustment and e == [effect] for n, a, e in layers))
     used("nothing_selected", "false", lambda: letters("fg"), (ENTER,), top("发光", 0, GLOW, 5), "发光")
@@ -275,48 +285,6 @@ def main():
     quick.focus()
 
     results.end(bae)
-
-
-def with_pinyin(quick, bae, results, used, both):
-    """The Chinese input method: Ctrl+Space turns it off and on where something is typed. It opens the
-    console all the same, whether pinyin makes characters or not, and leaves that as it was."""
-    if not use_chinese(bae.window):
-        return results.skipped("Chinese input method | not on this computer")
-    for turn in ("as it is", "after Shift"):
-        for time_ in ("first", "second"):
-            quick.focus()
-            before = ime_state(bae.window)
-            opened = quick.open(CTRL, SPACE)
-            time.sleep(1)
-            during = ime_state(bae.window)
-            bae.shot(f"ime_{turn.replace(' ', '_')}_{time_}")
-            press(ESC)
-            closed = quick.closed()
-            after = ime_state(bae.window)
-            fine = opened and closed and before == after
-            results.add(fine, f"ime {turn}, {time_} time | Ctrl+Space opens: {opened} | open, Chinese: {before} > {during} > {after}")
-        # (Shift changes between Chinese and letters in a field.)
-        quick.open(CTRL, SPACE)
-        press(SHIFT)
-        time.sleep(1)
-        press(ESC)
-        quick.closed()
-
-    # Composing: the letters are looked for as they come; the first Enter is the input method's.
-    def composed():
-        letters("gsmh")
-        time.sleep(2)
-        bae.shot("ime_composing")
-        press(ENTER)
-
-    used("ime_letters", CIRCLES, composed, (ENTER,), both, "高斯模糊", (CTRL, SPACE))
-
-    def characters():
-        letters("gaosimohu")
-        time.sleep(1)
-        press(SPACE)
-
-    used("ime_characters", CIRCLES, characters, (ENTER,), both, "高斯模糊", (CTRL, SPACE))
 
 
 if __name__ == "__main__":

@@ -217,6 +217,11 @@ fn contents(ui: &mut Ui, rect: Rect, open: &mut Open, kept: &Kept, look: &Look) 
     }
 
     let list = Rect::from_min_max(pos2(inside.left(), top + BAR), inside.max);
+    // (What is written in place of the list, for who hears it.)
+    let note = |text: &str| {
+        let area = ui.interact(list, id().with("note"), Sense::hover());
+        let _ = area.labeled(egui::WidgetType::Label, text);
+    };
     if !searches {
         line(43.0, look.under);
         line(44.0, look.under_list[0]);
@@ -224,6 +229,7 @@ fn contents(ui: &mut Ui, rect: Rect, open: &mut Open, kept: &Kept, look: &Look) 
         let text = tr("No layer is selected.");
         let baseline = list.top() + 11.0;
         letters(&p, left + 15.0, baseline, text, 10.0, look.small, NARROW);
+        note(text);
     } else if open.text.trim().is_empty() {
         line(43.0, look.under);
         if open.numbers {
@@ -241,6 +247,7 @@ fn contents(ui: &mut Ui, rect: Rect, open: &mut Open, kept: &Kept, look: &Look) 
             let baseline = list.top() + 12.0;
             let text = tr("No Matches");
             letters(&p, left + 35.0, baseline, text, 10.0, look.small, WIDE);
+            note(text);
         } else if let Some(asked) = rows(ui, list, open, Some(&kept.settings), look) {
             keys.done = Some(asked);
         }
