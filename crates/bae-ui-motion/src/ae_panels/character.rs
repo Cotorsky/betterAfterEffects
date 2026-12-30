@@ -1276,7 +1276,7 @@ mod tests {
             let mut size = 0.0;
             let mut needed = 0.0_f32;
             for _ in 0..3 {
-                let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                     let resp = combo(ui, "Regular", 94.0, "Style");
                     egui::Popup::open_id(ui.ctx(), id);
                     style_menu(&resp, id, &cx, faces, "Regular", "Test", &mut json!({}));
@@ -1295,6 +1295,7 @@ mod tests {
                         );
                     }
                 });
+                output.textures_delta.clear();
             }
             assert!(size >= needed, "menu {size}, text {needed}");
             size
