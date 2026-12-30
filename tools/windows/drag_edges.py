@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import covered_panel as cover  # noqa: E402
 from bae_window import HOME_NEW_PROJECT, C, U, W, Bae, Results, click, until  # noqa: E402
 from docked_panel import COLORS, COMP, dock, own_windows, still, tab  # noqa: E402
-from extension_pages import FIELD, make, where  # noqa: E402
+from extension_pages import FIELD, make, where  # noqa: E402, RESIZE
 from panel_checks import unsigned  # noqa: E402
 from use_mouse import Mouse  # noqa: E402
 
@@ -107,7 +107,8 @@ def main():
     shutil.rmtree(home, ignore_errors=True)
     os.makedirs(os.path.join(home, "config"))
     cover.COLORS = COLORS
-    make(home, {n: COLORS[n] for n in ("green", "blue")}, FIELD, cover.SIDE)
+    # (A page that asks for a size each time it is loaded would have it again after another workspace.)
+    make(home, {n: COLORS[n] for n in ("green", "blue")}, FIELD.replace(RESIZE, ""), cover.SIDE)
     before, shown = unsigned("1"), full_windows(True)
     if a.native:
         os.environ["BAE_NATIVE_FLOATING"] = "1"
