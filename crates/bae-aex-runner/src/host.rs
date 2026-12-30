@@ -7409,15 +7409,29 @@ pub(crate) fn platform_text_in(text: &str, room: usize) -> Vec<u8> {
     text_in(text, room, to_platform_text)
 }
 
-/// [`platform_text_in`] in what AE's Chinese version writes effects' names in: GB 2312 (AE
-/// 26.2.1 on macOS, asked with a plug-in of our own: all 358 names that are not ASCII are, few
-/// are UTF-8), which is part of code page 936. All of AE's 299 names can be written in it;
-/// `None` for a text that cannot (a plug-in's with a trade mark, say).
-pub(crate) fn chinese_text_in(text: &str, room: usize) -> Option<Vec<u8>> {
-    chinese(text)?;
-    Some(text_in(text, room, |text| {
-        chinese(text).unwrap_or_default()
-    }))
+/// The code pages the names of AE's Chinese version are written in, the first one that has every
+/// letter. On macOS GB 2312, which is part of 936 (AE 26.2.1, asked with a plug-in of our own:
+/// all 358 names that are not ASCII are, few are UTF-8; all of AE's 299 names can be written in
+/// it). On Windows the system's own, in which plug-ins read them: 936 on Chinese Windows, and
+/// UTF-8 where the user has turned that on for all languages.
+fn chinese_pages() -> [u32; 2] {
+    #[cfg(windows)]
+    // SAFETY: only asks.
+    let own = unsafe { windows_sys::Win32::Globalization::GetACP() };
+    #[cfg(not(windows))]
+    let own = SIMPLIFIED;
+    [own, SIMPLIFIED]
+}
+
+/// Simplified Chinese (GBK).
+const SIMPLIFIED: u32 = 936;
+
+/// [`platform_text_in`] for a name in Chinese, in the first of `pages` that has every letter of
+/// it; `None`: none has (a plug-in's name with a trade mark, say).
+fn chinese_text_in(text: &str, room: usize, pages: &[u32]) -> Option<Vec<u8>> {
+    let page = *pages.iter().find(|page| chinese(text, **page).is_some())?;
+    let letter = |text: &str| chinese(text, page).unwrap_or_default();
+    Some(text_in(text, room, letter))
 }
 
 /// The name (`which` 1) or category (2) of the effect `names` for a plug-in that reads AE's
@@ -7425,9 +7439,13 @@ pub(crate) fn chinese_text_in(text: &str, room: usize) -> Option<Vec<u8>> {
 /// match name instead, as a whole; a category, and a match name that cannot be written either, is
 /// what it has of ASCII (the match name would be a category of its own for each effect).
 pub(crate) fn chinese_name(names: &[String; 3], which: usize, room: usize) -> Vec<u8> {
+    chinese_name_in(names, which, room, &chinese_pages())
+}
+
+fn chinese_name_in(names: &[String; 3], which: usize, room: usize, pages: &[u32]) -> Vec<u8> {
     let match_name = (which == 1).then_some(&names[0]);
     let mut whole = std::iter::once(&names[which]).chain(match_name);
-    let written = whole.find_map(|name| chinese_text_in(name, room));
+    let written = whole.find_map(|name| chinese_text_in(name, room, pages));
     written.unwrap_or_else(|| {
         let ascii = |c: &char| c.is_ascii() && *c != '?';
         let plain: String = names[which].chars().filter(ascii).collect();
@@ -7435,8 +7453,9 @@ pub(crate) fn chinese_name(names: &[String; 3], which: usize, room: usize) -> Ve
     })
 }
 
+/// `text` in the code page `page` of Windows', if that has every letter of it.
 #[cfg(windows)]
-fn chinese(text: &str) -> Option<Vec<u8>> {
+fn chinese(text: &str, page: u32) -> Option<Vec<u8>> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn WideCharToMultiByte(
@@ -7450,22 +7469,32 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
             used_default: *mut i32,
         ) -> i32;
     }
-    const SIMPLIFIED: u32 = 936;
     /// No letter that only looks alike.
     const NO_BEST_FIT: u32 = 0x400;
+    if page == 65001 {
+        return Some(text.as_bytes().to_vec());
+    }
     let wide: Vec<u16> = text.encode_utf16().collect();
-    let (mut out, mut lost) = (vec![0u8; wide.len() * 2], 0);
+    let (mut out, mut lost) = (vec![0u8; wide.len() * 4], 0);
+    // (GB 18030 has every letter, and takes neither the flag nor the question.)
+    let whole = page == 54936;
+    let flags = if whole { 0 } else { NO_BEST_FIT };
+    let used_default = if whole {
+        std::ptr::null_mut()
+    } else {
+        &raw mut lost
+    };
     // SAFETY: as many units and bytes as is said; no default letter, and an out value.
     let used = unsafe {
         WideCharToMultiByte(
-            SIMPLIFIED,
-            NO_BEST_FIT,
+            page,
+            flags,
             wide.as_ptr(),
             wide.len() as i32,
             out.as_mut_ptr(),
             out.len() as i32,
             std::ptr::null(),
-            &mut lost,
+            used_default,
         )
     };
     out.truncate(usize::try_from(used).ok()?);
@@ -7473,12 +7502,12 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn chinese(text: &str) -> Option<Vec<u8>> {
+fn chinese(text: &str, _: u32) -> Option<Vec<u8>> {
     text.is_ascii().then(|| text.as_bytes().to_vec())
 }
 
 #[cfg(target_os = "macos")]
-fn chinese(text: &str) -> Option<Vec<u8>> {
+fn chinese(text: &str, _: u32) -> Option<Vec<u8>> {
     #[repr(C)]
     struct Range {
         location: isize,
@@ -7508,7 +7537,7 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
     }
     const UTF8: u32 = 0x0800_0100;
     /// Apple's own: GB 2312 and a few letters. FX Console reads the names as this.
-    const SIMPLIFIED: u32 = 25;
+    const APPLES: u32 = 25;
     let (mut out, mut used) = (vec![0; text.len() * 2], 0);
     // SAFETY: a string of these bytes, asked for as many as `out` has room for, let go. With no
     // letter to put instead it stops at the first that cannot be written.
@@ -7521,7 +7550,7 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
         let (length, room) = (CFStringGetLength(made), out.len() as isize);
         let location = 0;
         let (all, at) = (Range { location, length }, out.as_mut_ptr());
-        let written = CFStringGetBytes(made, all, SIMPLIFIED, 0, 0, at, room, &mut used);
+        let written = CFStringGetBytes(made, all, APPLES, 0, 0, at, room, &mut used);
         CFRelease(made);
         written == length
     };
@@ -7529,7 +7558,7 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
     whole.then_some(out)
 }
 
-fn text_in(text: &str, room: usize, encode: fn(&str) -> Vec<u8>) -> Vec<u8> {
+fn text_in(text: &str, room: usize, encode: impl Fn(&str) -> Vec<u8>) -> Vec<u8> {
     let mut bytes = Vec::new();
     for c in text.chars() {
         let c = encode(c.encode_utf8(&mut [0; 4]));
@@ -11176,11 +11205,11 @@ pub(crate) mod tests {
         // (模糊 as AE's Chinese version has it.)
         #[cfg(any(windows, target_os = "macos"))]
         {
-            let said = |text, room| chinese_text_in(text, room).unwrap();
+            let said = |text, room| chinese_text_in(text, room, &[936]).unwrap();
             assert_eq!(said("CC \u{6a21}\u{7cca}", 48), b"CC \xc4\xa3\xba\xfd\0");
             assert_eq!(said("\u{6a21}\u{7cca}", 4), b"\xc4\xa3\0");
             // (Never with a question mark.)
-            assert_eq!(chinese_text_in("Gl\u{f6}w", 48), None);
+            assert_eq!(chinese_text_in("Gl\u{f6}w", 48, &[936]), None);
         }
         let name = "é".repeat(20);
         let said = platform_text_in(&name, 32);
@@ -11194,7 +11223,7 @@ pub(crate) mod tests {
     #[cfg(any(windows, target_os = "macos"))]
     fn names_that_cannot_be_written_have_no_question_mark() {
         let names = |of: [&str; 3]| of.map(str::to_owned);
-        let said = |of, which| chinese_name(&names(of), which, 48);
+        let said = |of, which| chinese_name_in(&names(of), which, 48, &[936]);
         let blur = ["ADBE Blur", "\u{6a21}\u{7cca}", "\u{6a21}\u{7cca}"];
         assert_eq!(said(blur, 1), b"\xc4\xa3\xba\xfd\0");
         assert_eq!(said(blur, 2), b"\xc4\xa3\xba\xfd\0");
@@ -11204,6 +11233,38 @@ pub(crate) mod tests {
         let none = ["MKR Gl\u{f6}w", "Gl\u{f6}w 2", ""];
         assert_eq!(said(none, 1), b"Glw 2\0");
         assert_eq!(said(none, 2), b"\0");
+    }
+
+    /// On Windows a plug-in reads the names in the system's code page: that is GBK on Chinese
+    /// Windows, UTF-8 where "Beta: Use Unicode UTF-8" is on, GB 18030 where somebody chose that.
+    /// (The name of a user's report, who saw "Cineon", a Hebrew letter and question marks.)
+    #[test]
+    #[cfg(windows)]
+    fn chinese_names_are_in_the_systems_code_page() {
+        let names = [
+            "ADBE Cineon Converter2",
+            "Cineon \u{8f6c}\u{6362}\u{5668}",
+            "",
+        ];
+        let names = names.map(str::to_owned);
+        let said = |page, room| chinese_name_in(&names, 1, room, &[page, SIMPLIFIED]);
+        let gbk = b"Cineon \xd7\xaa\xbb\xbb\xc6\xf7\0";
+        assert_eq!(said(936, 48), gbk);
+        assert_eq!(said(54936, 48), gbk);
+        assert_eq!(said(65001, 48), [names[1].as_bytes(), b"\0"].concat());
+        // (No half of a letter at the end.)
+        assert_eq!(said(65001, 15), "Cineon \u{8f6c}\u{6362}\0".as_bytes());
+        // One that has no Chinese: as it was before.
+        assert_eq!(said(1252, 48), gbk);
+        let glow = ["MKR Glow", "Gl\u{f6}w\u{2122}", "M\u{f6}ker FX"].map(str::to_owned);
+        let western = chinese_name_in(&glow, 1, 48, &[1252, SIMPLIFIED]);
+        assert_eq!(western, b"Gl\xf6w\x99\0");
+        let all = chinese_name_in(&glow, 1, 48, &[54936, SIMPLIFIED]);
+        assert_eq!(decoded(&all[..all.len() - 1], 54936), glow[1]);
+        // What the system has, and the names of layers, comps and the like with it.
+        assert_eq!(chinese_pages()[1], SIMPLIFIED);
+        let own = chinese_pages()[0];
+        assert_eq!(to_platform_text(&names[1]), encoded(&names[1], own));
     }
 
     /// A handle of nothing has no address, and grows and goes like others.
