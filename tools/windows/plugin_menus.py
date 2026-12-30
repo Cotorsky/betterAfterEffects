@@ -39,6 +39,7 @@ for (var i = 1; i <= c.numLayers; i++) o.push(c.layer(i).name + " " + (c.layer(i
 # (BAE's own Quick Search has the same key as the plug-in's window, and keeps it to itself.)
 SETTINGS = {"previews.cache_frames_when_idle": False, "previews.quick_search_by_bae": False}
 
+
 def says_what_it_is(file):
     """Gives the library the resource by which AE knows a general plug-in and where it begins."""
     text = lambda s: bytes([len(s)]) + s.encode()  # noqa: E731
