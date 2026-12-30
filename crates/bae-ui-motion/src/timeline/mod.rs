@@ -94,8 +94,11 @@ const SW: f32 = 15.0;
 const MAX_EXPR_LINES: usize = 30;
 /// Left inset of the Parent & Link title and pick whip.
 const PARENT_PAD: f32 = 6.0;
-/// Left padding of the time graph so frame 0 is not on the edge.
-const PAD: f32 = 8.0;
+/// What the time graph leaves free before the first frame it shows and after the last (AE
+/// 26.2.1). Scrolled away from the comp's ends, the layers' bars go over it to the line.
+const PAD: f32 = 7.0;
+/// The line between the layers and the time graph.
+const LINE: f32 = 1.0;
 /// AE draws a waveform four rows high.
 const WAVEFORM_ROWS: usize = 4;
 
@@ -1828,7 +1831,7 @@ impl TimelinePanel {
         let full = ui.available_rect_before_wrap();
         ui.painter().rect_filled(full, 0.0, color::PANEL);
 
-        let graph_left = full.left() + cols.viewport + 2.0;
+        let graph_left = full.left() + cols.viewport + LINE;
         // AE: the time graph ends before the comp marker bin, so that nothing of the comp's
         // last frame is under it.
         let graph_right = full.right() - markers::BIN_WIDTH;
@@ -1907,7 +1910,6 @@ impl TimelinePanel {
         }
         #[cfg(test)]
         {
-            self.last_axis = Some(axis);
             self.last_cols = Some((cols.clone(), full.min + vec2(0.0, HEAD_H + COLS_H)));
             self.last_keys.clear();
             self.last_modes.clear();
@@ -1946,7 +1948,11 @@ impl TimelinePanel {
             pos2(graph_right, body.bottom()),
         );
 
-        self.follow_ruler(ui, cx, &session, &info, &axis);
+        self.follow_ruler(ui, cx, &session, &info, &mut axis);
+        #[cfg(test)]
+        {
+            self.last_axis = Some(axis);
+        }
         // While a preview runs the indicator stays, and `now` is the picture shown.
         let (now, indicator, preview) = {
             let s = session.lock();
@@ -2081,7 +2087,7 @@ impl TimelinePanel {
         let scrolled = area.show_rows(&mut child, ROW_H, rows.len(), |ui, range| {
             let mut outline = ui.new_child(egui::UiBuilder::new().id_salt("outline_rows"));
             let mut clip = ui.clip_rect();
-            clip.max.x = clip.max.x.min(graph_left - 2.0);
+            clip.max.x = clip.max.x.min(graph_left - LINE);
             outline.set_clip_rect(clip);
             let visible_end = range.end;
             for i in range {
