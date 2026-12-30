@@ -1611,8 +1611,9 @@ unsafe extern "C" fn stream_type(
     }
 }
 
-/// The marker of stream `h` at `t`, as AEGP_StreamSuite2 and before have one: the last one
-/// until then, before all of them the first (AE 26.2.1).
+/// The marker of stream `h` at `t`: the last one until then, before all of them the first, and
+/// an empty one where there are none (AE 26.2.1, every version of the suite, of layers and
+/// comps, while it renders and while the user changes something).
 ///
 /// # Safety
 /// Called on the plug-in's handle, in a command or an idle hook.
@@ -1626,9 +1627,31 @@ unsafe fn held_marker(
     let seconds = |t: &ae::A_Time| f64::from(t.value) / f64::from(t.scale.max(1));
     let begun = |m: &Marker| seconds(&marks.time(m, mode)) <= seconds(t) + 1e-6;
     let at = marks.markers.iter().rposition(begun).unwrap_or(0);
-    match at < marks.markers.len() {
-        true => Ok(marks.markers.swap_remove(at)),
-        false => Err(crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err)),
+    Ok(match at < marks.markers.len() {
+        true => marks.markers.swap_remove(at),
+        false => Marker {
+            duration: [0, 1],
+            ..Marker::default()
+        },
+    })
+}
+
+/// [`held_marker`] of a layer's markers as a property of its tree.
+///
+/// # Safety
+/// As there.
+unsafe fn held_marker_of(
+    layer: u32,
+    mode: ae::AEGP_LTimeMode,
+    t: &ae::A_Time,
+) -> Result<Marker, ae::A_Err> {
+    let which = MARKER;
+    let h = new_stream(StreamRef::Layer { layer, which });
+    // SAFETY: the handle just made; as the caller says.
+    unsafe {
+        let marker = held_marker(h, mode, t);
+        dispose_stream(h);
+        marker
     }
 }
 
@@ -1651,27 +1674,26 @@ unsafe extern "C" fn new_value<const OLD: bool>(
     ) else {
         return bad();
     };
-    // Markers have a value at their keyframes only, but in the old versions.
+    let mut held = |marker: Result<Marker, ae::A_Err>| match marker {
+        Ok(m) => {
+            let marker = match OLD {
+                true => super::markers::old_marker(&m).cast(),
+                false => super::markers::new_marker(m),
+            };
+            *out = ae::AEGP_StreamValue2 {
+                streamH: h,
+                val: ae::AEGP_StreamVal2 { markerP: marker },
+            };
+            ok()
+        }
+        Err(e) => e,
+    };
     if matches!(
         s,
         StreamRef::Layer { which: MARKER, .. } | StreamRef::CompMarkers { .. }
     ) {
-        if OLD {
-            // SAFETY: the plug-in's handle, in a command or idle hook.
-            return match unsafe { held_marker(h, mode, t) } {
-                Ok(m) => {
-                    *out = ae::AEGP_StreamValue2 {
-                        streamH: h,
-                        val: ae::AEGP_StreamVal2 {
-                            markerP: super::markers::old_marker(&m).cast(),
-                        },
-                    };
-                    ok()
-                }
-                Err(e) => e,
-            };
-        }
-        return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err);
+        // SAFETY: the plug-in's handle, in a command or idle hook.
+        return held(unsafe { held_marker(h, mode, t) });
     }
     let Some(frame) = frame else {
         return match idle_value(s, mode, t, pre_expression) {
@@ -1697,12 +1719,16 @@ unsafe extern "C" fn new_value<const OLD: bool>(
         };
         return ok();
     }
-    // Markers, gradients: a value that is no number. AE says error 3 for a layer's.
-    if let StreamRef::Tree { layer, index } = s
-        && let Some(e) = super::dynamic::entry(frame, layer, index)
-        && matches!(e.kind, StreamKind::NoData | StreamKind::Marker)
-    {
-        return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err);
+    if let StreamRef::Tree { layer, index } = s {
+        match super::dynamic::entry(frame, layer, index).map(|e| e.kind) {
+            // SAFETY: in a command or idle hook.
+            Some(StreamKind::Marker) => return held(unsafe { held_marker_of(layer, mode, t) }),
+            // Gradients: a value that is no number.
+            Some(StreamKind::NoData) => {
+                return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err);
+            }
+            _ => {}
+        }
     }
     match value_at(frame, s, mode, t, pre_expression != 0) {
         Ok(val) => {
@@ -1733,10 +1759,17 @@ unsafe extern "C" fn dispose_value(value: *mut ae::AEGP_StreamValue2) -> ae::A_E
         // (Empty, as `new_value` gives it.)
         return ok();
     }
-    if matches!(
-        s,
-        Some(StreamRef::Layer { which: MARKER, .. } | StreamRef::CompMarkers { .. })
-    ) {
+    let of_tree = |layer, index| {
+        // SAFETY: called while the plug-in runs a command.
+        let entry = unsafe { frame() }.and_then(|f| super::dynamic::entry(f, layer, index));
+        entry.is_some_and(|e| e.kind == StreamKind::Marker)
+    };
+    let marker = match s {
+        Some(StreamRef::Layer { which: MARKER, .. } | StreamRef::CompMarkers { .. }) => true,
+        Some(StreamRef::Tree { layer, index }) => of_tree(layer, index),
+        _ => false,
+    };
+    if marker {
         // SAFETY: a marker value's member is `markerP`; one that is none is left alone.
         unsafe {
             if !super::markers::free(v.val.markerP) {
@@ -2310,6 +2343,31 @@ pub(super) mod tests {
         // SAFETY: a live stream and an out value, in a command.
         assert_eq!(unsafe { is_timevarying(h, &mut out) }, ok());
         out == 1
+    }
+
+    /// The comments of the marker that stream `h` has at `seconds` of its layer: in this version
+    /// of the suite, and in the old ones.
+    pub(in crate::aegp) fn marker_at(h: ae::AEGP_StreamRefH, seconds: f64) -> [String; 2] {
+        let mode = ae::AEGP_LTimeMode_LayerTime as ae::AEGP_LTimeMode;
+        let at = ae::A_Time {
+            value: (seconds * 100.0).round() as _,
+            scale: 100,
+        };
+        // SAFETY: a live stream and out values; the values are what they are asked for as.
+        unsafe {
+            let mut v: ae::AEGP_StreamValue2 = std::mem::zeroed();
+            assert_eq!(new_value::<false>(0, h, mode, &at, 0, &mut v), ok());
+            let marker = crate::aegp::markers::marker(v.val.markerP);
+            let now = marker.unwrap().texts[0].clone();
+            assert_eq!(dispose_value(&mut v), ok());
+            assert!(v.val.markerP.is_null());
+            assert_eq!(new_value::<true>(0, h, mode, &at, 0, &mut v), ok());
+            let old: ae::AEGP_MarkerValH = v.val.markerP.cast();
+            let text = std::ffi::CStr::from_ptr((**old).nameAC.as_ptr());
+            let old = text.to_string_lossy().into_owned();
+            assert_eq!(dispose_value(&mut v), ok());
+            [now, old]
+        }
     }
 
     /// Layer 1's stream `which`, three numbers, at `seconds`.
