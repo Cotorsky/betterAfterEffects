@@ -4822,6 +4822,50 @@ mod tests {
     }
 
     #[test]
+    fn rectangular_templates_keep_the_legacy_library_readable() {
+        #[derive(serde::Deserialize)]
+        enum LegacyResolution {
+            Full,
+            Third,
+        }
+        #[derive(serde::Deserialize)]
+        struct LegacyRender {
+            resolution: LegacyResolution,
+        }
+        #[derive(serde::Deserialize)]
+        struct LegacyLibrary {
+            render: std::collections::BTreeMap<String, LegacyRender>,
+        }
+
+        let comp = comp_info("/comps/a", "A");
+        let mut queue = RenderQueue::default();
+        let id = queue.add(&comp, Path::new("output"));
+        let item = queue.item_mut(id).unwrap();
+        let mut library = Library::default();
+        item.resolution = QueueResolution::Third;
+        library
+            .render
+            .insert("old".into(), templates::Render::capture(item));
+        item.resolution = QueueResolution::Custom([2, 3]);
+        item.depth = Some(32);
+        library
+            .render
+            .insert("new".into(), templates::Render::capture(item));
+        let data = serde_json::to_string(&library).unwrap();
+        let legacy: LegacyLibrary = serde_json::from_str(&data).unwrap();
+        assert!(matches!(
+            legacy.render["old"].resolution,
+            LegacyResolution::Third
+        ));
+        assert!(matches!(
+            legacy.render["new"].resolution,
+            LegacyResolution::Full
+        ));
+        let restored: Library = serde_json::from_str(&data).unwrap();
+        assert_eq!(library.render, restored.render);
+    }
+
+    #[test]
     fn user_templates_round_trip_and_apply_to_another_composition() {
         let source = comp_info("/comps/a", "A");
         let mut target = comp_info("/comps/b", "B");
