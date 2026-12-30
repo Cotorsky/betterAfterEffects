@@ -51,6 +51,10 @@ pub(super) enum Control {
     /// find that out; whether there is a tint.
     GammaOn,
     Tinted,
+    /// The first one's: what of the mask layer counts (its alpha, or its luminance), and
+    /// whether what it has none of glows.
+    MaskBy,
+    MaskInverted,
 }
 
 use Holds::{Layer, Menu, Number, Switch};
@@ -203,6 +207,13 @@ const FIRST_CONTROLS: &[Known<Control>] = &[
     is(Control::Threshold, 4, "Threshold", Number),
     is(Control::Soft, 5, "Threshold Smooth", Number),
     is(Control::MaskLayer, 56, "Layer", Layer),
+    is(
+        Control::MaskBy,
+        57,
+        "Mode",
+        Menu(&[&["Alpha", "Luminance"]]),
+    ),
+    is(Control::MaskInverted, 59, "Invert", Switch),
     is(Control::Blend, 8, "Blend Mode", Menu(&[&["Screen", "Add"]])),
     is(Control::AutoGamma, 43, "Auto Detect Gamma", Switch),
     is(Control::GammaOn, 9, "Gamma Correction", Switch),
@@ -240,6 +251,7 @@ const FIRST_CONTROLS: &[Known<Control>] = &[
 fn meaning(control: Control, text: &str) -> Option<i64> {
     let texts: &[(&str, i64)] = match control {
         Control::Mode => &[("Exponential", 1)],
+        Control::MaskBy => &[("Alpha", 1), ("Luminance", 2)],
         Control::Blend => &[("Screen", 1), ("Add", 2)],
         // (1.0.2 calls the first one so, and has Saturation too.)
         Control::By => &[
@@ -323,9 +335,6 @@ const NO_MATTER: &[(u32, &str)] = &[
 /// what it shows of itself. (Checked against 1.6.8: the picture stays as it is, but for the
 /// noise and for steps so few that they show.)
 const FIRST_NO_MATTER: &[(u32, &str)] = &[
-    // For a mask layer.
-    (57, "Mode"),
-    (59, "Invert"),
     // Kept for old projects.
     (35, "Smooth Blending"),
     (11, "Spread"),
@@ -483,6 +492,8 @@ impl Controls {
                     let drawn = numbers.iter().map(Option::is_some).collect();
                     decide.push((p.id, Decides::Menu(drawn)));
                 }
+                // (The first one's is drawn.)
+                (Some((Control::MaskLayer, _)), _) if first => {}
                 (Some((_, Layer)), _) if p.flags.default_ref != OWN_LAYER => {
                     decide.push((p.id, Decides::NoLayer));
                 }
@@ -509,6 +520,11 @@ impl Controls {
             first,
             glows_at_none: !first || version < [Some(1), Some(5), Some(7)],
         })
+    }
+
+    /// The number of `control`, if this version has it.
+    pub fn id(&self, control: Control) -> Option<u32> {
+        self.place(control).map(|found| found.id)
     }
 
     fn place(&self, control: Control) -> Option<&Found> {
@@ -680,7 +696,6 @@ pub(super) mod tests {
         // (Its picture is the second in the menu.)
         params.iter_mut().find(|p| p.id == 23).unwrap().default = Some(Value::Int(2));
         params.extend([
-            menu(57, "Mode", &["Alpha", "Luminance"], 1),
             slider(11, "Spread", 33.0),
             slider(19, "Downsample", 80.0),
             param(
@@ -735,7 +750,8 @@ pub(super) mod tests {
                 (19, Value::Float(50.0), true),
                 (33, Value::Float(500.0), true),
                 (55, Value::Int(4), true),
-                (56, layer.clone(), false),
+                (56, layer.clone(), true),
+                (59, Value::Bool(true), true),
             ] {
                 assert_eq!(glow.draws(&[(id, value)], &[]), drawn, "{id}");
             }

@@ -30,7 +30,9 @@ struct Glow {
     tone: vec4<f32>,
     // Texels of the finer level in one of the coarser, each way (xy).
     ratio: vec4<f32>,
-    // On each side: the weight of each channel, and how far.
+    // On each side: the weight of each channel, and how far. Where the picture is read, of the
+    // layer that masks it: its texels to a pixel (xy) and where the first is on it (zw); where
+    // it is in texture C; whether its alpha is straight (x), or none (y).
     taps: array<vec4<f32>, 24>,
 }
 
@@ -47,6 +49,9 @@ const CUT: u32 = 8u;
 const LUMINANCE: u32 = 16u;
 const INPUT: u32 = 32u;
 const FIRST: u32 = 64u;
+const MASKED: u32 = 128u;
+const BY_LIGHT: u32 = 256u;
+const INVERTED: u32 = 512u;
 
 fn has(flag: u32) -> bool {
     return (u.origin.w & flag) != 0u;
@@ -84,12 +89,31 @@ fn light(c: vec4<f32>) -> vec3<f32> {
     return min(powers(rgb, u.values.x), vec3(select(HUGE, 1.0, has(SCREEN))));
 }
 
+// How much of pixel `q` of texture A the mask layer (texture C) lets glow.
+fn masked(q: vec2<i32>) -> f32 {
+    let p = (vec2<f32>(q + u.a.xy) + 0.5) * u.taps[0].xy + u.taps[0].zw;
+    let size = u.taps[1].zw;
+    var m = 0.0;
+    if all(p > vec2(0.0)) && all(p < size) {
+        let at = clamp(p, vec2(0.5), size - 0.5) + u.taps[1].xy;
+        let c = textureSampleLevel(tex_c, linear_clamp, at / vec2<f32>(textureDimensions(tex_c)), 0.0);
+        let a = select(c.a, 1.0, u.taps[2].y > 0.5);
+        m = a;
+        if has(BY_LIGHT) {
+            m = dot(c.rgb, vec3(0.299, 0.587, 0.114)) * select(1.0, a, u.taps[2].x > 0.5);
+        }
+    }
+    m = clamp(m, 0.0, 1.0);
+    return select(m, 1.0 - m, has(INVERTED));
+}
+
 // Pixel `q` of texture A, nothing around it.
 fn pixel(q: vec2<i32>) -> vec4<f32> {
     if any(q < vec2(0)) || any(q >= u.a.zw) { return vec4(0.0); }
     var c = textureLoad(tex_a, vec2<u32>(q) + u.origin.xy, 0);
     if u.origin.z == 2u { c.a = 1.0; }
     if u.origin.z == 1u { c = vec4(c.rgb * c.a, c.a); }
+    if has(MASKED) { c *= masked(q); }
     return c;
 }
 
@@ -292,9 +316,9 @@ fn between(p: vec2<f32>) -> vec3<f32> {
     return mix(up, down, f.y).rgb;
 }
 
-// Pixel `q` of the picture (`c`) with its channels moved.
-fn parted(q: vec2<i32>, c: vec3<f32>) -> vec3<f32> {
-    if all(u.along.xyz == vec3(0.0)) && all(u.outer.xyz == vec3(0.0)) { return c; }
+// What glows at pixel `q` of the picture: with its channels moved.
+fn parted(q: vec2<i32>) -> vec3<f32> {
+    if all(u.along.xyz == vec3(0.0)) && all(u.outer.xyz == vec3(0.0)) { return pixel(q).rgb; }
     let p = vec2<f32>(q);
     return vec3(
         between(p - vec2(u.along.x, u.outer.x)).r,
@@ -335,7 +359,7 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
         if u.origin.z == 1u { c = vec4(c.rgb * c.a, c.a); }
     }
     if has(INPUT) {
-        if has(FIRST) { c = vec4(parted(q, c.rgb), c.a); }
+        if has(FIRST) { c = vec4(parted(q), c.a); }
         var on = vec3(1.0);
         if has(CUT) { on = passed(c.rgb); }
         textureStore(out, id.xy, fx_stored(vec4(c.rgb * on, 1.0), u32(u.tone.w)));
@@ -344,7 +368,7 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
     let opacity = u.values.w;
     let under = c.rgb * opacity;
     var over = max(enlarged(t), vec3(0.0));
-    if u.weight.x > 0.0 { over = joined(light(vec4(parted(q, c.rgb), c.a)), u.weight.xxx, over); }
+    if u.weight.x > 0.0 { over = joined(light(vec4(parted(q), 1.0)), u.weight.xxx, over); }
     over *= u.values.y;
     if u.tone.x > 0.0 && !has(FIRST) { over = tinted(over); }
     if u.tone.y > 0.0 { over = mix(over, toned(over), u.tone.z); }

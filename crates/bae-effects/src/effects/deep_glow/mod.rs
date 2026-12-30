@@ -14,13 +14,13 @@ use std::sync::Arc;
 
 use bae_gpu::wgpu;
 use bae_model::{EffectDef, Value};
-use bae_render::effect::{DEEP_GLOW_ID, ParameterKeys};
+use bae_render::effect::{DEEP_GLOW_ID, LayerDependency, ParameterKeys};
 use bae_render::{
     Effect, EffectParams, EncodeContext, GpuImage, IRect, ImageAlpha, RenderEffect, RenderError,
     Store,
 };
 
-use crate::effects::image_grid;
+use crate::effects::{image_grid, layer_input};
 use crate::gpu::{
     self, Binding, Kernel, KernelKey, KernelSource, Resource, Runtime, UniformWriter,
 };
@@ -123,6 +123,11 @@ struct Look {
     /// It is the first Deep Glow's: a tint is laid on the glow's numbers, not on its light, and
     /// what glows is shown with its channels moved.
     first: bool,
+    /// The first one's mask: only what this layer covers glows; or what is light on it, or what
+    /// it leaves.
+    mask: Option<LayerDependency>,
+    mask_by_light: bool,
+    mask_inverted: bool,
     /// Shows what glows, without the glow.
     input_view: bool,
     /// How the result is written.
@@ -179,7 +184,10 @@ impl Glow {
             // (Pixels, or a part of the layer's width and height.)
             let by = match first {
                 true => {
-                    let all = params.input_all.unwrap_or(input);
+                    let all = match params.layer_bounds.is_empty() {
+                        true => params.input_all.unwrap_or(input),
+                        false => image_grid::layer_rect(params),
+                    };
                     let size = [all.width(), all.height()];
                     size.map(|v| f64::from(v) / params.scale * part(C::MovedPart, 0.0))
                 }
@@ -234,6 +242,10 @@ impl Glow {
                 choice(C::Quality, 2) as usize
             },
             first,
+            mask: (controls.filter(|_| first))
+                .and_then(|all| layer_input::dependency(params, all.id(C::MaskLayer)?, false)),
+            mask_by_light: choice(C::MaskBy, 1) == 2,
+            mask_inverted: on(C::MaskInverted, false),
             input_view: choice(C::View, 1) == 2,
             store: params.store(),
         }
@@ -503,6 +515,47 @@ const CUT: u32 = 8;
 const LUMINANCE: u32 = 16;
 const INPUT: u32 = 32;
 const FIRST: u32 = 64;
+const MASKED: u32 = 128;
+const BY_LIGHT: u32 = 256;
+const INVERTED: u32 = 512;
+
+/// The layer that says what glows, on the picture.
+struct Matte {
+    image: GpuImage,
+    /// Its texels to one of the picture's, and where the picture's first is on it.
+    place: [f32; 4],
+}
+
+impl Matte {
+    /// `texel`: how many pixels of the layer one of the picture's is. Both layers' pixels are
+    /// counted from their first, wherever they are in the comp.
+    fn of(image: &GpuImage, texel: f64) -> Self {
+        let step = texel / image.pixel_scale;
+        let first = |v: i32| (-f64::from(v) / image.pixel_scale) as f32;
+        Self {
+            place: [
+                step as f32,
+                step as f32,
+                first(image.rect.x0),
+                first(image.rect.y0),
+            ],
+            image: image.clone(),
+        }
+    }
+
+    /// Where it is in its texture, and how its alpha is kept, for the shader.
+    fn rows(&self) -> [[f32; 4]; 3] {
+        let [width, height] = self.image.texel_size();
+        let [x, y] = self.image.origin;
+        let straight = f32::from(u8::from(self.image.alpha == ImageAlpha::Straight));
+        let opaque = f32::from(u8::from(self.image.alpha == ImageAlpha::Opaque));
+        [
+            self.place,
+            [x as f32, y as f32, width as f32, height as f32],
+            [straight, opaque, 0.0, 0.0],
+        ]
+    }
+}
 
 impl TargetEffect for Glow {
     fn encode(
@@ -513,6 +566,8 @@ impl TargetEffect for Glow {
         output_roi: IRect,
     ) -> Result<GpuImage, RenderError> {
         let look = self.look(params, input.rect);
+        let mask = look.mask.as_ref();
+        let mask = mask.and_then(|mask| target.effect_layer(mask).cloned());
         let grid = image_grid::grid_scale(params, input);
         // At a lower resolution footage still comes with all its pixels: the light of
         // small bright things is not the light of what is left of them.
@@ -533,13 +588,15 @@ impl TargetEffect for Glow {
             let high = |v: i32| (f64::from(v) * grid / texel).ceil() as i32;
             let r = output_roi;
             let roi = IRect::new(low(r.x0), low(r.y0), high(r.x1), high(r.y1));
-            let mut out = glow(target, &look, 1.0 / texel, &local, roi)?;
+            let mask = mask.map(|image| Matte::of(&image, texel));
+            let mut out = glow(target, &look, 1.0 / texel, &local, mask, roi)?;
             out.rect = image_grid::pixel_rect(out.rect, texel);
             out.pixel_scale = texel;
             return Ok(out);
         }
+        let mask = mask.map(|image| Matte::of(&image, grid));
         in_texel_space(target, params, input, output_roi, |target, input, roi| {
-            glow(target, &look, params.scale, input, roi)
+            glow(target, &look, params.scale, input, mask, roi)
         })
     }
 }
@@ -549,6 +606,7 @@ fn glow(
     look: &Look,
     scale: f64,
     input: &GpuImage,
+    mask: Option<Matte>,
     roi: IRect,
 ) -> Result<GpuImage, RenderError> {
     let rt = gpu::runtime(target.gpu());
@@ -564,6 +622,9 @@ fn glow(
         (LUMINANCE, look.luminance),
         (INPUT, look.input_view),
         (FIRST, look.first),
+        (MASKED, mask.is_some()),
+        (BY_LIGHT, look.mask_by_light),
+        (INVERTED, look.mask_inverted),
     ] {
         flags |= if on { flag } else { 0 };
     }
@@ -582,13 +643,16 @@ fn glow(
         ..Step::default()
     };
     let moved = [0, 1].map(|way| look.moved.map(|by| (by[way] * scale) as f32));
+    let rows = mask.as_ref().map(Matte::rows).unwrap_or_default();
+    let mask = mask.as_ref().map(|mask| &mask.image);
     let shifted = Step {
         along: moved[0],
         outer: moved[1],
+        taps: &rows,
         ..all
     };
     if look.input_view {
-        return passes.run(target, "compose", roi, [Some(input), None, None], &shifted);
+        return passes.run(target, "compose", roi, [Some(input), None, mask], &shifted);
     }
     let plan = weights::plan(look.radius * scale, look.quality);
     let n = plan.own.len();
@@ -640,7 +704,8 @@ fn glow(
             ratio: ratio(below),
             ..shifted
         };
-        let image = passes.run(target, entry, *rect, [Some(from), None, None], &step)?;
+        let of = if below == 0 { mask } else { None };
+        let image = passes.run(target, entry, *rect, [Some(from), None, of], &step)?;
         own.push(image);
     }
     let mut glow: Option<GpuImage> = None;
@@ -689,6 +754,7 @@ fn glow(
         // (The first one's tint has no second colour.)
         outer: if look.first { shifted.outer } else { outer },
         along: shifted.along,
+        taps: shifted.taps,
         tone: [
             look.tint as f32,
             look.tone as f32,
@@ -702,7 +768,7 @@ fn glow(
         target,
         "compose",
         roi,
-        [Some(input), glow.as_ref(), None],
+        [Some(input), glow.as_ref(), mask],
         &step,
     )
 }
@@ -710,6 +776,10 @@ fn glow(
 impl Effect for Glow {
     fn def(&self) -> &EffectDef {
         &self.def
+    }
+
+    fn layer_dependencies(&self, params: &EffectParams<'_>) -> Vec<LayerDependency> {
+        self.look(params, IRect::EMPTY).mask.into_iter().collect()
     }
 
     /// Around a shape or text there is nothing that glows.
