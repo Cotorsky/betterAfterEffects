@@ -53,13 +53,18 @@ pub fn layer_of_effect(effect: &PrimPath) -> Option<PrimPath> {
     (folder.name() == EFFECTS_FOLDER).then(|| folder.parent())?
 }
 
-/// The definition of `match_name` in `defs`.
-pub(crate) fn find_def(defs: &Registry<EffectDef>, match_name: &str) -> Option<Arc<EffectDef>> {
-    let name = bae_model::effect::registered_name(match_name);
-    defs.snapshot()
-        .iter()
-        .find(|e| e.item().match_name == name)
-        .map(|e| e.item().clone())
+/// The definition of `match_name` in `defs`, also by what an AE project has left
+/// of it ([`bae_model::effect::whole_name`]).
+pub fn find_def(defs: &Registry<EffectDef>, match_name: &str) -> Option<Arc<EffectDef>> {
+    let all = defs.snapshot();
+    let find = |name: &str| {
+        let found = all.iter().find(|e| e.item().match_name == name);
+        found.map(|e| e.item().clone())
+    };
+    find(bae_model::effect::registered_name(match_name)).or_else(|| {
+        let names = all.iter().map(|e| e.item().match_name.as_str());
+        find(bae_model::effect::whole_name(match_name, names)?)
+    })
 }
 
 fn require_effect(stage: &Stage, effect: &PrimPath) -> Result<PrimPath, CommandError> {
