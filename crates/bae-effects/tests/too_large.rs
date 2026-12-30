@@ -355,7 +355,8 @@ fn what_has_room_is_planned_as_ever() {
             let planned =
                 graph::build_in(&main, &request, sources, &library, Some(&mut frames), room)
                     .unwrap();
-            assert!(planned.coarse.is_empty(), "{what}");
+            let shows = room.side == SIDE && what.starts_with("tiles, all of them");
+            assert_eq!(planned.coarse.is_empty(), !shows, "{what}");
             let nodes = planned.nodes.iter();
             nodes.map(|n| (n.key, n.rect)).collect::<Vec<_>>()
         };
