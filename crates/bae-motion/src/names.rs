@@ -97,8 +97,6 @@ const ZH: &[(&str, &str)] = &[
     ("Wiggle Paths", "摆动路径"),
     ("Wiggle Transform", "摆动变换"),
     ("Zig Zag", "锯齿"),
-    // (What BAE called it before 0.2.12, after the menu's own word.)
-    ("Zig Zag", "Z 字形"),
     ("Animator", "动画制作工具"),
     // Pen-drawn shapes and masks.
     ("Shape", "形状"),
@@ -188,9 +186,6 @@ mod tests {
             english_default("修剪路径 1").as_deref(),
             Some("Trim Paths 1")
         );
-        for zig_zag in ["锯齿 2", "Z 字形 2"] {
-            assert_eq!(english_default(zig_zag).as_deref(), Some("Zig Zag 2"));
-        }
         assert_eq!(english_default("合成 3").as_deref(), Some("Comp 3"));
         assert_eq!(english_default("纯色 1").as_deref(), Some("Solid 1"));
         // Not a default name: the name stays.
