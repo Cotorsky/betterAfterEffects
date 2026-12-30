@@ -31,7 +31,7 @@ use crate::action::{ActionHandler, ActionInfo, Invocation, ids};
 use crate::dock::{Dock, DocumentTab, DocumentTabAction, Layout, PanelHost, PanelId, TabInfo};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
-use crate::keymap::{Chord, Keymap, KeymapBindings, KeymapOverrides};
+use crate::keymap::{Binding, Chord, Keymap, KeymapBindings, KeymapOverrides};
 use crate::panel::{Panel, PanelContext, PanelKind, PanelRequests, PanelSpawn};
 use crate::theme::{color, metrics};
 use crate::toolbar::Toolbar;
@@ -162,6 +162,8 @@ pub struct Workbench {
     extensions_gen: u64,
     active: String,
     keymap: Keymap,
+    /// What [`Self::without_keys`] was told.
+    without_keys: Vec<Invocation>,
     state: WorkbenchState,
     requests: PanelRequests,
     tool: usize,
@@ -279,6 +281,7 @@ impl Workbench {
                 cx.resources,
                 &mut self.requests,
             );
+            pcx.keymap = Some(&self.keymap);
             h.item().ui(ctx, &mut pcx);
         }
         self.apply_panel_requests(cx);
@@ -366,6 +369,7 @@ impl Workbench {
             extensions_gen: u64::MAX,
             active: String::new(),
             keymap: Keymap::default(),
+            without_keys: Vec::new(),
             state,
             requests: PanelRequests::default(),
             tool: 1,
@@ -668,6 +672,48 @@ impl Workbench {
             Some(overrides) => base.with_overrides(overrides),
             None => base,
         };
+        let without = &self.without_keys;
+        (self.keymap.bindings).retain(|b| !without.contains(&b.invocation()));
+    }
+
+    /// These commands have no keys for now, whatever they are bound to: what is switched off leaves
+    /// its keys to others. The shortcut editor has them all the same.
+    pub fn without_keys(&mut self, commands: Vec<Invocation>) {
+        if self.without_keys != commands {
+            self.without_keys = commands;
+            self.rebuild_keymap();
+        }
+    }
+
+    /// Gives a command the one key of its own ([`ids::BIND_KEY`]).
+    fn bind_key(&mut self, params: &serde_json::Value) {
+        let Some(action) = params["action"].as_str() else {
+            return;
+        };
+        let command = Invocation::with_params(action, params["params"].clone());
+        let chord = params["key"].as_str().and_then(|k| Chord::parse(k).ok());
+        let id = self.keymap_id();
+        let mut overrides = self.keymap_overrides(&id);
+        let of_it = |b: &Binding| b.invocation() == command;
+        let had: Vec<Chord> = (overrides.add.iter().filter(|b| of_it(b)))
+            .map(|b| b.chord)
+            .collect();
+        overrides.add.retain(|b| !of_it(b));
+        // What they did in some panel is done there again.
+        (overrides.remove).retain(|r| r.when.is_none() || !had.contains(&r.chord));
+        for b in self.extended_keymap(&id).bindings {
+            // What the key did does not come back in some panel, either.
+            let is_it = of_it(&b);
+            if is_it != (Some(b.chord) == chord) && (is_it || b.when.is_some()) {
+                overrides.unbind(b.chord, b.when);
+            }
+        }
+        if let Some(chord) = chord {
+            overrides.add.retain(|b| b.chord != chord);
+            overrides.bind(Binding::of(chord, action).params(command.params));
+        }
+        self.set_keymap_overrides(&id, overrides);
+        self.save_requested = true;
     }
 
     /// Keymap `id` with the modules' extensions, without the user's changes.
@@ -1442,12 +1488,16 @@ impl Workbench {
                     let id = self.keymap_id();
                     let mut overrides = self.keymap_overrides(&id);
                     overrides.bind(
-                        crate::keymap::Binding::new(key, ids::SWITCH_WORKSPACE)
+                        Binding::new(key, ids::SWITCH_WORKSPACE)
                             .params(serde_json::json!({"id":self.active})),
                     );
                     self.set_keymap_overrides(&id, overrides);
                     self.save_requested = true;
                 }
+                true
+            }
+            ids::BIND_KEY => {
+                self.bind_key(&inv.params);
                 true
             }
             ids::KEYBOARD_SHORTCUTS => {
@@ -1601,9 +1651,11 @@ fn reserved_while_typing(chord: &Chord, has_text: bool) -> bool {
     if chord.is_typing_key() || (has_text && chord.command && chord.alt) {
         return true;
     }
+    // (Ctrl+Space: an input method, or what an expression can go on with.)
     let editing = matches!(
         chord.key,
-        ArrowLeft
+        Space
+            | ArrowLeft
             | ArrowRight
             | ArrowUp
             | ArrowDown
