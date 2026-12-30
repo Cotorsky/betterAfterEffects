@@ -5989,10 +5989,11 @@ fn blend_mode_numbers_round_trip_without_changing_the_project_schema() {
     let result = fx.ok(r#"
         var c=app.project.items.addComp("Modes",100,100,1,1,24);
         var l=c.layers.addSolid([1,0,0],"Test",10,10,1), B=BlendingMode;
-        var initial=l.blendingMode, same=true, seen={};
+        var initial=l.blendingMode, same=true, seen={}, count=0;
         for(var key in B) {
             var n=B[key]; l.blendingMode=n;
             if(typeof n!=="number" || l.blendingMode!==n) same=false;
+            if (!seen[n]) count++;
             seen[n]=1;
         }
         l.blendingMode=5216;
@@ -6002,7 +6003,7 @@ fn blend_mode_numbers_round_trip_without_changing_the_project_schema() {
         l.blendingMode=B.MULTIPLY;
         try { l.blendingMode="unknown"; } catch(e) { refused++; }
         try { l.blendingMode=199; } catch(e) { refused++; }
-        [initial, same, Object.keys(seen).length, B.ADD, B.LINEAR_BURN, B.DARKER_COLOR, B.DIVIDE,
+        [initial, same, count, B.ADD, B.LINEAR_BURN, B.DARKER_COLOR, B.DIVIDE,
           B.SILHOUETE_ALPHA===B.SILHOUETTE_ALPHA, numeric, legacy, refused, l.blendingMode]
     "#);
     assert_eq!(
