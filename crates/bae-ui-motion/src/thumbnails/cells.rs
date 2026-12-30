@@ -715,6 +715,56 @@ mod tests {
     }
 
     #[test]
+    fn hovering_samples_ten_different_frames_and_reuses_the_strip() {
+        use bae_media::{
+            AlphaMode, CpuFrame, EncodeSettings, FrameRate, MediaEncoders, PixelFormat, VideoCodec,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("colors.mov");
+        let settings = EncodeSettings::new(&file, VideoCodec::Animation, 96, 54, FrameRate::FPS_30)
+            .with_alpha(AlphaMode::Straight);
+        let mut writer = MediaEncoders::builtin().create(&settings).unwrap();
+        for n in 0..30 {
+            writer
+                .push_frame(&CpuFrame {
+                    width: 96,
+                    height: 54,
+                    format: PixelFormat::Rgba8,
+                    data: [n * 8, 64, 200, 255].repeat(96 * 54),
+                    alpha: AlphaMode::Straight,
+                    pixel_aspect: settings.pixel_aspect,
+                    color: settings.color.clone(),
+                })
+                .unwrap();
+        }
+        writer.finish().unwrap();
+        let cells = Cells::default();
+        cells.cache.set(dir.path().to_path_buf()).unwrap();
+        let video = Video {
+            item: PrimPath::new("/assets/colors").unwrap(),
+            file: file.clone(),
+            key: 5,
+            ctx: Context::default(),
+        };
+        let sample = || {
+            cells.moments(&video, &|| true);
+            let mut reds = [0; MOMENTS];
+            let mut ready = cells.made.lock().unwrap();
+            assert_eq!(ready.len(), MOMENTS);
+            for made in ready.drain(..) {
+                let What::Moment(index, image) = made.what else {
+                    panic!("expected a video frame")
+                };
+                reds[index] = image.rgba[0];
+            }
+            assert!(reds.windows(2).all(|pair| pair[0] < pair[1]), "{reds:?}");
+        };
+        sample();
+        std::fs::write(&file, b"invalid movie").unwrap();
+        sample();
+    }
+
+    #[test]
     fn the_pictures_of_a_video_are_one_on_the_disk() {
         let all: Vec<Small> = (0..MOMENTS as u8).map(small).collect();
         let joined = join(&all).unwrap();
