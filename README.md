@@ -23,7 +23,7 @@
 <p align="center"><sub>BAE 是 BetterEffects 的简称。兼容 After Effects 工程。BAE 是独立的软件，与 Adobe 没有关系；After Effects 是 Adobe 的商标。</sub></p>
 
 <!-- 宣传片上线后，“看看它怎么工作”换成视频链接。 -->
-<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.11"><ins>下载 BAE</ins></a> &nbsp;·&nbsp; <a href="#能做什么"><ins>看看它怎么工作 →</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>宣传片工程</ins></a></h3>
+<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.11"><ins>下载 BAE</ins></a> &nbsp;·&nbsp; <a href="#能做什么"><ins>看看它怎么工作 →</ins></a> &nbsp;·&nbsp; <a href="docs/user/README.md"><ins>使用文档</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>宣传片工程</ins></a></h3>
 
 <p align="center">
   <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/bae-hero.jpg" alt="BAE 的主界面：蓝色动效工程的合成、时间轴和属性面板；右下是 Claude 通过 MCP 搭这个工程时的真实调用记录" width="960">
@@ -229,6 +229,8 @@ BAE 自带 MCP 接口。动图是 Claude 写的 MCP 调用从空工程一步步�
 Windows 上如果出现“Windows 已保护你的电脑”，点“更多信息”，再点“仍要运行”。
 
 </details>
+
+装好以后，跟着做[第一条片子：十秒的日出](docs/user/in-app-tutorials.md)，别的都在[使用文档](docs/user/README.md)里。
 
 详细步骤见 [安装和第一次打开](docs/user/install.md)；改了什么见 [0.2.11](docs/releases/0.2.11.md)、[0.2.10](docs/releases/0.2.10.md)、[0.2.9](docs/releases/0.2.9.md)、[0.2.8](docs/releases/0.2.8.md)、[0.2.7](docs/releases/0.2.7.md)、[0.2.6](docs/releases/0.2.6.md)、[0.2.5](docs/releases/0.2.5.md)、[0.2.4](docs/releases/0.2.4.md)、[0.2.3](docs/releases/0.2.3.md)、[0.2.2](docs/releases/0.2.2.md)、[0.2.1](docs/releases/0.2.1.md)、[0.2.0](docs/releases/0.2.0.md) 的发布说明和[更新记录](CHANGELOG.md)。
 
