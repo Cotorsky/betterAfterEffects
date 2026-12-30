@@ -238,6 +238,27 @@ fn click(h: &mut Harness<'static, App>, label: &str) {
 }
 
 #[test]
+fn the_guide_for_authors_is_one_click_away() {
+    let root = tempfile::tempdir().unwrap();
+    let mut h = open(root.path());
+    h.step();
+    let button = h.get_by_label("Submit a Plug-in");
+    // (Below the kinds, whatever is on the list.)
+    assert!(button.rect().top() > h.get_by_label("Installed").rect().bottom());
+    button.click();
+    let mut opened = Vec::new();
+    for _ in 0..3 {
+        h.step();
+        for command in &h.output().platform_output.commands {
+            if let egui::OutputCommand::OpenUrl(open) = command {
+                opened.push(open.url.clone());
+            }
+        }
+    }
+    assert_eq!(opened, [bae_platform::links::plug_in_guide(false)]);
+}
+
+#[test]
 fn one_click_installs_and_what_carries_code_is_asked_about() {
     let root = tempfile::tempdir().unwrap();
     let mut h = open(root.path());
