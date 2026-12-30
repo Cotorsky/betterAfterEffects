@@ -122,11 +122,7 @@ fn start(curl: &Path, source: &Source<'_>, path: &Path, quiet: Duration) -> io::
     }
     // (It has to be the first: then curl reads no settings of the user's.)
     command.arg("-q");
-    // (An old one that does not know better does not ask at all, as before. What comes is checked by
-    // its digest.)
-    #[cfg(windows)]
-    {
-        let option = bae_platform::curl::without_answer(curl).unwrap_or("ssl-no-revoke");
+    if let Some(option) = bae_platform::curl::without_answer(curl) {
         command.arg(format!("--{option}"));
     }
     let only = format!("={}", source.protocol);
