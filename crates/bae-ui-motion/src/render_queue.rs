@@ -390,6 +390,10 @@ fn mf_codec(format: ExportFormat) -> Option<bae_media::VideoCodec> {
 
 /// Formats the host can encode.
 pub fn format_available(format: ExportFormat) -> bool {
+    #[cfg(target_os = "macos")]
+    if matches!(format, ExportFormat::Hevc | ExportFormat::QuickTimeHevc) {
+        return !bae_media::apple::AvWriterFormat::hevc_encoder_missing();
+    }
     #[cfg(windows)]
     if let Some(codec) = mf_codec(format) {
         return bae_media::media_foundation::encoder_available(codec);
