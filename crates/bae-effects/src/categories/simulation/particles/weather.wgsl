@@ -26,18 +26,18 @@ fn falling(id: u32, t: f32) -> Sprite {
     var size = f(2);
     var drift = 0.;
     if !rain {
-        let hz = f(13) * (1. + (s.z - .5) * f(14) * .02);
-        var phase = TAU * (s.y + t * hz);
+        let frequency_scale = 1. + (s.z - .5) * f(14) * .02;
+        var phase = TAU * (s.y + t * f(13) * frequency_scale);
         if f(15) > 0. { phase += sin(t * .61 + q.y * TAU); }
-        let amount = f(11) * (1. + (s.x - .5) * f(12) * .02);
-        let offset = sin(phase) * amount;
+        let amount_scale = 1. + (s.x - .5) * f(12) * .02;
+        let offset = sin(phase) * f(11) * amount_scale;
         at.x += offset;
         var flatten = .6 + .4 * sin(phase * .7 + q.x * TAU);
         if !old && f(15) == 0. {
             // Regular wiggle sweeps from the previous position. Flat flakes
             // turn edge-on at the centre of that swing, even at zero amplitude.
-            let prior = sin(phase - TAU * cfg.moment * hz);
-            drift = prior * amount - offset;
+            let prior = sin(phase - TAU * cfg.moment * f(13) * frequency_scale);
+            drift = prior * f(11) * amount_scale - offset;
             flatten = 1. - abs(prior);
         }
         size *= (1. + (s.x - .5) * f(3) * .02) * (1. - f(16) * .01 * flatten);
