@@ -3004,10 +3004,10 @@ fn es5_panel_keeps_its_shim_and_the_host_keeps_its_accessors() {
         var c = app.project.items.addComp("C", 100, 100, 1, 1, 25);
         var p = c.layers.addNull().position;
         p.setValue([12, 34]);
-        [Object.defineProperty({}, "x", {value: 7}).x, Array.isArray([]), b.size.width, p.value[1]]
+        [Object.defineProperty({}, "x", {value: 7}).x, Array.isArray([]), b.size.width, p.value[1]].join('|')
     "#);
     assert_eq!(click.error, None);
-    assert_eq!(norm(click.result), norm(json!([7, false, 90, 34])));
+    assert_eq!(click.result, "7|false|90|34");
 }
 
 /// `JSON` is there as in an AE whose Libraries or Learn panel has loaded json2.js, and a script may
