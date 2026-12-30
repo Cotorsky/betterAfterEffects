@@ -72,6 +72,8 @@ pub(crate) struct Others {
     names: Vec<String>,
     /// Plug-ins' processes: they end with the BAE they belong to.
     helpers: Vec<String>,
+    #[cfg(windows)]
+    runners: Vec<u32>,
 }
 
 /// Where the program goes that is replaced while it runs.
@@ -106,7 +108,13 @@ impl Others {
             };
             match who {
                 Who::Relay => others.relays.push(pid),
-                Who::Helper => others.helpers.push(name(&program)),
+                Who::Helper => {
+                    #[cfg(windows)]
+                    if name(&program).eq_ignore_ascii_case("bae-aex-runner.exe") {
+                        others.runners.push(pid);
+                    }
+                    others.helpers.push(name(&program));
+                }
                 Who::Named(name) if !was => others.names.push(name),
                 Who::Named(_) => {}
             }
@@ -127,6 +135,16 @@ impl Others {
     pub(crate) fn still_there(&self) -> Option<Problem> {
         let all: Vec<_> = self.names.iter().chain(&self.helpers).cloned().collect();
         (!all.is_empty()).then(|| Problem::InUse(all.join(AND)))
+    }
+
+    /// Only after the window that started the install step has ended.
+    #[cfg(windows)]
+    pub(crate) fn finish_runners(&self, place: &Place, owner: u32) {
+        if self.names.is_empty() {
+            for &pid in &self.runners {
+                crate::windows::finish_runner(&place.root, owner, pid);
+            }
+        }
     }
 
     /// Whether an AI tool is connected.

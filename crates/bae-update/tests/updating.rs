@@ -1152,6 +1152,30 @@ fn an_agents_connection_makes_room() {
     assert!(!agents.wait().unwrap().success());
 }
 
+/// A plug-in is still in its idle callback when the window ends.
+#[cfg(windows)]
+#[test]
+fn the_install_step_finishes_the_old_windows_runner() {
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let folder = computer.at("Programs/BAE 程序");
+    computer.files(&folder, "0.2.6", "");
+    let runner = folder.join("bae-aex-runner.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_update-probe"), &runner).unwrap();
+    bae_delta::Packed::write(&folder, true).unwrap();
+    let said = computer.update(&program(&folder), &releases, "stuck-runner");
+    assert!(
+        said.contains("runner ") && !said.contains("problem"),
+        "{said}"
+    );
+    let log = computer.hears("First");
+    assert!(log.contains("0.2.7 First"), "{log}");
+    assert_eq!(
+        std::fs::read_to_string(runner).unwrap(),
+        "the same in every version"
+    );
+}
+
 /// Some AI tools start it again as soon as it ends.
 #[cfg(windows)]
 #[test]

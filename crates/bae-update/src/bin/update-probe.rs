@@ -90,6 +90,19 @@ fn main() -> ExitCode {
                 let official = arguments.get(5).is_some();
                 bae_update::ready(&product, &exe, &downloads, version, official, &go_on, &said)?;
                 let then = match text(4).as_str() {
+                    #[cfg(windows)]
+                    "stuck-runner" => {
+                        // It outlives this window. It must not keep the output pipe open.
+                        let runner = exe.with_file_name("bae-aex-runner.exe");
+                        let child = std::process::Command::new(runner)
+                            .arg("sleep")
+                            .stdout(std::process::Stdio::null())
+                            .spawn()
+                            .unwrap();
+                        println!("runner {}", child.id());
+                        drop(child);
+                        Then::Start(vec!["a project.bae".into()])
+                    }
                     "start" => Then::Start(vec!["a project.bae".into()]),
                     "nothing" => Then::Nothing,
                     _ => return Ok(()),

@@ -108,11 +108,11 @@ pub(crate) fn keep(place: &Place, files: &[String]) -> io::Result<()> {
     let old = place.kept();
     for file in files {
         let (from, to) = (place.root.join(file), old.join(file));
-        if !from.exists() || crate::stage::same(&from, &to)? {
+        if !from.exists() || crate::stage::same(&from, &to).map_err(|e| file_error(&from, e))? {
             continue;
         }
         fs::create_dir_all(to.parent().unwrap_or(&old))?;
-        patiently(|| fs::copy(&from, &to))?;
+        patiently(|| fs::copy(&from, &to)).map_err(|e| file_error(&from, e))?;
         // (Windows flushes only what is open for writing.)
         patiently(|| fs::OpenOptions::new().write(true).open(&to))?.sync_all()?;
     }
@@ -156,7 +156,8 @@ pub fn run(product: &Product, arguments: Vec<OsString>, log: &dyn Fn(&str)) -> E
             return ExitCode::FAILURE;
         }
     };
-    if let Some(pid) = pid.to_str().and_then(|p| p.parse().ok())
+    let owner = pid.to_str().and_then(|p| p.parse().ok());
+    if let Some(pid) = owner
         && !ended(pid, ENDS_WITHIN)
     {
         log("the program that started this did not end");
@@ -195,7 +196,7 @@ pub fn run(product: &Product, arguments: Vec<OsString>, log: &dyn Fn(&str)) -> E
         }
     };
     let done = match what.to_str() {
-        Some("install") => step.install(&then),
+        Some("install") => step.install(&then, owner),
         Some("back") => step.back(None, &then),
         _ => Err(Problem::Other("unknown step".into())),
     };
@@ -215,7 +216,7 @@ struct Step<'a> {
 }
 
 impl Step<'_> {
-    fn install(&self, then: &Then) -> Result<(), Problem> {
+    fn install(&self, then: &Then, _owner: Option<u32>) -> Result<(), Problem> {
         let place = self.place;
         let state = place.state();
         let waits = state.as_ref().ok().cloned().flatten();
@@ -226,9 +227,23 @@ impl Step<'_> {
                 Ok(_) => Problem::Other("no version waits".into()),
             });
         };
-        let until = Instant::now() + OTHERS_END_WITHIN;
-        while let Some(problem) = Others::of(self.product, place).still_there() {
-            if Instant::now() > until {
+        let began = Instant::now();
+        #[cfg(windows)]
+        let mut owner = _owner;
+        loop {
+            let others = Others::of(self.product, place);
+            let Some(problem) = others.still_there() else {
+                break;
+            };
+            // Give the plug-ins a chance to finish on their own first.
+            #[cfg(windows)]
+            if began.elapsed() >= Duration::from_millis(500)
+                && others.to_close().is_none()
+                && let Some(pid) = owner.take()
+            {
+                others.finish_runners(place, pid);
+            }
+            if began.elapsed() > OTHERS_END_WITHIN {
                 // (It goes on waiting for the next time.)
                 state.why = Some(problem.clone());
                 let _ = place.set_state(&state);
@@ -429,6 +444,11 @@ fn restore(product: &Product, place: &Place, state: &State) -> io::Result<()> {
     }
     for file in &state.files {
         let (kept, to) = (place.kept().join(file), place.root.join(file));
+        // A failed rename leaves the new file in staging. Its destination
+        // was never changed and may still be locked by another program.
+        if cfg!(windows) && place.fresh().join(file).is_file() && to.exists() {
+            continue;
+        }
         if kept.exists() {
             move_over(product, place, &kept, file)?;
         } else if state.added.contains(file) && to.exists() {
@@ -447,7 +467,13 @@ fn move_over(product: &Product, place: &Place, from: &Path, file: &str) -> io::R
     if cfg!(windows) && *to == place.program(product) && Others::of(product, place).has_relays() {
         return replace_running(product, place, from, to);
     }
-    patiently(|| fs::rename(from, to))
+    patiently(|| fs::rename(from, to)).map_err(|e| file_error(to, e))
+}
+
+fn file_error(_file: &Path, error: io::Error) -> io::Error {
+    #[cfg(windows)]
+    let error = crate::windows::explain_lock(_file, error);
+    error
 }
 
 /// The program, where an AI tool is connected to it. Windows replaces none that runs, and some
