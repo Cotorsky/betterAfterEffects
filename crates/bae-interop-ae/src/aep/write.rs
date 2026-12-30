@@ -227,6 +227,41 @@ fn sequence_name(t: &PrimTree) -> Option<String> {
         part,
     ))
 }
+/// Whether `t` is an image sequence in alphabetical order.
+fn is_in_order(t: &PrimTree) -> bool {
+    string(t, "kind") == Some("sequence")
+        && string(t, "sequence:pattern").is_some_and(|p| p.starts_with("*."))
+}
+/// The frames of the sequence in alphabetical order whose first is the file at `path`, as they
+/// are played; none where its folder cannot be read.
+fn names_in_order(path: &str) -> Vec<String> {
+    let frames = bae_model::asset::alphabetical_frames(std::path::Path::new(path));
+    (frames.unwrap_or_default().iter())
+        .filter_map(|f| Some(f.file_name()?.to_str()?.to_owned()))
+        .collect()
+}
+/// The sequences in alphabetical order of `doc` of which `file`, an `.aep` of it, has only the
+/// first frame, as their folder could not be read when BAE wrote it: each one's name, and
+/// whether there are more now ([`encode_edits`] puts them in).
+pub fn only_first_frames(file: &[u8], doc: &Interchange) -> Vec<(String, bool)> {
+    let assets = children(&doc.prims, "assets").iter();
+    let assets: Vec<_> = assets
+        .filter(|t| is_in_order(t) && value(t, super::KEPT_SOURCE).is_none())
+        .collect();
+    if assets.is_empty() {
+        return Vec::new();
+    }
+    let short = super::update::of_one_frame(file);
+    let id = |t: &PrimTree| id_in(t, "ae:id").or(id_in(t, bae_model::AE_ID));
+    let assets = assets.into_iter();
+    let assets = assets.filter(|t| id(t).is_some_and(|id| short.contains(&id)));
+    let look = |t: &PrimTree| match names_in_order(string(t, "file:original")?).len() {
+        0 => Some((name(t).to_owned(), false)),
+        1 => None,
+        _ => Some((name(t).to_owned(), true)),
+    };
+    assets.filter_map(look).collect()
+}
 /// How many frames the numbered sequence `t` has.
 fn sequence_length(t: &PrimTree) -> i64 {
     let (_, rate) = timing_of(t);
@@ -381,6 +416,8 @@ struct Index<'a> {
     salt: u64,
     /// The configuration of a project OCIO manages the colors of.
     ocio: Option<std::sync::Arc<bae_color::ocio::Config>>,
+    /// The sequences in alphabetical order the file has only the first frame of.
+    one_frame: std::collections::HashSet<u32>,
 }
 /// The items and layers of `doc` by path: what has an id of AE's.
 fn numbered_prims(doc: &Interchange) -> Vec<(String, &PrimTree)> {
@@ -611,6 +648,7 @@ impl<'a> Index<'a> {
             defs,
             salt: 0,
             ocio: super::color::configuration(doc.root("project")).flatten(),
+            one_frame: std::collections::HashSet::new(),
         };
         let mut paths = numbered_prims(doc);
         for (path, t) in paths.iter().filter(|(p, _)| !p.contains("/layers/")) {
@@ -768,7 +806,10 @@ impl<'a> Index<'a> {
                     item.list(b"Sfdr", sub);
                 }
                 4 => self.comp(&p, t, &mut item)?,
-                _ => asset(t, id, self.ocio.as_deref(), &mut item)?,
+                _ => {
+                    let one_frame = self.one_frame.contains(&id);
+                    asset(t, id, self.ocio.as_deref(), one_frame, &mut item)?;
+                }
             }
             // AE does not save a project whose footage items and comps
             // have no guide list.
@@ -2052,6 +2093,13 @@ fn psd_layer(t: &PrimTree, path: &str) -> Option<PsdLayer> {
     })
 }
 
+/// When the file at `path` was modified, in milliseconds since 1970; `None`: it is not here.
+fn modified(path: &str) -> Option<i64> {
+    let at = std::fs::metadata(path).ok()?.modified().ok()?;
+    let since = at.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_millis()).ok()
+}
+
 /// A PSD's layer records in order: Photoshop's id and the name.
 type PsdLayers = std::rc::Rc<Vec<(Option<u32>, String)>>;
 
@@ -2083,11 +2131,13 @@ fn psd_layers(path: &str) -> Option<PsdLayers> {
     })
 }
 
-/// `ocio`: the project's configuration, where OCIO manages its colors.
+/// `ocio`: the project's configuration, where OCIO manages its colors; `one_frame`: only the
+/// first frame of a sequence in alphabetical order.
 fn asset(
     t: &PrimTree,
     id: u32,
     ocio: Option<&bae_color::ocio::Config>,
+    one_frame: bool,
     out: &mut Chunks,
 ) -> Result<()> {
     // Sound and data files have none.
@@ -2179,7 +2229,19 @@ fn asset(
             .zip(folder)
             .filter(|_| string(t, "kind") == Some("sequence"))
             .and_then(|(p, folder)| Some((folder, p.split_once('#')?)));
-        let sequence = numbers.is_some();
+        // In alphabetical order: the frames' names, listed.
+        let in_order = folder.filter(|_| is_in_order(t)).map(|folder| {
+            let mut names = if one_frame {
+                Vec::new()
+            } else {
+                names_in_order(path)
+            };
+            if names.is_empty() {
+                names.push(file_name.to_owned());
+            }
+            (folder, names)
+        });
+        let sequence = numbers.is_some() || in_order.is_some();
         let codec = importer.code;
         put(&mut s, 22, codec);
         s[63] = if w > 0 { importer.depth } else { 0 };
@@ -2214,15 +2276,22 @@ fn asset(
         }
         s[79] = 1;
         word(&mut s, 208, number(t, "file:size", 0.) as u32);
-        // When the file was modified: AE reads one of another time again.
-        if let Some(Value::Int(ms)) = value(t, "file:mtime") {
+        // When the file was modified: AE reads one of another time again. Where the project does
+        // not know it, the file says.
+        let known = match value(t, "file:mtime") {
+            Some(Value::Int(ms)) => Some(*ms),
+            // (As it was written.)
+            _ if one_frame => None,
+            _ => modified(path),
+        };
+        if let Some(ms) = known {
             word(&mut s, 118, (ms.div_euclid(1000) + super::MAC_EPOCH) as u32);
         }
         // Whether the file (a sequence: its folder) is there as the project
         // is saved, as AE records it. AE looks every file up again when it
         // opens the project and does not go by this (AE 26.2.1).
         let present = if sequence {
-            folder.is_some_and(|f| std::path::Path::new(f).exists())
+            !one_frame && folder.is_some_and(|f| std::path::Path::new(f).exists())
         } else {
             std::path::Path::new(path).exists()
         };
@@ -2313,8 +2382,21 @@ fn asset(
             settings::interpret(t, importer.movie && !sequence, &mut s);
         }
         let windows = path.as_bytes().get(1) == Some(&b':') || path.starts_with("//");
-        let mut names = Vec::new();
-        let target = if let Some((folder, (prefix, rest))) = numbers {
+        let mut after = Chunks::default();
+        let target = if let Some((folder, frames)) = in_order {
+            // Without this AE looks for numbers, finds none and says the footage is missing.
+            s[116] = 1;
+            word(&mut s, 168, 1);
+            word(&mut s, 172, u32::MAX);
+            word(&mut s, 176, u32::MAX);
+            let mut list = Chunks::default();
+            list.leaf(b"StVS", &(frames.len() as u32).to_le_bytes());
+            for name in &frames {
+                list.text(name);
+            }
+            after.list(b"StVc", list);
+            folder
+        } else if let Some((folder, (prefix, rest))) = numbers {
             // The folder, and where the numbers are in the names.
             let suffix = rest.trim_start_matches('#');
             let first = number(t, "sequence:first_frame", 0.) as u32;
@@ -2328,12 +2410,9 @@ fn asset(
             s[185] = u8::from(flag(t, "sequence:part", false));
             s[186] = u8::from(!prefix.is_empty());
             s[187] = u8::from(!suffix.is_empty());
-            names.extend(
-                [prefix, suffix]
-                    .into_iter()
-                    .filter(|n| !n.is_empty())
-                    .map(str::to_owned),
-            );
+            for name in [prefix, suffix].into_iter().filter(|n| !n.is_empty()) {
+                after.text(name);
+            }
             folder
         } else {
             path
@@ -2345,10 +2424,6 @@ fn asset(
         let ascend = u32::from(!sequence);
         let mut file = Chunks::default();
         file.leaf(b"alas",serde_json::json!({"ascendcount_base":ascend,"ascendcount_target":ascend,"fullpath":if windows{target.replace('/',"\\")}else{target.to_owned()},"platform":if windows{1}else{0},"server_name":"","server_volume_name":"","target_is_folder":sequence}).to_string().as_bytes());
-        let mut after = Chunks::default();
-        for n in &names {
-            after.text(n);
-        }
         alias = Some((file, after));
     } else {
         unreachable!("a placeholder without a file");
@@ -2476,6 +2551,10 @@ pub fn encode_edits(
     // for two.
     let salt = super::update::controllers_hash(original);
     (old.salt, new.salt) = (salt, salt);
+    // What BAE wrote while a sequence's folder could not be read is less than it is now.
+    if children(&before.prims, "assets").iter().any(is_in_order) {
+        old.one_frame = super::update::of_one_frame(original);
+    }
     let effects = new.effect_definitions()?;
     // What is in other surroundings than it was: what AE left out of it is
     // something else now.
