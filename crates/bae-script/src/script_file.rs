@@ -3,6 +3,7 @@
 use std::io;
 use std::path::Path;
 use std::sync::OnceLock;
+use std::time::Instant;
 
 /// The text of bytes that are no UTF-8, as the system reads them.
 static READER: OnceLock<fn(&[u8]) -> String> = OnceLock::new();
@@ -14,14 +15,28 @@ pub fn read_files_with(reader: fn(&[u8]) -> String) {
 }
 
 /// The text of the script file `path`; characters nobody can read are `�`, as they are mostly in
-/// a comment.
+/// a comment. Says in the log that it begins: a script that hangs is told by that.
 pub fn read_file(path: &Path) -> io::Result<String> {
-    Ok(
-        String::from_utf8(std::fs::read(path)?).unwrap_or_else(|e| match READER.get() {
-            Some(read) => read(e.as_bytes()),
-            None => String::from_utf8_lossy(e.as_bytes()).into_owned(),
-        }),
-    )
+    let (began, name) = (Instant::now(), name(&path.to_string_lossy()));
+    let name = name.unwrap_or_default();
+    let size = std::fs::metadata(path)?.len();
+    tracing::info!("script {name}: {size} bytes");
+    let text = String::from_utf8(std::fs::read(path)?).unwrap_or_else(|e| match READER.get() {
+        Some(read) => read(e.as_bytes()),
+        None => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+    });
+    let kind = match crate::jsxbin::is_jsxbin(&text) {
+        true => "JSXBIN",
+        false => "text",
+    };
+    tracing::info!("script {name}: read in {:.0?}, {kind}", began.elapsed());
+    Ok(text)
+}
+
+/// The name of the file `path`, for the log: not the folders it is in.
+pub(crate) fn name(path: &str) -> Option<String> {
+    let name = path.rsplit(['/', '\\']).next()?;
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 #[cfg(test)]
