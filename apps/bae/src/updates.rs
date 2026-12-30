@@ -974,11 +974,15 @@ mod tests {
         };
         let now = Instant::now();
         let updates = &mut h.state_mut().updates;
-        assert_eq!(updates.tick(now), None, "not before there is a window");
+        assert_eq!(
+            updates.tick(now, true),
+            None,
+            "not before there is a window"
+        );
         updates.window_shown(now);
-        assert_eq!(updates.tick(now), Some(now + FIRST_LOOK));
+        assert_eq!(updates.tick(now, true), Some(now + FIRST_LOOK));
         assert_eq!(updates.updater.status(), Status::Idle);
-        let next = updates.tick(now + FIRST_LOOK).unwrap();
+        let next = updates.tick(now + FIRST_LOOK, true).unwrap();
         assert_eq!(next, now + FIRST_LOOK + BETWEEN_LOOKS);
         assert!(!h.state().updates.shows(), "looking draws nothing");
         wait(&mut h);
@@ -1021,7 +1025,7 @@ mod tests {
         // Switched off: nothing is asked of anybody.
         choose(&h, AUTOMATICALLY, false);
         h.state().updates.updater.set(Status::Idle);
-        h.state_mut().updates.tick(next).unwrap();
+        h.state_mut().updates.tick(next, true).unwrap();
         assert_eq!(h.state().updates.updater.status(), Status::Idle);
     }
 
