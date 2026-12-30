@@ -3630,7 +3630,8 @@ const PARAM_NO_VALUE: &[u8] = &[9, 13, 14, 15];
 /// An effect parameter stream's number and BAE attribute: "<effect
 /// matchName>-0007" is parameter 7, "…--9999990" (a plug-in's hidden
 /// parameter) -9999990, and numbers of any length. Negative numbers key as
-/// their 32 bits, as the plug-in runner keys AE's ids.
+/// their 32 bits, as the plug-in runner keys AE's ids. (An effect's name can
+/// end with a `-`, too: "…--0007" is 7, -7 would be "…--007".)
 fn param_key(mn: &str) -> Option<(i32, String)> {
     let mut named = (puppet::PARAMS.iter())
         .chain(&paint::PARAMS)
@@ -3643,7 +3644,11 @@ fn param_key(mn: &str) -> Option<(i32, String)> {
         return None;
     }
     let n: i64 = digits.parse().ok()?;
-    let id = i32::try_from(if head.ends_with('-') { -n } else { n }).ok()?;
+    let id = if head.ends_with('-') && !(digits.len() == 4 && digits.starts_with('0')) {
+        i32::try_from(-n).ok()?
+    } else {
+        u32::try_from(n).ok()? as i32
+    };
     Some((id, bae_model::effect::param_attr(id as u32)))
 }
 

@@ -29,6 +29,16 @@ pub(super) struct Definition<'d> {
     pub(super) part: Option<&'d [u8]>,
 }
 
+impl Definition<'_> {
+    /// Whether the effect's parameters are named here, not by a plug-in of AE's:
+    /// one of BAE's own kind of plug-ins (`<plug-in>/<effect>`), or one named
+    /// after the file it is from.
+    pub(super) fn is_ours(&self) -> bool {
+        let slash = |def: &Cow<'_, EffectDef>| def.match_name.contains('/');
+        self.part.is_some() || self.def.as_ref().is_some_and(slash)
+    }
+}
+
 impl<'a> Definitions<'a> {
     pub(super) fn new(doc: &'a Interchange, app: &'a dyn EffectDefs) -> Self {
         let project = doc.prims.iter().find(|t| t.name == "project");

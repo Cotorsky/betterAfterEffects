@@ -243,6 +243,111 @@ fn our_effects_come_back_from_an_ae_project() {
     }
 }
 
+/// Numbers of ten digits, which tools that make plug-ins work out of the parameters' names, come
+/// back whole. An .aep of BAE up to 0.2.11 has only their beginning: what can be told apart by it
+/// comes back too, the rest is said.
+#[test]
+fn long_parameter_numbers_come_back_from_an_ae_project() {
+    let numbers = [
+        7,
+        1_073_741_835,
+        2_000_000_001,
+        2_000_000_002,
+        4_294_000_000,
+    ];
+    let param = |id: u32| EffectParamDef {
+        id,
+        name: format!("Input {id}"),
+        match_name: None,
+        kind: ParamKind::Slider {
+            valid_min: 0.0,
+            valid_max: 1.0,
+            slider_min: 0.0,
+            slider_max: 1.0,
+            precision: 2,
+            integer: false,
+            display: "none".into(),
+        },
+        default: Some(Value::Float(0.125)),
+        flags: Default::default(),
+    };
+    let def = EffectDef {
+        match_name: "local.example.pulse-ports/graph-of-mine".into(),
+        name: "Graph".into(),
+        category: String::new(),
+        plugin: None,
+        params: numbers.map(param).to_vec(),
+        thread_safe: true,
+        gpu: false,
+    };
+    let mut app = App::new();
+    let owner = bae_app::Owner::plugin("local.example.pulse-ports");
+    let id = def.match_name.clone();
+    (app.all.definitions)
+        .register(owner, id, def.clone())
+        .unwrap();
+    // What AE has of this one's name ends with a hyphen.
+    let hyphen = EffectDef {
+        match_name: "org.example.light/soft-glow-in-dark".into(),
+        ..def.clone()
+    };
+    assert!(ae_name(&hyphen.match_name).ends_with('-'));
+    let owner = bae_app::Owner::plugin("org.example.light");
+    let id = hyphen.match_name.clone();
+    (app.all.definitions)
+        .register(owner, id, hyphen.clone())
+        .unwrap();
+    let mut bytes = Vec::new();
+    for def in [&hyphen, &def] {
+        app.stage = Stage::new();
+        app.scene(def);
+        bytes = app.aep();
+        let (_, effect, unknown) = app.open(&bytes);
+        assert!(unknown.is_empty(), "{unknown:?}");
+        for id in numbers {
+            let value = app.value(&effect, &param_attr(id));
+            assert_eq!(value, Some(Value::Float(0.625)), "{} {id}", def.match_name);
+        }
+    }
+
+    // The same as BAE wrote it before.
+    let field = |name: &str| {
+        let mut bytes = name.as_bytes().to_vec();
+        bytes.resize(40, 0);
+        bytes
+    };
+    let ae = ae_name(&def.match_name);
+    let mut before = bytes.clone();
+    for id in &numbers[1..] {
+        let (now, then) = (format!("{}-{id}", &ae[..28]), format!("{ae}-{id}"));
+        let (now, then) = (field(&now), field(&then[..39]));
+        let mut found = 0;
+        for at in 0..before.len() - 40 {
+            if before[at..at + 40] == now {
+                before[at..at + 40].copy_from_slice(&then);
+                found += 1;
+            }
+        }
+        assert!(found >= 2, "{id}: {found}");
+    }
+    let doc = aep::read_aep(&before, "before.aep").unwrap();
+    let (_, effect, _) = app.open(&before);
+    for id in [7, 1_073_741_835, 4_294_000_000] {
+        let value = app.value(&effect, &param_attr(id));
+        assert_eq!(value, Some(Value::Float(0.625)), "{id}");
+    }
+    let mut stage = Stage::new();
+    let lookup = |m: &str| (m == ae).then(|| def.clone());
+    let report =
+        bae_interop_ae::open_document_into(&doc, Path::new("before.aep"), &mut stage, &lookup);
+    let report = report.unwrap();
+    let said = report.of(bae_interop_ae::EntryKind::Property);
+    let said: Vec<_> = said.map(|e| e.what.clone()).collect();
+    assert!(!said.is_empty());
+    let both = "Graph ▸ Input 2000000001, Input 2000000002";
+    assert!(said.iter().all(|what| what == both), "{said:?}");
+}
+
 /// They draw what they drew before, and also where the plug-in comes only after the project was
 /// opened: until then the layer is as without the effect.
 #[test]

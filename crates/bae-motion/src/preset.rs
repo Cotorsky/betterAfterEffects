@@ -126,9 +126,14 @@ fn from_ffx(
                 }
                 continue;
             }
-            let Some(kind) = bae_model::effect::param_id(&attr)
-                .and_then(|id| def.param(id))
-                .map(|p| p.kind.clone())
+            let id = bae_model::effect::param_id(&attr);
+            let whole = |id| match bae_interop_ae::params_begun_with(&def, id)[..] {
+                [p] => Some(p),
+                _ => def.param(id),
+            };
+            let Some((attr, kind)) = id
+                .and_then(whole)
+                .map(|p| (bae_model::effect::param_attr(p.id), p.kind.clone()))
             else {
                 continue;
             };

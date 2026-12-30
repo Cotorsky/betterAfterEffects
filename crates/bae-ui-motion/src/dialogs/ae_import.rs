@@ -393,6 +393,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "BAE 里没有这个效果：保留为占位，设置都在",
     ),
     (
+        "the .aep has only the beginning of these parameters' numbers: they are at their defaults",
+        ".aep 里这几个参数的编号只剩开头，分不清是哪一个：现在是默认值",
+    ),
+    (
         SEVERAL,
         "After Effects 只留下名字的开头，这几个效果都对得上，分不清是哪一个：{names}；保留为占位，设置都在",
     ),
