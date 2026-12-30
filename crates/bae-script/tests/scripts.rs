@@ -5309,7 +5309,10 @@ fn scripts_read_and_replace_fonts() {
     let out = Fx::new().ok(
         r#"
         var p = app.project, c = p.items.addComp("C", 100, 100, 1, 4, 24), t = c.layers.addText("Hi"), u = c.layers.addText("Ho");
-        var all = app.fonts.allFonts, any = all[0][0], other = all[all.length - 1][0];
+        // (Not the font that another test here brings: it has no file.)
+        var all = app.fonts.allFonts, n = 0;
+        while (all[n][0].familyName.indexOf("BAEFixture") === 0) n++;
+        var any = all[n][0], other = all[all.length - 1][0];
         function same(list, f) { return list.length === 1 && list[0] === f; }
         var found = [same(app.fonts.getFontsByPostScriptName(any.postScriptName), any),
             app.fonts.getFontsByFamilyNameAndStyleName(any.familyName, any.styleName)[0] === any,
