@@ -1998,6 +1998,8 @@ fn after_effects_presets_are_listed_in_their_folders() {
     assert!(find(&fx, &mut panel, "Text Loose").is_some());
     assert!(find(&fx, &mut panel, "Blur In").is_none());
     click(&mut fx, &mut panel, "Animate In");
+    // (`saved` selected the blur: the preset's would take its place.)
+    session.lock().selected_effects.clear();
     for _ in 0..2 {
         click(&mut fx, &mut panel, "Blur In");
     }
