@@ -1,8 +1,8 @@
 {
-  "version": "0.2.7",
+  "version": "0.2.10",
   "installed": {
-    "bae.exe": "98928070559fb227941d12f2303a79955cb5b79674afc93e2e68abbbb81c5c31",
-    "bae-aex-runner.exe": "3ce7a08d07a59e8b41015fd4cf475e4492b3f45489d949989796ed7b403bfe65"
+    "bae.exe": "ded4e220c44b7c5b826732bddd424599b87498263ed19c35b1564b3c6a1dbb98",
+    "bae-aex-runner.exe": "ac5190840347998e496cbedb79dc9e90213256a343796f0a78c50db38c89bcae"
   },
   "kernel_sha256": "51ed8fbd75678dbbb5f275a3290a1a67b079916b68ebb490b54006fd7533590e",
   "feature": "cuda-bokeh",
