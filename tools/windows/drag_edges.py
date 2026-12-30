@@ -70,7 +70,8 @@ def drag(results, mouse, bae, what, start, stops, expected):
     seen, darkest = None, 0
     for n, stop in enumerate(stops):
         hand.go(stop, 14)
-        (seen, picture), want = pages(), expected(stop)
+        want = expected(stop)
+        seen, picture = pages()
         for name, box in want.items():
             if box and box[2] > box[0] and box[3] > box[1]:
                 darkest = max(darkest, black(picture, box))
@@ -135,6 +136,10 @@ def main():
             def with_window(at):
                 # The blue one is at the right edge; the panels share what there is, so only what
                 # touches an edge is known beforehand.
+                # (Without a graphics card the window can be seconds behind the mouse.)
+                there = (window[2] + at[0] - corner[0], window[3] + at[1] - corner[1])
+                until(lambda: close(edges(bae.window)[2:], there, 12), 15, None)
+                time.sleep(1.5)
                 now = edges(bae.window)
                 if not close(now[2:], (window[2] + at[0] - corner[0], window[3] + at[1] - corner[1]), 12):
                     results.add(False, f"the window does not follow the mouse: {window}, {now}")
@@ -192,9 +197,9 @@ def main():
             back, picture = pages()
             picture.save(os.path.join(bae.out, "workspace-again.png"))
             # (Where there is no tab, there is no page either.)
-            shown = {n: bool(mouse.rects(f"^Cover {n}$")) for n in ("green", "blue")}
-            good = all(close(back[n], was[n], 2) if there else not back[n] for n, there in shown.items())
-            results.add(good and any(shown.values()), f"another workspace and back: {was}, {other}, {back}")
+            tabs = {n: bool(mouse.rects(f"^Cover {n}$")) for n in ("green", "blue")}
+            good = all(close(back[n], was[n], 2) if there else not back[n] for n, there in tabs.items())
+            results.add(good and any(tabs.values()), f"another workspace and back: {was}, {other}, {back}")
     finally:
         unsigned(before)
         full_windows(shown)
