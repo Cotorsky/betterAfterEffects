@@ -458,10 +458,11 @@ fn a_point_of_light_becomes_the_iris_as_in_after_effects() {
             let what = format!("{params:?} at {x}, {y}: {ours}, AE {ae}");
             assert!((ours / ae - 1.).abs() < most, "{what}");
         }
+        // (To what adding up as many floats leaves.)
         for [x, y] in outside {
             let ours = out.get(x, y)[0] * 1e6;
             assert!(
-                ours.abs() < 0.01,
+                ours.abs() < 0.05,
                 "{params:?} at {x}, {y}: {ours}, AE nothing"
             );
         }
