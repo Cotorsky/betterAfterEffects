@@ -14,6 +14,7 @@
 //! * tracking (1/1000 em) is added after every character and left out of the
 //!   measured line width; baseline shift moves glyphs up.
 
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
@@ -1240,6 +1241,8 @@ pub(crate) fn shape_text_varied(
     individual_chars: bool,
     variations: &[Vec<parley::FontVariation>],
 ) -> TextLayout {
+    let drawn = with_faux_as_drawn(fonts, doc);
+    let doc = &*drawn;
     let out = shape_as_styled(fonts, doc, individual_chars, variations);
     if out.faux.is_empty() {
         return out;
@@ -1257,6 +1260,59 @@ pub(crate) fn shape_text_varied(
         faux: out.faux,
         ..shape_as_styled(fonts, &doc, individual_chars, variations)
     }
+}
+
+/// `doc` without the faux styles After Effects 26.2 does not draw, though they
+/// are ticked: on characters whose font is missing (its substitute is drawn as
+/// it is) and on those of a variable font. A character the variable font lacks
+/// comes from another font, which does get them. Strokes are drawn everywhere.
+fn with_faux_as_drawn<'a>(fonts: &mut FontSystem, doc: &'a TextDocument) -> Cow<'a, TextDocument> {
+    let mut styles = std::iter::once(&doc.style).chain(doc.runs.iter().map(|r| &r.style));
+    if !styles.any(|s| s.faux_bold || s.faux_italic) {
+        return Cow::Borrowed(doc);
+    }
+    let chars: Vec<char> = doc.text.chars().collect();
+    let starts = std::iter::once(0).chain(doc.runs.iter().map(|r| r.start));
+    let ends = doc.runs.iter().map(|r| r.start).chain([chars.len()]);
+    let mut plain: Vec<Range<usize>> = Vec::new();
+    for (start, end) in starts.zip(ends) {
+        let end = end.min(chars.len());
+        if start >= end {
+            continue;
+        }
+        let style = doc.style_at(start);
+        if !(style.faux_bold || style.faux_italic) {
+            continue;
+        }
+        match fonts.resolve(&style.font) {
+            // (After Effects has its own for emoji.)
+            FontMatch::Missing if style.font == crate::named::EMOJI => {}
+            FontMatch::Missing => plain.push(start..end),
+            FontMatch::Found(face) if face.instance.is_some() => {
+                let text: String = chars[start..end].iter().collect();
+                let lacked = fonts.lacked(&face, &text);
+                let at = |byte: usize| start + text[..byte].chars().count();
+                let mut from = start;
+                for other in lacked {
+                    plain.push(from..at(other.start));
+                    from = at(other.end);
+                }
+                plain.push(from..end);
+            }
+            FontMatch::Found(_) => {}
+        }
+    }
+    plain.retain(|r| !r.is_empty());
+    if plain.is_empty() {
+        return Cow::Borrowed(doc);
+    }
+    let mut drawn = doc.clone();
+    for range in plain {
+        drawn.edit_styles(range, |style| {
+            (style.faux_bold, style.faux_italic) = (false, false);
+        });
+    }
+    Cow::Owned(drawn)
 }
 
 fn shape_as_styled(
