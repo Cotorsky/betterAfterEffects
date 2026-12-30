@@ -71,6 +71,7 @@ pub(crate) use menus::{
     catalog_node, catalog_nodes, invert_layer_selection, key_menu, layer_menu, room_for_marks,
     select_children,
 };
+pub(crate) use modes::blend_mode_name;
 #[cfg(test)]
 pub(crate) use modes::flip_matte;
 pub(crate) use switches::has_switch;
