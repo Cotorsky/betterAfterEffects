@@ -3544,6 +3544,7 @@ mod tests {
             })
         };
         for action in [
+            DialogAction::New,
             DialogAction::Update,
             event(UiEventKind::Draw),
             event(UiEventKind::Hover),

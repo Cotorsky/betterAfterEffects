@@ -1864,6 +1864,17 @@ mod notice_tests {
         }
     }
 
+    #[test]
+    fn a_save_confirmation_fades_in_two_seconds() {
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let mut status = StatusInfo::default();
+        status.say("Saved 22:21".to_owned());
+        assert_eq!(draw(&ctx, &status, egui::Pos2::ZERO), ["Saved 22:21"]);
+        status.notice_at = Some(Instant::now() - Duration::from_millis(2100));
+        assert!(status.is_free());
+        assert!(draw(&ctx, &status, egui::Pos2::ZERO).is_empty());
+    }
+
     /// Something else can be said once a notice is gone.
     #[test]
     fn the_corner_is_free_once_the_notice_is_gone() {
