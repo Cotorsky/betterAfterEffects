@@ -2394,12 +2394,21 @@ mod tests {
                 .unwrap();
             save_ae(&project, &mut source, &old).unwrap();
             assert_eq!(count(&old), comps + 1);
-            let copies = std::fs::read_dir(dir.path()).unwrap().flatten();
-            let copy = copies.map(|f| f.path()).find(|p| {
-                let name = p.file_name().unwrap().to_string_lossy();
-                name.starts_with("Old BAE")
-            });
-            assert_eq!(&std::fs::read(copy.expect("a copy")).unwrap(), file);
+            let copies = std::fs::read_dir(dir.path().join(bae_i18n::tr("BAE Backups")))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|ext| ext == "aep"))
+                .collect::<Vec<_>>();
+            let [copy] = &copies[..] else {
+                panic!("expected one original project, got {copies:?}");
+            };
+            assert!(
+                copy.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("Old ")
+            );
+            assert_eq!(&std::fs::read(copy).unwrap(), file);
         }
     }
 
