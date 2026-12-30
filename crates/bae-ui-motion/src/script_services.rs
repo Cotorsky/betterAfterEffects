@@ -1,6 +1,8 @@
 //! Desktop services for user-run JSX files. Plugin entries have no access to these.
 mod actions;
 #[cfg(test)]
+mod call_system_tests;
+#[cfg(test)]
 mod footage_tests;
 mod sockets;
 #[cfg(test)]
@@ -157,11 +159,18 @@ fn system_time_ms(t: std::io::Result<std::time::SystemTime>) -> Value {
 /// ExtendScript's `system.callSystem`: on a Mac first what it said of its
 /// errors (AE 26.2.1).
 fn call_system(command: &str) -> Result<Value> {
-    let mut cmd = if cfg!(windows) {
-        let mut c = std::process::Command::new("cmd");
-        c.arg("/C").arg(command);
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        // The script supplied shell syntax, not one argv entry. /S strips
+        // exactly our outer quotes, leaving even a nested cmd /c intact.
+        let mut c = std::process::Command::new("cmd.exe");
+        c.args(["/D", "/S", "/C"])
+            .raw_arg(format!(r#""{command}""#));
         c
-    } else {
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
         let mut c = std::process::Command::new("/bin/sh");
         c.arg("-c").arg(command);
         c
@@ -172,9 +181,15 @@ fn call_system(command: &str) -> Result<Value> {
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;
-    let errors: &[u8] = if cfg!(windows) { &[] } else { &out.stderr };
-    let said = [errors, &out.stdout].concat();
-    Ok(json!(String::from_utf8_lossy(&said)))
+    #[cfg(windows)]
+    {
+        Ok(Value::String(text_of(&out.stdout)))
+    }
+    #[cfg(not(windows))]
+    {
+        let said = [out.stderr, out.stdout].concat();
+        Ok(json!(String::from_utf8_lossy(&said)))
+    }
 }
 
 /// The text of a file in the encoding it says it has, or else the system's.
