@@ -716,6 +716,10 @@ pub(crate) struct CompiledMask {
 pub(crate) struct CompiledEffect {
     pub(crate) path: PrimPath,
     pub(crate) name: String,
+    /// What else it is called while nobody renamed it ([`names_elsewhere`]).
+    ///
+    /// [`names_elsewhere`]: bae_model::effect::names_elsewhere
+    pub(crate) elsewhere: Vec<String>,
     pub(crate) match_name: String,
     pub(crate) enabled: bool,
     pub(crate) params: Vec<(String, Prop)>,
@@ -1780,17 +1784,17 @@ fn compile_layer(
                 ));
             }
         }
+        let name = ev.value(fx::NAME).and_then(Value::as_str);
+        let name = name.unwrap_or(ev.name()).to_owned();
+        let defaults = crate::effect_params::default_effect_names(&match_name);
         Some(CompiledEffect {
+            elsewhere: bae_model::effect::names_elsewhere(&defaults, &name),
             fixed_params: fixed_params(&params),
             names: Default::default(),
             shares,
             plugin,
             layers,
-            name: ev
-                .value(fx::NAME)
-                .and_then(Value::as_str)
-                .unwrap_or(ev.name())
-                .to_owned(),
+            name,
             match_name,
             enabled: setting(&ev, et, fx::ENABLED)
                 .and_then(|v| v.as_bool())

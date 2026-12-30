@@ -61,6 +61,7 @@ mod color;
 mod default_camera;
 mod ffx;
 mod ffx_write;
+mod font_axes;
 mod font_records;
 mod footage_colors;
 mod found;
@@ -68,6 +69,7 @@ mod legacy;
 mod liquify;
 pub(crate) mod lumetri;
 mod open_comps;
+mod packet;
 mod paint;
 mod pard;
 mod path_names;
@@ -88,10 +90,12 @@ pub use ffx::{
     is_ffx, read_ffx,
 };
 pub use ffx_write::{FfxPart, write_ffx};
+pub(crate) use font_axes::kept as kept_font_axis;
 pub use font_records::{FontRecord, FontRecords, plainly_named_texts, with_font_records};
 pub use found::FoundFootage;
 pub use lumetri::place_luts;
 pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
+pub use packet::with_packet;
 pub use pard::is_pseudo;
 pub use update::{mended, patch, save_aep};
 pub use verify::{Missing, ReadBack, missing};
@@ -952,6 +956,7 @@ pub fn effect_definitions(bytes: &[u8]) -> Result<HashMap<String, bae_model::Eff
 pub fn read_aep(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
     let mut doc = read_as_named(bytes, file_name)?;
     path_names::restore(&mut doc, bytes);
+    packet::restore(&mut doc, bytes);
     Ok(doc)
 }
 
@@ -2295,6 +2300,10 @@ fn text_animator(
                     }
                     at.member(&p, pc, &[&m], &mut spec, report);
                     let key = names::encode_names(&[m.as_str(), p.as_str()]);
+                    if p.starts_with(font_axes::PROPERTY) {
+                        font_axes::read(&key, &p, pc, c, &mut spec);
+                        continue;
+                    }
                     if pc.child(b"tdsb").is_none()
                         && let Some(a) = spec.attrs.get(&key)
                         && let Some(map) = names::decode(&key)
