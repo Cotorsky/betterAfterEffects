@@ -2,6 +2,7 @@
 //! see `bae_ui::i18n`; AE's Simplified Chinese UI terms).
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Could not analyze the current frame.", "无法分析当前帧。"),
     (
         "Click to select, Shift-click to add, Alt-click to remove",
         "单击选择，Shift 加选，Alt 移除",
