@@ -30,6 +30,9 @@
 - CC Glass 和 CC Blobbylize 另选图层作贴图时，以及 CC Glass Wipe 读取渐变图时，会保留透明区的颜色，透明边缘的凹凸和转场会变。
 - CC WarpoMatic 在透明和不透明图像之间过渡时，半透明区域的颜色会变。
 - CC Threads 两根线交叠时会更实，CC Scatterize 只扭转不散射时会保留更多透明度。
+- CC Plastic 的背光面会暗一些，CC Mr. Smoothie 两个采样点重合时会变透明。
+- CC Overbrights 在整数位深的工程里会保留原图。
+- 旧版 CC PS Classic 的星光会随时间长大，改粒子寿命也不会改变长大的速度。
 
 ### 新增
 
