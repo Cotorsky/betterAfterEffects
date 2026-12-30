@@ -70,7 +70,15 @@ fn glow() -> DeepGlow {
 }
 
 /// The first Deep Glow with some of its controls, by its own numbers for them.
+/// (With the picture of the layer it is masked by, for what names one.)
 fn first_glow(params: Vec<(u32, Value)>) -> impl Fn(&Arc<GpuContext>, &Pixels) -> Pixels {
+    let glow = first_masked(params);
+    move |gpu, input| glow(gpu, input, None)
+}
+
+fn first_masked(
+    params: Vec<(u32, Value)>,
+) -> impl Fn(&Arc<GpuContext>, &Pixels, Option<&Pixels>) -> Pixels {
     let number = |id, value: f64| EffectParamDef {
         id,
         name: String::from("数"),
@@ -123,18 +131,31 @@ fn first_glow(params: Vec<(u32, Value)>) -> impl Fn(&Arc<GpuContext>, &Pixels) -
             color,
             menu(39, &["Multiply", "Overlay", "Soft Light"], 1),
             number(41, 100.0),
+            EffectParamDef {
+                kind: ParamKind::Layer,
+                default: None,
+                ..number(56, 0.0)
+            },
+            menu(57, &["Alpha", "Luminance"], 1),
+            switch(59, false),
         ],
         thread_safe: true,
         gpu: true,
     })
     .unwrap();
-    move |gpu, input| {
+    move |gpu, input, mask| {
         let inst = instance("PEDG", params.clone());
         let p = EffectParams {
             float: true,
             ..EffectParams::new(&inst)
         };
+        let layers = mask.map(|mask| {
+            let layer = "/comp/layers/matte".parse().unwrap();
+            let dependency = bae_render::effect::LayerDependency::source(layer, p.comp_time);
+            (dependency, mask.upload(gpu, F32))
+        });
         let mut target = Standalone::new(gpu.clone(), F32);
+        target.set_effect_inputs(layers.into_iter().collect(), Vec::new());
         let image = input.upload(gpu, F32);
         let out = glow.encode(&mut target, &p, &image, input.rect).unwrap();
         target.finish().unwrap();
@@ -204,6 +225,35 @@ fn the_first_deep_glow_has_a_look_of_its_own() {
         right[2] > 0.99 && right[0] < 0.01 && right[1] < 0.01,
         "{right:?}"
     );
+}
+
+/// The first one's mask layer: only as much of the picture glows as that layer covers there, or
+/// as it is light, or the rest of it; nothing where that layer ends.
+#[test]
+fn the_first_deep_glow_is_masked_by_a_layer() {
+    let Some(gpu) = context() else { return };
+    let white = Pixels::new(IRect::from_size(64, 32), |_, _| [1.0; 4]);
+    // Half green, half covered, from 8 to 40.
+    let mask = Pixels::new(IRect::new(8, 4, 40, 28), |_, _| [0.0, 0.25, 0.0, 0.5]);
+    let view = |more: &[(u32, Value)]| {
+        let layer = Value::PrimRef("/comp/layers/matte".parse().unwrap());
+        let mut params = vec![(23, Value::Int(1)), (56, layer)];
+        params.extend_from_slice(more);
+        let out = first_masked(params)(&gpu, &white, Some(&mask));
+        [out.get(20, 16)[0], out.get(50, 16)[0], out.get(20, 2)[0]]
+    };
+    let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.003);
+    let light = (57, Value::Int(2));
+    let rest = (59, Value::Bool(true));
+    for (more, seen) in [
+        (vec![], [0.5, 0.0, 0.0]),
+        (vec![rest.clone()], [0.5, 1.0, 1.0]),
+        (vec![light.clone()], [0.147, 0.0, 0.0]),
+        (vec![light, rest], [0.853, 1.0, 1.0]),
+    ] {
+        let there = view(&more);
+        assert!(near(there, seen), "{more:?}: {there:?} {seen:?}");
+    }
 }
 
 /// Only the light, as it is added.
