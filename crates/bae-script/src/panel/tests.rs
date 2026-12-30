@@ -42,8 +42,8 @@ impl Host for Document {
     fn stage(&self) -> &Stage {
         &self.stage
     }
-    fn prim(&self, _: Json) -> Result<Json, String> {
-        Ok(json!(1))
+    fn prim(&self, params: Json) -> Result<Json, String> {
+        Ok(params)
     }
     fn apply(&mut self, label: &str, batch: Batch) -> Result<Json, String> {
         let author = AuthorId::new("user:test").unwrap();
@@ -52,6 +52,52 @@ impl Host for Document {
             .map(|(value, _)| value)
             .map_err(|e| e.to_string())
     }
+}
+
+#[test]
+fn prim_get_shares_filenames_without_local_directories() {
+    let file = |name: &str| json!(bae_model::AttrSpec::with_value(name));
+    let text = bae_model::TextDocument::new("one/two", r"C:\private\fonts\a.otf", 24.0);
+    let prim = json!({
+        "path":"/assets/clip",
+        "attributes":{
+            "file:original":file("/private/shots/take.mov"),
+            "file:relative":file("../private/shots/take.mov"),
+            "file:other":file("local:private/name.wav"),
+            "file:size":{"value":{"type":"int","value":42}},
+            "proxy":file(r"\\private\share\proxy.mp4"),
+            "text:source":{"keyframes":{"0":{"value":bae_model::Value::TextDocument(Box::new(text))}}},
+            "param:1":file("C:/private/film.cube"),
+            "param:2":{"value":{"type":"prim_ref","value":"/comps/one/layers/one"}}
+        },
+        "defaults":{"font_file":{"default":{"type":"string","value":"private/fonts/b.ttf"}}}
+    });
+    let result = Document::new()
+        .call(
+            Read,
+            json!({
+                "op":"query","name":"prim.get","params":prim
+            }),
+        )
+        .unwrap();
+    assert!(!result.to_string().contains("private"));
+    let attrs = &result["attributes"];
+    for (attr, name) in [
+        ("file:original", "take.mov"),
+        ("file:relative", "take.mov"),
+        ("file:other", "name.wav"),
+        ("proxy", "proxy.mp4"),
+        ("param:1", "film.cube"),
+    ] {
+        assert_eq!(attrs[attr], file(name));
+    }
+    let doc = &attrs["text:source"]["keyframes"]["0"]["value"]["value"];
+    assert_eq!(doc["font"], "a.otf");
+    assert_eq!(doc["text"], "one/two");
+    assert_eq!(result["defaults"]["font_file"]["default"]["value"], "b.ttf");
+    assert_eq!(result["path"], prim["path"]);
+    assert_eq!(attrs["file:size"], prim["attributes"]["file:size"]);
+    assert_eq!(attrs["param:2"], prim["attributes"]["param:2"]);
 }
 
 fn rejected(id: &str, params: Json) {

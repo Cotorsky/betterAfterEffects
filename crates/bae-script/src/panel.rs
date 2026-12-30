@@ -375,10 +375,51 @@ pub fn dispatch(
                     query::comp_info(host.stage(), &path).ok_or("unknown composition")?;
                     Ok(json!(query::comp_layers(host.stage(), &path)))
                 }
-                "prim.get" => host.prim(params),
+                "prim.get" => {
+                    let mut prim = host.prim(params)?;
+                    filenames(&mut prim, false);
+                    Ok(prim)
+                }
                 "render.frame" if !render => Err("render permission required".into()),
                 _ => Err("unknown panel query".into()),
             }
         }
+    }
+}
+
+// Only the copy returned to a panel. Proxies are assets too. Fonts can be
+// nested in text runs and keyframes, and a string effect parameter can be a
+// LUT. Never resolve a path, even when it came from another OS.
+fn filenames(value: &mut Json, file: bool) {
+    match value {
+        Json::String(s) if file => {
+            if let Some(i) = s.rfind(['/', '\\']) {
+                s.drain(..=i);
+            }
+        }
+        Json::Array(items) => {
+            for item in items {
+                filenames(item, file);
+            }
+        }
+        Json::Object(fields) => {
+            let file = match fields.get("type").and_then(Json::as_str) {
+                Some("prim_ref" | "asset_ref" | "bytes") => return,
+                Some("text_document") => false,
+                _ => file,
+            };
+            for (name, child) in fields {
+                let path = name.starts_with("file:")
+                    || name.starts_with("proxy")
+                    || name.starts_with("font")
+                    || name.starts_with("param:");
+                filenames(
+                    child,
+                    path || (file
+                        && !matches!(name.as_str(), "source" | "expression" | "overrides")),
+                );
+            }
+        }
+        _ => {}
     }
 }
