@@ -32,8 +32,9 @@ impl bae_anim::EffectParams for Controls {
     fn name(&self, match_name: &str, id: u32) -> Option<String> {
         (match_name == SLIDER && id == 1).then(|| "Slider".to_owned())
     }
-    fn default_name(&self, match_name: &str, shown: &str) -> Option<String> {
-        (match_name == SLIDER && shown == "滑块控制").then(|| "Slider Control".to_owned())
+    fn default_names(&self, match_name: &str) -> Vec<String> {
+        let names = ["Slider Control", "滑块控制"].map(String::from);
+        names.into_iter().filter(|_| match_name == SLIDER).collect()
     }
     fn count(&self, match_name: &str) -> Option<usize> {
         (match_name == SLIDER).then_some(1)
