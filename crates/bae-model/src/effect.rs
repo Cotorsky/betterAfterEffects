@@ -25,6 +25,25 @@ use crate::compose::PrimView;
 use crate::prim::PrimType;
 use crate::value::{Value, ValueType};
 
+/// Background menu and level of a static Unmult matte. Opening an old project and
+/// switching the menu must both leave keyed and expression-driven pairs alone.
+pub fn static_unmult_matte(prim: &PrimView<'_>) -> Option<(i64, f64)> {
+    if !prim.is_a(&PrimType::EFFECT) || prim.value("match_name")?.as_str()? != "ADBE Unmult" {
+        return None;
+    }
+    let fixed = |name| {
+        let attr = prim.attr(name)?;
+        if attr.expression.is_some() || !attr.keyframes.is_empty() {
+            return None;
+        }
+        attr.value.as_ref()
+    };
+    let Value::Int(background) = fixed("param:0030")? else {
+        return None;
+    };
+    Some((*background, fixed("param:0031")?.as_f64()?))
+}
+
 /// Attribute name of parameter `id` (`param:0001`).
 pub fn param_attr(id: u32) -> String {
     format!("param:{id:04}")
@@ -413,6 +432,28 @@ pub fn registered_name(match_name: &str) -> &str {
     } else {
         ae_name(match_name)
     }
+}
+
+/// The effects on sound that plug-ins bring, and whether each makes sound where there is none.
+static SOUND: std::sync::RwLock<std::collections::BTreeMap<String, bool>> =
+    std::sync::RwLock::new(std::collections::BTreeMap::new());
+
+/// `match_name`, a plug-in's, changes the sound of a layer; `makes`: also of one that has none.
+pub fn note_sound_effect(match_name: &str, makes: bool) {
+    let mut all = SOUND.write().unwrap_or_else(|e| e.into_inner());
+    all.insert(registered_name(match_name).to_owned(), makes);
+}
+
+/// Whether `match_name` is an effect on sound that a plug-in brings.
+pub fn is_plugin_sound_effect(match_name: &str) -> bool {
+    let all = SOUND.read().unwrap_or_else(|e| e.into_inner());
+    all.contains_key(registered_name(match_name))
+}
+
+/// Whether a layer without sound has one with the effect `match_name` on it.
+pub fn makes_sound(match_name: &str) -> bool {
+    let all = SOUND.read().unwrap_or_else(|e| e.into_inner());
+    match_name == "ADBE Aud Tone" || all.get(registered_name(match_name)) == Some(&true)
 }
 
 /// Those of `names`, what effects are registered as, that an AE project knows

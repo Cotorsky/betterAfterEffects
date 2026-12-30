@@ -2729,6 +2729,44 @@ fn set_expressions_edits_several_properties_in_one_step() {
     );
 }
 
+/// AE 26.2.1: the next number is the one after the highest, whatever was removed or renamed.
+#[test]
+fn text_animators_are_numbered() {
+    use bae_motion::text_animators::{animators_of, shown_name};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let text = fx.layer(&comp, "text", json!({"text": "Hello"}));
+    let add = |fx: &mut Fx| {
+        let params = json!({"layers": [text], "property": "opacity"});
+        fx.run("text.animate", params);
+    };
+    let names = |fx: &Fx| -> Vec<String> {
+        let all = animators_of(&fx.stage, &text);
+        all.iter().map(|a| shown_name(&fx.stage, a)).collect()
+    };
+    let name = |fx: &mut Fx, at: usize, name: &str| {
+        let path = &animators_of(&fx.stage, &text)[at];
+        let value = json!({"type": "string", "value": name});
+        let params = json!({"path": path, "attr": "name", "value": value});
+        fx.run("attr.set", params);
+    };
+    for _ in 0..3 {
+        add(&mut fx);
+    }
+    assert_eq!(names(&fx), ["Animator 1", "Animator 2", "Animator 3"]);
+    let first = animators_of(&fx.stage, &text).remove(0);
+    fx.run("prim.delete", json!({"path": first}));
+    add(&mut fx);
+    assert_eq!(names(&fx), ["Animator 2", "Animator 3", "Animator 4"]);
+    name(&mut fx, 2, "Mine");
+    // As the window made them before: they go by their place.
+    name(&mut fx, 0, "");
+    name(&mut fx, 1, "");
+    assert_eq!(names(&fx), ["Animator 1", "Animator 2", "Mine"]);
+    add(&mut fx);
+    assert_eq!(names(&fx)[3], "Animator 3");
+}
+
 #[test]
 fn text_animators_animate_add_selector_and_remove() {
     use bae_motion::text_animators::{animators_of, selectors_of};
@@ -3073,6 +3111,50 @@ fn interpret_footage_sets_alpha_rate_aspect_and_loop() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Add Text Selector on a layer (AE 26.2.1): an animator of its own with only that selector,
+/// whatever other animators the text has.
+#[test]
+fn a_selector_comes_in_an_animator_of_its_own() {
+    use bae_motion::text_animators::{animators_of, selector_kind, selectors_of};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let text = fx.layer(&comp, "text", json!({}));
+    fx.run(
+        "text.animate",
+        json!({"layers": [text], "property": "position"}),
+    );
+    for (n, kind) in ["wiggly", "expression", "range"].into_iter().enumerate() {
+        fx.run(
+            "text.add_selector",
+            json!({"layers": [text], "selector": kind}),
+        );
+        let all = animators_of(&fx.stage, &text);
+        assert_eq!(all.len(), n + 2);
+        let selectors = selectors_of(&fx.stage, all.last().unwrap());
+        let kinds: Vec<String> = (selectors.iter())
+            .map(|s| selector_kind(&fx.stage, s))
+            .collect();
+        assert_eq!(kinds, [kind]);
+    }
+    assert!(
+        fx.try_run("text.add_selector", json!({"selector": "range"}))
+            .is_err()
+    );
+}
+
+/// Between two keyframes that are on no frame, Exponential Scale goes in half frames from the
+/// first one on (AE 26.2.1).
+#[test]
+fn exponential_scale_goes_in_half_frames() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let layer = fx.layer(&comp, "solid", json!({}));
+    let half = SEC / 60;
+    let (from, to) = (Time(half / 2), Time(half / 2 + 3 * half + 1));
+    let times = bae_motion::keys::exponential_times(&fx.stage, &layer, from, to);
+    assert_eq!(times, [1, 2, 3].map(|n| Time(half / 2 + n * half)));
+}
+
 #[test]
 fn exponential_scale_and_sequence_layers() {
     let mut fx = Fx::new();
@@ -3092,13 +3174,13 @@ fn exponential_scale_and_sequence_layers() {
         "attr.set_at",
         json!({"path": a, "attr": scale, "time": SEC, "value": vec3(400.0)}),
     );
-    // Exponential Scale: a key per frame, 100 → 400 doubling each half.
+    // Exponential Scale: a key every half frame (AE), 100 → 400 doubling each half.
     let out = fx.run(
         "key.exponential_scale",
         json!({"keys": [key(&a, scale, SEC), key(&a, scale, 0)]}),
     );
-    assert_eq!(out["keys"].as_array().unwrap().len(), 31);
-    assert_eq!(fx.keys(&a, scale).len(), 31);
+    assert_eq!(out["keys"].as_array().unwrap().len(), 61);
+    assert_eq!(fx.keys(&a, scale).len(), 61);
     let spec = query::attr_spec(&fx.stage, &a, scale).unwrap();
     let Value::Vec3(mid) = spec.keyframes[&Time(SEC / 2)].value else {
         panic!("vec3 scale");
@@ -4256,6 +4338,48 @@ fn a_path_parameter_starts_on_the_layers_mask() {
     let value = |id| fx.value(&effect, &bae_model::effect::param_attr(id));
     assert_eq!(value(1), Some(Value::PrimRef(mask)));
     assert_eq!((value(2), value(3), value(4)), (None, None, None));
+}
+
+/// AE 26.2's Quick Apply with no layer to go on: the effect is on a new comp-size solid, or on an
+/// adjustment layer at the given place, in one step.
+#[test]
+fn an_effect_with_no_layer_goes_on_a_new_one() {
+    let mut fx = Fx::new();
+    let defs = std::sync::Arc::new(bae_app::Registry::<bae_model::EffectDef>::new());
+    let def = bae_model::EffectDef {
+        match_name: "Glow".into(),
+        name: "Glow".into(),
+        category: String::new(),
+        plugin: None,
+        params: Vec::new(),
+        thread_safe: true,
+        gpu: false,
+    };
+    let owner = bae_app::Owner::plugin("test");
+    defs.register(owner, "glow".to_owned(), def).unwrap();
+    bae_motion::effect::register_effect_commands(&mut fx.reg, defs);
+    let comp = fx.comp();
+    let old = fx.layer(&comp, "solid", json!({}));
+    let layers = |fx: &Fx| bae_motion::query::comp_layers(&fx.stage, &comp);
+    let kind = |fx: &Fx, l: &PrimPath| bae_motion::query::layer_kind(&fx.stage, l).unwrap();
+    let new = json!({"comp": comp, "name": "Glow"});
+    fx.run(
+        "effect.apply",
+        json!({"match_name": "Glow", "new_layer": new}),
+    );
+    let now = layers(&fx);
+    assert_eq!((now.len(), &now[1]), (2, &old));
+    assert_eq!(kind(&fx, &now[0]), "solid");
+    assert_eq!(bae_motion::effect::effects_of(&fx.stage, &now[0]).len(), 1);
+    let new = json!({"comp": comp, "name": "Glow", "adjustment": true, "index": 1});
+    fx.run(
+        "effect.apply",
+        json!({"match_name": "Glow", "new_layer": new}),
+    );
+    let now = layers(&fx);
+    assert_eq!((now.len(), &now[2]), (3, &old));
+    assert_eq!(kind(&fx, &now[1]), "adjustment");
+    assert_eq!(bae_motion::effect::effects_of(&fx.stage, &now[1]).len(), 1);
 }
 
 /// An AE preset's effect the app does not define (a pseudo effect carrying

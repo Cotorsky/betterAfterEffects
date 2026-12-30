@@ -568,6 +568,18 @@ pub enum Pending {
         /// Its layers before the command.
         before: Vec<PrimPath>,
     },
+    /// [`Self::NewLayers`] of copies (duplicate, split), which AE selects from the
+    /// lowest up: a script goes by that.
+    Copies {
+        comp: PrimPath,
+        before: Vec<PrimPath>,
+    },
+    /// Select the selectors and properties a command adds to the animators of these text
+    /// layers (Animate Text, Add Text Selector): those not in `before`.
+    TextParts {
+        layers: Vec<PrimPath>,
+        before: TextParts,
+    },
     /// Add the layers a command adds to the comp to the selection (Lift /
     /// Extract Work Area: the later pieces of split layers join the selected
     /// ones, as in AE).
@@ -610,6 +622,32 @@ pub enum Pending {
     /// already names where a queued command (a keyframe drag) puts them, and
     /// panels drawn before it runs must not drop them (#551).
     Keys(Vec<KeyRef>),
+}
+
+/// The selectors and the properties of text animators.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextParts {
+    selectors: Vec<PrimPath>,
+    props: Vec<(PrimPath, String)>,
+}
+
+impl TextParts {
+    /// Those of the text `layers`.
+    pub fn of(stage: &Stage, layers: &[PrimPath]) -> Self {
+        use bae_motion::text_animators::{animators_of, selectors_of};
+        let mut all = TextParts::default();
+        for animator in layers.iter().flat_map(|l| animators_of(stage, l)) {
+            all.selectors.extend(selectors_of(stage, &animator));
+            let Some(view) = stage.prim(&animator) else {
+                continue;
+            };
+            let names = view.attr_names().into_iter();
+            let props = names.filter(|n| n.starts_with("animator:"));
+            all.props
+                .extend(props.map(|n| (animator.clone(), n.to_owned())));
+        }
+        all
+    }
 }
 
 #[derive(Debug, Default)]
@@ -825,6 +863,8 @@ pub struct Session {
     /// a key asked for (told by the panel).
     pub(crate) twirled: Arc<HashSet<PrimPath>>,
     pub scrub: Option<Scrub>,
+    /// When a plug-in last asked not to draw the picture while its handles are dragged.
+    picture_held: Option<std::time::Instant>,
     /// The layers being dragged in a viewer, by the viewers drawn in this UI
     /// pass ([`Session::animate_peers`] empties it before).
     pub(crate) moving_layers: Vec<crate::DragSample>,
@@ -927,6 +967,17 @@ impl WeakSession {
 }
 
 impl Session {
+    /// The picture stays as it is: a plug-in wants that while its handles are dragged
+    /// (`PF_EO_NEVER_UPDATE`). Said again in every frame.
+    pub(crate) fn hold_picture(&mut self) {
+        self.picture_held = Some(std::time::Instant::now());
+    }
+
+    pub(crate) fn holds_picture(&self) -> bool {
+        const FRAMES: std::time::Duration = std::time::Duration::from_millis(300);
+        self.picture_held.is_some_and(|at| at.elapsed() < FRAMES)
+    }
+
     /// This session with another project open. What the application set up once and what
     /// the user chose for themselves stays; what is of the project goes.
     ///
@@ -1047,6 +1098,7 @@ impl Session {
             close_groups: _,
             twirled: _,
             scrub: _,
+            picture_held: _,
             moving_layers: _,
             remote_drags: _,
             editing_now: _,
@@ -1797,6 +1849,12 @@ impl Session {
         true
     }
 
+    /// Select the keyframes a command that is asked for makes.
+    pub(crate) fn select_new_keys(&mut self, keys: Vec<KeyRef>) {
+        self.selected_keys.clone_from(&keys);
+        self.expect(Pending::Keys(keys));
+    }
+
     /// Select something once a command has created it.
     pub fn expect(&mut self, what: Pending) {
         self.pending.push((what, 0));
@@ -1933,11 +1991,27 @@ impl Session {
                 }
                 continue;
             }
-            if let Pending::NewLayers { comp, before } = &what {
-                let added: Vec<PrimPath> = query::comp_layers(stage, comp)
+            if let Pending::TextParts { layers, before } = &what {
+                let mut now = TextParts::of(stage, layers);
+                now.selectors.retain(|s| !before.selectors.contains(s));
+                now.props.retain(|p| !before.props.contains(p));
+                if now != TextParts::default() {
+                    self.selected_groups = now.selectors.iter().filter_map(group_id).collect();
+                    self.selected_props = now.props;
+                    self.selected_keys.clear();
+                } else if age < PENDING_FRAMES {
+                    self.pending.push((what, age + 1));
+                }
+                continue;
+            }
+            if let Pending::NewLayers { comp, before } | Pending::Copies { comp, before } = &what {
+                let mut added: Vec<PrimPath> = query::comp_layers(stage, comp)
                     .into_iter()
                     .filter(|l| !before.contains(l))
                     .collect();
+                if matches!(what, Pending::Copies { .. }) {
+                    added.reverse();
+                }
                 if !added.is_empty() {
                     self.selected_layers = added;
                     self.selected_keys.clear();
@@ -1949,6 +2023,8 @@ impl Session {
             let path = match &what {
                 Pending::Comp(p) | Pending::Layer(p) => p,
                 Pending::NewLayers { .. }
+                | Pending::Copies { .. }
+                | Pending::TextParts { .. }
                 | Pending::AddedLayers { .. }
                 | Pending::NewEffects { .. }
                 | Pending::NewGroup { .. }
@@ -1974,6 +2050,8 @@ impl Session {
                         self.selected_keys.clear();
                     }
                     Pending::NewLayers { .. }
+                    | Pending::Copies { .. }
+                    | Pending::TextParts { .. }
                     | Pending::AddedLayers { .. }
                     | Pending::NewEffects { .. }
                     | Pending::NewGroup { .. }
@@ -1993,6 +2071,8 @@ impl Session {
             .filter_map(|(w, _)| match w {
                 Pending::Comp(p) | Pending::Layer(p) => Some(p.clone()),
                 Pending::NewLayers { .. }
+                | Pending::Copies { .. }
+                | Pending::TextParts { .. }
                 | Pending::AddedLayers { .. }
                 | Pending::NewEffects { .. }
                 | Pending::NewGroup { .. }

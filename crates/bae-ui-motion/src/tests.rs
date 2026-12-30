@@ -5756,8 +5756,8 @@ fn layer_mask_menu() {
     assert!(crate::masks::masks_of(&h.stage, &solid).is_empty());
 }
 
-/// Layer ▸ Time: Time-Reverse Layer, Enable Time Remapping (a toggle with a
-/// check mark) and Freeze Frame run on layers that have time (a pre-comp).
+/// Layer ▸ Time: Enable Time Remapping (a toggle with a check mark) and Freeze Frame run on
+/// layers that have time (a pre-comp), Time-Reverse Layer on any (AE).
 #[test]
 fn layer_time_menu() {
     use crate::actions::ids;
@@ -5775,13 +5775,16 @@ fn layer_time_menu() {
     .unwrap();
     let mut viewer = CompositionViewer::new(None);
     h.frame("composition", &mut viewer, Vec::new());
-    // A solid has no time to remap: nothing happens.
+    // A solid has no time to remap: nothing happens. Its keyframes can go backwards.
     h.session().lock().selected_layers = vec![solid.clone()];
+    let r = h.action(&mut viewer, Invocation::new(ids::FREEZE_FRAME));
     assert!(
-        h.action(&mut viewer, Invocation::new(ids::TIME_REVERSE))
-            .invocations
-            .is_empty()
+        r.invocations
+            .iter()
+            .all(|i| i.id == bae_ui::action::ids::NOTICE)
     );
+    let r = h.action(&mut viewer, Invocation::new(ids::TIME_REVERSE));
+    assert_eq!(r.invocations[0].id, "layer.time_reverse");
     h.session().lock().selected_layers = vec![pre.clone()];
     let r = h.action(&mut viewer, Invocation::new(ids::TIME_REVERSE));
     assert_eq!(r.invocations[0].id, "layer.time_reverse");
@@ -9222,4 +9225,24 @@ fn alerts_wait_for_the_open_dialog() {
         assert_eq!(shown(), next);
         assert_eq!(h.dialogs().is_open(), next != "nothing");
     }
+}
+
+#[test]
+fn font_picker_clicking_a_family_accepts_text_and_escape_releases_focus() {
+    let h = Harness::new();
+    let mut panel = crate::ae_panels::character::CharacterPanel::default();
+    let frame = |panel: &mut dyn Panel, events| h.frame("character", panel, events);
+    frame(&mut panel, vec![]);
+    let at = pos2(45.0, 15.0);
+    for pressed in [None, Some(true), Some(false), None, None] {
+        let mut events = Vec::new();
+        pointer(&mut events, at, pressed);
+        frame(&mut panel, events);
+    }
+    assert!(h.ctx.text_edit_focused());
+    frame(&mut panel, vec![Event::Text("sans".into())]);
+    assert!(h.ctx.text_edit_focused());
+    frame(&mut panel, vec![key(egui::Key::Escape)]);
+    frame(&mut panel, vec![]);
+    assert!(!h.ctx.text_edit_focused());
 }

@@ -565,6 +565,18 @@ impl CompositionViewer {
 }
 
 impl CompositionViewer {
+    /// Share a completed render with the timeline and Adaptive Resolution.
+    /// The timeline shows the actual time, even at reduced resolution.
+    fn observe_render_cost(&mut self, comp: &PrimPath, session: &SharedSession) {
+        if let Some(g) = self.gpu.as_ref() {
+            let cost = g.take_cost();
+            if let Some(cost) = cost {
+                session.lock().frame_render_time = Some(cost.took);
+            }
+            self.adaptive.observe(comp, cost);
+        }
+    }
+
     /// AE: while the render queue renders this comp, the viewer shows each frame as it
     /// renders and its time (the comp's own `time` stays). AE lets nobody work meanwhile;
     /// here the viewer is the user's again once they move the time or change something,
@@ -1624,9 +1636,7 @@ impl Panel for CompositionViewer {
         }
         // Fast Previews while something is dragged.
         let interacting = resp.dragged() || self.select.busy() || session.lock().scrub.is_some();
-        if let Some(g) = self.gpu.as_ref() {
-            self.adaptive.observe(&info.path, g.take_cost());
-        }
+        self.observe_render_cost(&info.path, &session);
         // Adaptive Resolution: the finest factor that keeps up while the
         // pointer moves; the viewer's own once it rests.
         if interacting && self.display.fast == display::Fast::Adaptive {
@@ -2285,7 +2295,8 @@ impl Panel for CompositionViewer {
             g.end_continuous_if_idle();
         }
         // AE: Caps Lock stops the viewer refreshing; the last picture stays.
-        let frozen = bae_ui::keylocks::caps_lock(cx.resources);
+        // (And a plug-in can ask for that while its handles are dragged.)
+        let frozen = bae_ui::keylocks::caps_lock(cx.resources) || session.lock().holds_picture();
         // Effect Controls shows an effect's input histogram (AE's Levels): the
         // live thread takes it while it is not of this time and edit.
         if let Some(now) = histogram_now.filter(|now| Some(now) != histogram_stamp.as_ref())

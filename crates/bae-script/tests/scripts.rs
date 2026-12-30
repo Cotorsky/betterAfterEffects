@@ -1853,7 +1853,7 @@ fn held_layers_and_missing_members_read_as_before() {
         "In n3 2 n3 n2",
         ["/comps/Film/layers/Null_1_4 GONE","/comps/Film/layers/Null_1_4 GONE","/comps/Film/layers/Null_1_4 GONE"],
         ["/comps/Film/layers/Null_1 GONE","/comps/Film/layers/Null_1 GONE","/comps/Film/layers/Null_1 GONE"],
-        2.0,"n5","Other","Other",8.0,"/G/Folder/Film",4.0,"/G/Folder/Film/layers/In",
+        2.0,"n5","Other","In",8.0,"/G/Folder/Film",4.0,"/G/Folder/Film/layers/In",
         ["n3 2",2.0,"Other"],1.0,1.0,3.0,"undefined","undefined",
         ["/G/Folder/Film/layers/n3_2 GONE","/G/Folder/Film/layers/n3_2 GONE","/G/Folder/Film/layers/n3_2 GONE"],
         "/G/Folder/Film GONE","/G/Folder/Film GONE","/G/Folder/Film GONE","/G/Folder/Film GONE",
@@ -1925,6 +1925,50 @@ fn commands_cannot_point_footage_at_a_file() {
             .prim(&clip)
             .is_some_and(|p| p.value("file:original").is_none())
     );
+}
+
+#[test]
+fn session_locates_caught_object_errors_without_disclosing_arguments_or_keys() {
+    if std::env::var("BAE_SCRIPT_ENGINE").is_ok_and(|v| v == "quickjs") {
+        return;
+    }
+    let mut fx = Fx::new();
+    let mut run = |source| fx.script(source, json!({"session":"extension"}));
+    let caught = run(r#"
+        function startPanel() {
+            return app.project.probeMissing.settings;
+        }
+        try { app.project.optionalFeature.present; } catch (e) {}
+        try { app.project.anotherProbe.present; } catch (e) {}
+        try { startPanel("private-value"); } catch (e) { alert("0" + e); }
+        try { app.project.afterAlert.present; } catch (e) {}
+        "caught"
+    "#);
+    assert_eq!(caught.error, None);
+    assert_eq!(caught.result, "caught");
+    assert_eq!(caught.alerts, ["0TypeError: undefined is not an object"]);
+    let at = caught.error_at.unwrap();
+    for word in [
+        "first access error",
+        "optionalFeature",
+        "last before alert",
+        "startPanel",
+        "line 3",
+        "app.project.probeMissing",
+        "undefined",
+        "settings",
+    ] {
+        assert!(at.contains(word), "{at}");
+    }
+    assert!(!at.contains("private-value"));
+    assert!(!at.contains("anotherProbe") && !at.contains("afterAlert"));
+    let failed =
+        run(r#"function writePanel(){ var q = null; q["private-key"] = 1; } writePanel()"#);
+    assert!(failed.error.unwrap().contains("null is not an object"));
+    let at = failed.error_at.unwrap();
+    assert!(at.contains("writePanel") && at.contains("null"), "{at}");
+    assert!(!at.contains("private-key"));
+    assert_eq!(run("42").error_at, None);
 }
 
 /// A session keeps what its runs define (CEP panels: the host script, then
@@ -2893,6 +2937,40 @@ fn properties_are_named_and_ordered_as_in_after_effects() {
         );
     }
     assert_eq!(ours.len(), theirs.len());
+}
+
+/// `JSON` is there as in an AE whose Libraries or Learn panel has loaded json2.js, and a script may
+/// put its own in its place: the application's objects do not read theirs.
+#[test]
+fn scripts_have_json_and_may_replace_it() {
+    let mut fx = Fx::new();
+    let report = fx.script(
+        r#"
+        var o = { a: [1, undefined, "x"], when: new Date(1700000000000), f: function () {}, n: 0.1 };
+        var said = [JSON.stringify(o), JSON.stringify(o, null, 2), JSON.stringify(o, ["a"], "-"),
+            JSON.stringify(o.a, function (k, v) { return v === 1 ? 2 : v; }), JSON.stringify([], null, 4),
+            JSON.parse('{"a":[1,2]}', function (k, v) { return v === 1 ? undefined : v; }).a.toSource()];
+        try { JSON.parse("{a:1}"); } catch (e) { said.push(e.name); }
+        JSON = { stringify: function () { return "mine"; } }; Map = Set = 0;
+        var comp = app.project.items.addComp("JSON", 100, 50, 1, 2, 25);
+        comp.layers.addText("t").property("Source Text").setValue(new TextDocument("words"));
+        said.push(JSON.stringify(1), app.project.item(1).layer(1).property("Source Text").value.text);
+        said;"#,
+        json!({}),
+    );
+    assert_eq!(report.error, None);
+    let expected = json!([
+        r#"{"a":[1,null,"x"],"when":"2023-11-14T22:13:20Z","n":0.1}"#,
+        "{\n  \"a\": [\n    1,\n    null,\n    \"x\"\n  ],\n  \"when\": \"2023-11-14T22:13:20Z\",\n  \"n\": 0.1\n}",
+        "{\n-\"a\": [\n--1,\n--null,\n--\"x\"\n-]\n}",
+        r#"[2,null,"x"]"#,
+        "[]",
+        "[undefined, 2]",
+        "SyntaxError",
+        "mine",
+        "words",
+    ]);
+    assert_eq!(report.result, expected);
 }
 
 /// AE's functions without an object, with what AE 26.2.1 answers.

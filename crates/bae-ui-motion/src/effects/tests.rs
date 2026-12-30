@@ -1559,7 +1559,7 @@ fn animation_presets_save_and_apply_effects_with_their_values() {
         &mut requests,
     );
     let source = crate::presets::PresetSource::File(file.clone());
-    crate::presets::apply_to_layers(
+    crate::presets::put_on_layers(
         &mut cx,
         std::slice::from_ref(&other),
         &source,
@@ -1580,6 +1580,16 @@ fn animation_presets_save_and_apply_effects_with_their_values() {
         bae_motion::query::static_value(&v, "param:0001"),
         Some(Value::Float(25.0))
     );
+    // It is selected now: applied again, the preset takes its place (AE).
+    session.lock().sync(&fx.stage);
+    assert_eq!(session.lock().selected_effects, applied);
+    let r = fx.handle(Invocation::new(LAST_PRESET));
+    fx.exec_all(r);
+    let again = bae_motion::effect::effects_of(&fx.stage, &third);
+    assert_eq!(again.len(), 1);
+    assert_ne!(again, applied);
+    session.lock().sync(&fx.stage);
+    assert_eq!(session.lock().selected_effects, again);
     assert_eq!(
         crate::presets::RecentPresets::load(recent_file).names(),
         ["Blur 25"]
@@ -1988,6 +1998,8 @@ fn after_effects_presets_are_listed_in_their_folders() {
     assert!(find(&fx, &mut panel, "Text Loose").is_some());
     assert!(find(&fx, &mut panel, "Blur In").is_none());
     click(&mut fx, &mut panel, "Animate In");
+    // (`saved` selected the blur: the preset's would take its place.)
+    session.lock().selected_effects.clear();
     for _ in 0..2 {
         click(&mut fx, &mut panel, "Blur In");
     }
@@ -3475,7 +3487,7 @@ fn a_preset_with_no_layer_selected_goes_on_a_new_solid() {
         &fx.resources,
         &mut requests,
     );
-    crate::presets::apply_to_new_layer(&mut cx, &source, &vec![recipe.build()].into());
+    crate::presets::apply_to_new_layer(&mut cx, &source, &vec![recipe.build()].into(), false);
     let steps = commands(requests);
     assert_eq!(steps.len(), 1, "one undo step");
     for inv in steps {
@@ -4617,4 +4629,70 @@ fn right_click_effect_value_resets_parameter_to_default() {
     covered(vec![button(true)]);
     covered(vec![button(false)]);
     assert!(!covered(vec![]), "the menu came through what is over it");
+}
+
+#[test]
+fn unmult_white_background_menu_switches_the_level_in_one_undo_step() {
+    use crate::common::{Edit, apply_edit};
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effect = fx.apply(&layer, "ADBE Unmult");
+    let select = |fx: &mut Fx, to| {
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("effects");
+        let mut cx = PanelContext::new(
+            &id,
+            "Effects",
+            &fx.stage,
+            &fx.author,
+            &fx.resources,
+            &mut requests,
+        );
+        let session = fx.resources.get::<SharedSession>().unwrap();
+        apply_edit(
+            &mut cx,
+            session,
+            &effect,
+            "param:0030",
+            bae_model::Time::ZERO,
+            Edit::Commit(Value::Int(to)),
+        );
+        assert_eq!(requests.invocations.len(), 1);
+        fx.exec_all(requests);
+    };
+    let check = |fx: &Fx, background, level| {
+        let prim = fx.stage.prim(&effect).unwrap();
+        assert_eq!(prim.value("param:0030"), Some(&Value::Int(background)));
+        assert_eq!(prim.value("param:0031"), Some(&Value::Float(level)));
+    };
+    select(&mut fx, 2);
+    check(&fx, 2, 1.);
+    select(&mut fx, 1);
+    check(&fx, 1, 0.);
+    fx.stage.undo(&fx.author).unwrap();
+    check(&fx, 2, 1.);
+    fx.stage.undo(&fx.author).unwrap();
+    check(&fx, 1, 0.);
+    // Direct commands, explicit levels and expressions are independent.
+    fx.run(
+        "attr.set",
+        json!({"path": effect,"attr":"param:0030","value":Value::Int(2)}),
+    );
+    check(&fx, 2, 0.);
+    fx.run(
+        "attr.set",
+        json!({"path": effect,"attr":"param:0031","value":Value::Float(0.25)}),
+    );
+    select(&mut fx, 1);
+    check(&fx, 1, 0.25);
+    fx.run(
+        "attr.set",
+        json!({"path": effect,"attr":"param:0031","value":Value::Float(0.)}),
+    );
+    fx.run(
+        "attr.set_expression",
+        json!({"path":effect, "attr":"param:0031", "source":"0"}),
+    );
+    select(&mut fx, 2);
+    check(&fx, 2, 0.);
 }

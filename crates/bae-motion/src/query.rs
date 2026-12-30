@@ -136,6 +136,8 @@ fn time(view: &PrimView<'_>, attr: &str) -> Option<Time> {
     static_value(view, attr).and_then(|v| v.as_time())
 }
 
+pub use crate::source_size::users as source_users;
+
 /// Display name: the `name` attribute, else the prim name.
 pub fn display_name(view: &PrimView<'_>) -> String {
     match view.value("name") {
@@ -241,7 +243,7 @@ pub fn has_sound(stage: &Stage, layer: &PrimPath) -> bool {
             let name = stage
                 .prim(e)
                 .and_then(|e| e.value("match_name")?.as_str().map(str::to_owned));
-            name.as_deref() == Some("ADBE Aud Tone")
+            name.is_some_and(|name| bae_model::effect::makes_sound(&name))
         })),
     };
     // (A comp may be in another many times.)

@@ -710,3 +710,81 @@ fn a_displacement_map_of_floats_moves_no_further_than_set() {
     );
     assert_eq!((moved(-0.1), moved(60.0)), (black, white));
 }
+
+/// The lower right corner folds over the upper left. Both sheets are
+/// translucent, so reading just one root of the inverse cannot give this alpha.
+#[test]
+fn ae_bezier_warp_draws_the_folded_sheet_over_the_front() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(640, 360);
+    let input = Pixels::new(rect, |x, y| {
+        if x > 480 && y > 270 {
+            [0.5, 0., 0., 0.5]
+        } else {
+            [0., 0., 0.5, 0.5]
+        }
+    });
+    let fx = builtin("ADBE BEZMESH");
+    let params = vec![(7, Value::Vec2([160., 90.]))];
+    let full = run(&gpu, F16, fx, params.clone(), &input, rect, 1.);
+    assert_eq!(full.get(240, 150), [0.5, 0., 0.25, 0.75]);
+    assert_eq!(full.get(600, 320), [0.; 4]);
+    let tile = IRect::new(220, 138, 260, 166);
+    let part = run(&gpu, F16, fx, params, &input, tile, 1.);
+    assert_close(&part, &full, tile, 0.001, "folded tile");
+}
+
+#[test]
+fn bezier_warp_resolves_partial_coverage_outside_the_pixel_center() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(120, 120);
+    let input = Pixels::new(rect, |_, _| [1.; 4]);
+    // Shear an opaque rectangle. At y = 1.5 the edge is at x = 119.25.
+    // The centre misses it, but a quarter of the area is covered.
+    // Depending on the 4x MSAA pattern, one or two samples are inside.
+    let handles = [
+        [0., 0.],
+        [40., 0.],
+        [80., 0.],
+        [120., 0.],
+        [100., 40.],
+        [80., 80.],
+        [60., 120.],
+        [20., 120.],
+        [-20., 120.],
+        [-60., 120.],
+        [-40., 80.],
+        [-20., 40.],
+    ];
+    let params = (1..=12).zip(handles.map(Value::Vec2)).collect();
+    let out = run(&gpu, F16, builtin("ADBE BEZMESH"), params, &input, rect, 1.);
+    let edge = out.get(119, 1);
+    assert!(matches!(edge[3], 0.25 | 0.5), "{edge:?}");
+    assert_eq!(edge[0], edge[3]);
+    assert_eq!(out.get(118, 1), [1.; 4]);
+}
+
+#[test]
+fn ae_generator_magnify_blends_premultiplied_channels() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(32, 32);
+    let src = Pixels::new(rect, |_, _| [0.25, 0.125, 0., 0.5]);
+    for (mode, expected) in [
+        (11, [1. / 3., 1. / 7., 0., 0.75]),
+        (12, [5. / 12., 0.15, 0., 0.75]),
+    ] {
+        let params = vec![
+            (1, Value::Vec2([16., 16.])),
+            (2, Value::Float(12.)),
+            (12, Value::Int(mode)),
+        ];
+        let out = run(&gpu, F32, builtin("ADBE Magnify"), params, &src, rect, 1.);
+        let got = out.get(16, 16);
+        assert!(
+            got.iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 0.0001),
+            "{mode}: {got:?}"
+        );
+    }
+}
