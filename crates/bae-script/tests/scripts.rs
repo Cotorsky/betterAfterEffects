@@ -3396,6 +3396,32 @@ fn temporal_ease_of_keys_without_their_own() {
     );
 }
 
+/// A curve panel's work on an opacity, a colour, where a gradient starts and a path, all selected
+/// at once: how many eases each has, what is read back and the values between the keys are After
+/// Effects' (26.2.1, curve.txt), also with a curve that swings back.
+#[test]
+fn a_curve_on_every_selected_property_as_in_ae() {
+    let out = Fx::new().ok(include_str!("compat/curve.jsx"));
+    let (ours, ae) = (out.as_str().unwrap(), include_str!("compat/curve.txt"));
+    assert_eq!(ours.lines().count(), ae.lines().count(), "{ours}");
+    let parts = |line: &str| -> Vec<String> {
+        let apart = line.replace(['[', ']'], " ").replace([',', '+'], " ");
+        apart.split_whitespace().map(str::to_owned).collect()
+    };
+    for (ours, ae) in ours.lines().zip(ae.lines()) {
+        let (a, b) = (parts(ours), parts(ae));
+        // (After Effects measures a path in steps: the last digit can be another one.)
+        let same = |(a, b): (&String, &String)| match (a.parse::<f64>(), b.parse::<f64>()) {
+            (Ok(a), Ok(b)) => (a - b).abs() < 0.015,
+            _ => a == b,
+        };
+        assert!(
+            a.len() == b.len() && a.iter().zip(&b).all(same),
+            "\nBAE {ours}\nAE  {ae}"
+        );
+    }
+}
+
 /// Colours, an effect's points and where shapes are have one ease, along the way they go, as
 /// AE 26.2.1 has it: a panel that puts a curve on the selected keyframes gives one. (Its answers
 /// to the same script; a size has one for each of its numbers.)
