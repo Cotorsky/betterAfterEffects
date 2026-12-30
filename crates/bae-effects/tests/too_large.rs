@@ -10,9 +10,10 @@ use std::sync::Arc;
 use bae_model::{BezierPath, PrimPath, Time, Value, layer_styles::RENDER_ID};
 use bae_render::source::{SourceProvider, SourceRequest};
 use bae_render::{
-    CustomContent, DRAWN_COARSER, EffectLimit, EncodeContext, GpuImage, LayerContent, LayerSample,
-    LayerSource, MaskMode, RenderComp, RenderEffect, RenderError, RenderLayer, RenderMask,
-    RenderPurpose, RenderRequest, Renderer, Resolution, TrackMatte, TrackMatteMode, graph,
+    CustomContent, DRAWN_COARSER, EffectLimit, EncodeContext, GpuImage, IRect, LayerContent,
+    LayerSample, LayerSource, MaskMode, RenderComp, RenderEffect, RenderError, RenderLayer,
+    RenderMask, RenderPurpose, RenderRequest, Renderer, Resolution, TrackMatte, TrackMatteMode,
+    graph,
 };
 use common::{Pixels, context, instance};
 use glam::{DAffine2, DMat4, DVec2, DVec3};
@@ -469,7 +470,11 @@ fn tiles_around_a_layer_in_space_are_there_in_an_export() {
         let said: Vec<_> = (frame.effect_failures.iter())
             .map(|f| (f.effect.clone(), f.message.clone()))
             .collect();
-        (Pixels::download(&gpu, &frame.image), said)
+        // (All of its texels, however many pixels each is.)
+        let mut image = frame.image;
+        let [w, h] = image.texel_size();
+        image.rect = IRect::from_size(w, h);
+        (Pixels::download(&gpu, &image), said)
     };
     let tiled = main(vec![layer.clone(), ground.clone()]);
     layer.effects.clear();
