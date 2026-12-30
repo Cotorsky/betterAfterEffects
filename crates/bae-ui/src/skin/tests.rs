@@ -19,6 +19,8 @@ fn primary_buttons_selections_and_dialog_titles_are_legible_in_every_preset() {
     // AE's measured dark colors only. Keep both the exact tokens and the
     // observed ratios pinned so new presets and Light cannot opt out.
     let exceptions = [
+        ("Darkest", "text selection", 2.00),
+        (ADOBE, "text selection", 2.00),
         ("Darkest", "hover", 3.89),
         ("Darkest", "selected", 4.06),
         ("Dark", "hover", 4.05),
@@ -66,11 +68,7 @@ fn primary_buttons_selections_and_dialog_titles_are_legible_in_every_preset() {
     };
     for a in [Appearance::Darkest, Appearance::Dark, Appearance::Light] {
         check(&format!("{a:?}"), a, false, &|c| {
-            if a == Appearance::Darkest {
-                c
-            } else {
-                theme::adjust_text(c, a, false)
-            }
+            theme::adjust_text(c, a, false)
         });
     }
     for preset in presets() {
@@ -80,6 +78,19 @@ fn primary_buttons_selections_and_dialog_titles_are_legible_in_every_preset() {
         });
     }
     assert!(failures.is_empty(), "{}", failures.join(", "));
+}
+
+#[test]
+fn darkest_preserves_the_toolbar_tint_and_selected_name_as_drawn() {
+    use crate::theme::{self, Appearance};
+    assert_eq!(
+        theme::selection_colors(Appearance::Darkest, false),
+        (color::ACCENT, color::TEXT_STRONG)
+    );
+    assert_eq!(
+        theme::adjust(color::ON_ACCENT, Appearance::Darkest),
+        color::ON_ACCENT
+    );
 }
 
 #[test]

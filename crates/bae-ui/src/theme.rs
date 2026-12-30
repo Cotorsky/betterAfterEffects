@@ -399,10 +399,10 @@ pub(crate) fn selection_colors(a: Appearance, custom: bool) -> (Color32, Color32
     } else {
         (
             color::ACCENT,
-            if a == Appearance::Light {
-                Color32::WHITE
-            } else {
-                color::FIELD
+            match a {
+                Appearance::Darkest => color::TEXT_STRONG,
+                Appearance::Dark => color::FIELD,
+                Appearance::Light => Color32::WHITE,
             },
         )
     }
@@ -503,6 +503,11 @@ pub fn adjust(c: Color32, a: Appearance) -> Color32 {
 
 /// A text token as displayed in the workbench, including accessible contrast.
 pub fn adjust_text(c: Color32, a: Appearance, accessible: bool) -> Color32 {
+    // Tinted icons go through this path even when apply_appearance skips
+    // the frame. Leave their measured off-white unchanged in that case.
+    if a == Appearance::Darkest && !accessible {
+        return c;
+    }
     // These role colors are deliberately close to gray. The built-in
     // appearances must keep their meaning just as a custom skin does.
     if c == color::ON_ACCENT
@@ -1010,7 +1015,7 @@ pub fn apply(ctx: &Context) {
         v.faint_bg_color = color::ROW;
         v.override_text_color = Some(color::TEXT);
         v.selection.bg_fill = color::ACCENT;
-        v.selection.stroke.color = color::FIELD;
+        v.selection.stroke.color = color::TEXT_STRONG;
         v.hyperlink_color = color::ACCENT;
         v.window_stroke = egui::Stroke::new(1.0, color::DIVIDER);
         v.window_corner_radius = egui::CornerRadius::same(4);
