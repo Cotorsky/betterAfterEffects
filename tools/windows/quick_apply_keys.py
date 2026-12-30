@@ -15,7 +15,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bae_window import CTRL, ENTER, ESC, click, ime_state, key, press, until, use_chinese  # noqa: E402
+from bae_window import CTRL, ENTER, ESC, U, click, ime_state, key, press, until, use_chinese  # noqa: E402
 from quick_apply import CIRCLES, DOWN, NAME, SHIFT, SPACE, Quick, both, letters  # noqa: E402
 
 UP, A, BACK = 0x26, ord("A"), 0x08
@@ -61,6 +61,38 @@ class Keys(Quick):
         inside = [n for n in seen if n[2] >= box[4] and abs(n[1] - edge) < 4]
         # (" · " is in what the tabs of the panels behind it are called.)
         return [n[0] for n in sorted(inside, key=lambda n: n[2]) if " · " not in n[0]]
+
+    def switch(self):
+        """Preferences > Previews > Built-in Replacements > Built-in Quick Search: clicks it, and OK."""
+        exactly = lambda name: [n for n in self.panels.read() if n[0] == name]
+        self.focus()
+        press(CTRL, 0x12, 0xBA)  # Ctrl+Alt+;
+        page = until(lambda: exactly("预览") and exactly("确定") and exactly("预览"), 40, None)
+        if not page:
+            self.bae.shot("no_preferences")
+            return False
+        _, left, top, right, bottom = min(page, key=lambda n: n[1])
+        click((left + right) / 2, (top + bottom) / 2)
+        time.sleep(1)
+        ok = exactly("确定")[0]
+        for _ in range(20):
+            there = exactly("内置快速搜索")
+            # (It is the last group of a long page.)
+            if there and there[0][4] < ok[2]:
+                break
+            U.SetCursorPos(int(right + 200), int(top))
+            U.mouse_event(0x0800, 0, 0, -360 & 0xFFFFFFFF, 0)
+            time.sleep(1)
+        self.bae.shot("replacements")
+        if not there:
+            print("shown:", self.shown()[:200])
+            press(ESC)
+            return False
+        click(there[0][1] + 8, (there[0][2] + there[0][4]) / 2)
+        time.sleep(1)
+        self.bae.shot("switched")
+        click((ok[1] + ok[3]) / 2, (ok[2] + ok[4]) / 2)
+        return bool(until(lambda: not exactly("内置快速搜索"), 20, None))
 
     def nothing_left(self, before, what):
         """The console is gone and the layers are as `before`."""
@@ -193,6 +225,28 @@ def fast(quick):
         quick.results.add(both(after) and gone and back, f"typed on after {pause} s | layers: {after} | one undo takes it back: {back}")
 
 
+def switch(quick):
+    """Off it leaves its keys to others at once, without a new start, and has them again when it is on."""
+    quick.select(CIRCLES)
+    before = quick.layers()
+    done = quick.switch()
+    quick.focus()
+    press(*KEYS)
+    time.sleep(5)
+    opened = NAME in quick.shown()
+    press(ESC)
+    quick.results.add(done and not opened, f"switched off: {done} | Ctrl+Space opens it: {opened}")
+    quick.results.add(quick.open() and True, "switched off | Ctrl+Enter still opens After Effects' own Quick Apply")
+    press(ESC)
+    quick.closed()
+    done = quick.switch()
+    quick.focus()
+    opened = quick.open(*KEYS)
+    press(ESC)
+    quick.results.add(done and opened, f"switched on again: {done} | Ctrl+Space opens it: {opened}")
+    quick.nothing_left(before, "switched")
+
+
 def pinyin(quick):
     """Ctrl+Space turns the Chinese input method off and on where something is typed. In the panels it
     opens the console all the same, and what is typed there is Chinese or letters as it was."""
@@ -257,7 +311,7 @@ def pinyin(quick):
 def main():
     quick = Keys(sys.argv[1], os.path.abspath(sys.argv[2]))
     wanted = sys.argv[4:]
-    for part in (panels, no_layer, arrows, fast, pinyin):
+    for part in (panels, no_layer, arrows, fast, switch, pinyin):
         if wanted and part.__name__ not in wanted:
             continue
         print("--", part.__name__, flush=True)
