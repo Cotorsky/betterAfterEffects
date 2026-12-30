@@ -3667,6 +3667,8 @@ impl Shell {
                 hash.finish()
             };
             bae_aex::stay::tell(owner, front, facts.as_ref(), stamp, selected);
+            #[cfg(windows)]
+            win_stuck::look_after_those_that_stay();
             if let Some(menu) = self.app.get_registry::<bae_ui::MenuItemSpec>() {
                 let owner = bae_app::Owner::plugin("bae-aex");
                 bae_ui_motion::plugin_menus::refresh(&menu, &owner);

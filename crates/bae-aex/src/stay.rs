@@ -240,10 +240,17 @@ pub(crate) fn rest(rests: bool) {
     }
 }
 
-/// The processes of the plug-ins that stay.
-pub fn processes() -> Vec<u32> {
+/// The processes of the plug-ins that stay, with their names.
+pub fn processes() -> Vec<(u32, String)> {
+    let named = |path: &Path| {
+        path.file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into()
+    };
     let bae = BAE.lock();
-    bae.residents.iter().map(|(.., r)| r.process()).collect()
+    let all = bae.residents.iter();
+    all.map(|(_, path, r)| (r.process(), named(path))).collect()
 }
 
 /// What starting one takes.

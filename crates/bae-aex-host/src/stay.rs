@@ -29,7 +29,7 @@ pub struct Now {
     /// Its interface is in Chinese, else in English.
     #[serde(default)]
     pub chinese: bool,
-    /// BAE is in a window of the system's, one for files say: AE gives no idle time then.
+    /// BAE is in a window of the system's, one for files say: it has no idle time then.
     #[serde(default)]
     pub rests: bool,
 }

@@ -201,11 +201,18 @@ unsafe extern "C" fn idle(
     // As those do that show what is selected: it asks BAE all the time, with a window over
     // BAE's or without one.
     if let Some(asks) = std::env::var_os("BAE_TEST_STAYS_ASKS") {
+        // Told to, it takes the keyboard and does not come back.
+        if asks == "stuck" {
+            if file().with_extension("go").exists() {
+                window::open();
+                std::thread::sleep(std::time::Duration::from_secs(600));
+            }
+            return 0;
+        }
         #[cfg(windows)]
         if asks != "bare" {
             window::shown();
         }
-        let _ = asks;
         script("String(app.project.numItems)");
         return 0;
     }

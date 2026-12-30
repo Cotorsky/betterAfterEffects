@@ -59,8 +59,8 @@ static MISSED: AtomicBool = AtomicBool::new(false);
 const IN_A_WINDOW: &str = "a script cannot run while a window waits for an answer";
 
 /// That thread is in a window of the system's (for files, for a colour) for as long as this is
-/// there, and runs no scripts. As in AE there is no idle time meanwhile, and a script is refused
-/// at once: on Windows a plug-in that waited would keep that window waiting for it, as its own
+/// there, and runs no scripts. There is no idle time meanwhile, and a script is refused at once:
+/// on Windows a plug-in that waited would keep that window waiting for it, as its own
 /// belong to BAE's (#3219, #3269).
 #[must_use]
 pub struct Away(());
