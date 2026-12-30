@@ -3178,8 +3178,9 @@
     layerByPath: function (path) { return mkLayer(path); },
     get rootFolder() { return new FolderItem("/"); },
     get activeItem() {
-      var c = H("context").activeComp;
-      return c ? new CompItem(c) : null;
+      var context = H("context");
+      if (context.activeComp) return new CompItem(context.activeComp);
+      return context.selectedItems.length === 1 ? mkItem(context.selectedItems[0]) : null;
     },
     get selection() { return Array.from(selectedItems()).map(function (p) { return mkItem(p); }); },
     get file() { return null; },
