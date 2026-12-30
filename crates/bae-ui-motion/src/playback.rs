@@ -2866,8 +2866,10 @@ fn render_worker(
                         Some(publish_frame)
                     };
                     gpu.queue().on_submitted_work_done(move || {
-                        // Without GPU timestamps: from the later of the
-                        // render's start and the previous completion.
+                        // Without a clock on the GPU (on Apple's there is
+                        // none, [`bae_gpu::timer::FrameClock::start`]): from
+                        // the later of the render's start and the previous
+                        // completion.
                         let now = Instant::now();
                         let mut last = last_done.lock().unwrap();
                         let took = now - started.max(*last);

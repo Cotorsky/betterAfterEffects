@@ -347,10 +347,11 @@ fn cross_blur_lays_one_blur_over_the_other_as_in_ae() {
     }
 }
 
-/// A blur of 30000 pixels spreads its layer over sixty thousand. An effect that has to see
-/// all of that gets the layer without it, instead of taking tens of gigabytes.
+/// A blur of 30000 pixels spreads its layer over fifty thousand. For an effect that has to see
+/// all of that the layer is drawn coarser, instead of taking tens of gigabytes, and the frame
+/// says so. (Nothing of its light is left in the comp then, as with a blur there is room for.)
 #[test]
-fn a_picture_without_room_leaves_the_effect_out() {
+fn a_picture_without_room_is_drawn_coarser() {
     use bae_render::{LayerContent, RenderComp, RenderLayer, RenderRequest, Renderer};
     let Some(gpu) = context() else { return };
     let mut renderer = Renderer::new(gpu.clone());
@@ -377,10 +378,12 @@ fn a_picture_without_room_leaves_the_effect_out() {
         ..RenderRequest::full()
     };
     let frame = renderer.render_frame(&comp, &request).unwrap();
-    let left_out: Vec<_> = (frame.effect_failures.iter())
-        .map(|f| f.effect.as_str())
+    let said: Vec<_> = (frame.effect_failures.iter())
+        .map(|f| (f.effect.as_str(), f.message.as_str()))
         .collect();
-    assert_eq!(left_out, ["Gaussian Blur"]);
+    assert_eq!(said, [("/comps/room/a", bae_render::DRAWN_COARSER)]);
+    let middle = Pixels::download(&gpu, &frame.image).get(32, 32);
+    assert!(middle[3] < 0.01, "the blur is there: {middle:?}");
 }
 
 /// What one pixel's light becomes (AE 26.2.1, 32 bits, "Use Linear Working Space" off):
