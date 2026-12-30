@@ -1559,7 +1559,7 @@ fn animation_presets_save_and_apply_effects_with_their_values() {
         &mut requests,
     );
     let source = crate::presets::PresetSource::File(file.clone());
-    crate::presets::apply_to_layers(
+    crate::presets::put_on_layers(
         &mut cx,
         std::slice::from_ref(&other),
         &source,
@@ -3487,7 +3487,7 @@ fn a_preset_with_no_layer_selected_goes_on_a_new_solid() {
         &fx.resources,
         &mut requests,
     );
-    crate::presets::apply_to_new_layer(&mut cx, &source, &vec![recipe.build()].into());
+    crate::presets::apply_to_new_layer(&mut cx, &source, &vec![recipe.build()].into(), false);
     let steps = commands(requests);
     assert_eq!(steps.len(), 1, "one undo step");
     for inv in steps {
