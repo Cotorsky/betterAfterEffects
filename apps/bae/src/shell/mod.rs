@@ -3253,6 +3253,13 @@ impl Shell {
                 tr("“{layer}” has too many shapes to be drawn: it is missing in the picture.");
             self.set_notice(text.replace("{layer}", &name));
         }
+        if let Some(layer) = bae_render::source::coarser_layer() {
+            let name = bae_motion::query::display_name_of(self.document.stage(), &layer);
+            let text = tr(
+                "“{layer}” is less sharp here: it needs a larger picture than the graphics card has room for.",
+            );
+            self.set_notice(text.replace("{layer}", &name));
+        }
         // (Said once: it is so for as long as this computer has no graphics card.)
         if bae_render::effect::styles_lacked()
             && !std::mem::replace(&mut self.styles_lack_told, true)
