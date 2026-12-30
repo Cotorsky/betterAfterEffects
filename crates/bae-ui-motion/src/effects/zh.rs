@@ -33,14 +33,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Click to focus the open plug-in window.",
         "点击切换到已打开的插件窗口。",
     ),
-    ("Default scene", "默认场景"),
-    ("Custom scene", "自定义场景"),
-    ("No scene data", "无场景数据"),
+    ("Default data", "默认数据"),
+    ("Custom data", "自定义数据"),
+    ("No data", "无数据"),
     ("bytes", "字节"),
-    (
-        "Edit the scene in Scene Setup.",
-        "在上方的 Scene Setup 中编辑场景。",
-    ),
     ("Swap Colors", "交换颜色"),
     ("Missing effect", "缺失效果"),
     (

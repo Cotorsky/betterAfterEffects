@@ -2198,16 +2198,12 @@ fn value_control(
                 _ => "",
             },
         ),
-        // Element stores the scene in a non-visual parameter. The actual
-        // editor belongs to Scene Interface, directly above this row.
-        ParamKind::ArbitraryData if def.match_name == "VIDEOCOPILOT 3DArray" && param.id == 4 => {
-            let (status, bytes) = super::plugin_ui::scene_status(value, param.default.as_ref());
+        ParamKind::ArbitraryData
+            if matches!(value.or(param.default.as_ref()), Some(Value::Bytes(_))) =>
+        {
+            let (status, bytes) = super::plugin_ui::data_status(value, param.default.as_ref());
             ui.colored_label(color::TEXT, tr(status))
-                .on_hover_text(format!(
-                    "{bytes} {}\n{}",
-                    tr("bytes"),
-                    tr("Edit the scene in Scene Setup.")
-                ));
+                .on_hover_text(format!("{bytes} {}", tr("bytes")));
             Edit::None
         }
         ParamKind::ArbitraryData | ParamKind::CurvePoints => {

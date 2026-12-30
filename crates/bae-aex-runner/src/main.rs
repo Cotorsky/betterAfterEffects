@@ -1147,16 +1147,11 @@ fn serve() -> u8 {
             Request::Dialog {
                 plugin,
                 effect,
-                editor_host,
                 mut dialog,
             } if dialog.action.is_quiet() => {
-                if let Some(host) = &editor_host
-                    && let Err(error) = general::start_editor(host)
-                {
-                    return u8::from(send(&mut output, &Reply::Failed(error)).is_err());
-                }
                 #[cfg(windows)]
-                let interactive = editor_host.is_some() && dialog.action.may_take_long();
+                let interactive = matches!(dialog.action, DialogAction::Event(e)
+                    if e.over.is_none() && e.kind.is_press() && dialog.action.may_take_long());
                 #[cfg(windows)]
                 let comp = interactive.then(|| dialog.context.comp.clone()).flatten();
                 let instance = dialog.instance;
@@ -1197,7 +1192,11 @@ fn serve() -> u8 {
                     _ => module.answer(*dialog, Asks::none()),
                 });
                 #[cfg(windows)]
-                if interactive && answer.is_ok() {
+                if interactive
+                    && answer.is_ok()
+                    && (bae_aex_host::windows::editor_open()
+                        || (bae_aex_runner::has_idle_hooks() && bae_aex_runner::wants_idle_time()))
+                {
                     serve_editor(comp, &mut script);
                 }
                 match answer {
@@ -1217,7 +1216,6 @@ fn serve() -> u8 {
                 plugin,
                 effect,
                 dialog,
-                ..
             } => {
                 let Ok(pipe) = output.try_clone() else {
                     return 1;

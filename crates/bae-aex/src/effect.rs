@@ -4332,12 +4332,6 @@ impl Effect for AexEffect {
         if self.ours.as_ref().is_some_and(|ours| !ours.plugin_too) {
             return;
         }
-        // The synthetic ramp has no composition or layer stack. Effects
-        // that read the 3D scene can fail during SMART_RENDER without it.
-        // Let their first real frame supply the composition instead.
-        if self.caps.uses_3d_camera || self.caps.uses_3d_lights {
-            return;
-        }
         self.plugin.prepare(|| default_warm_up(self.params.len()));
     }
 

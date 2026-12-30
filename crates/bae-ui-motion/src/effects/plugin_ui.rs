@@ -25,19 +25,16 @@ use vello_cpu::peniko::{Fill, ImageSampler};
 /// Where AE's own controls below a row begin.
 const LEFT: f32 = 47.0;
 
-/// Compare the opaque scene with the plug-in's own default, without
+/// Compare the opaque data with the plug-in's own default, without
 /// interpreting its format or treating the byte count as an object count.
-pub(super) fn scene_status(
-    value: Option<&Value>,
-    default: Option<&Value>,
-) -> (&'static str, usize) {
+pub(super) fn data_status(value: Option<&Value>, default: Option<&Value>) -> (&'static str, usize) {
     let Some(Value::Bytes(data)) = value.or(default) else {
-        return ("No scene data", 0);
+        return ("No data", 0);
     };
     let label = match default {
-        _ if data.is_empty() => "No scene data",
-        Some(Value::Bytes(original)) if original == data => "Default scene",
-        _ => "Custom scene",
+        _ if data.is_empty() => "No data",
+        Some(Value::Bytes(original)) if original == data => "Default data",
+        _ => "Custom data",
     };
     (label, data.len())
 }
@@ -248,17 +245,28 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
         true => Color32::WHITE,
         false => Color32::from_white_alpha(90),
     };
+    paint_control(ui, own, response, tint);
+}
+
+fn paint_control(ui: &Ui, own: &Own, response: egui::Response, tint: Color32) {
+    let rect = response.rect;
     let painter = ui.painter_at(rect);
+    own.paint(&painter, rect.min, None, tint);
     if let Some(status) = own.status(ui.input(|i| i.time)) {
-        painter.text(
-            rect.left_center(),
-            egui::Align2::LEFT_CENTER,
-            tr(status),
-            theme::font(theme::metrics::FONT_SIZE),
-            color::ACCENT_HOVER,
-        );
-    } else {
-        own.paint(&painter, rect.min, None, tint);
+        if own.texture.is_some() && !own.empty {
+            // The left gutter is outside the plug-in's hit and paint area.
+            let center = rect.left_center() - vec2(9.0, 0.0);
+            ui.painter().circle_filled(center, 3.0, color::ACCENT_HOVER);
+            response.on_hover_text(tr(status));
+        } else {
+            painter.text(
+                rect.left_center(),
+                egui::Align2::LEFT_CENTER,
+                tr(status),
+                theme::font(theme::metrics::FONT_SIZE),
+                color::ACCENT_HOVER,
+            );
+        }
     }
 }
 
@@ -934,15 +942,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scene_settings_compare_the_data_not_just_its_size() {
+    fn opaque_parameters_compare_the_data_not_just_its_size() {
         let default = Value::Bytes(vec![1, 2, 3].into());
         let custom = Value::Bytes(vec![1, 2, 4].into());
-        assert_eq!(scene_status(None, Some(&default)), ("Default scene", 3));
+        assert_eq!(data_status(None, Some(&default)), ("Default data", 3));
         assert_eq!(
-            scene_status(Some(&custom), Some(&default)),
-            ("Custom scene", 3)
+            data_status(Some(&custom), Some(&default)),
+            ("Custom data", 3)
         );
-        assert_eq!(scene_status(None, None), ("No scene data", 0));
+        assert_eq!(data_status(None, None), ("No data", 0));
     }
 
     fn pixel(image: &ColorImage, x: usize, y: usize) -> [u8; 4] {
@@ -1097,6 +1105,42 @@ mod tests {
     #[test]
     fn the_interface_is_dark_without_a_skin() {
         assert_eq!(interface(), Interface::DARK);
+    }
+
+    #[test]
+    fn a_slow_click_keeps_the_artwork_and_marks_the_gutter() {
+        let ctx = egui::Context::default();
+        let texture = ctx.load_texture(
+            "button",
+            ColorImage::filled([2, 2], Color32::WHITE),
+            TextureOptions::LINEAR,
+        );
+        let id = texture.id();
+        let own = Own {
+            texture: Some(texture),
+            region: [0, 0, 100, 24],
+            waiting: Some((0.0, UiEventKind::Click)),
+            ..Own::default()
+        };
+        let rect = Rect::from_min_size(pos2(50.0, 10.0), vec2(100.0, 24.0));
+        for (time, waiting) in [(0.1, false), (1.0, true)] {
+            let input = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let response = ui.interact(rect, ui.id().with("test"), Sense::click());
+                paint_control(ui, &own, response, Color32::WHITE);
+            });
+            out.textures_delta.clear();
+            assert!(out.shapes.iter().any(|s| s.shape.texture_id() == id));
+            assert_eq!(
+                out.shapes.iter().any(|s| matches!(&s.shape,
+                    egui::Shape::Circle(c) if c.center.x + c.radius < rect.left()
+                )),
+                waiting
+            );
+        }
     }
 
     #[test]

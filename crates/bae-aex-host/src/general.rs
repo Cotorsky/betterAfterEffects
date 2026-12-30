@@ -94,22 +94,6 @@ pub struct General {
 static INSTALLED: RwLock<Option<Arc<General>>> = RwLock::new(None);
 
 impl General {
-    /// Some effects open their editor through a sibling AEGP named after
-    /// the effect file, with spaces removed and "Host" appended. Only use
-    /// general plug-ins already accepted by the scanner.
-    pub fn editor_for(effect: &Path) -> Option<PathBuf> {
-        Self::installed()?.companion(effect)
-    }
-
-    fn companion(&self, effect: &Path) -> Option<PathBuf> {
-        let stem = effect.file_stem()?.to_str()?.replace(' ', "");
-        let sibling = effect.with_file_name(format!("{stem}Host.aex"));
-        self.files
-            .iter()
-            .find(|f| f.path == sibling && !self.has_failed(&f.path))
-            .map(|f| f.path.clone())
-    }
-
     /// Of the plug-in files `files`, each with the names of suites in it if they are known
     /// from an earlier session ([`General::names`]).
     pub fn new(files: Vec<(PathBuf, Option<Vec<String>>)>, effects: Box<Effects>) -> Self {
@@ -270,17 +254,6 @@ const LONGEST: usize = 128;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn editor_must_be_an_installed_sibling_that_has_not_failed() {
-        let host = PathBuf::from("a/ExampleToolHost.aex");
-        let effect = Path::new("a/Example Tool.aex");
-        let general = General::new(vec![(host.clone(), None)], Box::new(Vec::new));
-        assert_eq!(general.companion(effect).as_ref(), Some(&host));
-        assert_eq!(general.companion(Path::new("b/Example Tool.aex")), None);
-        general.failed(&host);
-        assert_eq!(general.companion(effect), None);
-    }
 
     /// Only files that have the suite's name in them are named, the ones near the plug-in
     /// that asks first; one that did not offer it is not named again, nor one that crashed.

@@ -1412,9 +1412,6 @@ pub enum Request {
     Dialog {
         /// Plug-in file.
         plugin: PathBuf,
-        /// A companion AEGP needed for a user-initiated editor.
-        #[serde(default)]
-        editor_host: Option<PathBuf>,
         /// PiPL effect index.
         effect: u32,
         /// State when the user pressed the button.
@@ -2234,18 +2231,8 @@ impl Runner {
         let left_out = self.leaves_out(&dialog.context.kept);
         dialog.context = self.told(instance, &dialog.context);
         dialog.comp = self.told_layers(&dialog.comp);
-        let editor_host = if cfg!(windows)
-            && self.is_for_user()
-            && matches!(dialog.action, DialogAction::Event(e)
-                if e.over.is_none() && e.kind.is_press())
-        {
-            crate::general::General::editor_for(&plugin)
-        } else {
-            None
-        };
         self.send(&Request::Dialog {
             plugin,
-            editor_host,
             effect,
             dialog: Box::new(dialog),
         })?;

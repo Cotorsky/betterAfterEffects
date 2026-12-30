@@ -280,21 +280,20 @@ struct QuietRunner {
 
 static QUIET: Mutex<Vec<QuietRunner>> = Mutex::new(Vec::new());
 
-/// A data-less button drawn by an effect can edit its settings in another
-/// parameter. These editors open on release and rely on state from mouse-down.
-/// Replaying only the release on another desktop cannot recreate that state.
+/// A plug-in may draw its editor button on a data parameter or on a
+/// separate control. Only pointer gestures belong on the user's desktop.
+/// Keep the press, drag and release in the same process.
 fn editor_gesture(action: DialogAction, params: &[ParamDescriptor]) -> bool {
     let DialogAction::Event(event) = action else {
         return false;
     };
     event.over.is_none()
         && event.kind.is_press()
-        && params
-            .iter()
-            .any(|p| p.index == event.param && p.ui.control && matches!(p.kind, ParamKind::NoData))
-        && params
-            .iter()
-            .any(|p| matches!(p.kind, ParamKind::ArbitraryData { .. }))
+        && params.iter().any(|p| {
+            p.index == event.param
+                && p.ui.control
+                && matches!(p.kind, ParamKind::NoData | ParamKind::ArbitraryData { .. })
+        })
 }
 
 /// Asks `plugin` a quiet question in a runner of its own: not the one that
@@ -362,7 +361,12 @@ fn ask_quietly(
     };
     let clicked = dialog.action.may_take_long();
     // One that was started for a click is no place for what the plug-in is asked without one.
-    let elsewhere = |r: &Runner| dialog.action == DialogAction::Update && r.is_for_user();
+    let passive = match dialog.action {
+        DialogAction::Event(e) => !e.kind.is_press(),
+        DialogAction::Update | DialogAction::New => true,
+        _ => false,
+    };
+    let elsewhere = |r: &Runner| passive && r.is_for_user();
     let runner = match &mut *runner {
         Some(runner) if runner.alive() && !elsewhere(runner) => runner,
         gone => {
@@ -768,18 +772,7 @@ pub fn run(
         Some(([width, height], pixels))
     };
     if action.is_quiet() {
-        let editor = cfg!(windows)
-            && (editor_gesture(action, &fx.params)
-                // Element's Scene Setup is a bitmap control. Drawing it
-                // already loads the module needed by its mouse-down.
-                || matches!(action, DialogAction::Event(e) if e.over.is_none()
-                    && fx.plugin.match_name == "VIDEOCOPILOT 3DArray")
-                // Looks draws Edit on a data parameter. Starting on the hidden
-                // desktop would initialize the entire editor twice on release.
-                || matches!(action, DialogAction::Event(e) if e.over.is_none()
-                    && e.kind.is_press()
-                    && (fx.plugin.match_name == "MB LookSuite3"
-                        || bae_aex_host::general::General::editor_for(&fx.plugin.path).is_some())));
+        let editor = cfg!(windows) && editor_gesture(action, &fx.params);
         let mut editing = None;
         let asked = ask_quietly(
             &fx.plugin,
@@ -888,7 +881,20 @@ mod tests {
             UiEventKind::Drag { last: true },
         ] {
             assert!(editor_gesture(event(kind), &params));
-            assert!(!editor_gesture(event(kind), &params[..1]));
+            assert!(editor_gesture(event(kind), &params[..1]));
+            let mut data = params[1].clone();
+            data.index = 1;
+            assert!(!editor_gesture(event(kind), std::slice::from_ref(&data)));
+            data.ui.control = true;
+            assert!(editor_gesture(event(kind), std::slice::from_ref(&data)));
+            assert!(!editor_gesture(
+                event(UiEventKind::Draw),
+                std::slice::from_ref(&data)
+            ));
+            assert!(!editor_gesture(
+                event(UiEventKind::Hover),
+                std::slice::from_ref(&data)
+            ));
         }
         assert!(event(UiEventKind::Drag { last: true }).may_take_long());
         assert!(!event(UiEventKind::Drag { last: false }).may_take_long());
