@@ -271,9 +271,9 @@ def main():
     if len(names) == 2:
         lower = min(kept, key=lambda n: (n[1], -n[2]))[0]
         quick.click_on(lower, shift=True)
-        both = until(lambda: len(pictures()) == 4, 20, None)
+        large = until(lambda: len(pictures()) == 4, 20, None)
         bae.shot("gallery_both")
-        results.add(bool(both), "gallery | with Shift both are large")
+        results.add(bool(large), "gallery | with Shift both are large")
         quick.click_on(lower)
     press(CTRL, ord("C"))
     time.sleep(2)

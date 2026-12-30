@@ -16,15 +16,12 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bae_window import CTRL, ENTER, ESC, click, ime_state, key, press, until, use_chinese  # noqa: E402
-from quick_apply import CIRCLES, DOWN, FIND, NAME, SHIFT, SPACE, Quick, both, letters  # noqa: E402
+from quick_apply import CIRCLES, DOWN, NAME, SHIFT, SPACE, Quick, both, letters  # noqa: E402
 
 UP, A, BACK = 0x26, ord("A"), 0x08
 KEYS = (CTRL, SPACE)
 NO_LAYER = "没有选中图层。"
-EFFECTS_OF = FIND + """var o = [];
-for (var i = 1; i <= c.numLayers; i++) { var l = c.layer(i), p = l.property("ADBE Effect Parade");
-  for (var k = 1; l.name == "圆 1" && p && k <= p.numProperties; k++) o.push(p.property(k).name); }
-"NAMES[" + o.join(",") + "]";"""
+BLURS = {"双向模糊": "ADBE Bilateral", "通道模糊": "ADBE Channel Blur", "复合模糊": "ADBE Compound Blur", "定向模糊": "ADBE Motion Blur"}
 
 
 class Keys(Quick):
@@ -36,14 +33,18 @@ class Keys(Quick):
                     return left - 12, (top + bottom) / 2
             return None
 
-        found = until(there, 20, None)
+        found = there()
+        if not found and panel == "效果和预设":
+            # (It is not in the workspace that comes first.)
+            press(CTRL, ord("5"))
+        found = found or until(there, 20, None)
         if not found:
             print("panels:", [n for n in self.shown() if n.endswith("面板菜单")])
         return found
 
     def field(self):
         """The search of the panel "效果和预设"."""
-        x, y = self.tab("效果和预设")
+        x, y = self.tab("效果和预设") or (0, 0)
         fields = [n for n in self.panels.read() if n[0].startswith("搜索") and n[2] > y]
         print("fields:", fields)
         near = min(fields, key=lambda n: abs((n[1] + n[3]) / 2 - x) + n[2] - y, default=None)
@@ -58,7 +59,8 @@ class Keys(Quick):
         # (The rows begin at the edge of the console, 54 points before the field.)
         edge = box[1] - 54 * self.bae.scale()
         inside = [n for n in seen if n[2] >= box[4] and abs(n[1] - edge) < 4]
-        return [n[0] for n in sorted(inside, key=lambda n: n[2])]
+        # (" · " is in what the tabs of the panels behind it are called.)
+        return [n[0] for n in sorted(inside, key=lambda n: n[2]) if " · " not in n[0]]
 
     def nothing_left(self, before, what):
         """The console is gone and the layers are as `before`."""
@@ -126,9 +128,9 @@ def arrows(quick):
     time.sleep(2)
     quick.bae.shot("arrows")
     press(ENTER)
-    quick.became(lambda now: now != before)
-    got = quick.script(EFFECTS_OF).partition("NAMES[")[2].partition("]")[0]
-    want = rows[2] if len(rows) > 2 else None
+    after = quick.became(lambda now: now != before)
+    got = next(effects for name, _, effects in after if name == "圆 1")
+    want = [BLURS.get(rows[2])] if len(rows) > 2 else None
     back = quick.closed() and quick.undone(before)
     quick.results.add(got == want and back, f"arrows | three down, one up of {rows[:5]}: {got} | one undo takes it back: {back}")
 
