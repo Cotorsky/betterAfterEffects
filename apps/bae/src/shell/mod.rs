@@ -391,6 +391,10 @@ fn look_for_misplaced(proxy: Proxy, dirs: AppDirs) {
 
 /// A smoke test stops as failed if no frame completes for this long.
 const SMOKE_STALL_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a frame whose extension pages move is waited for: they are to move with it.
+#[cfg(any(target_os = "macos", windows))]
+const PAGES_WAIT: Duration = Duration::from_millis(30);
+
 /// Live-resize mode ends this long after the last `Resized` event.
 const LIVE_RESIZE_SETTLE: Duration = Duration::from_millis(250);
 /// Preferences ▸ Project ▸ Collaboration: how long a collaborator is away
@@ -3254,6 +3258,13 @@ impl Shell {
                 tr("“{layer}” has too many shapes to be drawn: it is missing in the picture.");
             self.set_notice(text.replace("{layer}", &name));
         }
+        if let Some(layer) = bae_render::source::coarser_layer() {
+            let name = bae_motion::query::display_name_of(self.document.stage(), &layer);
+            let text = tr(
+                "“{layer}” is less sharp here: it needs a larger picture than the graphics card has room for.",
+            );
+            self.set_notice(text.replace("{layer}", &name));
+        }
         // (Said once: it is so for as long as this computer has no graphics card.)
         if bae_render::effect::styles_lacked()
             && !std::mem::replace(&mut self.styles_lack_told, true)
@@ -3629,15 +3640,35 @@ impl Shell {
         let facts = active
             .as_ref()
             .and_then(|c| bae_render::eval::comp_facts(self.document.stage(), c));
+        let front = (self.view.as_ref()).is_some_and(|v| v.window.has_focus())
+            || self.floats.borrow().any_focused()
+            || bae_platform::process::is_in_front();
         if self.smoke.is_none()
-            && let Some(view) = &self.view
+            && self.view.is_some()
             && let Some(owner) = self.owner_window()
         {
-            let front = view.window.has_focus()
-                || self.floats.borrow().any_focused()
-                || bae_platform::process::is_in_front();
-            bae_aex::stay::tell(owner, front, facts.as_ref(), stamp);
+            let selected = || {
+                use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+                let mut hash = DefaultHasher::new();
+                if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
+                    let s = session.lock();
+                    (&s.selected_layers, &s.selected_props, &s.selected_groups).hash(&mut hash);
+                    (&s.selected_effects, &s.selected_items).hash(&mut hash);
+                }
+                hash.finish()
+            };
+            bae_aex::stay::tell(owner, front, facts.as_ref(), stamp, selected);
+            if let Some(menu) = self.app.get_registry::<bae_ui::MenuItemSpec>() {
+                let owner = bae_app::Owner::plugin("bae-aex");
+                bae_ui_motion::plugin_menus::refresh(&menu, &owner);
+            }
         }
+        let plays = (self.app.resource::<bae_ui_motion::SharedSession>())
+            .is_some_and(|s| s.lock().is_playing());
+        let drags =
+            (self.view.as_ref()).is_some_and(|v| v.egui_ctx.input(|i| i.pointer.any_down()));
+        // (Who is at a window of a plug-in's while BAE plays would wait there.)
+        bae_aex::effect::scripts::set_busy(drags || plays && front);
         let mut changed = false;
         bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, asked| {
             let mut source = asked.source.clone();
@@ -3731,6 +3762,7 @@ impl Shell {
                 Message::Title { title } => self.cep_frame().set_title(&panel, title),
                 Message::TextFocus { on } => self.cep.set_text_focus(&panel, on),
                 Message::PageError { message } => {
+                    let message = bae_cep::quiet::quiet(&message);
                     tracing::warn!("CEP panel {}: {message}", loaded.extension.id)
                 }
                 Message::Key(press) => {
@@ -3866,8 +3898,12 @@ impl Shell {
             }
             report => {
                 if let Some(error) = report.and_then(said_where) {
-                    // (What the page asked for: the functions are the host script's.)
-                    let asked: String = code.chars().take(120).collect();
+                    // (What the page asked for: the functions are the host script's. Cut
+                    // after its keys are out: a part of one is none to be told by.)
+                    use bae_cep::quiet::quiet;
+                    let error = quiet(&error);
+                    let asked: String = code.chars().take(600).collect();
+                    let asked: String = quiet(&asked).chars().take(120).collect();
                     tracing::info!(
                         "CEP panel {}: {error}, asked for {asked}",
                         loaded.extension.id
@@ -3908,6 +3944,7 @@ impl Shell {
                 .ok()
                 .and_then(said_where)
             {
+                let error = bae_cep::quiet::quiet(&error);
                 tracing::warn!("CEP panel {}: host script: {error}", loaded.extension.id);
             }
         }
@@ -4448,6 +4485,12 @@ impl Shell {
         let heard = self.heard.take();
         let before_ui = Instant::now();
         bae_ui::keymap::note_presses(&view.egui_ctx, &input.events);
+        #[cfg(any(target_os = "macos", windows))]
+        let cep_frame = self.app.resource::<Arc<crate::cep::Frame>>().cloned();
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(frame) = &cep_frame {
+            frame.begin();
+        }
         let output = view.egui_ctx.run_ui(input, |ui| {
             invocations = workspace.ui(ui, status, document, resources);
             // A project dropped where no panel took it opens (#866).
@@ -4658,6 +4701,20 @@ impl Shell {
             }
             self.cep.any_closed(&open).then_some(open)
         };
+        // Where this frame has the extensions' pages, and the windows they are in.
+        #[cfg(any(target_os = "macos", windows))]
+        let mut pages = cep_frame
+            .filter(|_| !hidden && !self.cep.is_idle())
+            .map(|frame| frame.placements())
+            .filter(|placements| !placements.is_empty());
+        #[cfg(any(target_os = "macos", windows))]
+        let page_windows = {
+            let (main, floats) = (view.window.clone(), self.floats.clone());
+            move |id: egui::ViewportId| match id {
+                egui::ViewportId::ROOT => Some(main.clone()),
+                id => floats.borrow().window(id).cloned(),
+            }
+        };
         let session = self.app.resource::<bae_ui_motion::SharedSession>();
         let (width, height) = view.surface.size();
         let background = view.egui_ctx.global_style().visuals.panel_fill;
@@ -4695,6 +4752,19 @@ impl Shell {
                 if let Some(open) = page_closed {
                     let _ = view.gpu.wait_idle_at_most(Duration::from_millis(250));
                     self.cep.hide_closed(&open);
+                }
+                #[cfg(any(target_os = "macos", windows))]
+                if let Some(placements) = pages.take() {
+                    let (began, zoom) = (Instant::now(), view.egui_ctx.zoom_factor());
+                    let mut ready = began;
+                    let pages = self.cep.follow(&page_windows, zoom, &placements, || {
+                        let _ = view.gpu.wait_idle_at_most(PAGES_WAIT);
+                        ready = Instant::now();
+                    });
+                    if pages > 0 {
+                        let (waited, moved) = (ready - began, ready.elapsed());
+                        tracing::debug!(pages, ?waited, ?moved, "pages go with the frame");
+                    }
                 }
                 frame.present();
                 drew = before.elapsed();
@@ -4745,6 +4815,12 @@ impl Shell {
                         .apply_textures(&view.gpu, ui_output.textures_delta);
                 }
             }
+        }
+        // (No frame of the main window's: covered, or behind.)
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(placements) = pages.take() {
+            let zoom = view.egui_ctx.zoom_factor();
+            self.cep.follow(&page_windows, zoom, &placements, || {});
         }
         if native_floating {
             if !device_lost && !hidden {
@@ -5811,8 +5887,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                 let floats = self.floats.clone();
                 let mut floats = floats.borrow_mut();
                 let typing_float = floats.focused().filter(|f| f.typing);
-                if menu::TEXT_EDIT_ACTIONS.contains(&inv.id.as_str())
-                    && let Some(view) = self.view.as_mut()
+                if let Some(view) = self.view.as_mut()
+                    && menu::field_takes(&inv.id, bae_ui::keymap::repeats_lines(&view.egui_ctx))
                     && (view.egui_ctx.text_edit_focused() || typing_float.is_some())
                 {
                     let event = menu::text_edit_event(&inv.id, || {

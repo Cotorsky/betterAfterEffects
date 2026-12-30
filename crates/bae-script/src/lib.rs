@@ -472,18 +472,17 @@ pub fn standard_commands(defs: Arc<Registry<EffectDef>>) -> CommandRegistry {
 /// `addProperty` and `layer.effect()` accept both), in English or as a Chinese
 /// AE has it.
 pub fn find_effect(defs: &Registry<EffectDef>, name: &str) -> Option<Arc<EffectDef>> {
-    let snapshot = defs.snapshot();
-    let all = || snapshot.iter().map(|e| e.item());
-    let known = bae_model::effect::registered_name(name);
-    all()
-        .find(|d| d.match_name == known)
-        .or_else(|| all().find(|d| d.name.eq_ignore_ascii_case(name)))
-        .or_else(|| {
+    bae_motion::effect::find_def(defs, name).or_else(|| {
+        let snapshot = defs.snapshot();
+        let all = || snapshot.iter().map(|e| e.item());
+        let found = all().find(|d| d.name.eq_ignore_ascii_case(name));
+        let chinese = || {
             // (One that is the same in Chinese was found.)
             let mut all = all().filter(|_| !name.is_ascii());
             all.find(|d| bae_anim::default_effect_names(&d.match_name).contains(&name.to_owned()))
-        })
-        .cloned()
+        };
+        found.or_else(chinese).cloned()
+    })
 }
 
 /// The last report of a `script.run` from the UI, for the app to show (alerts,
