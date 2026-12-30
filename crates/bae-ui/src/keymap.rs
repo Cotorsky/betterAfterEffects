@@ -396,6 +396,16 @@ impl Binding {
         }
     }
 
+    /// `chord` runs `action` everywhere.
+    pub fn of(chord: Chord, action: &str) -> Self {
+        Binding {
+            chord,
+            action: action.to_owned(),
+            params: serde_json::Value::Null,
+            when: None,
+        }
+    }
+
     pub fn params(mut self, params: serde_json::Value) -> Self {
         self.params = params;
         self
@@ -623,6 +633,47 @@ impl KeymapOverrides {
             self.remove.push(unbind);
         }
     }
+}
+
+/// Takes the keys of this pass from everybody else, for one to become a shortcut: which was
+/// pressed, Esc before any other.
+pub fn take_pressed(input: &mut egui::InputState) -> Option<Chord> {
+    use egui::Event;
+    let mods = input.modifiers;
+    let of = |key: Key, m: Modifiers| Chord {
+        key,
+        command: m.command,
+        mac_ctrl: cfg!(target_os = "macos") && m.ctrl,
+        shift: m.shift,
+        alt: m.alt,
+    };
+    let mut taken: Option<Chord> = None;
+    input.events.retain(|event| {
+        let pressed = match event {
+            Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                modifiers,
+                ..
+            } => match *key == Key::Escape && modifiers.is_none() {
+                true => {
+                    taken = Some(Chord::key(Key::Escape));
+                    return false;
+                }
+                false => of(physical_key.unwrap_or(*key), *modifiers),
+            },
+            // egui-winit sends Cmd/Ctrl+C / X / V as these, without a key.
+            Event::Copy => of(Key::C, mods),
+            Event::Cut => of(Key::X, mods),
+            Event::Paste(_) => of(Key::V, mods),
+            Event::Key { .. } | Event::Text(_) => return false,
+            _ => return true,
+        };
+        taken.get_or_insert(pressed);
+        false
+    });
+    taken
 }
 
 /// Keys the system resolved to a navigation key whatever the physical key.

@@ -31,7 +31,7 @@ use crate::action::{ActionHandler, ActionInfo, Invocation, ids};
 use crate::dock::{Dock, DocumentTab, DocumentTabAction, Layout, PanelHost, PanelId, TabInfo};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
-use crate::keymap::{Chord, Keymap, KeymapBindings, KeymapOverrides};
+use crate::keymap::{Binding, Chord, Keymap, KeymapBindings, KeymapOverrides};
 use crate::panel::{Panel, PanelContext, PanelKind, PanelRequests, PanelSpawn};
 use crate::theme::{color, metrics};
 use crate::toolbar::Toolbar;
@@ -162,6 +162,8 @@ pub struct Workbench {
     extensions_gen: u64,
     active: String,
     keymap: Keymap,
+    /// What [`Self::lend_keys`] was told.
+    lent: LentKeys,
     state: WorkbenchState,
     requests: PanelRequests,
     tool: usize,
@@ -279,6 +281,7 @@ impl Workbench {
                 cx.resources,
                 &mut self.requests,
             );
+            pcx.keymap = Some(&self.keymap);
             h.item().ui(ctx, &mut pcx);
         }
         self.apply_panel_requests(cx);
@@ -366,6 +369,7 @@ impl Workbench {
             extensions_gen: u64::MAX,
             active: String::new(),
             keymap: Keymap::default(),
+            lent: LentKeys::default(),
             state,
             requests: PanelRequests::default(),
             tool: 1,
@@ -667,6 +671,60 @@ impl Workbench {
             Some(overrides) => base.with_overrides(overrides),
             None => base,
         };
+        let LentKeys {
+            action,
+            params,
+            with,
+            without,
+        } = &self.lent;
+        let bindings = &mut self.keymap.bindings;
+        bindings.retain(|b| {
+            !with.contains(&b.chord) && (b.action != *action || !without.contains(&b.chord))
+        });
+        let lent = with.iter().map(|chord| Binding::of(*chord, action));
+        let lent = lent.map(|b| b.params(params.clone()));
+        bindings.extend(lent);
+    }
+
+    /// Gives a command the one key of its own ([`ids::BIND_KEY`]).
+    fn bind_key(&mut self, params: &serde_json::Value) {
+        let Some(action) = params["action"].as_str() else {
+            return;
+        };
+        let command = Invocation::with_params(action, params["params"].clone());
+        let chord = params["key"].as_str().and_then(|k| Chord::parse(k).ok());
+        let id = self.keymap_id();
+        let mut overrides = self.keymap_overrides(&id);
+        let of_it = |b: &Binding| b.invocation() == command;
+        let had: Vec<Chord> = (overrides.add.iter().filter(|b| of_it(b)))
+            .map(|b| b.chord)
+            .collect();
+        overrides.add.retain(|b| !of_it(b));
+        // What they did in some panel is done there again.
+        (overrides.remove).retain(|r| r.when.is_none() || !had.contains(&r.chord));
+        for b in self.extended_keymap(&id).bindings {
+            // What the key did does not come back in some panel, either.
+            let is_it = of_it(&b);
+            if is_it != (Some(b.chord) == chord) && (is_it || b.when.is_some()) {
+                overrides.unbind(b.chord, b.when);
+            }
+        }
+        if let Some(chord) = chord {
+            overrides.add.retain(|b| b.chord != chord);
+            overrides.bind(Binding::of(chord, action).params(command.params));
+        }
+        self.set_keymap_overrides(&id, overrides);
+        self.save_requested = true;
+    }
+
+    /// Keys the shell adds to the user's, or takes from them, for as long as another program's
+    /// window (a plug-in's) opens with them. They are not kept, and the shortcut editor does not
+    /// have them.
+    pub fn lend_keys(&mut self, keys: LentKeys) {
+        if self.lent != keys {
+            self.lent = keys;
+            self.rebuild_keymap();
+        }
     }
 
     /// Keymap `id` with the modules' extensions, without the user's changes.
@@ -1420,12 +1478,16 @@ impl Workbench {
                     let id = self.keymap_id();
                     let mut overrides = self.keymap_overrides(&id);
                     overrides.bind(
-                        crate::keymap::Binding::new(key, ids::SWITCH_WORKSPACE)
+                        Binding::new(key, ids::SWITCH_WORKSPACE)
                             .params(serde_json::json!({"id":self.active})),
                     );
                     self.set_keymap_overrides(&id, overrides);
                     self.save_requested = true;
                 }
+                true
+            }
+            ids::BIND_KEY => {
+                self.bind_key(&inv.params);
                 true
             }
             ids::KEYBOARD_SHORTCUTS => {
@@ -1522,6 +1584,17 @@ pub fn ime_follows_caret(ctx: &Context) {
     });
 }
 
+/// Keys beside the user's ([`Workbench::lend_keys`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LentKeys {
+    pub action: String,
+    pub params: serde_json::Value,
+    /// They run `action`, whatever else they are bound to.
+    pub with: Vec<Chord>,
+    /// They do not run it.
+    pub without: Vec<Chord>,
+}
+
 /// Chords a focused text field needs: plain typing, editing and navigation keys,
 /// and the standard text-editing commands.
 /// What has keyboard focus, for routing keys: the focused widget gets the keys
@@ -1579,9 +1652,11 @@ fn reserved_while_typing(chord: &Chord, has_text: bool) -> bool {
     if chord.is_typing_key() || (has_text && chord.command && chord.alt) {
         return true;
     }
+    // (Ctrl+Space: an input method, or what an expression can go on with.)
     let editing = matches!(
         chord.key,
-        ArrowLeft
+        Space
+            | ArrowLeft
             | ArrowRight
             | ArrowUp
             | ArrowDown
