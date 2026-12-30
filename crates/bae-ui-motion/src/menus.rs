@@ -887,21 +887,8 @@ fn has_axis(cx: &MenuContext<'_>, axis: Option<&str>) -> bool {
 /// standard axes already have localized entries in the catalog.
 pub fn sync_font_axes(menu: &bae_app::Registry<MenuItemSpec>, cx: &MenuContext<'_>) -> bool {
     let layers = common::session(cx.resources).lock().selected_layers.clone();
-    let mut axes = Vec::new();
-    let mut known = HashSet::new();
-    for layer in layers {
-        if bae_motion::query::layer_kind(cx.stage, &layer).as_deref() == Some("text") {
-            for axis in actions::text_font_axes(cx.stage, &layer) {
-                if !matches!(
-                    axis.tag.as_str(),
-                    "wght" | "wdth" | "slnt" | "ital" | "opsz"
-                ) && known.insert(axis.tag.clone())
-                {
-                    axes.push(axis);
-                }
-            }
-        }
-    }
+    let mut axes = actions::selected_font_axes(cx.stage, &layers);
+    axes.retain(|a| !matches!(a.tag.as_str(), "wght" | "wdth" | "slnt" | "ital" | "opsz"));
     let id = |i: usize| format!("motion.anim.custom_font_axis.{i}");
     if axes.is_empty() && !menu.contains("motion.anim.custom_font_axis.0") {
         return false;

@@ -1784,13 +1784,24 @@ pub(crate) fn text_font_axes(
     stage: &bae_model::Stage,
     layer: &PrimPath,
 ) -> Vec<bae_text::FontAxis> {
-    let Some(doc) = bae_motion::text_paste::document_at(stage, layer, Time::ZERO) else {
-        return Vec::new();
-    };
-    let mut fonts: Vec<&str> = vec![doc.style.font.as_str()];
-    for run in &doc.runs {
-        if !fonts.contains(&run.style.font.as_str()) {
-            fonts.push(&run.style.font);
+    selected_font_axes(stage, std::slice::from_ref(layer))
+}
+
+/// Preserve selection and run order, but look up each font only once.
+pub(crate) fn selected_font_axes(
+    stage: &bae_model::Stage,
+    layers: &[PrimPath],
+) -> Vec<bae_text::FontAxis> {
+    let mut fonts = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for layer in layers {
+        let Some(doc) = bae_motion::text_paste::document_ref_at(stage, layer, Time::ZERO) else {
+            continue;
+        };
+        for style in std::iter::once(&doc.style).chain(doc.runs.iter().map(|run| &run.style)) {
+            if seen.insert(style.font.as_str()) {
+                fonts.push(style.font.as_str());
+            }
         }
     }
     let mut axes: Vec<bae_text::FontAxis> = Vec::new();

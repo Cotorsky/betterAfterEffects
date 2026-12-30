@@ -76,6 +76,49 @@ fn animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers() {
 }
 
 #[test]
+#[ignore = "menu synchronization timing"]
+fn animation_menu_cost_for_500_selected_text_layers() {
+    let mut h = H::new();
+    let register = crate::ae_panels::character::register_fixture_font;
+    register(include_bytes!("../../../../bae-text/tests/fonts/axes.ttf").to_vec());
+    register(include_bytes!("../../../../bae-text/tests/fonts/mixed.ttc").to_vec());
+    let mut layers = Vec::new();
+    let edit = |h: &mut H, layer: &PrimPath, font| {
+        let doc = bae_model::TextDocument::new("HA", font, 60.0);
+        h.run(
+            "attr.set",
+            json!({"path":layer,"attr":"text:source","value":Value::TextDocument(Box::new(doc))}),
+        );
+    };
+    for _ in 0..500 {
+        let layer = path(
+            &h.run(
+                "layer.create",
+                json!({"comp":h.comp, "kind":"text", "text":"HA"}),
+            )["path"],
+        );
+        edit(&mut h, &layer, "BAEFixtureAxes-Regular");
+        layers.push(layer);
+    }
+    h.session().lock().selected_layers = layers.clone();
+    for count in [1, 2] {
+        if count == 2 {
+            for layer in layers.iter().step_by(2) {
+                edit(&mut h, layer, "BAEFixtureLatin-Regular");
+            }
+        }
+        let menu = bae_app::Registry::new();
+        let cx = bae_ui::menu::MenuContext::new(&h.stage, &h.resources, "motion");
+        let start = std::time::Instant::now();
+        assert!(crate::menus::sync_font_axes(&menu, &cx));
+        eprintln!(
+            "500 selected text layers, {count} fonts: {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
 fn layer_menu_entries_come_from_the_command_catalog() {
     for (top, title) in [
         ("Edit", "Select Keyframe Label Group"),
