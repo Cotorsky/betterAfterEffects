@@ -561,13 +561,18 @@ fn sign_bundle_ad_hoc(app: &Path) -> Result<()> {
         .collect::<io::Result<Vec<_>>>()?;
     executables.sort();
     for code in executables.iter().map(PathBuf::as_path).chain([app]) {
-        util::run(
-            Command::new("codesign")
-                .args(["--force", "--sign", "-"])
-                .arg(code),
-        )?;
+        sign_ad_hoc(code)?;
     }
     verify_bundle_signature(app)
+}
+
+/// Signs one executable or bundle as a package has it.
+pub(crate) fn sign_ad_hoc(code: &Path) -> Result<()> {
+    util::run(
+        Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(code),
+    )
 }
 
 /// `codesign --verify --deep --strict`: the check Gatekeeper's "damaged" verdict comes from.
