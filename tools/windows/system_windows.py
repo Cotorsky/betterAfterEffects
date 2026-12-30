@@ -22,8 +22,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bae_window import C, Bae, Results, U, W, until  # noqa: E402
 from plugin_menus import says_what_it_is  # noqa: E402
 from press_keys import press  # noqa: E402
-from use_mouse import TIMELINE, Mouse  # noqa: E402
+from use_mouse import Mouse  # noqa: E402
 
+U.GetDlgItem.argtypes, U.GetDlgItem.restype = [W.HWND, C.c_int], W.HWND
 U.SendMessageTimeoutW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM, W.UINT, W.UINT, C.POINTER(C.c_size_t)]
 SCENE = """var c = app.project.items.addComp("Windows", 320, 180, 1, 2, 25); var l = c.layers.addSolid([1, 0, 0], "Red", 100, 80, 1);
 c.openInViewer(); l.selected = true; c.name;"""
@@ -57,22 +58,26 @@ def hangs(bae, d, results, log):
     def clicks():
         """Whether a click on a layer selects it."""
         d.script(FIND_IT + 'c.layer("Red").selected = false; "";')
-        found = until(lambda: d.rects("^Red$", TIMELINE), 15, None)
-        left, top, right, bottom = found[0]
-        d.hand.click(((left + right) / 2, (top + bottom) / 2))
+        d.hand.click(layer)
         time.sleep(2)
         return "true" in d.script(FIND_IT + 'String(c.layer("Red").selected);')
 
+    layer = until(lambda: d.layer("Red"), 15, "layer in the Timeline")
     results.add(clicks(), "a click selects a layer")
     begins(log)
     until(lambda: os.path.exists(log) and "window" in open(log, encoding="utf-8").read().split("\n"), 30, "its window")
     time.sleep(2)
     print("   while it hangs a click selects a layer:", clicks(), flush=True)
     began = time.time()
-    results.add(until(bae.dialog, 60, None), f"the user is asked, after {time.time() - began:.0f} s")
+    asked = until(bae.dialog, 60, None)
+    results.add(asked, f"the user is asked, after {time.time() - began:.0f} s")
     bae.shot("asked")
-    press("Enter")
-    results.add(until(lambda: not bae.dialog(), 8, None), "Enter: yes, end it")
+    if asked:
+        # (IDYES)
+        yes, place = U.GetDlgItem(asked, 6), W.RECT()
+        U.GetWindowRect(yes, C.byref(place))
+        d.hand.click(((place.left + place.right) / 2, (place.top + place.bottom) / 2))
+        results.add(until(lambda: not bae.dialog(), 8, None), "Yes: it is to end")
     time.sleep(3)
     left = subprocess.run(["tasklist", "-FI", "IMAGENAME eq bae-aex-runner.exe"], capture_output=True, text=True).stdout
     print("   ", left.strip()[-200:])
