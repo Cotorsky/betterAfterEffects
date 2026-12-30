@@ -1202,6 +1202,7 @@ mod cineware_tests {
                 (b"kind", kind.to_vec()),
                 (b"name", pascal_bytes(name)),
                 (b"ma64", pascal_bytes("PluginMain")),
+                (b"eMNA", pascal_bytes("Another Name")),
             ]);
             let read = crate::binary::read_pipl(&pipl, crate::binary::Order::Big);
             is_fx_console(&read.unwrap())

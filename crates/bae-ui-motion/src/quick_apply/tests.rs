@@ -545,6 +545,7 @@ fn what_was_set_in_fx_console_is_taken_over() {
             of("Gone", false, None),
             of("Invert", false, Some("ADBE Invert")),
         ],
+        light: true,
     };
     let mut settings = Settings::default();
     let own = Shortcut {
@@ -561,6 +562,7 @@ fn what_was_set_in_fx_console_is_taken_over() {
         ("BLR", "e:ADBE Gaussian Blur 2")
     );
     assert_eq!((settings.favorites.len(), settings.blacklist.len()), (1, 1));
+    assert!(settings.light);
     let favorite = &settings.favorites[0];
     assert_eq!(favorite.alias, "soft");
     assert_eq!(favorite.instead.as_ref().unwrap().name, "Fine Grain");
@@ -958,6 +960,7 @@ impl Unread {
         let wait = Arc::new(Mutex::new(wait));
         let scan = std::thread::spawn(move || {
             scanner.run(names.into_iter().map(|name| {
+                let of = format!("Vendor {name}");
                 let (defs, wait, match_name) =
                     (defs.clone(), wait.clone(), format!("Vendor {name}"));
                 let load = move || {
@@ -969,7 +972,7 @@ impl Unread {
                             .unwrap();
                     }
                 };
-                (vec![format!("Vendor {name}")], load)
+                (vec![of], load)
             }));
         });
         assert!(pending.wait_until_known(std::time::Duration::from_secs(5)));
@@ -1098,7 +1101,7 @@ fn an_open_list_gets_what_is_new() {
 /// The keys the user chose in FX Console open it, unless the user chose here already.
 #[test]
 fn the_keys_of_fx_console_are_taken_over() {
-    let key = |key: &str, shift| Keys {
+    let key = |key: &str, shift: bool| Keys {
         ctrl: !shift,
         shift,
         key: key.into(),

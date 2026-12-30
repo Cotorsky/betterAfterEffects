@@ -42,6 +42,8 @@ pub struct ConsoleSettings {
     pub favorites: Vec<ConsoleFavorite>,
     /// What its search leaves out.
     pub blacklist: Vec<ConsoleItem>,
+    /// Its windows are in light colors.
+    pub light: bool,
 }
 
 /// An effect or a preset in one of FX Console's lists.
@@ -84,11 +86,15 @@ pub(super) fn settings(effects: &HashMap<String, String>) -> ConsoleSettings {
         Some(String::from_utf8_lossy(&std::fs::read(file).ok()?).into_owned())
     };
     let (search, shortcuts) = (read("effects_search.txt"), read("effects_shortcuts.txt"));
-    settings_in(
+    let lists = settings_in(
         &search.unwrap_or_default(),
         &shortcuts.unwrap_or_default(),
         effects,
-    )
+    );
+    ConsoleSettings {
+        light: file().is_some_and(|file| value(&file, COLORS) == Some(1)),
+        ..lists
+    }
 }
 
 fn settings_in(
@@ -138,6 +144,8 @@ fn settings_in(
     out
 }
 
+/// Whether its windows are dark (0) or light.
+const COLORS: u32 = 1;
 /// Which of its keys the user chose in its settings.
 const CHOSEN: u32 = 2;
 /// The user's own: the key by the system's number, or one of [`SPACE`] and [`TAB`], and
@@ -153,14 +161,17 @@ const TAB: i32 = -0x57;
 
 /// The keys it has; those it comes with where nothing else is to be found.
 pub(super) fn window_keys() -> Keys {
-    let files = folders().into_iter().map(|at| at.join("effects_settings"));
-    let file = files.into_iter().find(|file| file.is_file());
-    let bytes = file.and_then(|file| std::fs::read(file).ok());
-    let keys = bytes.map_or_else(|| Some(own()), |bytes| keys_in(&bytes));
+    let keys = file().map_or_else(|| Some(own()), |bytes| keys_in(&bytes));
     keys.unwrap_or_else(|| {
         tracing::info!("FX Console: its key is none BAE has a name for");
         own()
     })
+}
+
+/// Its `effects_settings`.
+fn file() -> Option<Vec<u8>> {
+    let files = folders().into_iter().map(|at| at.join("effects_settings"));
+    std::fs::read(files.into_iter().find(|file| file.is_file())?).ok()
 }
 
 fn own() -> Keys {

@@ -18,7 +18,6 @@ use bae_aex_host::scan::{
     Found, Installed, LEADS_NOWHERE, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan,
 };
 use bae_app::Owner;
-use bae_model::{ColdCollect, ColdSort as _};
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
 use bae_render::effect::registry_id;
 use parking_lot::{Mutex, MutexGuard};

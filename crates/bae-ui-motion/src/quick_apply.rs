@@ -84,6 +84,7 @@ impl Settings {
             };
             entries.iter().find(is_it).map(Entry::item)
         };
+        self.light |= theirs.light;
         for (here, there) in self.shortcuts.iter_mut().zip(&theirs.shortcuts) {
             if here.is_none() {
                 let label = there.label.clone();
