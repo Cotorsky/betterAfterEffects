@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
-use bae_effects::registries::{ae_effect_lookup, param_label_of};
+use bae_effects::registries::{self, ae_effect_lookup, param_label_of};
 use bae_i18n::tr;
 use bae_interop_ae::{EffectLookup, ImportReport, Interchange, aep, export, mogrt};
 use bae_model::{Project, Stage};
@@ -722,6 +722,12 @@ impl<F: Fn(&str) -> Option<bae_model::EffectDef>> aep::EffectDefs for AppEffects
             .filter(|e| e.match_name == match_name)
             .flat_map(|e| [e.name.to_owned(), e.name_zh.to_owned()])
             .collect()
+    }
+    fn shown_names(&self, match_name: &str) -> Vec<String> {
+        registries::default_names(match_name, self.def(match_name).as_ref())
+    }
+    fn param_names_zh(&self, def: &bae_model::EffectDef) -> Vec<(u32, String)> {
+        registries::param_names_zh(def)
     }
     fn new_state(&self, match_name: &str) -> Option<Vec<u8>> {
         // (Read by now, wherever the scan is.)

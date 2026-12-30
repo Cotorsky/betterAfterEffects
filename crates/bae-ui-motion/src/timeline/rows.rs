@@ -1040,7 +1040,8 @@ impl TimelinePanel {
                     }
                     if let Some(result) = done {
                         if let Some(prim) = crate::session::group_prim(id)
-                            && let Some(new) = result.filter(|n| !n.trim().is_empty() && n != label)
+                            && let Some(new) = result.filter(|n| !n.trim().is_empty())
+                            && new != super::item_name(stage, &prim)
                         {
                             cx.invoke_with(
                                 "attr.set",

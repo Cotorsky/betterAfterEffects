@@ -2995,7 +2995,9 @@ fn legacy_puppet(e: &crate::eval::CompiledEffect) -> bool {
     )
 }
 
-/// An effect by its name (else its match name) or 1-based index (AE).
+/// An effect by its name (else its match name) or 1-based index (AE). One
+/// nobody renamed has its name in the user's language in AE, and here in both:
+/// `effect("滑块控制")` finds a Slider Control added in BAE, which shows it so.
 fn find_effect<'a>(
     effects: &'a [crate::eval::CompiledEffect],
     which: fast::Which<'_>,
@@ -3005,6 +3007,7 @@ fn find_effect<'a>(
         fast::Which::Name(name) => effects
             .iter()
             .find(|e| e.name == name)
+            .or_else(|| (effects.iter()).find(|e| e.elsewhere.iter().any(|n| n == name)))
             .or_else(|| effects.iter().find(|e| e.match_name == name)),
     }
 }
