@@ -2517,10 +2517,6 @@ pub(super) mod tests {
         })
     }
 
-    /// Without a plug-in to copy it there is no data in the value. (With one:
-    /// `a_plugin_says_what_its_data_is_between_keyframes`.) A call that fails leaves the
-    /// value as it was, and a value with a handle that was never given out is passed over
-    /// (Trapcode Particular disposes of what a failed call left).
     /// Without a time a stream has the value of the frame, whichever way time is counted; a
     /// call with no stream or no room for the value is refused.
     #[test]
@@ -2556,6 +2552,10 @@ pub(super) mod tests {
         });
     }
 
+    /// Without a plug-in to copy it there is no data in the value. (With one:
+    /// `a_plugin_says_what_its_data_is_between_keyframes`.) A call that fails leaves the
+    /// value as it was, and a value with a handle that was never given out is passed over
+    /// (Trapcode Particular disposes of what a failed call left).
     #[test]
     fn arbitrary_data_and_values_left_unfilled() {
         with_frame(|frame| {
