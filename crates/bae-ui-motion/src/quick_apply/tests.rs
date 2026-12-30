@@ -17,6 +17,8 @@ struct Fx {
     ctx: egui::Context,
     comp: PrimPath,
     keymap: bae_ui::Keymap,
+    /// The last pass ended what an input method was composing.
+    interrupted: std::cell::Cell<bool>,
 }
 
 impl Fx {
@@ -40,6 +42,7 @@ impl Fx {
             ctx: bae_ui::testing::ctx_with_fonts(),
             comp: PrimPath::new("/none").unwrap(),
             keymap: bae_ui::Keymap::default(),
+            interrupted: Default::default(),
         };
         let comp = fx.run(
             "comp.create",
@@ -167,6 +170,9 @@ impl Fx {
             asked.extend(self.with(|cx| quick.ui(ui.ctx(), cx)).1);
         });
         out.textures_delta.clear();
+        let ime = out.platform_output.ime;
+        self.interrupted
+            .set(ime.is_none_or(|ime| ime.should_interrupt_composition));
         asked
     }
 
@@ -1096,6 +1102,30 @@ fn an_open_list_gets_what_is_new() {
     assert_eq!((fx.chosen(), seen_at()), (chosen, before));
     let quick = fx.quick();
     assert_eq!(quick.open.lock().unwrap().as_ref().unwrap().text, "blur");
+}
+
+/// With a Chinese input method: what it composes is looked for letter by letter, and nothing here
+/// ends it before the user does.
+#[test]
+fn an_input_method_composes_undisturbed() {
+    use egui::ImeEvent;
+    let fx = Fx::new(&[0]);
+    fx.console();
+    for text in ["g", "gs", "gsm", "gsmh"] {
+        fx.frame(vec![Event::Ime(ImeEvent::Preedit {
+            text: text.into(),
+            active_range_chars: None,
+        })]);
+        assert!(!fx.interrupted.get(), "{text}");
+    }
+    assert_eq!(fx.chosen(), "Gaussian Blur");
+    let commit = ImeEvent::Commit("\u{9ad8}\u{65af}\u{6a21}\u{7cca}".into());
+    fx.frame(vec![Event::Ime(commit)]);
+    assert!(!fx.interrupted.get());
+    assert_eq!(fx.chosen(), "Gaussian Blur");
+    let asked = fx.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(asked[0].params["match_name"], BLUR);
+    assert!(!fx.is_open());
 }
 
 /// The keys that open it close it again, once they are pressed anew; held down they do not.

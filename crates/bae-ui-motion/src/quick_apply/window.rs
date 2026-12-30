@@ -294,7 +294,8 @@ pub(super) fn search_field(
     look: &Look,
 ) -> bool {
     let field = field_id();
-    if !egui::Popup::is_any_open(ui.ctx()) {
+    // (Only when it has it not: to be asked for the focus ends what an input method composes.)
+    if !egui::Popup::is_any_open(ui.ctx()) && !ui.memory(|m| m.has_focus(field)) {
         ui.memory_mut(|m| m.request_focus(field));
     }
     let font = bae_ui::theme::face(ui.ctx(), Face::Arial, size);
