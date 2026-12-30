@@ -18,7 +18,7 @@ use bae_aex_host::scan::{
     Found, Installed, LEADS_NOWHERE, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan,
 };
 use bae_app::Owner;
-use bae_model::ColdCollect;
+use bae_model::{ColdCollect, ColdSort as _};
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
 use bae_render::effect::registry_id;
 use parking_lot::{Mutex, MutexGuard};
@@ -815,7 +815,7 @@ fn register_known(
 /// (26.2.1 says 双向模糊, 模糊和锐化). Those AE has in no menu (the old ones it keeps for old
 /// projects, Paint, Puppet) are in a category that says so; FX Console leaves them out by it.
 /// The controls that come with presets have no category.
-fn as_in_ae(own: &bae_model::EffectDef, chinese: bool) -> InstalledEffect {
+pub(crate) fn as_in_ae(own: &bae_model::EffectDef, chinese: bool) -> InstalledEffect {
     /// Layer ▸ Camera ▸ Create Stereo 3D Rig brings it.
     const STEREO: &str = "ADBE Stereo 3D Controls";
     let mut aes = bae_catalog::ae_effects().iter();
@@ -838,7 +838,7 @@ fn as_in_ae(own: &bae_model::EffectDef, chinese: bool) -> InstalledEffect {
 }
 
 /// Lists the effects there are for a plug-in that asks for all: BAE's own and those of the
-/// plug-ins found, which AE has all before it starts any.
+/// plug-ins found, which AE has all before it starts any, in AE's order.
 fn installed_effects(
     registries: &AppEffectRegistries,
     found: &[Installed],
@@ -861,7 +861,9 @@ fn installed_effects(
             .map(|e| (e.match_name.clone(), e))
             .cold_map();
         all.extend(own.map(|e| (e.match_name.clone(), e)));
-        all.into_values().collect()
+        let mut all: Vec<_> = all.into_values().collect();
+        all.cold_sort_by_cached_key(|e| bae_catalog::installed_order(&e.match_name).0);
+        all
     })
 }
 
