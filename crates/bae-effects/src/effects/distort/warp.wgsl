@@ -417,6 +417,21 @@ fn wave_color(p: vec2<f32>) -> vec4<f32> {
     let count = f32(u.wave.w);
     let height = val(2) * u.scale * count * across;
     let first = vec2<i32>(floor(p - u.layer.xy)) * u.wave.w;
+    // For an unpinned vertical displacement the two rows have identical
+    // phases. Evaluate each column once, keeping the same four sample
+    // positions and addition order. An arithmetic shift floors negative
+    // half-pixel offsets just like floor((offset + 0.5) / 2).
+    if u.wave.w == 2 && u.wave.y == 0 && across.x == 0. && val(6) == 1. {
+        let phase = u.wave.z + (first.x + 1) * u.wave.x;
+        let left = waveform(phase / 65536, i32(val(1)));
+        let right = waveform((phase + u.wave.x) / 65536, i32(val(1)));
+        let dy = vec2i(floor(height.y * vec2f(left, right) + 0.0001));
+        let base = vec2i(p - 0.5);
+        let top = dy >> vec2u(1);
+        let bottom = (dy + 1) >> vec2u(1);
+        return (texel(base + vec2i(0, top.x), false) + texel(base + vec2i(0, top.y), false)
+            + texel(base + vec2i(0, bottom.x), false) + texel(base + vec2i(0, bottom.y), false)) * 0.25;
+    }
     var c = vec4(0.);
     for (var y = 0; y < u.wave.w; y++) {
         for (var x = 0; x < u.wave.w; x++) {
