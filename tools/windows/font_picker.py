@@ -5,6 +5,7 @@
 
 import os
 import sys
+import time
 import traceback
 
 from PIL import Image
@@ -12,6 +13,14 @@ from PIL import Image
 from bae_window import Bae, Results, until, write
 from guides_and_axes import result
 from use_mouse import FIND, Mouse, press
+
+
+def capture(d, name):
+    # The compositor can still be presenting an older frame when UIA
+    # already sees the new controls on a software adapter.
+    d.settle()
+    time.sleep(1.0)
+    d.bae.shot(name)
 
 
 def exercise(d, results, zh):
@@ -25,17 +34,15 @@ def exercise(d, results, zh):
     before = result(d, font + ' var v = t.value; v.font = "ArialMT"; v.fontSize = 48; t.setValue(v); t.value.font')
     d.ready('c.layer("Words").selected = true')
     assert "Arial" in before, before
-    d.bae.shot("properties")
+    capture(d, "properties")
     left, top, right, bottom = d.rect(label)
     d.hand.click((left + 20, (top + bottom) / 2))
     until(lambda: d.rects(favorites), 30, "font menu")
     write("bahn-sch")
     until(lambda: d.rects(star), 30, "Bahnschrift in the filtered list")
-    d.settle()
-    d.bae.shot("search")
+    capture(d, "search")
     d.hand.go(d.middle("^Bahnschrift$"))
-    d.settle()
-    d.bae.shot("preview")
+    capture(d, "preview")
     results.add(result(d, font + " t.value.font") == before, "hover leaves the document alone")
     d.hand.click(d.middle(star))
     until(lambda: d.rects(starred), 15, "favorite marked")
@@ -44,7 +51,7 @@ def exercise(d, results, zh):
     d.hand.click(d.middle(variable))
     d.settle()
     results.add(bool(d.rects(starred)), "the favorite is a variable font")
-    d.bae.shot("both-filters")
+    capture(d, "both-filters")
     press("Enter")
     d.settle()
     after = result(d, font + " t.value.font")
@@ -54,19 +61,20 @@ def exercise(d, results, zh):
     results.add(result(d, font + " t.value.font") == before, "one undo restores the font")
     press("Ctrl+6")
     d.settle()
-    left, top, right, bottom = d.rect(label)
+    # Character is the narrower field. Properties remains open beside it.
+    fields = until(lambda: d.rects(label) if len(d.rects(label)) >= 2 else None, 15, "both font fields")
+    left, top, right, bottom = min(fields, key=lambda r: r[2] - r[0])
+    print("font fields:", fields, "Character:", (left, top, right, bottom))
     d.hand.click((right - 9, (top + bottom) / 2))
-    until(lambda: d.rects(starred), 15, "saved favorite in Character")
-    d.settle()
-    d.bae.shot("character")
-    write("Arial")
+    assert until(lambda: d.rects(starred), 15, "saved favorite in Character")
+    capture(d, "character")
+    write("a")
+    assert until(lambda: len(d.rects(starred)) == 1, 15, "filtered Character list")
     d.settle()
     press("Down")
-    d.settle()
-    d.bae.shot("keyboard-down")
+    capture(d, "keyboard-down")
     press("Up")
-    d.settle()
-    d.bae.shot("keyboard-up")
+    capture(d, "keyboard-up")
     press("Esc")
     d.settle()
     results.add(result(d, font + " t.value.font") == before, "Escape cancels the keyboard preview")
