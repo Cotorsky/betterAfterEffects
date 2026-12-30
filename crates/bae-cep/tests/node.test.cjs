@@ -696,3 +696,14 @@ test("everything After Effects' pages have is there", () => {
     assert.deepEqual(missing, [], platform);
   }
 });
+
+test("values are written out, and names of old packages answer, as in Node 17.7.2", () => {
+  const load = page("darwin", "/CEP", { crypto: require("node:crypto").webcrypto });
+  const code = fs.readFileSync(path.join(__dirname, "values.js"), "utf8"), wanted = JSON.parse(fs.readFileSync(path.join(__dirname, "values.json"), "utf8"));
+  const module = {};
+  new Function("module", code)(module);
+  const found = JSON.parse(JSON.stringify(module.exports(load)));
+  for (const list in wanted) wanted[list].forEach((one, at) => assert.deepEqual(found[list][at], one, list + " " + at));
+  // Packages ask whether these are there before they ask servers for Brotli, which BAE does not read.
+  assert.equal(load("zlib").createBrotliDecompress, undefined);
+});

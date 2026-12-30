@@ -827,11 +827,11 @@
       }, callback);
     },
     prng: crypto.randomBytes, pseudoRandomBytes: crypto.randomBytes, rng: crypto.randomBytes,
-    getCurves: () => [], getFips: () => 0, setEngine() {}, setFips() {}, fips: false, DEFAULT_ENCODING: "buffer",
+    getCurves: () => [], getFips: () => 0, setEngine() {}, setFips() {}, DEFAULT_ENCODING: "buffer",
     secureHeapUsed: () => ({ total: 0, used: 0, utilization: 0, min: 0 }), subtle: (window.crypto || {}).subtle,
   });
   lacks("crypto", crypto, "checkPrime checkPrimeSync createDiffieHellman createDiffieHellmanGroup createECDH diffieHellman " +
-    "generatePrime generatePrimeSync getDiffieHellman generateKeyPair generateKeyPairSync generateKey generateKeySync Certificate " +
+    "generatePrime generatePrimeSync getDiffieHellman generateKeyPair generateKeyPairSync Certificate " +
     "DiffieHellman DiffieHellmanGroup ECDH X509Certificate");
 
   // ---- http, https ----
@@ -1691,6 +1691,106 @@
       Object.defineProperty(object, "stack", { value: Error.prepareStackTrace(object, lines.map(siteOf)), writable: true, configurable: true });
     };
   }
+
+  // ---- what old packages still look for ----
+
+  util._extend = (to, from) => (from && typeof from === "object" ? Object.assign(to, from) : to);
+  util._errnoException = (number, syscall, original) => {
+    const code = util.getSystemErrorName(number);
+    return coded(new Error(syscall + " " + code + (original ? " " + original : "")), code, { errno: number, syscall });
+  };
+  util._exceptionWithHostPort = (number, syscall, address, port, more) => {
+    const code = util.getSystemErrorName(number), at = port && port > 0 ? address + ":" + port : address;
+    return coded(new Error(syscall + " " + code + (at ? " " + at : "") + (more ? " - Local (" + more + ")" : "")), code,
+      Object.assign({ errno: number, syscall, address }, port ? { port } : {}));
+  };
+  Object.assign(process, { _rawDebug: (...args) => console.error(util.format(...args)), _getActiveHandles: () => [], _getActiveRequests: () => [] });
+  for (const api of [path, path.posix, path.win32]) api._makeLong = api.toNamespacedPath;
+  Object.assign(Stream, { _isUint8Array: util.types.isUint8Array, _uint8ArrayToBuffer: bytes => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) });
+  // (Node has none on Windows.)
+  if (windows) Object.assign(fs, { lchmod: undefined, lchmodSync: undefined });
+
+  // A console that writes to streams: what loggers make.
+  function Console(options, stderr) {
+    if (!new.target) return new Console(...arguments);
+    if (options && options.write) options = { stdout: options, stderr };
+    if (!options || !options.stdout || !options.stdout.write) throw coded(new TypeError("Console expects a writable stream instance for stdout"), "ERR_CONSOLE_WRITABLE_STREAM");
+    const out = options.stdout, err = options.stderr || out, counts = new Map(), since = new Map();
+    let indent = "";
+    const line = to => (...args) => { to.write(util.format(...args).replace(/^/gm, indent) + "\n"); };
+    const passed = label => label + ": " + (performance.now() - since.get(label)).toFixed(3) + "ms";
+    const log = line(out), warn = line(err);
+    Object.assign(this, {
+      log, info: log, debug: log, dirxml: log, warn, error: warn, table: log,
+      dir: (value, how) => log(util.inspect(value, how)),
+      trace: (...args) => warn("Trace: " + util.format(...args)),
+      assert(good, ...args) { if (!good) warn("Assertion failed" + (args.length ? ": " + util.format(...args) : "")); },
+      count(label = "default") { counts.set(label, (counts.get(label) || 0) + 1); log(label + ": " + counts.get(label)); },
+      countReset: (label = "default") => { counts.delete(label); },
+      group(...args) { if (args.length) log(...args); indent += "  "; },
+      groupEnd() { indent = indent.slice(2); },
+      time: (label = "default") => { since.set(label, performance.now()); },
+      timeLog: (label = "default", ...args) => log(passed(label), ...args),
+      timeEnd: (label = "default") => { log(passed(label)); since.delete(label); },
+    });
+    this.groupCollapsed = this.group;
+  }
+  // Node's own console beside the page's: `require("console").Console`.
+  builtins.console = Object.assign(Object.create(window.console), { Console });
+
+  // `typeof zlib.createBrotliDecompress` is how packages find out whether they may ask servers for
+  // it. BAE has no Brotli: with nothing there they ask for gzip.
+  for (const name of "BrotliCompress BrotliDecompress brotliCompress brotliCompressSync brotliDecompress brotliDecompressSync createBrotliCompress createBrotliDecompress".split(" ")) builtins.zlib[name] = undefined;
+  builtins.zlib.codes = {};
+  for (const name of "Z_OK Z_STREAM_END Z_NEED_DICT Z_ERRNO Z_STREAM_ERROR Z_DATA_ERROR Z_MEM_ERROR Z_BUF_ERROR Z_VERSION_ERROR".split(" ")) {
+    const number = builtins.zlib.constants[name];
+    Object.assign(builtins.zlib.codes, { [name]: number, [number]: name });
+  }
+
+  builtins.v8.getHeapStatistics = () => {
+    const { heapTotal, heapUsed } = process.memoryUsage(), limit = (performance.memory || {}).jsHeapSizeLimit || 4345298944;
+    return { total_heap_size: heapTotal, total_heap_size_executable: 0, total_physical_size: heapTotal, total_available_size: limit - heapUsed,
+      used_heap_size: heapUsed, heap_size_limit: limit, malloced_memory: 0, peak_malloced_memory: 0, does_zap_garbage: 0,
+      number_of_native_contexts: 1, number_of_detached_contexts: 0 };
+  };
+  builtins.v8.getHeapCodeStatistics = () => ({ code_and_metadata_size: 0, bytecode_and_metadata_size: 0, external_script_source_size: 0 });
+
+  // What the browser has under the same names.
+  const web = (api, names) => names.split(" ").forEach(name => { if (window[name]) api[name] = window[name]; });
+  web(builtins["stream/web"], "ReadableStreamDefaultReader ReadableStreamBYOBReader ReadableStreamBYOBRequest ReadableByteStreamController " +
+    "ReadableStreamDefaultController TransformStreamDefaultController WritableStreamDefaultWriter WritableStreamDefaultController " +
+    "ByteLengthQueuingStrategy CountQueuingStrategy CompressionStream DecompressionStream");
+  web(builtins.perf_hooks, "PerformanceMark PerformanceMeasure PerformanceObserverEntryList");
+  web(builtins.worker_threads, "BroadcastChannel");
+  builtins.perf_hooks.constants = { NODE_PERFORMANCE_GC_MAJOR: 2, NODE_PERFORMANCE_GC_MINOR: 1, NODE_PERFORMANCE_GC_INCREMENTAL: 4,
+    NODE_PERFORMANCE_GC_WEAKCB: 8, NODE_PERFORMANCE_GC_FLAGS_NO: 0, NODE_PERFORMANCE_GC_FLAGS_CONSTRUCT_RETAINED: 2,
+    NODE_PERFORMANCE_GC_FLAGS_FORCED: 4, NODE_PERFORMANCE_GC_FLAGS_SYNCHRONOUS_PHANTOM_PROCESSING: 8,
+    NODE_PERFORMANCE_GC_FLAGS_ALL_AVAILABLE_GARBAGE: 16, NODE_PERFORMANCE_GC_FLAGS_ALL_EXTERNAL_MEMORY: 32,
+    NODE_PERFORMANCE_GC_FLAGS_SCHEDULE_IDLE: 64 };
+  const shared = new Map();
+  Object.assign(builtins.worker_threads, {
+    SHARE_ENV: Symbol.for("nodejs.worker_threads.SHARE_ENV"), markAsUntransferable() {},
+    getEnvironmentData: key => shared.get(key), setEnvironmentData(key, value) { if (value === undefined) shared.delete(key); else shared.set(key, value); },
+  });
+  Object.assign(crypto, {
+    webcrypto: window.crypto, fips: 0,
+    generateKeySync(kind, { length } = {}) {
+      const wrong = kind !== "hmac" && kind !== "aes" ? "The argument 'type' must be a supported key type. Received " + util.inspect(kind)
+        : kind === "aes" && ![128, 192, 256].includes(length) && "The property 'options.length' must be one of: 128, 192, 256. Received " + util.inspect(length);
+      if (wrong) throw coded(new TypeError(wrong), "ERR_INVALID_ARG_VALUE");
+      return crypto.createSecretKey(crypto.randomBytes(length >> 3));
+    },
+    generateKey: (kind, options, callback) => later(() => crypto.generateKeySync(kind, options), callback),
+  });
+  for (const name of ("NODATA ENODATA|FORMERR EFORMERR|SERVFAIL ESERVFAIL|NOTFOUND ENOTFOUND|NOTIMP ENOTIMP|REFUSED EREFUSED|BADQUERY EBADQUERY|" +
+    "BADNAME EBADNAME|BADFAMILY EBADFAMILY|BADRESP EBADRESP|CONNREFUSED ECONNREFUSED|TIMEOUT ETIMEOUT|EOF EOF|FILE EFILE|NOMEM ENOMEM|" +
+    "DESTRUCTION EDESTRUCTION|BADSTR EBADSTR|BADFLAGS EBADFLAGS|NONAME ENONAME|BADHINTS EBADHINTS|NOTINITIALIZED ENOTINITIALIZED|" +
+    "LOADIPHLPAPI ELOADIPHLPAPI|ADDRGETNETWORKPARAMS EADDRGETNETWORKPARAMS|CANCELLED ECANCELLED").split("|")) {
+    const [short, code] = name.split(" ");
+    builtins.dns[short] = code;
+  }
+  Object.assign(builtins.tls, { CLIENT_RENEG_LIMIT: 3, CLIENT_RENEG_WINDOW: 600, DEFAULT_ECDH_CURVE: "auto", DEFAULT_MIN_VERSION: "TLSv1.2",
+    DEFAULT_MAX_VERSION: "TLSv1.3", rootCertificates: [], checkServerIdentity: () => undefined });
 
   // ---- module ----
 
