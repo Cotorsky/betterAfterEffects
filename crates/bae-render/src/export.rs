@@ -1098,6 +1098,11 @@ impl ExportFormat {
         )
     }
 
+    /// These formats lock Convert To Linear Light to On for 32 bpc.
+    pub fn float_output(self, bits: Option<u8>) -> bool {
+        self == Self::Exr || self == Self::Tiff && bits == Some(32)
+    }
+
     /// The compression used when none is given.
     pub fn default_compression(self) -> &'static str {
         match self {
@@ -1466,8 +1471,7 @@ impl ExportSettings {
         stage: &Stage,
     ) -> Result<Option<bae_color::ColorTransform>, &str> {
         let working = crate::input::project_working_space(stage);
-        let float = self.format == ExportFormat::Exr
-            || (self.format == ExportFormat::Tiff && self.bits == Some(32));
+        let float = self.format.float_output(self.bits);
         if self.preserve_rgb && working.is_managed() {
             return Ok(None);
         }
@@ -1483,7 +1487,7 @@ impl ExportSettings {
         }
         if !working.is_managed() || self.output_profile.is_empty() {
             let linear = if working.is_managed() {
-                self.linear_light.unwrap_or(float)
+                float || self.linear_light == Some(true)
             } else {
                 float
             };
@@ -1496,7 +1500,7 @@ impl ExportSettings {
         let mut target = bae_color::ae_working_space(name)
             .filter(|space| space.gamut().is_some())
             .ok_or(name)?;
-        if self.linear_light.unwrap_or(float) {
+        if float || self.linear_light == Some(true) {
             target = target.linearized().ok_or(name)?;
         }
         let transform = bae_color::ColorContext::new(working)
@@ -3328,7 +3332,10 @@ mod ahead_tests {
                 output_color(&stage, float)
             );
             output.linear_light = Some(false);
-            assert!(output.output_transform(&stage).unwrap().is_none());
+            assert_eq!(
+                output.output_transform(&stage).unwrap(),
+                output_color(&stage, float)
+            );
             output.linear_light = Some(true);
             assert_eq!(
                 output.output_transform(&stage).unwrap(),
@@ -3368,7 +3375,7 @@ mod ahead_tests {
             .unwrap();
         }
         for (mode, png, tiff) in [
-            (Some(false), 188, 0.735357),
+            (Some(false), 188, 0.5),
             (Some(true), 128, 0.5),
             (None, 188, 0.5),
         ] {
