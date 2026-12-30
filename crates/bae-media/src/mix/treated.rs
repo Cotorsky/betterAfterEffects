@@ -213,7 +213,8 @@ pub(super) struct Treated {
     /// The next second is made while this one plays.
     pub live: bool,
     ahead: Option<Receiver<Ahead>>,
-    content: String,
+    /// Of the sound and the steps, as they were read.
+    content: u64,
     out: Vec<f32>,
 }
 
@@ -224,8 +225,12 @@ impl Treated {
         steps: Vec<Step>,
         range: (Time, Time),
         timing: LayerTiming,
-        content: String,
+        steps_content: String,
     ) -> Self {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::hash::DefaultHasher::new();
+        steps_content.hash(&mut h);
+        input.content(&mut h);
         Treated {
             engine: Some(Engine {
                 input,
@@ -241,7 +246,7 @@ impl Treated {
             rate: 0,
             live: false,
             ahead: None,
-            content,
+            content: h.finish(),
             out: Vec::new(),
         }
     }
@@ -249,10 +254,7 @@ impl Treated {
     /// For [`super::AudioMix::content`].
     pub fn content(&self, h: &mut std::hash::DefaultHasher) {
         use std::hash::Hash as _;
-        (3, &self.content).hash(h);
-        if let Some(engine) = &self.engine {
-            engine.input.content(h);
-        }
+        (3, self.content).hash(h);
     }
 
     /// The layer's own sound, unless it is at work.
@@ -377,9 +379,7 @@ impl Treated {
 mod tests {
     use super::super::AudioMix;
     use super::*;
-    use crate::audio_fx::outside::{
-        Before, Found, SoundEffect, SoundEffects, set_sound_effects,
-    };
+    use crate::audio_fx::outside::{Before, Found, SoundEffect, SoundEffects, set_sound_effects};
     use bae_model::{AuthorId, CommandRegistry, PrimPath, Stage, Value};
     use parking_lot::Mutex;
     use serde_json::json;
