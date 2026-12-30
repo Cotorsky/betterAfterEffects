@@ -1229,3 +1229,76 @@ fn explicit_interpretation_takes_precedence_over_embedded_curves() {
     let invalid = std::sync::Arc::from(&b"unreadable"[..]);
     assert!(convert(Interpretation::auto(), &invalid).is_identity());
 }
+
+#[test]
+fn hp_style_srgb_input_is_pixel_identical_without_a_conversion_pass() {
+    use bae_color::{
+        Interpretation, SourceTags, WorkingSpace, builtin,
+        interpret::{Samples, image_transform},
+    };
+    // D50 colorants and a 1024-entry sampled sRGB curve, generated here.
+    let points: Vec<_> = (0..1024)
+        .map(|i| {
+            (bae_color::TransferFunction::Srgb.decode(f64::from(i) / 1023.) * 65535.).round() as u16
+        })
+        .collect();
+    let profile = bae_model::icc::rgb_profile(
+        "Sampled RGB",
+        [
+            [0.4360747, 0.2225045, 0.0139322],
+            [0.3850649, 0.7168786, 0.0971045],
+            [0.1430804, 0.0606169, 0.7141733],
+        ],
+        &points,
+    )
+    .into();
+    let transform = image_transform(
+        &SourceTags::srgb(),
+        Some(&profile),
+        &Interpretation::auto(),
+        &WorkingSpace::managed(builtin::SRGB),
+        Samples::Whole,
+    )
+    .unwrap();
+    assert!(transform.is_identity());
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = Renderer::new(gpu);
+    let dir = tempfile::tempdir().unwrap();
+    let rate = FrameRate::FPS_24;
+    let frame = CpuFrame {
+        width: 256,
+        height: 1,
+        format: PixelFormat::Rgba8,
+        data: (0..=255u8)
+            .flat_map(|x| [x, 255 - x, x.rotate_left(3), 255])
+            .collect(),
+        alpha: AlphaMode::Straight,
+        color: ColorInfo::srgb(),
+        pixel_aspect: PixelAspect::SQUARE,
+    };
+    let mut scene = SceneBuilder::new();
+    let project = scene.prim("/project", "Project").unwrap();
+    scene
+        .set(&project, "working_space", Value::String(SRGB_NAME.into()))
+        .unwrap();
+    let mut read = |name: &str, icc| {
+        let path = dir.path().join(format!("{name}.png"));
+        let mut settings = EncodeSettings::new(&path, VideoCodec::Png, 256, 1, rate)
+            .with_alpha(AlphaMode::Straight);
+        settings.color.icc_profile = icc;
+        bae_media::export::write_image_file(&settings, &path, &frame).unwrap();
+        let comp = scene
+            .comp(name, 256, 1, rate, rate.frame_to_time(1))
+            .unwrap();
+        let asset = scene
+            .footage_asset(&format!("image_{name}"), &path, None, Some([256, 1]))
+            .unwrap();
+        scene
+            .layer(&comp, "image", "footage", Some(&asset))
+            .unwrap();
+        shown(&mut renderer, &scene, &comp, BitDepth::Bpc16)
+    };
+    assert_eq!(read("with", Some(profile)), read("without", None));
+}

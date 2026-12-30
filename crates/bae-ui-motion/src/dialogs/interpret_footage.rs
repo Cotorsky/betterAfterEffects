@@ -489,7 +489,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_profile_status_reuses_identical_data_and_rejects_luts() {
+    fn embedded_profile_status_reuses_identical_data_and_prefers_matrices() {
         use std::sync::Arc;
         let mut bytes = bae_model::icc::rgb_profile("sample", bae_color::math::IDENTITY, &[563]);
         let first: Arc<[u8]> = bytes.clone().into();
@@ -509,6 +509,11 @@ mod tests {
             );
         }
         bytes[132..136].copy_from_slice(b"A2B0");
+        assert_eq!(
+            profile_label(Some(&bytes.clone().into())),
+            "Embedded RGB profile"
+        );
+        bytes[168..172].copy_from_slice(b"B2A0");
         assert_eq!(
             profile_label(Some(&bytes.into())),
             "Cannot read the embedded profile"
