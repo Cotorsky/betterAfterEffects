@@ -128,7 +128,8 @@ impl Builder<'_, '_> {
     }
 
     /// Plans layer `index` of `comp` ([`Self::plan_layer_at`]), in coarser pixels where a
-    /// picture of it would be too large.
+    /// picture of it would be too large, and in finer ones than a comp has that is drawn coarser
+    /// itself, where the layer is enlarged in it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn plan_layer(
         &mut self,
@@ -143,8 +144,9 @@ impl Builder<'_, '_> {
         let (outer, cut) = (std::mem::take(&mut self.crowded), self.cut);
         let planned = self.plan_layer_at(comp, index, canvas, scale, depth, visiting, pass);
         let crowded = std::mem::replace(&mut self.crowded, outer);
+        let widened = self.widened;
         let first = match planned {
-            Ok(Some(op)) if crowded => op,
+            Ok(Some(op)) if crowded || widened > 1.0 => op,
             planned => {
                 // (What is planned up to an effect is an input of whoever asked.)
                 self.crowded |= crowded;
@@ -152,10 +154,45 @@ impl Builder<'_, '_> {
             }
         };
         let reach = self.reach;
-        let mut times = 1.0;
-        let mut op = first.clone();
+        // In pixels of so many of what they would be with room for all.
+        let again = |b: &mut Self, visiting: &mut Vec<usize>, times: f64| {
+            let by = times / widened;
+            b.cut = cut.map(|cut| Cut {
+                drawn: coarser(cut.drawn, by),
+                canvas: coarser(cut.canvas, by),
+                ..cut
+            });
+            b.widened = times;
+            let seen = coarser(canvas, by);
+            let planned = b.plan_layer_at(comp, index, seen, scale * by, depth, visiting, pass);
+            (b.widened, b.crowded, b.reach) = (widened, outer, reach);
+            planned
+        };
+        // No coarser than the canvas shows it.
+        let seen = |b: &Self| widened / b.magnified.max(1e-6);
+        let fine = seen(self).floor().clamp(1.0, widened);
+        let (mut times, mut op) = (fine, first.clone());
+        if times < widened {
+            match again(self, visiting, times)? {
+                Some(finer) => op = finer,
+                None => return Ok(None),
+            }
+        }
         loop {
             let over = self.op_needs(&self.room, &op);
+            let unseen = self.op_needs(&self.room.where_nobody_sees_it(), &op);
+            if unseen <= 1.0 {
+                break;
+            }
+            if matches!(pass, LayerPass::Composite | LayerPass::BeforeStyles)
+                && let Some(apart) = self.moved_apart(comp, index)
+            {
+                self.cut = cut;
+                let op = self.plan_layer(&apart, index, canvas, scale, depth, visiting, pass);
+                self.crowded |= outer;
+                self.reach = reach;
+                return op;
+            }
             times = if over > 1.0 {
                 let Some(next) = Room::next(times, over) else {
                     // The effects that have no room are left out.
@@ -164,36 +201,27 @@ impl Builder<'_, '_> {
                 };
                 next
             } else {
-                let over = self.op_needs(&self.room.where_nobody_sees_it(), &op);
-                let next = Room::next(times, over).unwrap_or(times);
-                // (No more than a pixel of the frame from each of its pixels.)
-                let next = next.min((1.0 / self.magnified + 1e-6).floor());
-                if over <= 1.0 || next <= times || pass == LayerPass::Shadow {
+                let next = Room::next(times, unseen).unwrap_or(times);
+                let next = next.min((seen(self) + 1e-6).floor());
+                if next <= times || pass == LayerPass::Shadow {
                     break;
                 }
                 next
             };
-            self.cut = cut.map(|cut| Cut {
-                drawn: coarser(cut.drawn, times),
-                canvas: coarser(cut.canvas, times),
-                ..cut
-            });
-            let seen = coarser(canvas, times);
-            let again =
-                self.plan_layer_at(comp, index, seen, scale * times, depth, visiting, pass)?;
-            self.crowded = outer;
-            self.reach = reach;
-            match again {
-                Some(again) => op = again,
+            match again(self, visiting, times)? {
+                Some(coarse) => op = coarse,
                 None => return Ok(None),
             }
         }
-        // More than one pixel of the frame from each of its pixels.
-        if times * self.magnified > 1.0 + 1e-6
-            && pass != LayerPass::Shadow
-            && let OpInput::Image(picture) = op.input
-        {
-            self.coarse.insert(picture, comp.layers[index].path.clone());
+        if let OpInput::Image(picture) = op.input {
+            // More than a pixel of the canvas from each of its pixels.
+            let shows = times > seen(self).max(fine) + 1e-6;
+            if shows && pass != LayerPass::Shadow {
+                self.coarse.insert(picture, comp.layers[index].path.clone());
+            } else {
+                // (The same picture may have been too coarse where it was to be before.)
+                self.coarse.remove(&picture);
+            }
         }
         // How it lies in the comp and what of it shows are as they were.
         Ok(Some(LayerOp {
@@ -201,6 +229,123 @@ impl Builder<'_, '_> {
             matte: first.matte,
             ..op
         }))
+    }
+
+    /// `comp` with layer `index` taken apart at an effect that makes its picture smaller
+    /// ([`Effect::moved`]): what is drawn before it can be coarser then, and what comes after it
+    /// is as fine as ever. The effect is the place of a collapsed pre-comp in another.
+    fn moved_apart(&mut self, comp: &RenderComp, index: usize) -> Option<RenderComp> {
+        let layer = &comp.layers[index];
+        let planned = self.plan_effects(layer);
+        let on_the_comp = comp_space_effects(layer);
+        let content = match on_the_comp {
+            true => None,
+            false => self.plan_content(layer, false).ok().flatten(),
+        };
+        let size = match content {
+            None if on_the_comp => comp.rect(),
+            None | Some(Content::VectorSurface) => return None,
+            Some(Content::Solid { rect, .. } | Content::Fill { rect, .. }) => rect,
+            Some(Content::Source(source, _) | Content::Mix(source, _)) => source.bounds().to_rect(),
+            Some(Content::Comp(inner)) => inner.rect(),
+        }
+        .round_out();
+        // (In space a pre-comp keeps its frame, and what the effect puts outside it.)
+        let in_space = !on_the_comp && layer.matrix_3d.is_some();
+        if in_space || [size.x0, size.y0] != [0, 0] {
+            return None;
+        }
+        // (In whole pixels of the comp, whatever is drawn.)
+        let frame = self.effect_frame(comp, layer, size, 1.0);
+        let (at, moved) = planned.iter().rev().find_map(|(effect, instance)| {
+            let params = frame.params(instance);
+            let samples = self.parameter_samples(&**effect, instance, &frame, &params);
+            let params = EffectParams {
+                parameter_samples: &samples,
+                ..params
+            };
+            let moved = effect.moved(&params)?;
+            let limited = |limit: &crate::input::EffectLimit| limit.effect == instance.path;
+            let shown = |to: &DAffine2| crate::geom::axis_scales(to).max_element();
+            let smaller = moved
+                .shutter
+                .iter()
+                .chain([&moved.to])
+                .all(|to| shown(to) < 1.0);
+            let sharp = self.native_motion_blur || moved.shutter.is_empty();
+            let good = smaller && sharp && !layer.effect_limits.iter().any(limited);
+            let at = layer.effects.iter().position(|e| e.path == instance.path)?;
+            good.then_some((at, moved))
+        })?;
+        let still = |samples: &Arc<[crate::LayerSample]>| -> Arc<[crate::LayerSample]> {
+            let here = crate::LayerSample {
+                transform: DAffine2::IDENTITY,
+                matrix_3d: None,
+            };
+            samples.iter().map(|_| here).collect()
+        };
+        // What there is before that effect: the layer where it is in the comp or, when its
+        // effects draw in its own pixels, as it is.
+        let mut before = RenderLayer {
+            visible: true,
+            active: true,
+            inert: false,
+            opacity: 1.0,
+            blend_mode: BlendMode::Normal,
+            preserve_transparency: false,
+            track_matte: None,
+            layer_styles: None,
+            effects: layer.effects[..at].to_vec(),
+            ..layer.clone()
+        };
+        let mut after = RenderLayer {
+            masks: Vec::new(),
+            effects: layer.effects[at + 1..].to_vec(),
+            continuous: true,
+            extrusion: 0.0,
+            read_as: None,
+            ..layer.clone()
+        };
+        let placed = if on_the_comp { &mut after } else { &mut before };
+        placed.transform = DAffine2::IDENTITY;
+        placed.matrix_3d = None;
+        placed.motion_samples = still(&layer.motion_samples);
+        let mut inner = comp.clone();
+        inner.layers.iter_mut().for_each(|l| l.visible = false);
+        let mover = RenderLayer {
+            content: LayerContent::Comp(Arc::new({
+                inner.layers[index] = before;
+                inner
+            })),
+            transform: moved.to,
+            opacity: moved.opacity,
+            motion_samples: (moved.shutter.iter())
+                .map(|&transform| crate::LayerSample {
+                    transform,
+                    matrix_3d: None,
+                })
+                .collect(),
+            matrix_3d: None,
+            blend_mode: BlendMode::Normal,
+            preserve_transparency: false,
+            track_matte: None,
+            layer_styles: None,
+            effects: Vec::new(),
+            effect_limits: Vec::new(),
+            ..after.clone()
+        };
+        after.content = LayerContent::Comp(Arc::new(RenderComp {
+            width: size.width(),
+            height: size.height(),
+            layers: vec![mover],
+            camera: None,
+            lights: Vec::new(),
+            motion_blur: None,
+            ..comp.clone()
+        }));
+        let mut apart = comp.clone();
+        apart.layers[index] = after;
+        Some(apart)
     }
 
     /// [`Self::layer_image`], in coarser pixels where a picture of it would be too large.
@@ -230,8 +375,10 @@ impl Builder<'_, '_> {
                 return Ok(Some(first));
             };
             times = next;
-            let again = self.layer_image(comp, layer, stage.clone(), scale * times, depth)?;
-            self.crowded = outer;
+            let widened = std::mem::replace(&mut self.widened, self.widened * times);
+            let again = self.layer_image(comp, layer, stage.clone(), scale * times, depth);
+            (self.widened, self.crowded) = (widened, outer);
+            let again = again?;
             match again {
                 Some(again) => node = again,
                 None => return Ok(None),
@@ -257,18 +404,18 @@ impl Builder<'_, '_> {
         let times = f64::from(times);
         let picture = self.composite(comp, coarser(rect, times), scale * times, 0, false)?;
         let key = self.nodes[picture.index()].key;
-        let key = hash_of(&("coarser frame", key, rect, scale.to_bits()));
-        let op = LayerOp::canvas(comp.path.clone(), picture, rect, scale);
+        // (Not drawn as a layer is, whose edges are soft.)
         Ok(self.push(Node {
-            kind: NodeKind::Composite(CompositeNode {
-                prim: comp.path.clone(),
-                time: comp.time,
-                ops: vec![op],
-                clamp: self.clamp,
+            kind: NodeKind::Mix(MixNode {
+                layer: comp.path.clone(),
+                base: picture,
+                over: picture,
+                alpha: None,
+                coverage: MixCoverage::Weight(1.0),
             }),
             rect,
             pixel_scale: scale,
-            key,
+            key: hash_of(&("coarser frame", key, rect, scale.to_bits())),
             cacheable: false,
         }))
     }

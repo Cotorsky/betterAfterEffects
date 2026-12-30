@@ -196,6 +196,14 @@ fn scenes() -> Vec<(&'static str, Vec<RenderLayer>)> {
             }),
         ),
         (
+            "tiles, then Transform, then a blur",
+            with(tiled("a"), &|l| {
+                l.transform = around_the_middle(0.9);
+                l.effects.extend([scaled("a", 10.0), blur("a")]);
+                l.masks = vec![mask("a", 5.0, 0.0)];
+            }),
+        ),
+        (
             "tiles of what a soft mask leaves",
             with(tiled("a"), &|l| l.masks = vec![mask("a", 12.0, 20.0)]),
         ),
@@ -229,7 +237,7 @@ fn scenes() -> Vec<(&'static str, Vec<RenderLayer>)> {
         ("collapsed", one(collapsed("a"))),
         (
             "collapsed, with a mask",
-            with(collapsed("a"), &|l| l.masks = vec![mask("a", 30.0, 10.0)]),
+            with(collapsed("a"), &|l| l.masks = vec![mask("a", -300.0, 90.0)]),
         ),
         (
             "collapsed, blurred",
@@ -366,11 +374,11 @@ fn what_has_room_is_planned_as_ever() {
 #[test]
 fn a_layer_that_is_visibly_coarser_is_named() {
     let Some(gpu) = context() else { return };
-    let mut small = renderer(&gpu);
     let mut layer = picture("a");
     layer.effects = vec![scaled("a", 1000.0), fx("a", "CC Ball Action", vec![])];
-    let (want, said) = draw(&gpu, &mut small, vec![layer.clone()]);
+    let (want, said) = draw(&gpu, &mut renderer(&gpu), vec![layer.clone()]);
     assert!(said.is_empty(), "{said:?}");
+    let mut small = renderer(&gpu);
     small.set_largest_side(SIDE);
     let (got, said) = draw(&gpu, &mut small, vec![layer.clone()]);
     let name = "/comps/main/layers/a".to_owned();
@@ -411,7 +419,8 @@ fn a_layer_an_effect_reads_is_drawn_coarser() {
     let (got, said) = draw(&gpu, &mut small, layers);
     let (mean, most) = apart(&got, &want);
     println!("{mean:.4} on the average, {most:.3} at most: {said:?}");
-    assert!(mean < 0.03, "{mean}");
+    // (It is ten times as large as here, and seen as large as it is.)
+    assert!(mean < 0.08, "{mean}");
     assert!(said.iter().all(|(_, why)| why == DRAWN_COARSER), "{said:?}");
 }
 

@@ -2306,6 +2306,8 @@ struct Builder<'a, 'f> {
     crowded: bool,
     /// How many times as large as its pixels the layer planned last is drawn.
     magnified: f64,
+    /// How many times as large the pixels planned now are as they would be with more room.
+    widened: f64,
     /// Pictures of layers that are coarser than they would be with more room, and show it.
     coarse: FxHashMap<NodeId, PrimPath>,
 }
@@ -2530,6 +2532,7 @@ impl<'a, 'f> Builder<'a, 'f> {
             room: Room::default(),
             crowded: false,
             magnified: 1.0,
+            widened: 1.0,
             coarse: FxHashMap::default(),
         }
     }
