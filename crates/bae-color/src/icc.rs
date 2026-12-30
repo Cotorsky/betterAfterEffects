@@ -10,12 +10,19 @@ use crate::{
 
 /// An input profile's encoded and linear interpretations share the matrix.
 pub struct Profile {
+    standard: Option<ColorSpace>,
     matrix: Affine,
     curve: Option<Arc<Lut1d>>,
 }
 
 impl Profile {
     pub(crate) fn space(&self, linear: bool) -> ColorSpace {
+        if let Some(space) = &self.standard {
+            if linear && let Some(light) = space.linearized() {
+                return light;
+            }
+            return space.clone();
+        }
         let mut to_reference = ColorTransform::identity();
         let linear = linear || self.curve.is_none();
         if !linear && let Some(lut) = &self.curve {
@@ -80,12 +87,6 @@ fn parse(bytes: &[u8]) -> Option<Profile> {
     }
     let count = word(bytes, 128)?;
     let table = bytes.get(132..)?.get(..count.checked_mul(12)?)?;
-    if table
-        .chunks_exact(12)
-        .any(|e| matches!(&e[..3], b"A2B" | b"B2A" | b"D2B" | b"B2D"))
-    {
-        return None;
-    }
     let tag = |key: &[u8; 4]| {
         let entry = table.chunks_exact(12).find(|e| &e[..4] == key)?;
         bytes.get(word(entry, 4)?..)?.get(..word(entry, 8)?)
@@ -117,9 +118,31 @@ fn parse(bytes: &[u8]) -> Option<Profile> {
             entry[c] = y;
         }
     }
+    // Standard profiles keep their exact analytical curves. In particular,
+    // a tagged sRGB picture in an sRGB project needs no GPU conversion.
+    use crate::builtin;
+    let standard = [builtin::SRGB, builtin::ADOBE_RGB, builtin::DISPLAY_P3]
+        .into_iter()
+        .find(|space| {
+            let gamut = space.gamut().unwrap();
+            let cat = Adaptation::Bradford.matrix(gamut.white, white::D50);
+            let reference = math::mul(&cat, &gamut.rgb_to_xyz());
+            let transfer = space.transfer().unwrap();
+            reference
+                .iter()
+                .flatten()
+                .zip(xyz.iter().flatten())
+                .all(|(a, b)| (a - b).abs() < 0.001)
+                && lut.entries.iter().enumerate().all(|(i, rgb)| {
+                    let y = transfer.decode(i as f64 / (lut.entries.len() - 1) as f64);
+                    rgb.iter().all(|&c| (f64::from(c) - y).abs() < 0.5 / 255.)
+                })
+        });
+    let keep_curve = standard.is_none() && !identity;
     Some(Profile {
+        standard,
         matrix,
-        curve: (!identity).then(|| Arc::new(lut)),
+        curve: keep_curve.then(|| Arc::new(lut)),
     })
 }
 
