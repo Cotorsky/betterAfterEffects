@@ -863,3 +863,73 @@ fn depths_past_half_floats_stay_in_projects_of_32_bits() {
         }
     }
 }
+
+#[test]
+fn embedded_p3_stills_return_to_the_working_space_within_one_level() {
+    use bae_render::export::{ExportFormat, ExportJob, ExportSettings, export_frames};
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = Renderer::new(gpu);
+    let dir = tempfile::tempdir().unwrap();
+    let rate = FrameRate::FPS_24;
+    let mut scene = SceneBuilder::new();
+    let project = scene.prim("/project", "Project").unwrap();
+    scene
+        .set(&project, "working_space", Value::String(SRGB_NAME.into()))
+        .unwrap();
+    let size = [8, 8];
+    let duration = rate.frame_to_time(1);
+    let comp = scene.comp("original", 8, 8, rate, duration).unwrap();
+    scene
+        .solid_layer(&comp, "color", [0.75, 0.25, 0.5, 1.0], size, [0., 0.])
+        .unwrap();
+    let want = shown(&mut renderer, &scene, &comp, BitDepth::Bpc16)[0];
+    for format in [ExportFormat::Png, ExportFormat::Tiff, ExportFormat::Exr] {
+        let path = dir.path().join(format!("color.{}", format.extension()));
+        let mut settings = ExportSettings::new(format, &path);
+        settings.output_profile = "image P3".into();
+        settings.embed_profile = true;
+        settings.bits = Some(16);
+        export_frames(
+            &mut renderer,
+            &mut AnimEvaluator::new(None),
+            &ExportJob {
+                stage: scene.stage(),
+                comp: &comp,
+                times: &[(Some(0), bae_model::Time::ZERO)],
+                rate,
+                request: &RenderRequest {
+                    purpose: bae_render::RenderPurpose::Final,
+                    depth: BitDepth::Bpc16,
+                    ..Default::default()
+                },
+                settings: &settings,
+                encoders: None,
+                preview: None,
+            },
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let has = |text: &[u8]| bytes.windows(text.len()).any(|w| w == text);
+        if format == ExportFormat::Png {
+            assert!(has(b"iCCP") && has(b"cICP\x0c\x0d\x00\x01"));
+        } else if format == ExportFormat::Exr {
+            assert!(has(b"iccProfile\0iccProfile\0") && has(b"chromaticities\0chromaticities\0"));
+        }
+        let name = format.name();
+        let reimport = scene.comp(name, 8, 8, rate, duration).unwrap();
+        let asset = scene
+            .footage_asset(&format!("source_{name}"), &path, None, Some(size))
+            .unwrap();
+        scene
+            .layer(&reimport, "source", "footage", Some(&asset))
+            .unwrap();
+        let got = shown(&mut renderer, &scene, &reimport, BitDepth::Bpc16)[0];
+        for (a, b) in got.into_iter().zip(want) {
+            assert!((a - b).abs() <= 1.0 / 255.0, "{name}: {got:?} / {want:?}");
+        }
+    }
+}

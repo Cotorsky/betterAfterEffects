@@ -906,12 +906,10 @@ pub struct OutputModule {
     /// Color: the Output Color Space (empty: the working space) and Show all.
     color_space: String,
     preserve_rgb: bool,
+    embed_profile: bool,
     output_profile: String,
     linear_light: Option<bool>,
-    working_space: Option<String>,
     all_spaces: bool,
-    /// Only OCIO projects supply a configuration.
-    ocio: Option<String>,
     /// Main Options / Color.
     tab: usize,
     /// The open Format Options dialog and what it edits, kept apart until
@@ -1000,11 +998,10 @@ impl OutputModule {
             },
             color_space: out.color_space.clone(),
             preserve_rgb: out.preserve_rgb,
+            embed_profile: out.embed_profile,
             output_profile: out.output_profile.clone(),
             linear_light: out.linear_light,
-            working_space: None,
             all_spaces: false,
-            ocio: None,
             tab: 0,
             sub: None,
             queue: queue.clone(),
@@ -1030,8 +1027,6 @@ impl OutputModule {
             self.linear_light = None;
         }
         let working = bae_render::project_working_space(cx.stage);
-        self.working_space = working.space.map(|s| s.name.into_owned());
-        self.ocio = working.ocio;
         let there = query::comp_info(cx.stage, &self.comp);
         let info = self.template.clone().or(there);
         self.comp_size = info.as_ref().map_or([0; 2], |i| [i.width, i.height]);
@@ -1076,7 +1071,7 @@ impl OutputModule {
             }
         }
         let shown = dialog::window(ctx, id, tr("Output Module Settings"), |ui| {
-            self.body(ui, size)
+            self.body(ui, size, &working)
         });
         if sub_open {
             return true;
@@ -1113,6 +1108,7 @@ impl OutputModule {
                         it.straight = self.straight;
                         it.color_space.clone_from(&self.color_space);
                         it.preserve_rgb = self.preserve_rgb;
+                        it.embed_profile = self.embed_profile;
                         it.output_profile.clone_from(&self.output_profile);
                         it.linear_light = self.linear_light;
                         it.start_number = self.start.filter(|_| o.format.is_image());
@@ -1134,7 +1130,12 @@ impl OutputModule {
 
     /// Main Options / Color, laid out at AE 26's positions (window 625 ×
     /// 749 pt, group boxes 40 pt in).
-    fn body(&mut self, ui: &mut Ui, size: Option<[u32; 2]>) -> Outcome {
+    fn body(
+        &mut self,
+        ui: &mut Ui,
+        size: Option<[u32; 2]>,
+        working: &bae_color::WorkingSpace,
+    ) -> Outcome {
         ui.set_width(585.0);
         dialog::tabs(ui, &mut self.tab, &[tr("Main Options"), tr("Color")]);
         ui.add_space(12.0);
@@ -1151,7 +1152,7 @@ impl OutputModule {
                 if self.tab == 0 {
                     self.main_options(ui, size);
                 } else {
-                    self.color_tab(ui);
+                    self.color_tab(ui, working);
                 }
             });
         dialog::buttons(ui, true)
@@ -1615,8 +1616,9 @@ impl OutputModule {
         }
     }
 
-    fn color_tab(&mut self, ui: &mut Ui) {
-        let working = self.working_space.as_deref();
+    fn color_tab(&mut self, ui: &mut Ui, project: &bae_color::WorkingSpace) {
+        let working = project.space.as_ref().map(|space| space.name.as_ref());
+        let mut embeds = false;
         dialog::group_box(ui, GroupTitle::Text(tr("Color Space")), |ui| {
             dialog::line(ui, 24.0, |ui| {
                 dialog::at_x(ui, 131.0);
@@ -1631,7 +1633,7 @@ impl OutputModule {
                 dialog::line(ui, 24.0, |ui| {
                     dialog::label_to(ui, 118.0, tr("Output Color Space:"));
                     dialog::at_x(ui, 128.0);
-                    if self.ocio.is_none()
+                    if project.ocio.is_none()
                         && let Some(space) = working
                     {
                         let label = format!("{} - {space}", tr("Working Color Space"));
@@ -1675,7 +1677,7 @@ impl OutputModule {
                         }
                         return;
                     }
-                    let config = self
+                    let config = project
                         .ocio
                         .as_ref()
                         .and_then(|name| bae_color::ocio::config(name).ok());
@@ -1702,7 +1704,7 @@ impl OutputModule {
                 });
             });
             let can_linearize = working.is_some()
-                && self.ocio.is_none()
+                && project.ocio.is_none()
                 && !self.preserve_rgb
                 && !self.o.format.float_output(Some(self.o.bits));
             dialog::enabled_ui(ui, can_linearize, |ui| {
@@ -1729,20 +1731,36 @@ impl OutputModule {
                     }
                 });
             });
-            dialog::enabled_ui(ui, false, |ui| {
+            let can_embed = !self.preserve_rgb
+                && self.channels != Channels::Alpha
+                && self
+                    .o
+                    .format
+                    .embedded_space(
+                        project,
+                        self.preserve_rgb,
+                        &self.output_profile,
+                        self.linear_light,
+                        Some(self.o.bits),
+                    )
+                    .is_some();
+            embeds = can_embed && self.embed_profile;
+            dialog::enabled_ui(ui, can_embed, |ui| {
                 ui.add_space(12.0);
                 dialog::line(ui, 24.0, |ui| {
                     dialog::at_x(ui, 131.0);
-                    dialog::fixed_check(ui, false, tr("Embed color space"));
+                    if bae_ui::widgets::checkbox(ui, &mut embeds, tr("Embed color space")).changed()
+                    {
+                        self.embed_profile = embeds;
+                    }
                 });
             });
         });
         ui.add_space(13.0);
-        let embeds = matches!(self.o.format, ExportFormat::Png | ExportFormat::Tiff)
-            || self.o.format.is_quicktime();
+
         dialog::group_box(ui, GroupTitle::Text(tr("Description")), |ui| {
             ui.set_min_height(374.0);
-            let target = if self.ocio.is_some() {
+            let target = if project.ocio.is_some() {
                 &self.color_space
             } else {
                 &self.output_profile
@@ -1761,12 +1779,14 @@ impl OutputModule {
             };
             for (i, text) in [
                 match working {
-                    Some(_) if self.ocio.is_some() => tr("Color management is on, by OCIO."),
+                    Some(_) if project.ocio.is_some() => tr("Color management is on, by OCIO."),
                     Some(_) => tr("Color management is on."),
                     None => tr("Color management is off. To turn color management on, go to Project Settings."),
                 },
                 &converted,
                 if embeds {
+                    tr("The output color space will be embedded.")
+                } else if matches!(self.o.format,ExportFormat::Png | ExportFormat::Tiff | ExportFormat::Jpeg | ExportFormat::Exr) || self.o.format.is_quicktime() {
                     tr("The output color space will not be embedded.")
                 } else {
                     tr("This format does not support embedded profiles.")
@@ -2489,6 +2509,7 @@ pub(crate) const STRINGS: &[&str] = &[
     "Color management is off. To turn color management on, go to Project Settings.",
     "Color values will not be converted because color management is off.",
     "This format does not support embedded profiles.",
+    "The output color space will be embedded.",
     "The output color space will not be embedded.",
     "TIFF Options",
     "JPEG Options",
