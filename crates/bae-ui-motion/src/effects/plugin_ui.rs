@@ -343,7 +343,7 @@ impl Own {
         if self.undrawn.is_some() {
             self.draw(ui);
         }
-        let look = asked.look;
+        let look = asked.look.clone();
         let event = |kind, at: Pos2, clicks| UiEvent {
             param: asked.param,
             panel,

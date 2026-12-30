@@ -562,8 +562,7 @@ impl Module {
         // (Its end may be missing.)
         let mut text = block.bytes().to_vec();
         text.push(0);
-        // SAFETY: it ends with a 0.
-        let said = unsafe { c_str(text.as_ptr().cast()) };
+        let said = c_str(text.as_ptr().cast());
         // SAFETY: made for the host, which has it now.
         unsafe { host_dispose_handle(handle) };
         Ok(said)
