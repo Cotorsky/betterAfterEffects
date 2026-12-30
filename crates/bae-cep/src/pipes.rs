@@ -89,7 +89,7 @@ impl Going {
             if late {
                 CancelIoEx(pipe.as_raw_handle(), &*self.state);
             }
-            GetOverlappedResult(pipe.as_raw_handle(), &mut *self.state, &mut moved, 1)
+            GetOverlappedResult(pipe.as_raw_handle(), &*self.state, &mut moved, 1)
         };
         match ok {
             0 if late => Err(io::ErrorKind::TimedOut.into()),
