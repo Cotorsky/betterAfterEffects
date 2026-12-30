@@ -1450,6 +1450,40 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn recent_footage_follows_the_file_menu_after_a_rebuild() {
+        use bae_ui_motion::import::RecentFootage;
+        let dir = tempfile::tempdir().unwrap();
+        let mut resources = bae_app::Resources::new();
+        resources.insert(RecentFootage::load(dir.path().join("recent.json"), 8));
+        let mut tree = app_menu_tree();
+        let mut bar = AppMenu::new(tree.clone(), HashSet::new()).unwrap();
+        bar.refresh(tree.clone(), HashSet::new(), true).unwrap();
+        // Rebuild one dropdown at a time after a language change.
+        for title in ["File", "Animation"] {
+            let previous = bar.footage.as_ref().unwrap().0.id().clone();
+            let (_, entries) = tree.menus.iter_mut().find(|(t, _)| t == title).unwrap();
+            entries.push(MenuEntry::Separator);
+            bar.refresh(tree.clone(), HashSet::new(), false).unwrap();
+            let file = dir.path().join(format!("{title}.png"));
+            resources
+                .get::<RecentFootage>()
+                .unwrap()
+                .imported(&Invocation::with_params(
+                    "item.import",
+                    serde_json::json!({"files":[{"path":file}]}),
+                ));
+            bar.sync_recent_footage(&resources);
+            let sub = &bar.footage.as_ref().unwrap().0;
+            assert_eq!(sub.id() != &previous, title == "File");
+            assert_eq!(
+                bar.contributed_invocation(sub.items()[0].id().as_ref()),
+                Some(RecentFootage::invocation(&file))
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn plugin_updates_keep_the_menu_bar_and_other_dropdowns() {
         let tree = app_menu_tree();
         let mut bar = AppMenu::new(tree.clone(), HashSet::new()).unwrap();
