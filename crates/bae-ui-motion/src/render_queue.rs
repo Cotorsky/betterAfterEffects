@@ -4747,6 +4747,31 @@ mod tests {
         );
     }
 
+    #[test]
+    fn output_profile_does_not_replace_the_ocio_target_or_legacy_pixels() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        module.color_space = "ACES/Rec.709".into();
+        let original = export_settings(&module, "image.png".into(), None, None);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("output_profile").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        old["output_profile"] = serde_json::json!("image P3");
+        let custom: templates::Output = serde_json::from_value(old).unwrap();
+        custom.apply(&mut module);
+        assert!(!legacy.matches(&module));
+        assert_eq!(module.color_space, "ACES/Rec.709");
+        assert_ne!(
+            export_settings(&module, "image.png".into(), None, None),
+            original
+        );
+        legacy.apply(&mut module);
+        assert_eq!(
+            export_settings(&module, "image.png".into(), None, None),
+            original
+        );
+    }
+
     /// Templates saved by the previous version are kept, not reset.
     #[test]
     fn version_1_templates_load() {
