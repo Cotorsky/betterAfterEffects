@@ -1585,6 +1585,51 @@ fn a_function_is_in_its_file() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A file a function loads with `$.evalFile` runs in that function, as `eval` code does: it sees
+/// and changes the function's variables, and what it declares goes with the function (AE 26.2.1).
+/// Loaders of extension panels count on it.
+#[test]
+fn a_file_runs_in_the_function_that_loads_it() {
+    let dir = std::env::temp_dir().join(format!("bae-jsx-loads-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, text: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path.display().to_string()
+    };
+    let says = file(
+        "says.jsx",
+        "function defined() { return typeof mine + '/' + (typeof mine === 'undefined' ? '' : mine); } defined();",
+    );
+    let sets = file("sets.jsx", "mine = 'changed'; other = 'new';");
+    let this = file("this.jsx", "this === $.global ? 'global' : this.tag;");
+    let nested = file(
+        "nested.jsx",
+        &format!("var deep = 1; $.evalFile({says:?});"),
+    );
+    let source = format!(
+        "function a() {{ var mine = 'm'; return $.evalFile({says:?}) + ' ' + typeof defined; }}
+         function b() {{ var mine = 'm'; $.evalFile({sets:?}); return mine; }}
+         function c() {{ var mine = 'i'; return $['evalFile']({says:?}); }}
+         function d(p) {{ var mine = 'helper'; return $.evalFile(p); }}
+         function e() {{ var mine = 'outer'; return d({says:?}) + ' ' + typeof defined; }}
+         function f() {{ var mine = 'n'; return $.evalFile({nested:?}) + ' ' + typeof deep; }}
+         var o = {{ tag: 'o', m: function () {{ return $.evalFile({this:?}); }} }};
+         function g() {{ return $.evalFile({this:?}); }}
+         var all = [a(), typeof defined, b(), typeof other, typeof mine, c(), e(), f(), o.m(), g()];
+         var mine = 'top'; all.push($.evalFile({says:?}), typeof defined);
+         return all.join('|')"
+    );
+    let mut e = Engine::new();
+    let v = e.run(&source, "outer.jsx").unwrap();
+    assert_eq!(
+        e.display(&v),
+        "string/m function|undefined|changed|string|undefined|string/i|string/helper undefined|\
+         string/n number|o|global|string/top|function"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// An object of the embedder's that does something when it is called, as AE's layers do
 /// (`layer("opacity")`); it is an object all the same.
 #[test]

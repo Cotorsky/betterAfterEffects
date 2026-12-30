@@ -3415,8 +3415,13 @@ impl Vm {
             Ok(c) => c,
             Err(e) => return self.throw(ErrorKind::Syntax, &e.message),
         };
-        let caller = self.frames.last().unwrap();
-        let (this, variables) = (caller.this.clone(), caller.variables);
+        self.run_in(code, self.frames.len() - 1)
+    }
+
+    /// Runs eval code in the scope of the frame `at`.
+    fn run_in(&mut self, code: Rc<Code>, at: usize) -> Result<Value, Value> {
+        let caller = &self.frames[at];
+        let (this, variables, scope) = (caller.this.clone(), caller.variables, caller.scope);
         // Declarations go to the caller's variable object.
         for a in &code.vars {
             if self.get_own(variables, Key::Atom(*a)).is_none() {
@@ -3451,6 +3456,24 @@ impl Vm {
             Err(message) => return self.throw(ErrorKind::Syntax, &message),
         };
         self.run_global(&script)
+    }
+
+    /// Runs a script file another script loads (`$.evalFile`): in the scope of the function that
+    /// does it, like `eval` (AE 26.2.1: it sees the function's variables, and what it declares is
+    /// the function's), else at global scope.
+    pub fn run_loaded(&mut self, script: &crate::ast::Script) -> Result<Value, Value> {
+        let caller = self.frames.iter().rposition(|f| !f.code.host);
+        let within = caller.filter(|at| {
+            let code = &self.frames[*at].code;
+            code.dynamic || code.is_eval
+        });
+        let Some(at) = within else {
+            return self.run_global(script);
+        };
+        match crate::compile::compile_eval(script, &mut self.atoms) {
+            Ok(code) => self.run_in(code, at),
+            Err(e) => self.throw(ErrorKind::Syntax, &e.message),
+        }
     }
 
     /// Runs a script at global scope from inside another (`$.evalFile`,
