@@ -12,7 +12,12 @@ use super::dialog::{self, QuietRunner, Request};
 use super::*;
 
 /// What every mix asks.
-pub(crate) struct PlugIns;
+struct PlugIns;
+
+/// From now on the mixes of comps go through the plug-ins on their layers.
+pub fn hear() {
+    bae_media::set_sound_effects(Arc::new(PlugIns));
+}
 
 impl AexEffect {
     /// It changes the sound of a layer.

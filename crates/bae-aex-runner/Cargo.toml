@@ -69,6 +69,8 @@ bae-aex.workspace = true
 bae-aex-host = { workspace = true, features = ["testing"] }
 bae-app.workspace = true
 bae-gpu.workspace = true
+bae-media.workspace = true
+bae-motion.workspace = true
 bae-plugin.workspace = true
 bae-render.workspace = true
 tempfile.workspace = true
@@ -82,6 +84,10 @@ libc.workspace = true
 # Plug-ins for the tests.
 [[example]]
 name = "takes_memory"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "asks_first"
 crate-type = ["cdylib"]
 
 [[example]]

@@ -39,13 +39,14 @@ use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
 pub mod dialog;
 pub mod drawn;
 mod excess;
-pub(crate) mod hearing;
+mod hearing;
 mod idle;
 mod moments;
 mod own_blur;
 pub mod scene;
 pub mod scripts;
 
+pub use hearing::hear;
 pub use idle::idle;
 
 /// How much memory the plug-in took that a failed effect's `message` says was stopped for
