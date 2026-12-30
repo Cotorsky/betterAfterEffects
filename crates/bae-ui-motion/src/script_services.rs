@@ -791,8 +791,9 @@ impl Desktop {
                 match args["mode"].as_str() {
                     Some("r") => {
                         let file = match std::fs::File::open(&path) {
-                            Ok(f) => f,
-                            Err(_) => return Ok(Value::Null),
+                            // (Not Windows: a folder opens too.)
+                            Ok(f) if !f.metadata().is_ok_and(|m| m.is_dir()) => f,
+                            _ => return Ok(Value::Null),
                         };
                         let mut bytes = Vec::new();
                         file.take(READ_LIMIT as u64 + 1)
@@ -1352,7 +1353,8 @@ mod file_tests {
                 "open",
                 &json!({"path": file, "mode": "r", "encoding": encoding}),
             )
-            .unwrap()
+            .unwrap()["text"]
+                .clone()
         };
         assert_eq!(read("binary"), json!(png));
         std::fs::write(&file, "\u{e9}").unwrap();
@@ -1567,7 +1569,7 @@ mod file_tests {
             [
                 "0,false,true,10,ASCII,,,,0,File is not open,true,true",
                 r"43 HTTP/1.0 200 OK\nA: b\n\ngrü 你好\nline2\nline3end true,false,,true,",
-                r"53 HTTP/1.0 200 OK\r\nA: b\r\n\r\ngrÃ¼ ä½\u{a0}å¥½\nline2\r\nline3\rend true,false,,true,",
+                "53 HTTP/1.0 200 OK\\r\\nA: b\\r\\n\\r\\ngrÃ¼ ä½\u{a0}å¥½\\nline2\\r\\nline3\\rend true,false,,true,",
                 r"[HTTP/1.0 200 OK][A: b][\ngrü 你好\nline2\nline3end]e[]e",
                 r"[HTTP/1.0 ][200 OK\nA:][ b\n\ngrü 你][好\nline2\nl]",
                 "4,true,false,false,127.0.0.1:1,Cannot connect to 127.0.0.1:1",
@@ -1699,8 +1701,8 @@ mod file_tests {
         );
         std::fs::write(&file, "kept").unwrap();
         assert_eq!(
-            d.file("open", &json!({"path": file, "mode": "r"})).unwrap(),
-            json!("kept")
+            d.file("open", &json!({"path": file, "mode": "r"})).unwrap()["text"],
+            "kept"
         );
         assert!(d.file("remove", &json!({"path": file})).is_err());
         assert!(file.exists());

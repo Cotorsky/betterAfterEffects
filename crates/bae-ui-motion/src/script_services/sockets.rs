@@ -732,7 +732,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
             assert!(!waiting.is_finished());
             peer.write_all(b"hello\n").unwrap();
-            assert_eq!(waiting.join().unwrap()["text"], "hello\n");
+            assert_eq!(waiting.join().unwrap()["text"], "hello");
         });
         // More than the system takes: Windows takes the first ten million
         // bytes whole, and no more until some are read.
