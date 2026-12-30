@@ -1478,11 +1478,59 @@ pub struct ExportSettings {
     pub stop_at_unreadable: bool,
 }
 
+#[cfg(feature = "media")]
+fn rgb_profile(space: &bae_color::ColorSpace) -> Option<Vec<u8>> {
+    use bae_color::{Adaptation, math, primaries::white};
+    let gamut = space.gamut()?;
+    let adapted = Adaptation::Bradford.matrix(gamut.white, white::D50);
+    let xyz = math::mul(&adapted, &gamut.rgb_to_xyz());
+    let colorants = [0, 1, 2].map(|c| xyz.map(|row| row[c]));
+    let curve = space.transfer()?;
+    let points: Vec<u16> = if curve.is_linear() {
+        Vec::new()
+    } else {
+        (0..1024)
+            .map(|i| (curve.decode(f64::from(i) / 1023.0).clamp(0.0, 1.0) * 65535.0).round() as u16)
+            .collect()
+    };
+    Some(bae_model::icc::rgb_profile(&space.name, colorants, &points))
+}
+
+/// Recognize only exact profiles written by this exporter. The description
+/// selects a candidate, but cannot override the matrix or tone curve.
+#[cfg(feature = "media")]
+pub(crate) fn exported_tags(profile: &[u8]) -> Option<bae_color::SourceTags> {
+    use bae_color::{ae_working_space, builtin};
+    if profile.get(132..136)? != b"desc" {
+        return None;
+    }
+    let offset = u32::from_be_bytes(profile.get(136..140)?.try_into().ok()?) as usize;
+    let desc = profile.get(offset..)?.get(12..)?;
+    let name = std::str::from_utf8(desc.split(|b| *b == 0).next()?).ok()?;
+    let base = name.strip_suffix(" (linear)").unwrap_or(name);
+    let mut space = builtin::ALL
+        .into_iter()
+        .find(|space| space.name == base)
+        .or_else(|| {
+            ["ProPhoto RGB", "P3 D65 Gamma 2.4", "P3 D65 Gamma 2.6"]
+                .into_iter()
+                .find(|n| *n == base)
+                .and_then(ae_working_space)
+        })?;
+    if base != name {
+        space = space.linearized()?;
+    }
+    (rgb_profile(&space)? == profile).then(|| bae_color::SourceTags {
+        primaries: space.gamut(),
+        transfer: space.transfer(),
+        coded: false,
+    })
+}
+
 impl ExportSettings {
     /// Build once per sequence, outside the per-frame encoder.
     #[cfg(feature = "media")]
     fn image_profile(&self, stage: &Stage) -> Option<Arc<[u8]>> {
-        use bae_color::{Adaptation, math, primaries::white};
         if !self.embed_profile || self.alpha == ExportAlpha::AlphaOnly {
             return None;
         }
@@ -1494,21 +1542,7 @@ impl ExportSettings {
             self.linear_light,
             self.bits,
         )?;
-        let gamut = space.gamut()?;
-        let adapted = Adaptation::Bradford.matrix(gamut.white, white::D50);
-        let xyz = math::mul(&adapted, &gamut.rgb_to_xyz());
-        let colorants = [0, 1, 2].map(|c| xyz.map(|row| row[c]));
-        let curve = space.transfer()?;
-        let points: Vec<u16> = if curve.is_linear() {
-            Vec::new()
-        } else {
-            (0..1024)
-                .map(|i| {
-                    (curve.decode(f64::from(i) / 1023.0).clamp(0.0, 1.0) * 65535.0).round() as u16
-                })
-                .collect()
-        };
-        Some(bae_model::icc::rgb_profile(&space.name, colorants, &points).into())
+        rgb_profile(&space).map(Arc::from)
     }
 
     /// Preflight without building display LUTs on the UI thread.
@@ -3499,28 +3533,17 @@ mod ahead_tests {
     #[cfg(feature = "media")]
     #[test]
     fn embedded_profile_follows_output_gamma_and_preserved_samples() {
-        use bae_model::{AuthorId, CommandRegistry, Value};
-        use serde_json::json;
-        let mut stage = Stage::new();
-        let reg = CommandRegistry::with_builtins();
-        let author = AuthorId::new("user:test").unwrap();
+        let mut scene = crate::fixture::SceneBuilder::new();
+        let project = scene.prim("/project", "Project").unwrap();
+        let srgb = bae_model::Value::String("sRGB IEC61966-2.1".into());
+        scene.set(&project, "working_space", srgb).unwrap();
+        let stage = scene.stage();
         let mut output = ExportSettings::new(ExportFormat::Png, "image.png");
+        assert!(output.image_profile(stage).is_none());
+        let original = output.output_transform(stage).unwrap();
         output.embed_profile = true;
-        assert!(output.image_profile(&stage).is_none());
-        reg.execute(
-            &mut stage,
-            &author,
-            "prim.create",
-            json!({"path":"/project","prim_type":"Project"}),
-        )
-        .unwrap();
-        reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
-        output.embed_profile = false;
-        assert!(output.image_profile(&stage).is_none());
-        let original = output.output_transform(&stage).unwrap();
-        output.embed_profile = true;
-        let srgb = output.image_profile(&stage).unwrap();
-        assert_eq!(output.output_transform(&stage).unwrap(), original);
+        let srgb = output.image_profile(stage).unwrap();
+        assert_eq!(output.output_transform(stage).unwrap(), original);
         let curve = |bytes: &[u8]| {
             let tag = bytes[132..]
                 .chunks_exact(12)
@@ -3532,15 +3555,15 @@ mod ahead_tests {
         let light = u16::from_be_bytes(srgb[mid..mid + 2].try_into().unwrap());
         assert!((14000..14100).contains(&light));
         output.output_profile = "image P3".into();
-        assert_ne!(output.image_profile(&stage).unwrap(), srgb);
+        assert_ne!(output.image_profile(stage).unwrap(), srgb);
         output.format = ExportFormat::Tiff;
         output.bits = Some(32);
-        let linear = output.image_profile(&stage).unwrap();
+        let linear = output.image_profile(stage).unwrap();
         assert_eq!(&linear[curve(&linear) + 8..curve(&linear) + 12], &[0; 4]);
         output.preserve_rgb = true;
-        assert_eq!(output.image_profile(&stage).unwrap(), srgb);
+        assert_eq!(output.image_profile(stage).unwrap(), srgb);
         output.format = ExportFormat::Exr;
-        assert!(output.image_profile(&stage).is_none());
+        assert!(output.image_profile(stage).is_none());
     }
 
     #[test]

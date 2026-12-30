@@ -4807,7 +4807,9 @@ mod tests {
     fn output_embedding_is_opt_in_and_old_templates_restore_identical_settings() {
         let mut module =
             QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
-        let original = export_settings(&module, "image.png".into(), None, None);
+        let settings =
+            |module: &QueueOutput| export_settings(module, "image.png".into(), None, None);
+        let original = settings(&module);
         let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
         assert!(old.get("embed_profile").is_none());
         let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
@@ -4815,20 +4817,11 @@ mod tests {
         let custom: templates::Output = serde_json::from_value(old).unwrap();
         custom.apply(&mut module);
         assert!(!legacy.matches(&module));
-        assert_eq!(
-            serde_json::to_value(templates::Output::capture(&module)).unwrap()["embed_profile"],
-            true
-        );
-        assert_ne!(
-            export_settings(&module, "image.png".into(), None, None),
-            original
-        );
+        assert!(custom.matches(&module));
+        assert_ne!(settings(&module), original);
         legacy.apply(&mut module);
         assert!(module.plain());
-        assert_eq!(
-            export_settings(&module, "image.png".into(), None, None),
-            original
-        );
+        assert_eq!(settings(&module), original);
     }
 
     /// Templates saved by the previous version are kept, not reset.
