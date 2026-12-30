@@ -401,22 +401,28 @@ mod tests {
         };
         let place = json!({ "path": path });
         assert_eq!(net.call("connect", &place)["err"], "ENOENT");
-        let server = net.call("listen", &place);
+        // (By a thread that ends, as those of a page's requests do.)
+        let server = std::thread::scope(|scope| {
+            let listens = scope.spawn(|| net.call("listen", &place));
+            listens.join().unwrap()
+        });
         assert_eq!(server["local"], path, "{server}");
+        std::thread::sleep(Duration::from_millis(100));
         assert_eq!(net.call("listen", &place)["err"], "EADDRINUSE");
         for round in 0..2 {
             let client = net.call("connect", &place);
             assert!(client["id"].is_number(), "{round}: {client}");
-            let connection = receive();
-            assert_eq!(connection["id"], server["id"]);
-            let other = connection["socket"].clone();
-            // The client waits for something to read while it writes.
+            // The client waits for something to read while it writes, and neither waits until the
+            // server has heard of it.
             assert_eq!(net.call("read", &client), json!({}));
             let send = |from: &Value, bytes: &[u8]| {
                 let data = json!({"id": from["id"], "data": base64_encode(bytes)});
                 assert_eq!(net.call("write", &data), json!({}));
             };
             send(&client, &[1, 0, 255]);
+            let connection = receive();
+            assert_eq!(connection["id"], server["id"], "{connection}");
+            let other = connection["socket"].clone();
             assert_eq!(net.call("read", &other), json!({}));
             let there = receive();
             assert_eq!(there["id"], other["id"]);

@@ -232,8 +232,8 @@ impl Pipe {
 /// A pipe others connect to.
 pub struct Listener {
     name: Vec<u16>,
-    /// The instance the next one gets, and its waiting.
-    next: Mutex<Option<(OwnedHandle, Going)>>,
+    /// The instance the next one gets, and its waiting once [`Self::accept`] has begun it.
+    next: Mutex<Option<(OwnedHandle, Option<Going>)>>,
 }
 
 impl Listener {
@@ -246,24 +246,28 @@ impl Listener {
         })?;
         Ok(Self {
             name,
-            next: Mutex::new(Some(first)),
+            next: Mutex::new(Some((first, None))),
         })
     }
 
-    /// Who has connected; `WouldBlock` while nobody has.
+    /// Who has connected; `WouldBlock` while nobody has. To be asked by a thread that stays: what
+    /// one has begun Windows calls off when that one ends.
     pub fn accept(&self) -> io::Result<Pipe> {
         let mut next = self.next.lock().unwrap();
-        match &*next {
-            Some((_, going)) if !going.done(0) => return Err(io::ErrorKind::WouldBlock.into()),
-            Some(_) => {}
-            None => {
-                *next = Some(instance(&self.name, false)?);
-                return Err(io::ErrorKind::WouldBlock.into());
-            }
+        let (pipe, waiting) = match next.take() {
+            Some(next) => next,
+            None => (instance(&self.name, false)?, None),
+        };
+        let going = match waiting {
+            Some(going) => going,
+            None => wait_for_somebody(&pipe)?,
+        };
+        if !going.done(0) {
+            *next = Some((pipe, Some(going)));
+            return Err(io::ErrorKind::WouldBlock.into());
         }
-        let (pipe, going) = next.take().expect("just seen");
         // (One that cannot be made now is tried again when the next one is asked for.)
-        *next = instance(&self.name, false).ok();
+        *next = instance(&self.name, false).ok().map(|pipe| (pipe, None));
         match going.end(&pipe, true, 0, None) {
             Ok(_) => Pipe::new(pipe),
             // (Gone again at once: there is somebody to hear of when the next one comes.)
@@ -274,7 +278,7 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        if let Some((pipe, going)) = self.next.get_mut().unwrap().take()
+        if let Some((pipe, Some(going))) = self.next.get_mut().unwrap().take()
             && !going.done(0)
         {
             // SAFETY: the handle and the OVERLAPPED of the waiting, which has ended before both go.
@@ -284,16 +288,16 @@ impl Drop for Listener {
     }
 }
 
-/// A new instance of the pipe `name`, waiting for somebody. The default security: this user, and
-/// nobody from another computer.
-fn instance(name: &[u16], first: bool) -> io::Result<(OwnedHandle, Going)> {
+/// A new instance of the pipe `name`. The default security: this user, and nobody from another
+/// computer.
+fn instance(name: &[u16], first: bool) -> io::Result<OwnedHandle> {
     let only = if first {
         FILE_FLAG_FIRST_PIPE_INSTANCE
     } else {
         0
     };
     // SAFETY: a NUL-terminated name.
-    let pipe = owned(unsafe {
+    owned(unsafe {
         CreateNamedPipeW(
             name.as_ptr(),
             PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | only,
@@ -304,7 +308,11 @@ fn instance(name: &[u16], first: bool) -> io::Result<(OwnedHandle, Going)> {
             0,
             std::ptr::null(),
         )
-    })?;
+    })
+}
+
+/// Begins to wait until somebody connects to this instance.
+fn wait_for_somebody(pipe: &OwnedHandle) -> io::Result<Going> {
     let mut going = Going::new()?;
     // SAFETY: a live handle and an OVERLAPPED that stays where it is.
     let connected = unsafe { ConnectNamedPipe(pipe.as_raw_handle(), &mut *going.state) } != 0;
@@ -317,7 +325,7 @@ fn instance(name: &[u16], first: bool) -> io::Result<(OwnedHandle, Going)> {
     } else if !connected && error != Some(ERROR_IO_PENDING as i32) {
         return Err(io::Error::from_raw_os_error(error.unwrap_or_default()));
     }
-    Ok((pipe, going))
+    Ok(going)
 }
 
 #[cfg(test)]
