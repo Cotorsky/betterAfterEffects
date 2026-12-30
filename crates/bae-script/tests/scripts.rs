@@ -1927,9 +1927,6 @@ fn commands_cannot_point_footage_at_a_file() {
     );
 }
 
-/// A session keeps what its runs define (CEP panels: the host script, then
-/// each `evalScript`); other sessions do not see it; closing ends it. Each
-/// run is its own undo step.
 #[test]
 fn session_locates_caught_object_errors_without_disclosing_arguments_or_keys() {
     if std::env::var("BAE_SCRIPT_ENGINE").is_ok_and(|v| v == "quickjs") {
@@ -1967,6 +1964,9 @@ fn session_locates_caught_object_errors_without_disclosing_arguments_or_keys() {
     assert_eq!(run("42").error_at, None);
 }
 
+/// A session keeps what its runs define (CEP panels: the host script, then
+/// each `evalScript`); other sessions do not see it; closing ends it. Each
+/// run is its own undo step.
 #[test]
 fn sessions_keep_their_globals_between_runs() {
     let mut fx = Fx::new();
