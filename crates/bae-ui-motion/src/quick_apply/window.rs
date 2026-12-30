@@ -64,6 +64,8 @@ pub(super) struct Keys {
 /// `numbers`: they are keys, no letters.
 pub(super) fn keys(ui: &Ui, held: &mut bool, by: &[Chord], numbers: bool) -> Keys {
     let mut keys = Keys::default();
+    let new = bae_ui::keymap::presses(ui.ctx());
+    let again = |key: &Key, repeat: bool| new.as_ref().map_or(repeat, |new| !new.contains(key));
     ui.input_mut(|i| {
         *held &= i.key_down(Key::Enter);
         i.events.retain(|event| {
@@ -90,7 +92,7 @@ pub(super) fn keys(ui: &Ui, held: &mut bool, by: &[Chord], numbers: bool) -> Key
                 .iter()
                 .any(|c| c.matches(*key, *physical_key, *modifiers))
             {
-                if !*repeat {
+                if !again(key, *repeat) {
                     keys.done = Some(Done::Closed);
                 }
                 return false;
@@ -102,7 +104,7 @@ pub(super) fn keys(ui: &Ui, held: &mut bool, by: &[Chord], numbers: bool) -> Key
                 Key::PageUp => keys.steps -= PAGE,
                 Key::Tab => keys.tab = true,
                 Key::Escape => keys.done = Some(Done::Closed),
-                Key::Enter if *repeat || *held => {}
+                Key::Enter if again(key, *repeat) || *held => {}
                 Key::Enter => keys.done = Some(Done::Run(target(*modifiers))),
                 Key::Space if modifiers.command || modifiers.ctrl => {}
                 _ => return true,
@@ -185,6 +187,9 @@ fn contents(ui: &mut Ui, rect: Rect, open: &mut Open, kept: &Kept, look: &Look) 
     let searches = open.searches();
     // (Without a layer there is nothing they could go on.)
     let numbers = searches && open.text.is_empty();
+    // (What goes down now is not what opened it.)
+    let new = bae_ui::keymap::presses(ui.ctx()).unwrap_or_default();
+    open.held &= open.fresh || !new.contains(&Key::Enter);
     let mut keys = match egui::Popup::is_any_open(ui.ctx()) {
         true => Keys::default(),
         // (In the first pass it can still be the press that opened it.)

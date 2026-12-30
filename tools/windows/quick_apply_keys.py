@@ -311,7 +311,9 @@ def pinyin(quick):
         press(SPACE)
 
     quick.used("pinyin_letters", CIRCLES, composed, (ENTER,), both, "高斯模糊", KEYS)
-    quick.used("pinyin_characters", CIRCLES, characters, (ENTER,), both, "高斯模糊", KEYS)
+    # (The older of the two is first with the whole name, as in FX Console.)
+    old = lambda layers: all(e == ["ADBE Gaussian Blur"] for n, _, e in layers if n.startswith("圆"))
+    quick.used("pinyin_characters", CIRCLES, characters, (ENTER,), old, "高斯模糊", KEYS)
 
 
 def main():

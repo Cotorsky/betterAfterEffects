@@ -365,8 +365,9 @@ pub fn note_presses(ctx: &egui::Context, events: &[egui::Event]) {
     ctx.data_mut(|d| d.insert_temp(pressed_id(), new));
 }
 
-/// The keys of [`note_presses`]; `None` where nobody said.
-pub(crate) fn presses(ctx: &egui::Context) -> Option<Vec<Key>> {
+/// The keys of [`note_presses`]; `None` where nobody said. (For who takes keys that egui says come
+/// again: it believes one held for good that went up unseen, as Enter that an input method took.)
+pub fn presses(ctx: &egui::Context) -> Option<Vec<Key>> {
     ctx.data(|d| d.get_temp(pressed_id()))
 }
 

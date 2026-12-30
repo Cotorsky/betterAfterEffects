@@ -408,7 +408,8 @@ impl Open {
             layers,
             numbers: kept.settings.shortcuts.iter().any(Option::is_some),
             only: None,
-            held: true,
+            // (The console has other keys.)
+            held: way == Way::Quick,
             by: Vec::new(),
             fresh: true,
             at: None,

@@ -1133,6 +1133,39 @@ fn an_input_method_composes_undisturbed() {
     assert!(!fx.is_open());
 }
 
+/// An Enter that an input method took goes up unseen, and egui believes it held from then on. The
+/// next one counts all the same.
+#[test]
+fn an_enter_that_went_up_unseen_does_not_cost_the_next_one() {
+    let fx = Fx::new(&[0]);
+    let enter = |pressed| Event::Key {
+        key: Key::Enter,
+        physical_key: Some(Key::Enter),
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    for open in [Fx::console, Fx::open] {
+        fx.frame(vec![enter(true)]);
+        open(&fx);
+        fx.write("gaussian");
+        // (As the window says it before each pass.)
+        let events = vec![enter(true)];
+        bae_ui::keymap::note_presses(&fx.ctx, &events);
+        let asked = fx.frame(events);
+        assert_eq!(asked[0].id, "effect.apply");
+        assert!(!fx.is_open());
+        // One that is only held comes again and does nothing.
+        open(&fx);
+        fx.write("gaussian");
+        bae_ui::keymap::note_presses(&fx.ctx, &[]);
+        assert!(fx.frame(vec![enter(true)]).is_empty() && fx.is_open());
+        fx.frame(vec![enter(false)]);
+        fx.press(Key::Escape, Modifiers::NONE);
+        fx.ctx.data_mut(|d| d.clear());
+    }
+}
+
 /// The keys that open it close it again, once they are pressed anew; held down they do not.
 #[test]
 fn its_keys_close_it_again() {
