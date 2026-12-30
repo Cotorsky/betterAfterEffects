@@ -5226,7 +5226,7 @@ fn a_channel_of_levels_keeps_its_numbers() {
         gpu: false,
     };
     let owner = bae_app::Owner::plugin("test");
-    defs.register(owner, def.match_name.clone(), def).unwrap();
+    defs.register(owner, "levels", def).unwrap();
     bae_motion::effect::register_effect_commands(&mut fx.reg, defs);
     let comp = fx.comp();
     let layer = fx.layer(&comp, "solid", json!({}));
