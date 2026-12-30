@@ -208,8 +208,9 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
         let open = panel.to_owned();
         MenuItemSpec::new(&["Window"], title, ids::OPEN_PANEL)
             .params(serde_json::json!({ "id": panel, "toggle": true }))
-            .group(10)
-            .order(order)
+            // After AE's last block of panels: only the panels of scripts are below (AE).
+            .group(4)
+            .order(100 + order)
             .checked_when(move |cx| cx.panel_open(&open))
     };
     vec![
@@ -1676,10 +1677,11 @@ mod tests {
             window[extensions - 1..extensions + 3],
             ["---", "Extensions ▸", "Plug-in Market...", "---"]
         );
+        let own = window.iter().position(|t| t == "History").unwrap();
         assert_eq!(
-            window[window.len() - 7..],
+            window[own - 1..own + 6],
             [
-                "---",
+                "Timeline",
                 "History",
                 "Agent Activity",
                 "Proposals",
@@ -1688,6 +1690,10 @@ mod tests {
                 "Activity Log"
             ]
         );
+        // Below are only the panels of scripts (also those of an After Effects on this computer).
+        let below = &window[own + 6..];
+        assert!(below.first().is_none_or(|t| t == "---"), "{below:?}");
+        assert!(below.iter().skip(1).all(|t| t.contains(".js")), "{below:?}");
         let Some(MenuEntry::Submenu { entries, .. }) = menu("Window").first() else {
             panic!("Window ▸ Workspace");
         };
