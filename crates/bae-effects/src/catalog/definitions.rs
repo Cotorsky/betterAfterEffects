@@ -8,21 +8,25 @@ impl DefBuilder {
         let (name, category) = lines.next().unwrap().split_once('\t').unwrap();
         let mut builder = Self::new(match_name, name, category);
         for line in lines {
-            let mut columns = line.split('\t');
-            let [id, en, zh, kind, value, identity, flags] =
-                std::array::from_fn(|_| columns.next().unwrap());
-            builder.push(id.parse().unwrap(), en, zh, control(kind), default(value));
-            let param = builder.last();
-            match identity {
-                "+" => (),
-                "-" => param.match_name = None,
-                other => param.match_name = Some(other.to_owned()),
-            }
-            if flags != "-" {
-                param.flags = serde_json::from_str(flags).unwrap();
-            }
+            builder.push_row(line);
         }
         builder
+    }
+
+    pub(crate) fn push_row(&mut self, line: &str) {
+        let mut columns = line.split('\t');
+        let [id, en, zh, kind, value, identity, flags] =
+            std::array::from_fn(|_| columns.next().unwrap());
+        self.push(id.parse().unwrap(), en, zh, control(kind), default(value));
+        let param = self.last();
+        match identity {
+            "+" => (),
+            "-" => param.match_name = None,
+            other => param.match_name = Some(other.to_owned()),
+        }
+        if flags != "-" {
+            param.flags = serde_json::from_str(flags).unwrap();
+        }
     }
 }
 
