@@ -627,6 +627,29 @@ test("what goes wrong in a page is told, each thing once", () => {
   assert.match(last[59].message, /no more of this page is logged/);
 });
 
+test("net takes a socket file or a pipe where Node does", async () => {
+  const asked = [];
+  class Request {
+    open(method, url) { this.url = url; }
+    send(body) {
+      const op = this.url.split("/net/")[1], args = JSON.parse(body);
+      if (args.path || args.port) asked.push([op, args]);
+      this.status = 200;
+      this.responseText = JSON.stringify(op === "listen" ? { id: 1, local: args.path } : op === "connect" ? { err: "ENOENT" } : {});
+    }
+  }
+  const net = page("win32", "C:\\CEP", { XMLHttpRequest: Request })("net"), pipe = "\\\\.\\pipe\\kbar";
+  const server = net.createServer();
+  await new Promise(resolve => server.listen(pipe, resolve));
+  assert.equal(server.address(), pipe);
+  const failed = await new Promise(resolve => net.connect({ path: pipe }).on("error", resolve));
+  assert.equal(failed.message, "connect ENOENT " + pipe);
+  assert.deepEqual([failed.code, failed.errno, failed.syscall, failed.address], ["ENOENT", -4058, "connect", pipe]);
+  net.connect("8080").on("error", () => {});
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(asked.map(([op, args]) => [op, args.path || args.port]), [["listen", pipe], ["connect", pipe], ["connect", 8080]]);
+});
+
 // Node 17.7.2: lists, constants and checks are there, what only Node uses says so when it is
 // called, and any other name is an error.
 test("process.binding gives old packages what they read", () => {

@@ -2284,16 +2284,23 @@
   // Local TCP sockets. Bytes travel as base64; events use the same page
   // outbox as child_process. Only the owning WebView can use its handles.
   var endpoints = new Map();
-  function socketError(op, code) {
-    return Object.assign(new Error(op + " " + code), { code, syscall: op });
+  function socketError(op, code, at) {
+    var where = at && (at.path || (at.port ? (at.host || "127.0.0.1") + ":" + at.port : ""));
+    var error = Object.assign(new Error(op + " " + code + (where ? " " + where : "")), { code, syscall: op });
+    if (errno[code] !== undefined) error.errno = errno[code];
+    if (where) Object.assign(error, at.path ? { address: at.path } : { address: at.host || "127.0.0.1", port: at.port });
+    return error;
   }
   function tcp(op, args) {
     fresh("net");
     var result = host("net/" + op, args);
-    if (result.err) throw socketError(op, result.err);
+    if (result.err) throw socketError(op, result.err, args);
     return result;
   }
+  // (A name that is no number: a socket file, a named pipe.)
   function endpointOptions(port, host) {
+    if (typeof port === "object" && port.path) return { path: String(port.path) };
+    if (typeof port === "string" && !(Number(port) >= 0)) return { path: port };
     if (typeof port === "object") return { port: Number(port.port), host: port.host };
     return { port: Number(port), host: typeof host === "string" ? host : undefined };
   }
