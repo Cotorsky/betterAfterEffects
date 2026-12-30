@@ -9336,3 +9336,35 @@ fn items_dropped_on_new_folder_select_just_the_folder() {
     h.frame("project", &mut project, Vec::new());
     assert!(project.is_renaming());
 }
+
+#[test]
+fn importing_a_project_defers_the_file_read_and_the_command() {
+    let mut h = Harness::new();
+    h.resources
+        .insert(bae_interop_ae::ImportAe::new(std::sync::Arc::new(|_| None)));
+    h.resources.insert(crate::dialogs::SharedDialogs::default());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Motion.aep");
+    std::fs::write(&file, b"RIFX").unwrap();
+    let panel = PanelId::new("project");
+    let mut requests = PanelRequests::default();
+    let mut cx = PanelContext::new(
+        &panel,
+        "Project",
+        &h.stage,
+        &h.author,
+        &h.resources,
+        &mut requests,
+    );
+    crate::dialogs::ae_import::import_path(&mut cx, &file);
+    assert!(
+        crate::dialogs::shared(&h.resources)
+            .lock()
+            .ae_import
+            .is_some()
+    );
+    assert!(
+        requests.invocations.is_empty(),
+        "the input frame must not run ae.import"
+    );
+}
