@@ -16,14 +16,29 @@ const MESH: u32 = 4;
 
 /// The grid BAE draws of AE's mesh `data`; `None` when it is not one.
 pub(super) fn grid(data: &[u8]) -> Option<Value> {
-    Some(Value::Bytes(Mesh::read(data)?.grid().into()))
+    let mut mesh = Mesh::read(data)?;
+    // AE saves counts down then across. The vertices themselves run across
+    // each row, just as in BAE. Only the two counts change places.
+    mesh.size.reverse();
+    Some(Value::Bytes(mesh.grid().into()))
+}
+
+fn swap_counts(data: &mut [u8]) {
+    if let Some(head) = data.get_mut(..8) {
+        head.rotate_left(4);
+    }
 }
 
 /// What [`MESHES`] has of a file's `blocks`, one for each keyframe: each mesh once.
 pub(super) fn meshes(blocks: &[&[u8]]) -> Value {
     let mut seen = std::collections::HashSet::new();
     let each = blocks.iter().filter(|d| seen.insert(**d));
-    let data = each.copied().collect::<Vec<_>>().concat();
+    let mut data = Vec::new();
+    for block in each {
+        let start = data.len();
+        data.extend_from_slice(block);
+        swap_counts(&mut data[start..]);
+    }
     Value::Bytes(data.into())
 }
 
@@ -52,9 +67,17 @@ pub(super) fn as_ae_keeps(effect: &PrimTree) -> Cow<'_, PrimTree> {
         for value in a.value.iter_mut().chain(keys) {
             let Value::Bytes(grid) = value else { continue };
             if let Some(mesh) = kept.get(&grid[..]) {
-                *grid = mesh.data().into();
+                let mut data = mesh.data();
+                // Older imports stored the AE header verbatim. Keep it when
+                // it already agrees with Rows and Columns in AE order.
+                if mesh.size.map(|n| n - 1) != [cells[1], cells[0]] {
+                    swap_counts(&mut data);
+                }
+                *grid = data.into();
             } else if let Some(mesh) = Mesh::through_grid(grid, cells) {
-                *grid = mesh.data().into();
+                let mut data = mesh.data();
+                swap_counts(&mut data);
+                *grid = data.into();
             }
         }
     }
