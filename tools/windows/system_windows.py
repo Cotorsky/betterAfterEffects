@@ -45,6 +45,12 @@ def stacks(out, name, pids):
                 subprocess.run([cdb, "-p", str(pid), "-pv", "-y", symbols, "-c", "~*k 40; qd"], stdout=file, stderr=file)
 
 
+def begins(log):
+    """Tells the plug-in to begin."""
+    with open(os.path.splitext(log)[0] + ".go", "w") as file:
+        file.write("go")
+
+
 def hangs(bae, d, results, log):
     """The plug-in takes the keyboard and hangs: the user is asked, ends it, and BAE has its clicks again."""
 
@@ -58,7 +64,7 @@ def hangs(bae, d, results, log):
         return "true" in d.script(FIND_IT + 'String(c.layer("Red").selected);')
 
     results.add(clicks(), "a click selects a layer")
-    open(os.path.splitext(log)[0] + ".go", "w").write("go")
+    begins(log)
     until(lambda: os.path.exists(log) and "window" in open(log, encoding="utf-8").read().split("\n"), 30, "its window")
     time.sleep(2)
     print("   while it hangs a click selects a layer:", clicks(), flush=True)
@@ -110,6 +116,7 @@ def main():
     d.pace()
     if a.stuck:
         hangs(bae, d, results, log)
+    begins(log)
     results.add(until(lambda: asked() > 20, 90, None), f"the plug-in stays and asks: {asked()} times")
 
     def click(name):
