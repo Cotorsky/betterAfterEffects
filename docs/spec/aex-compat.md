@@ -399,7 +399,7 @@ BAE 对应：19 的三级线程（`SERIAL_GLOBAL` / `SERIAL_INSTANCE` / `CONCURR
 ### 3.11 GPU 渲染
 
 - 插件在 `GPU_DEVICE_SETUP` 时按框架初始化：macOS 是 Metal（旧版还有 OpenCL），Windows 是 CUDA 或 DirectX 12（DirectX 需要单独的标志）。插件可以对某个设备返回"不支持"，退回 CPU。
-- BAE（`bae-aex-runner` 的 `gpu.rs`、`gpu/directx.rs`）在 Windows 上先问 CUDA；没有 NVIDIA 显卡，或者插件不要 CUDA，再给声明了 `SUPPORTS_DIRECTX_RENDERING` 的插件 DirectX 12：最快的那张显卡上的 `ID3D12Device`、一个 `ID3D12CommandQueue`，世界是能写的缓冲区（`ID3D12Resource`）。OpenCL 不做：AE 26 两边都不给，2026-12-30 查过装着的插件，没有只认它的。
+- BAE（`bae-aex-runner` 的 `gpu.rs`、`gpu/directx.rs`）在 Windows 上先问 CUDA；没有 NVIDIA 显卡，或者插件不要 CUDA，再给声明了 `SUPPORTS_DIRECTX_RENDERING` 的插件 DirectX 12：最快的那张显卡上的 `ID3D12Device`、一个 `ID3D12CommandQueue`，世界是能写的缓冲区（`ID3D12Resource`）。设备、队列和缓冲区的种类照公开文档做，没和真 AE 比过。OpenCL 不做：2026-12-30 查过装着的插件，没有只认它的。
 - 预渲染时宿主告诉插件计划用哪个框架；插件可以清掉"GPU 可用"强制 CPU。
 - `SMART_RENDER_GPU` 的输入输出是**设备上的线性缓冲区**（不是纹理），格式固定为 BGRA、每通道 32 位浮点，带行字节数。插件通过 `PF_GPUDeviceSuite1` 拿设备、上下文、命令队列等原生对象，在宿主的队列上提交自己的工作。
 - 宿主要负责同步：插件编码前，宿主的待提交工作要先提交；插件提交后，宿主的后续工作要等它完成。

@@ -7413,7 +7413,7 @@ pub(crate) fn platform_text_in(text: &str, room: usize) -> Vec<u8> {
 /// letter. On macOS GB 2312, which is part of 936 (AE 26.2.1, asked with a plug-in of our own:
 /// all 358 names that are not ASCII are, few are UTF-8; all of AE's 299 names can be written in
 /// it). On Windows the system's own, in which plug-ins read them: 936 on Chinese Windows, and
-/// UTF-8 where the user has turned that on for all languages.
+/// UTF-8 where the user has turned that on for all languages. (Not compared with AE there.)
 fn chinese_pages() -> [u32; 2] {
     #[cfg(windows)]
     // SAFETY: only asks.
