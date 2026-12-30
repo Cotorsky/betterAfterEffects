@@ -3302,7 +3302,7 @@
     ShapeLayer: ShapeLayer, CameraLayer: CameraLayer, LightLayer: LightLayer, Property: Property,
     PropertyGroup: PropertyGroup, MaskPropertyGroup: MaskPropertyGroup, SolidSource: SolidSource, FileSource: FileSource,
     PlaceholderSource: PlaceholderSource, KeyframeEase: KeyframeEase, Shape: Shape, TextDocument: TextDocument,
-    MarkerValue: MarkerValue, Viewer: Viewer,
+    MarkerValue: MarkerValue, Viewer: Viewer, Layer: Layer,
   };
   for (var c in classes) __lib.named(classes[c].prototype, c);
   // Whether an object is still in the project. AE has two of them (26.2.1): `isValid` is

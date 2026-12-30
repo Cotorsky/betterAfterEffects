@@ -574,7 +574,7 @@ impl Vm {
     /// (`__lib.named`: `CompItem`, `Group`), else ECMAScript's.
     pub fn class_name(&self, o: Obj) -> String {
         match self.named_by_host(o) {
-            Some(name) => name.to_rust(),
+            Some((_, name)) => name.to_rust(),
             None => self.heap.get(o).class.name().into(),
         }
     }
@@ -590,19 +590,28 @@ impl Vm {
         (object.registered || !own).then_some(o)
     }
 
-    fn named_by_host(&self, o: Obj) -> Option<&Str> {
+    /// The host's class `o` is of: its prototype and its name.
+    fn named_by_host(&self, o: Obj) -> Option<(Obj, &Str)> {
         let mut from = self.first_registered(o);
         while let Some(at) = from {
-            let object = self.heap.get(at);
-            if object.registered
-                && let Some(Value::String(name)) =
-                    self.host_lib.members.get(&(at, self.names.class))
-            {
-                return Some(name);
+            if let Some(name) = self.host_class(at) {
+                return Some((at, name));
             }
-            from = object.proto;
+            from = self.heap.get(at).proto;
         }
         None
+    }
+
+    /// The name of the host's class with this prototype.
+    fn host_class(&self, prototype: Obj) -> Option<&Str> {
+        if !self.heap.get(prototype).registered {
+            return None;
+        }
+        let key = (prototype, self.names.class);
+        match self.host_lib.members.get(&key) {
+            Some(Value::String(name)) => Some(name),
+            _ => None,
+        }
     }
 
     pub fn type_of(&self, v: &Value) -> &'static str {
@@ -1514,6 +1523,11 @@ impl Vm {
         let Value::Object(proto) = proto else {
             return self.throw(ErrorKind::Type, "the function has no prototype object");
         };
+        // An object of the host's is of its own class only, whatever ours are derived from: in AE
+        // a text layer is no AVLayer and a mask no PropertyGroup.
+        if self.in_script() && self.host_class(proto).is_some() {
+            return Ok(self.named_by_host(o).is_some_and(|(own, _)| own == proto));
+        }
         while let Some(p) = self.heap.get(o).proto {
             if p == proto {
                 return Ok(true);

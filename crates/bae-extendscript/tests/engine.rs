@@ -1194,6 +1194,13 @@ fn host_code() {
             function CompItem() {}
             __lib.named(CompItem.prototype, 'CompItem');
             g.comp = new CompItem();
+            // An object is of its own class only, whatever that is derived from.
+            var Better = g.Better = function () {};
+            Better.prototype = Object.create(CompItem.prototype);
+            __lib.named(Better.prototype, 'Better');
+            g.CompItem = CompItem;
+            g.better = new Better();
+            g.host = better instanceof CompItem && better instanceof Better;
             g.group = Object.setPrototypeOf(function () { return 'member'; }, CompItem.prototype);
         })(globalThis);",
         "host.js",
@@ -1201,13 +1208,14 @@ fn host_code() {
     .unwrap();
     let v = e
         .run(
-            "[comp.reflect.name, comp.__class__, Object.prototype.toString.call(comp), String(comp), typeof group, group(), group.reflect.name, ({}).reflect.name].join()",
+            "[host, better instanceof CompItem, better instanceof Better, better instanceof Object, comp instanceof CompItem, ({}) instanceof CompItem].join('') + \
+              [comp.reflect.name, comp.__class__, Object.prototype.toString.call(comp), String(comp), typeof group, group(), group.reflect.name, ({}).reflect.name].join()",
             "user.jsx",
         )
         .unwrap();
     assert_eq!(
         e.display(&v),
-        "CompItem,CompItem,[object CompItem],[object CompItem],object,member,CompItem,Object"
+        "truefalsetruetruetruefalseCompItem,CompItem,[object CompItem],[object CompItem],object,member,CompItem,Object"
     );
     // Scripts still see AE's surface.
     let v = e

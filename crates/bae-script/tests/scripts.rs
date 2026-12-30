@@ -316,6 +316,10 @@ fn layers_are_of_one_class() {
             for (var k = 0, is = []; k < classes.length; k++) if (layers[i] instanceof classes[k]) is.push(classes[k].name);
             said.push(is.join("+") + " " + layers[i].constructor.name + " " + (layers[i].source === null));
         }
+        // Nor is a mask a group, or anything a Layer.
+        var mask = layers[0].property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+        said.push([mask instanceof MaskPropertyGroup, mask instanceof PropertyGroup, mask instanceof Object, mask.property(1) instanceof Property,
+            mask.propertyGroup(1) instanceof PropertyGroup, layers[0] instanceof Layer].join());
         // What footage, text and shapes have in common.
         layers[2].threeDLayer = true; layers[3].blendingMode = BlendingMode.ADD;
         said.concat([layers[2].threeDLayer, layers[2].hasVideo, layers[3].blendingMode === BlendingMode.ADD, typeof layers[3].openInViewer,
@@ -330,6 +334,7 @@ fn layers_are_of_one_class() {
             "TextLayer TextLayer true",
             "CameraLayer CameraLayer true",
             "LightLayer LightLayer true",
+            "true,false,true,true,true,false",
             true,
             true,
             true,
