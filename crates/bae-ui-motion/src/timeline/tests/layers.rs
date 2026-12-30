@@ -1924,3 +1924,48 @@ fn a_dragged_layer_scrolls_the_list_and_lands_where_it_is_dropped() {
     let expected = (last.y - from.y) / crate::timeline::ROW_H + rows - 0.5;
     assert!((place - expected).abs() <= 2.0, "{place}, not {expected}");
 }
+
+/// Return with an effect selected renames it in its row; where the layer is folded, though
+/// Effect Controls has the effect selected, it renames the layer (AE 26.2.1).
+#[test]
+fn return_renames_the_effect_whose_row_shows() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    h.reg = {
+        let mut reg = CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut reg);
+        let defs = std::sync::Arc::new(bae_app::Registry::new());
+        let slider = bae_model::EffectDef {
+            match_name: "ADBE Slider Control".into(),
+            name: "Slider Control".into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: false,
+        };
+        let owner = bae_app::Owner::plugin("test");
+        defs.register(owner, "slider", slider).unwrap();
+        bae_motion::effect::register_effect_commands(&mut reg, defs);
+        reg
+    };
+    let params = json!({"layers": [layer], "match_name": "ADBE Slider Control"});
+    let effect = path(&h.run("effect.apply", params)["effects"][0]);
+    h.session().lock().select_effects(vec![effect.clone()]);
+
+    let mut tl = TimelinePanel::default();
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.frame(&mut tl, vec![press(egui::Key::Enter)], Modifiers::NONE);
+    assert_eq!(tl.renaming(), Some(&layer));
+    assert!(tl.rename_group.is_none());
+
+    let mut tl = TimelinePanel::default();
+    tl.expanded.insert(layer.to_string());
+    tl.expanded.insert(format!("{layer}#effects"));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.frame(&mut tl, vec![press(egui::Key::Enter)], Modifiers::NONE);
+    let row = format!("{layer}#{effect}");
+    let shown = crate::effects::instance_name(&h.stage, &effect);
+    assert_eq!(tl.rename_group, Some((row, shown)));
+    assert_eq!(tl.renaming(), None);
+}

@@ -415,6 +415,26 @@ pub fn registered_name(match_name: &str) -> &str {
     }
 }
 
+/// The category of the controls expressions read (AE: Effect ▸ Expression
+/// Controls).
+pub const EXPRESSION_CONTROLS: &str = "Expression Controls";
+
+/// `name` in the other languages, when it is one an effect has without being
+/// renamed: `defaults` are these names of one effect, one a language, and the
+/// repeats are numbered in all of them ("Slider Control 2" is "滑块控制 2").
+pub fn names_elsewhere(defaults: &[String], name: &str) -> Vec<String> {
+    let number = |base: &String| {
+        let rest = name.strip_prefix(base.as_str())?;
+        let is_number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+        (rest.is_empty() || rest.strip_prefix(' ').is_some_and(is_number)).then_some(rest)
+    };
+    let Some((own, number)) = (defaults.iter()).find_map(|d| Some((d, number(d)?))) else {
+        return Vec::new();
+    };
+    let others = defaults.iter().filter(|d| *d != own);
+    others.map(|d| format!("{d}{number}")).collect()
+}
+
 /// What the app knows about an `Effect` prim.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EffectStatus<'a> {
@@ -515,6 +535,22 @@ impl EffectRegistry {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn default_names_keep_their_number_in_other_languages() {
+        use super::names_elsewhere;
+        let defaults = ["Slider Control", "滑块控制"].map(String::from);
+        for (name, other) in [
+            ("Slider Control", "滑块控制"),
+            ("Slider Control 12", "滑块控制 12"),
+            ("滑块控制 2", "Slider Control 2"),
+        ] {
+            assert_eq!(names_elsewhere(&defaults, name), [other]);
+        }
+        for name in ["Speed", "Slider Control2", "Slider Control A", "滑块控制 "] {
+            assert!(names_elsewhere(&defaults, name).is_empty(), "{name}");
+        }
+        assert!(names_elsewhere(&["Glow".into()], "Glow 2").is_empty());
+    }
 
     /// An AE parameter type is kept when there is one and left out of the
     /// JSON when not, so files from before read the same.

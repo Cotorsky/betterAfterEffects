@@ -50,6 +50,15 @@ pub trait EffectDefs {
     fn default_names(&self, _match_name: &str) -> Vec<String> {
         Vec::new()
     }
+    /// The names BAE shows for an effect nobody renamed, one a language: an
+    /// expression may have any of them.
+    fn shown_names(&self, match_name: &str) -> Vec<String> {
+        self.default_names(match_name)
+    }
+    /// The Chinese names of `def`'s parameters, by id.
+    fn param_names_zh(&self, _def: &EffectDef) -> Vec<(u32, String)> {
+        Vec::new()
+    }
     /// What the plug-in of an effect keeps of a new one besides its
     /// parameters.
     fn new_state(&self, _match_name: &str) -> Option<Vec<u8>> {
@@ -837,25 +846,13 @@ impl Chunks {
         }
         // Not renamed: AE shows the effect's name in its own language; AE
         // keeps the name it showed in `fnam`. One an expression names is
-        // written as a name of its own: AE 26.2.1 in Chinese turns off
-        // `effect("Slider Control")(1)` when it shows 滑块控制.
+        // written as a name of its own, the one the expression has: AE 26.2.1
+        // in Chinese turns off `effect("Slider Control")(1)` when it shows
+        // 滑块控制, in English `effect("滑块控制")(1)`.
         let name = name(effect);
-        // One may call it as BAE shows it in Chinese, whose project has the English name.
-        let shown = (!defs.is_quoted(name))
-            .then(|| {
-                let names = defs.default_names(mn);
-                let number = names.iter().find_map(|kind| {
-                    let number = name.strip_prefix(kind.as_str())?;
-                    let digits = number.strip_prefix(' ').unwrap_or(number);
-                    let second = digits.len() < number.len() && digits.parse::<u32>().is_ok();
-                    (number.is_empty() || second).then_some(number)
-                })?;
-                let mut shown = names.iter().map(|kind| format!("{kind}{number}"));
-                shown.find(|n| defs.is_quoted(n))
-            })
-            .flatten();
-        let name = shown.as_deref().unwrap_or(name);
-        let renamed = defs.is_quoted(name)
+        let quoted = defs.quoted_name(mn, name);
+        let name = quoted.as_deref().unwrap_or(name);
+        let renamed = quoted.is_some()
             || def.as_ref().is_none_or(|d| d.name != name)
                 && !defs.default_names(mn).iter().any(|n| n == name);
         let mut stream = Self::default();

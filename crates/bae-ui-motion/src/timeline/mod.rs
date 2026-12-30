@@ -2417,8 +2417,9 @@ impl TimelinePanel {
         }
     }
 
-    /// Return: rename the selected effect, mask or shape item (AE), else the
-    /// selected layer (the topmost of several).
+    /// Return: rename the selected effect, mask or shape item in its row (AE),
+    /// else the selected layer (the topmost of several): also where that layer
+    /// is folded, whose effect Effect Controls has selected (AE 26.2.1).
     fn rename_selected(
         &mut self,
         stage: &Stage,
@@ -2426,10 +2427,15 @@ impl TimelinePanel {
         comp_layers: &[PrimPath],
     ) {
         let s = session.lock();
+        let rows = self.rows.as_ref().map_or(&[][..], |cache| &cache.rows);
+        let has_row = |group: &str| {
+            let mut rows = rows.iter().map(|row| &row.kind);
+            rows.any(|kind| matches!(kind, RowKind::Group { id, .. } if id == group))
+        };
         let group = s.selected_groups.iter().find_map(|g| {
-            let prim = crate::session::group_prim(g)?;
+            let prim = crate::session::group_prim(g).filter(|_| has_row(g))?;
             (stage.has_prim(&prim) && query::locked_layer_of(stage, &prim).is_none())
-                .then(|| (g.clone(), query::display_name_of(stage, &prim)))
+                .then(|| (g.clone(), item_name(stage, &prim)))
         });
         if let Some(group) = group {
             self.rename_group = Some(group);
@@ -2439,6 +2445,15 @@ impl TimelinePanel {
         {
             self.rename = Some((layer.clone(), query::display_name_of(stage, layer)));
         }
+    }
+}
+
+/// What renaming an item in its row begins with: the name it shows.
+fn item_name(stage: &Stage, item: &PrimPath) -> String {
+    if bae_motion::effect::layer_of_effect(item).is_some() {
+        crate::effects::instance_name(stage, item)
+    } else {
+        query::display_name_of(stage, item)
     }
 }
 

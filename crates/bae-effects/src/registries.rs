@@ -80,6 +80,39 @@ fn put(global: &mut Option<EffectRegistries>, registries: EffectRegistries) {
     *global = Some(registries);
 }
 
+/// The names an effect has while nobody renamed it: in English, and in Chinese
+/// where that is another; `def` is the app's definition of it. As the panels
+/// show it, and AE for its own.
+pub fn default_names(match_name: &str, def: Option<&EffectDef>) -> Vec<String> {
+    let (name, zh) = match bae_catalog::ae_effect(match_name) {
+        Some(e) => (e.name, Some(e.name_zh)),
+        None => match def {
+            Some(def) => (&*def.name, bae_i18n::translation(&def.name)),
+            None => return Vec::new(),
+        },
+    };
+    let zh = zh.filter(|zh| *zh != name);
+    [Some(name), zh]
+        .into_iter()
+        .flatten()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The Chinese names of `def`'s parameters, by id, where they are not the English
+/// ones: an effect's own list first, as panels show them.
+pub fn param_names_zh(def: &EffectDef) -> Vec<(u32, String)> {
+    let info = global().and_then(|r| r.info(&def.match_name));
+    let own = info.as_ref().map_or(&[][..], |i| &i.param_names_zh);
+    let name = |p: &EffectParamDef| {
+        let own = own.iter().find(|(id, _)| *id == p.id);
+        let zh = own.map(|(_, zh)| zh.as_str());
+        let zh = zh.or_else(|| bae_i18n::translation(&p.name))?;
+        (zh != p.name).then(|| (p.id, zh.to_owned()))
+    };
+    def.params.iter().filter_map(name).collect()
+}
+
 /// Parameter names for expressions (`effect("Gaussian Blur")("Blurriness")`,
 /// `("模糊度")` as zh AE writes it) from the effect definitions.
 pub struct ParamNames(pub EffectRegistries);
@@ -101,17 +134,13 @@ impl bae_anim::EffectParams for ParamNames {
             .map(|p| p.id)
     }
 
+    fn default_names(&self, match_name: &str) -> Vec<String> {
+        default_names(match_name, self.0.def(match_name).as_deref())
+    }
+
     fn name(&self, match_name: &str, id: u32) -> Option<String> {
         let def = self.0.def(match_name)?;
         def.param(id).map(|p| p.name.clone())
-    }
-
-    fn default_name(&self, match_name: &str, shown: &str) -> Option<String> {
-        let def = self.0.def(match_name)?;
-        let info = self.0.info(match_name);
-        (info.is_some_and(|i| i.name_zh == shown)
-            || bae_i18n::translation(&def.name) == Some(shown))
-        .then(|| def.name.clone())
     }
 
     fn count(&self, match_name: &str) -> Option<usize> {
