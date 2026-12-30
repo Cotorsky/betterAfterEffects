@@ -415,6 +415,31 @@ pub fn registered_name(match_name: &str) -> &str {
     }
 }
 
+/// Those of `names`, what effects are registered as, that an AE project knows
+/// as `match_name`: `<plug-in>/<effect>` can be longer than AE has room for
+/// ([`ae_name`]), and what an .aep has left of it names the effect there, in a
+/// .bae made from it and in a preset. Nobody can tell which of several it was.
+pub fn cut_names<'a>(match_name: &str, names: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    // (Less than 31 bytes where the last character did not fit.)
+    if !(28..=31).contains(&match_name.len()) {
+        return Vec::new();
+    }
+    let was = |name: &&str| name.len() > 31 && name.contains('/') && ae_name(name) == match_name;
+    names.into_iter().filter(was).collect()
+}
+
+/// The one of `names` that [`cut_names`] finds. To be asked when no effect is
+/// registered as `match_name`.
+pub fn whole_name<'a>(
+    match_name: &str,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    match cut_names(match_name, names)[..] {
+        [name] => Some(name),
+        _ => None,
+    }
+}
+
 /// What the app knows about an `Effect` prim.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EffectStatus<'a> {
@@ -443,7 +468,17 @@ impl EffectRegistry {
         self.defs.insert(name, def);
     }
 
+    /// The definition of `match_name`, also by what an AE project has left of
+    /// it ([`whole_name`]).
     pub fn get(&self, match_name: &str) -> Option<&EffectDef> {
+        self.registered(match_name).or_else(|| {
+            let names = self.defs.keys().map(String::as_str);
+            self.defs.get(whole_name(match_name, names)?)
+        })
+    }
+
+    /// The definition registered as `match_name` itself.
+    pub fn registered(&self, match_name: &str) -> Option<&EffectDef> {
         self.defs.get(registered_name(match_name))
     }
 
@@ -515,6 +550,53 @@ impl EffectRegistry {
 
 #[cfg(test)]
 mod tests {
+    /// What AE has left of a long name finds the effect, where only one can be meant, also when
+    /// the plug-in's own name is longer than that.
+    #[test]
+    fn a_name_cut_by_ae_finds_its_effect() {
+        use super::{EffectDef, EffectRegistry, ae_name, cut_names};
+        let gradient = "org.bae.flowing-gradient/flowing-gradient";
+        let long = "com.example.a-plug-in-with-a-long-name/glow";
+        let two = [
+            "com.example.lights-and-glows/glow-soft",
+            "com.example.lights-and-glows/glow-hard",
+        ];
+        // The 31st byte is in the middle of a character.
+        let accents = "com.example.lumi\u{e8}res-du-soir/\u{e9}clat";
+        assert_eq!(ae_name(accents).len(), 30);
+        let mut all = EffectRegistry::new();
+        for name in [gradient, long, two[0], two[1], accents, "ADBE Tint"] {
+            all.register(EffectDef {
+                match_name: name.into(),
+                name: name.into(),
+                category: String::new(),
+                plugin: None,
+                params: Vec::new(),
+                thread_safe: true,
+                gpu: false,
+            });
+        }
+        let found = |name: &str| all.get(name).map(|d| d.match_name.as_str());
+        for name in [gradient, long, accents, "ADBE Tint"] {
+            assert_eq!(found(name), Some(name));
+            assert_eq!(found(ae_name(name)), Some(name));
+        }
+        assert!(!ae_name(long).contains('/'));
+        assert_eq!(ae_name(two[0]), ae_name(two[1]));
+        assert_eq!(found(ae_name(two[0])), None);
+        let names = all.iter().map(|d| d.match_name.as_str());
+        assert_eq!(cut_names(ae_name(two[0]), names), two);
+        // Shorter or longer than AE leaves it, and a name of nobody.
+        for name in [
+            &gradient[..30],
+            &gradient[..32],
+            &long[..20],
+            "org.bae.flowing-gradient/glowin",
+        ] {
+            assert_eq!(found(name), None, "{name}");
+        }
+        assert!(all.registered(ae_name(gradient)).is_none());
+    }
 
     /// An AE parameter type is kept when there is one and left out of the
     /// JSON when not, so files from before read the same.

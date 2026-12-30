@@ -1114,6 +1114,7 @@ dependencies = [
  "bae-app",
  "bae-gpu",
  "bae-i18n",
+ "bae-interop-ae",
  "bae-ipc",
  "bae-model",
  "bae-motion",

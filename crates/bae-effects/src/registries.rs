@@ -32,12 +32,12 @@ impl std::fmt::Debug for EffectRegistries {
 impl EffectRegistries {
     /// The definition of `match_name`.
     pub fn def(&self, match_name: &str) -> Option<Arc<EffectDef>> {
-        self.defs.get(&registry_id(match_name))
+        bae_render::effect::registered(&self.defs, match_name)
     }
 
     /// The catalog entry of `match_name` (built-in effects).
     pub fn info(&self, match_name: &str) -> Option<Arc<EffectInfo>> {
-        self.infos.get(&registry_id(match_name))
+        bae_render::effect::registered(&self.infos, match_name)
     }
 }
 
