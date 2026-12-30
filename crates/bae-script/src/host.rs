@@ -2950,7 +2950,17 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if layers.is_empty() {
                 params["new_layer"] = json!({ "comp": comp });
             }
+            params["selected"] = json!(s.selected_groups);
             let out = s.invoke("effect.apply_preset", params)?;
+            // The new effects are what is selected on the layers (AE).
+            if !preset.effects.is_empty() {
+                let on = |p: &PrimPath| layers.iter().any(|l| l.is_ancestor_of(p));
+                s.selected_groups.retain(|p| !on(p));
+                let effects = out["effects"].as_array().into_iter().flatten();
+                let effects = effects.filter_map(|e| PrimPath::new(e.as_str()?).ok());
+                s.selected_groups.extend(effects);
+                s.selection_changed = true;
+            }
             // The layer it made is the selected one.
             if let Some(new) = out["layers"][0].as_str().filter(|_| layers.is_empty()) {
                 s.select_only(PrimPath::new(new).map_err(|e| e.to_string())?);
