@@ -57,28 +57,32 @@ fn plane_projection_and_viewer_share_the_forward_direction() {
     let Some(gpu) = context() else { return };
     let rect = IRect::from_size(256, 128);
     let input = Pixels::new(rect, |_, _| [0.7, 0.2, 0.1, 1.]);
-    let sphere = run(
-        &gpu,
-        F32,
-        builtin("Mettle SkyBox Project 2D"),
-        vec![],
-        &input,
-        rect,
-        1.,
-    );
-    assert!(sphere.get(128, 64)[3] > 0.99);
-    assert_eq!(sphere.get(0, 64)[3], 0.);
-    let view = run(
-        &gpu,
-        F32,
-        builtin("Mettle SkyBox Viewer"),
-        vec![(3, Value::Int(256))],
-        &sphere,
-        rect,
-        1.,
-    );
-    assert!((view.get(128, 64)[0] - 0.7).abs() < 0.001);
-    assert_eq!(view.get(0, 64)[3], 0.);
+    // On a 2:1 plane the default vertical 60 degrees span 98 degrees
+    // horizontally, filling the viewer. At 40 degrees the edges are clear.
+    for (scale, edge_alpha) in [(vec![], 1.), (vec![(2, Value::Float(40.))], 0.)] {
+        let sphere = run(
+            &gpu,
+            F32,
+            builtin("Mettle SkyBox Project 2D"),
+            scale,
+            &input,
+            rect,
+            1.,
+        );
+        assert!(sphere.get(128, 64)[3] > 0.99);
+        assert_eq!(sphere.get(0, 64)[3], 0.);
+        let view = run(
+            &gpu,
+            F32,
+            builtin("Mettle SkyBox Viewer"),
+            vec![(3, Value::Int(256))],
+            &sphere,
+            rect,
+            1.,
+        );
+        assert!((view.get(128, 64)[0] - 0.7).abs() < 0.001);
+        assert_eq!(view.get(0, 64)[3], edge_alpha);
+    }
 }
 
 #[path = "immersive/filters.rs"]
