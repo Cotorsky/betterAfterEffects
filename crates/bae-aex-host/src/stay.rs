@@ -34,6 +34,9 @@ pub struct Now {
     /// What BAE acts on itself: for a plug-in that looks at the keyboard nobody presses it.
     #[serde(default)]
     pub kept: Vec<Keys>,
+    /// BAE is in a window of the system's, one for files say: it has no idle time then.
+    #[serde(default)]
+    pub rests: bool,
 }
 
 /// A combination of keys, the key by the name it has in BAE's shortcuts (`Space`, `A`, `F5`).

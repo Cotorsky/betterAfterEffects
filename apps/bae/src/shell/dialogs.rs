@@ -31,6 +31,13 @@ impl Native {
     }
 }
 
+/// To be kept for as long as a window or a menu of the system's is open that BAE waits for: plug-ins that
+/// stay rest meanwhile, and wait for nothing of BAE's.
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn in_a_window() -> bae_aex::effect::scripts::Away {
+    bae_aex::effect::scripts::away()
+}
+
 #[cfg(any(target_os = "macos", windows))]
 impl Native {
     fn files(&self) -> rfd::FileDialog {
@@ -45,6 +52,7 @@ impl Native {
 #[cfg(any(target_os = "macos", windows))]
 impl FileDialogs for Native {
     fn pick_project(&mut self) -> Option<PathBuf> {
+        let _away = in_a_window();
         // After Effects projects open too (#866).
         let dialog = self.files().set_title(tr("Open Project"));
         #[cfg(target_os = "macos")]
@@ -67,6 +75,7 @@ impl FileDialogs for Native {
     }
 
     fn pick_save_path(&mut self, name: &str, dir: Option<&Path>) -> Option<PathBuf> {
+        let _away = in_a_window();
         #[cfg(target_os = "macos")]
         {
             let mut dialog = self
@@ -269,16 +278,19 @@ impl NativePicker {
 impl bae_ui::files::FilePicker for NativePicker {
     #[cfg(target_os = "macos")]
     fn import(&self, request: &bae_ui::files::OpenRequest) -> bae_ui::files::ImportSelection {
+        let _away = in_a_window();
         super::mac_panels::import(self.parent.as_deref(), request)
     }
 
     #[cfg(windows)]
     fn import(&self, request: &bae_ui::files::OpenRequest) -> bae_ui::files::ImportSelection {
+        let _away = in_a_window();
         super::win_import::pick(request, self.parent.as_deref().and_then(hwnd))
     }
 
     #[cfg(any(target_os = "macos", windows))]
     fn pick_folder(&self, title: &str) -> Option<PathBuf> {
+        let _away = in_a_window();
         Native::new(self.parent.clone())
             .files()
             .set_title(title)
@@ -286,6 +298,7 @@ impl bae_ui::files::FilePicker for NativePicker {
     }
     #[cfg(any(target_os = "macos", windows))]
     fn open(&self, request: &bae_ui::files::OpenRequest) -> Vec<PathBuf> {
+        let _away = in_a_window();
         let mut dialog = Native::new(self.parent.clone())
             .files()
             .set_title(&request.title);
@@ -314,6 +327,7 @@ impl bae_ui::files::FilePicker for NativePicker {
 
     #[cfg(any(target_os = "macos", windows))]
     fn save(&self, request: &bae_ui::files::SaveRequest) -> Option<PathBuf> {
+        let _away = in_a_window();
         let mut dialog = Native::new(self.parent.clone())
             .files()
             .set_title(&request.title)
