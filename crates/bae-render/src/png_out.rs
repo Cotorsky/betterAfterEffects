@@ -50,8 +50,8 @@ pub fn about(path: &Path) -> Result<(u32, u32, Option<String>), RenderError> {
     let reader = png::Decoder::new(file).read_info().map_err(|e| err(&e))?;
     let info = reader.info();
     let texts = info.uncompressed_latin1_text.iter();
-    let note = texts.filter(|t| t.keyword == NOTE).map(|t| t.text.clone());
-    Ok((info.width, info.height, note.last()))
+    let mut note = texts.filter(|t| t.keyword == NOTE).map(|t| t.text.clone());
+    Ok((info.width, info.height, note.next_back()))
 }
 
 /// Reads an 8-bit RGBA (or RGB) PNG into tightly packed RGBA rows (tests and
