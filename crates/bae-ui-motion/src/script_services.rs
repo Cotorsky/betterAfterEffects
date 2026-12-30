@@ -1,6 +1,8 @@
 //! Desktop services for user-run JSX files. Plugin entries have no access to these.
 mod actions;
 #[cfg(test)]
+mod call_system_tests;
+#[cfg(test)]
 mod footage_tests;
 mod sockets;
 #[cfg(test)]
