@@ -191,15 +191,19 @@ pub(crate) fn instance_name(stage: &bae_model::Stage, effect: &bae_model::PrimPa
 /// [`instance_name`] of an effect stored as `name`, which may be gone.
 pub(crate) fn named(match_name: &str, name: &str) -> String {
     let def = global().and_then(|r| r.def(match_name));
-    let english = directory()
+    let english_of_ae = directory()
         .iter()
         .find(|e| e.match_name == match_name)
         .map(|e| e.name.to_owned())
         .or_else(|| def.as_ref().map(|d| d.name.clone()));
-    let Some(english) = english else {
+    let Some(english_of_ae) = english_of_ae else {
         return name.to_owned();
     };
     let shown = effect_name(match_name, def.as_deref());
+    // (BAE gives a few names that are not written as AE's: "Change To Color".)
+    let own = def.as_ref().map(|d| &d.name);
+    let english = own.filter(|own| name.starts_with(own.as_str()));
+    let english = english.unwrap_or(&english_of_ae);
     if name == english {
         return shown;
     }
