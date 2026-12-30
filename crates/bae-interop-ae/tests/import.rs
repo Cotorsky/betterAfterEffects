@@ -2997,7 +2997,7 @@ fn roto_brush_does_not_damage_the_aep() {
     assert_eq!(there("ae:rotoStrokes"), Some(strokes));
     assert_eq!(there("ae:rotoText"), Some(Value::String(said.into())));
     let told = format!("{report:?}");
-    assert!(told.contains("BAE does not use them"), "{told}");
+    assert!(told.contains("BAE computes its own matte"), "{told}");
     // (Nothing is lost where it is saved as a project of BAE's.)
     let layer = back.stage.children(&layers)[0].clone();
     assert_eq!(

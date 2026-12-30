@@ -9,8 +9,7 @@ pub(super) const STROKES: &str = "ADBE Samurai Strokes Group";
 pub(super) const TEXT: &str = "ae:rotoText";
 pub(super) const KEPT: &str = "ae:rotoStrokes";
 /// Said of a brush with strokes when its project is opened.
-pub(super) const NOT_USED: &str =
-    "strokes drawn in After Effects: kept for its file, BAE does not use them";
+pub(super) const MATTE_NOTICE: &str = "AE strokes are preserved. BAE computes its own matte for supported selections. Edges may differ.";
 
 pub(super) const PARAMS: [(&str, i32); 49] = [
     ("/propagation_method", 1),

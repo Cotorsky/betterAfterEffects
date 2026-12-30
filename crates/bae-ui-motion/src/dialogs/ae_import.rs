@@ -327,6 +327,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "not read from .aep files yet: export the project with the BAE script to bring it over",
         "暂时不能从 .aep 文件读取：用 BAE 导出脚本导出项目即可带过来",
     ),
+    (
+        "AE strokes are preserved. BAE computes its own matte for supported selections. Edges may differ.",
+        "已保留 AE 笔触。BAE 会为支持的选区自行计算遮罩，边缘可能略有差异。",
+    ),
     ("a blend mode BAE does not know", "BAE 不认识的混合模式"),
     (
         "gradient midpoints other than 50% are not kept: BAE blends the stops evenly",

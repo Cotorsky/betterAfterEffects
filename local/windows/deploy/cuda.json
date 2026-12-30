@@ -1,7 +1,7 @@
 {
   "version": "0.2.10",
   "installed": {
-    "bae.exe": "75d4ce1319a43da399566d5d85d99578155e3903b06a3a1a76321f27c4cb8abd",
+    "bae.exe": "0a880f0d2e59b309c0900ced308473728ac4cf6ab52ee5f83a5b610b99e347d2",
     "bae-aex-runner.exe": "ac5190840347998e496cbedb79dc9e90213256a343796f0a78c50db38c89bcae"
   },
   "kernel_sha256": "51ed8fbd75678dbbb5f275a3290a1a67b079916b68ebb490b54006fd7533590e",

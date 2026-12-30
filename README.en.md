@@ -36,11 +36,14 @@ Each change builds on the upstream 0.2.10 implementation and can be reviewed ind
 | [Roto Brush round trips](crates/bae-interop-ae/src/aep/roto.rs) | Keep the original text record on incremental saves. Store strokes, algorithm version and quality controls per effect instance in `.bae` files. | Inspect Classic foreground strokes and settings in AE 2027 and compare color and alpha frame by frame. [Regression tests](crates/bae-interop-ae/tests/import.rs) |
 | [Fonts with monochrome bitmaps](crates/bae-text/src/render.rs) | Use Vello’s outline resolver for glyphs with outlines. This keeps placement, strokes, faux bold and slant consistent. Color glyphs keep their picture path. | Keep the original GPU test’s 2/255 alpha tolerance and check missing glyph positions and Windows fonts. |
 
-### Keeping Roto Brush strokes across applications
+### Previewing, rendering and returning AE Roto Brush projects
 
-Open the original AEP that still contains the strokes in this build and save a new `.bae`. For delivery, reopen the `.bae` and export a new AEP. Check the strokes, algorithm version and matte edges in the AE Layer panel.
+Open an AEP with native strokes or a `.bae` that already preserves them. Enable the layer and its effect, then choose **Full** in the Composition panel. Preview and export share GPU segmentation and temporal tracking. Neither requires After Effects to run or a matte to be rendered beforehand.
 
-**BAE preview and rendering still do not apply these strokes.** Upgrading cannot recover data that an older build already dropped from a `.bae`. Keep the original AEP and verify frozen caches and other brush modes separately.
+- The [stroke decoder](crates/bae-vision/src/ae.rs) converts supported selections into layer coordinates, brush radii and seed times. Its bounded cache distinguishes stroke data, source dimensions and frame rate. Existing BAE selection edits take precedence.
+- The [renderer](crates/bae-effects/src/categories/matte/roto.rs) grows the selection across the connected subject and removes isolated regions without foreground seeds. Imported Classic selections apply feather before contrast. The project retains the original AE stroke data.
+- **Validation covers unfrozen Classic foreground strokes in AE 2027.** Full-resolution checks compare foreground contours, color and alpha frame by frame. Independent matte calculations can produce small edge differences. Mixed pixels at half resolution may shift the contour by about one preview pixel. Review at Full before delivery.
+- Verify frozen caches, fine hair, Refine Edge strokes and newer model output separately. If an older `.bae` already lost the strokes, import the original AEP again. For handoff, save a new AEP and check the strokes and algorithm version in the AE Layer panel.
 
 The reader and writer adapt parts of upstream [#3119](https://github.com/FELIXDAD/BetterEffects/pull/3119) and [#3145](https://github.com/FELIXDAD/BetterEffects/pull/3145) with additional handling for AE 2027’s `/mk_quality` and five group terminators. [AE interoperability](docs/user/ae-interop.md)
 
