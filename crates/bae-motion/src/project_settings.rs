@@ -177,6 +177,9 @@ impl Command for SetMetadata {
 #[derive(Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectSettingsParams {
+    /// Mixing rate in Hz for preview and export. The output module has its own rate.
+    #[serde(default)]
+    pub audio_sample_rate: Option<u32>,
     /// Bits per channel: `8`, `16` or `32`.
     #[serde(default)]
     pub bit_depth: Option<String>,
@@ -227,7 +230,7 @@ impl Command for SetProjectSettings {
     type Output = ();
     const ID: &'static str = "project.set_settings";
     const TITLE: &'static str = "Project Settings";
-    const DESCRIPTION: &'static str = "Change the project settings (AE File > Project Settings): color depth (8/16/32), color engine (Adobe or OCIO, its configuration and display), working space, working gamma (2.2/2.4), linearize, blend colors using 1.0 gamma, time display style (timecode/frames), expression engine, GPU acceleration or Mercury Software Only.";
+    const DESCRIPTION: &'static str = "Change the project settings (AE File > Project Settings): audio sample rate, color depth (8/16/32), color engine (Adobe or OCIO, its configuration and display), working space, working gamma (2.2/2.4), linearize, blend colors using 1.0 gamma, time display style (timecode/frames), expression engine, GPU acceleration or Mercury Software Only.";
 
     fn run(&self, tx: &mut Transaction<'_>, mut p: Self::Params) -> Result<(), CommandError> {
         let path = PrimPath::new(PROJECT).map_err(|e| fail(e.to_string()))?;
@@ -256,10 +259,21 @@ impl Command for SetProjectSettings {
         if let Some(g) = p.working_gamma.filter(|g| ![2.2, 2.4].contains(g)) {
             return Err(fail(format!("working_gamma must be 2.2 or 2.4, not {g}")));
         }
+        if let Some(rate) = p.audio_sample_rate
+            && !bae_model::project::AUDIO_RATES.contains(&rate)
+        {
+            return Err(fail(format!(
+                "unsupported project audio sample rate: {rate} Hz"
+            )));
+        }
         if !tx.stage().has_prim(&path) {
             create(tx, &path, PrimType::PROJECT, None)?;
         }
-        let edits: [(&str, Option<Value>); 10] = [
+        let edits: [(&str, Option<Value>); 11] = [
+            (
+                bae_model::project::AUDIO_RATE,
+                p.audio_sample_rate.map(|r| Value::Float(f64::from(r))),
+            ),
             (COLORS, colors.json.map(Value::String)),
             (DISPLAY, colors.display.map(Value::String)),
             ("bit_depth", p.bit_depth.map(Value::Enum)),
