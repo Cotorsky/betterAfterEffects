@@ -525,7 +525,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         muda::MenuEvent::set_event_handler(Some(move |event| {
             let keys = menu::key_equivalent_press();
             menu::picked();
-            let _ = proxy.send_event(UserEvent::Menu(event, keys));
+            if proxy.send_event(UserEvent::Menu(event, keys)).is_err() {
+                menu::arrived();
+                tracing::warn!("menu command not delivered: the window event loop has ended");
+            }
         }));
     }
     // Whether this version is new, waits for a newer one, or has to make room for the old one
@@ -767,7 +770,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         aex_added: Default::default(),
         folders,
         folders_tried: false,
-        aex_questions: None,
+        aex_questions: Default::default(),
         app,
         proxy: Proxy::new(proxy),
         smoke: global.smoke_test.map(SmokeTest::new),
@@ -1050,8 +1053,8 @@ struct Shell {
     folders: Option<crate::folders::Searcher>,
     /// A search there took folders that are not kept yet.
     folders_tried: bool,
-    /// The thread that asks AE plug-ins about the user's changes.
-    aex_questions: Option<std::sync::mpsc::Sender<aex_dialog::Question>>,
+    /// The threads that ask AE plug-ins about the user's changes, by the effect's match name.
+    aex_questions: std::collections::HashMap<String, aex_dialog::Questions>,
     /// File ▸ Collaborate ▸ Join: share the project being read once it is open.
     join_read: bool,
     /// The offline merge being summarized on a worker.
@@ -3717,6 +3720,12 @@ impl Shell {
                 hash.finish()
             };
             bae_aex::stay::tell(owner, front, facts.as_ref(), stamp, selected);
+            #[cfg(windows)]
+            win_stuck::look_after_those_that_stay(owner);
+            if bae_aex::stay::take_menu_change() {
+                self.menu_items.asked();
+                self.request_redraw();
+            }
             if let Some(menu) = self.app.get_registry::<bae_ui::MenuItemSpec>() {
                 let owner = bae_app::Owner::plugin("bae-aex");
                 bae_ui_motion::plugin_menus::refresh(&menu, &owner);
@@ -6010,6 +6019,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.workspace
                         .accepts_native_menu(self.app.resources(), &inv)
                 }) {
+                    tracing::warn!(action = %inv.id, "menu command blocked by a modal dialog");
                     return;
                 }
                 // A CEP page with the keyboard gets them (macOS: the menu

@@ -31,12 +31,14 @@ mod playback_sequence;
 mod playback_survey;
 mod playback_views;
 mod playback_worker;
+mod project_cells;
 mod project_columns;
 mod project_drops;
 mod project_list;
 mod project_rows;
 mod says_why;
 mod track_survey;
+mod unprecompose;
 mod unread_sounds;
 mod viewer_frames;
 
@@ -2664,6 +2666,40 @@ fn composition_settings_preview_leaves_no_trace_until_ok() {
     h.stage.undo(&h.author).unwrap();
     assert_eq!((size(&h), position(&h)), (was, at));
     assert_eq!(query::display_name_of(&h.stage, &solid), "Agent");
+}
+
+#[test]
+fn null_layer_settings_edit_its_solid_without_changing_layer_kind() {
+    let mut h = Harness::new();
+    let (comp, _, _) = h.comp_with_layers();
+    let created = h.run("layer.create", json!({"comp":comp,"kind":"null"}));
+    let layer = PrimPath::new(created["path"].as_str().unwrap()).unwrap();
+    let mut viewer = CompositionViewer::new(None);
+    h.session().lock().selected_layers = vec![layer.clone()];
+    h.action(
+        &mut viewer,
+        Invocation::new(crate::actions::ids::LAYER_SETTINGS),
+    );
+    {
+        let dialogs = h.dialogs();
+        let mut dialogs = dialogs.lock();
+        let Some(crate::dialogs::Dialog::SolidSettings(settings)) = dialogs.open.as_mut() else {
+            panic!("the selected null must offer Solid Settings");
+        };
+        settings.values.width = 160;
+    }
+    let item = bae_motion::solid::layer_solid(&h.stage, &layer).unwrap();
+    let width = |h: &Harness| {
+        bae_motion::solid::solid_info(&h.stage, &item)
+            .unwrap()
+            .width
+    };
+    let r = h.answer_dialog(egui::Key::Enter);
+    h.apply(r);
+    assert_eq!(width(&h), 160);
+    assert_eq!(query::layer_kind(&h.stage, &layer).as_deref(), Some("null"));
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(width(&h), 100);
 }
 
 /// Solid Settings of a layer's solid previews too: the new size shows at
@@ -7719,6 +7755,27 @@ fn new_3d_shapes_are_parametric_mesh_layers() {
             bae_anim::glam::DVec2::splat(100.0)
         ))
     );
+}
+
+#[test]
+fn closed_folders_follow_the_project_across_panels() {
+    use crate::render_queue::keys;
+    let mut h = Harness::new();
+    h.run("folder.create", json!({"name": "Shots"}));
+    h.run("folder.create", json!({"name": "Day", "parent": "/Shots"}));
+    let shots = PrimPath::new("/Shots").unwrap();
+    let day = PrimPath::new("/Shots/Day").unwrap();
+    let mut panel = ProjectPanel::default();
+    h.frame("project", &mut panel, Vec::new());
+    h.session().lock().selected_items = vec![shots];
+    h.action(&mut panel, Invocation::new(keys::TWIRL_CLOSED));
+    assert!(!panel.shown_items(&h.stage, None).contains(&day));
+    let mut other = ProjectPanel::default();
+    h.frame("project", &mut other, Vec::new());
+    assert!(!other.shown_items(&h.stage, None).contains(&day));
+    h.action(&mut other, Invocation::new(keys::TWIRL_OPEN));
+    h.frame("project", &mut panel, Vec::new());
+    assert!(panel.shown_items(&h.stage, None).contains(&day));
 }
 
 /// AE's panel keys: Down / Up (Shift adds) move the selection, Right / Left
