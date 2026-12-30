@@ -17,7 +17,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bae_window import CTRL, ENTER, ESC, HOME_NEW_PROJECT, PLACES, Bae, Results, click, key, press, until, use_chinese  # noqa: E402
+from bae_window import CTRL, ENTER, ESC, HOME_NEW_PROJECT, PLACES, Bae, Results, click, key, press, until, use_chinese, use_english, ime_state  # noqa: E402
 from press_keys import Panels  # noqa: E402
 
 ALT, DOWN, SPACE, SHIFT = 0x12, 0x28, 0x20, 0x10
@@ -155,6 +155,8 @@ def main():
     used("english", CIRCLES, lambda: letters("gaussian"), (ENTER,), both, "高斯模糊")
     used("ctrl_space", CIRCLES, lambda: letters("gsmh"), (ENTER,), both, "高斯模糊", (CTRL, SPACE))
     used("mistyped", CIRCLES, lambda: letters("gaosimehu"), (ENTER,), both, "高斯模糊")
+    with_pinyin(quick, bae, results, used, both)
+    use_english(bae.window)
     top = lambda name, adjustment, effect, count: lambda layers: (
         len(layers) == count and any(n == name and a == adjustment and e == [effect] for n, a, e in layers))
     used("nothing_selected", "false", lambda: letters("fg"), (ENTER,), top("发光", 0, GLOW, 5), "发光")
@@ -272,31 +274,49 @@ def main():
     time.sleep(1)
     quick.focus()
 
-    if use_chinese(bae.window):
-        # Composing: the letters are looked for as they come; the first Enter is the input method's.
-        def composed():
-            letters("gsmh")
-            time.sleep(2)
-            bae.shot("ime_composing")
-            press(ENTER)
-
-        used("ime_letters", CIRCLES, composed, (ENTER,), both, "高斯模糊")
-
-        def characters():
-            letters("gaosimohu")
-            time.sleep(1)
-            press(SPACE)
-
-        used("ime_characters", CIRCLES, characters, (ENTER,), both, "高斯模糊")
-        # Ctrl+Space turns the input method off and on: outside of a text field it is BAE's.
-        for turn in ("first", "second"):
-            opened = quick.open(CTRL, SPACE)
-            bae.shot(f"ime_ctrl_space_{turn}")
-            press(ESC)
-            results.add(opened and quick.closed(), f"ime_ctrl_space | opens the {turn} time")
-    else:
-        results.skipped("Chinese input method | not on this computer")
     results.end(bae)
+
+
+def with_pinyin(quick, bae, results, used, both):
+    """The Chinese input method: Ctrl+Space turns it off and on where something is typed. It opens the
+    console all the same, whether pinyin makes characters or not, and leaves that as it was."""
+    if not use_chinese(bae.window):
+        return results.skipped("Chinese input method | not on this computer")
+    for turn in ("as it is", "after Shift"):
+        for time_ in ("first", "second"):
+            quick.focus()
+            before = ime_state(bae.window)
+            opened = quick.open(CTRL, SPACE)
+            time.sleep(1)
+            during = ime_state(bae.window)
+            bae.shot(f"ime_{turn.replace(' ', '_')}_{time_}")
+            press(ESC)
+            closed = quick.closed()
+            after = ime_state(bae.window)
+            fine = opened and closed and before == after
+            results.add(fine, f"ime {turn}, {time_} time | Ctrl+Space opens: {opened} | open, Chinese: {before} > {during} > {after}")
+        # (Shift changes between Chinese and letters in a field.)
+        quick.open(CTRL, SPACE)
+        press(SHIFT)
+        time.sleep(1)
+        press(ESC)
+        quick.closed()
+
+    # Composing: the letters are looked for as they come; the first Enter is the input method's.
+    def composed():
+        letters("gsmh")
+        time.sleep(2)
+        bae.shot("ime_composing")
+        press(ENTER)
+
+    used("ime_letters", CIRCLES, composed, (ENTER,), both, "高斯模糊", (CTRL, SPACE))
+
+    def characters():
+        letters("gaosimohu")
+        time.sleep(1)
+        press(SPACE)
+
+    used("ime_characters", CIRCLES, characters, (ENTER,), both, "高斯模糊", (CTRL, SPACE))
 
 
 if __name__ == "__main__":

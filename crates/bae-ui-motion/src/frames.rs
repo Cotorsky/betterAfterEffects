@@ -302,7 +302,9 @@ fn put(image: &bae_gpu::transfer::ImageData, to: To, factor: u32) -> Result<Stri
         _ => Some("Custom"),
     };
     let png = |path: &Path| {
-        bae_render::png_out::write_noted(path, image, note).map_err(|e| e.to_string())
+        let written = bae_render::png_out::write_noted(path, image, note);
+        // (It is logged as well: without the user's folders and the name of the project.)
+        written.map_err(|e| e.to_string().replace(&*path.to_string_lossy(), "PNG"))
     };
     let (folder, name) = match to {
         To::Gallery(folder, name) => (folder, name),

@@ -165,6 +165,20 @@ def use_chinese(window):
     return (U.GetKeyboardLayout(thread) or 0) & 0xFFFF == 0x0804
 
 
+def use_english(window):
+    U.LoadKeyboardLayoutW.restype = C.c_void_p
+    U.PostMessageW(window, 0x0050, 0, C.c_void_p(U.LoadKeyboardLayoutW("00000409", 1)))
+    time.sleep(1.5)
+
+
+def ime_state(window):
+    """Whether the input method of the window is open, and its mode (1: it makes Chinese of what is typed)."""
+    C.windll.imm32.ImmGetDefaultIMEWnd.restype = C.c_void_p
+    ime = C.c_void_p(C.windll.imm32.ImmGetDefaultIMEWnd(C.c_void_p(window)))
+    ask = lambda what: U.SendMessageW(ime, 0x0283, what, 0)  # WM_IME_CONTROL
+    return ask(0x0005), ask(0x0001) & 1  # IMC_GETOPENSTATUS, IMC_GETCONVERSIONMODE
+
+
 class Bae:
     def __init__(self, exe, out, settings=None, log="info", home=None):
         """`settings`: preferences that are not as they come (bae-prefs' keys); `log`: what BAE_LOG takes;

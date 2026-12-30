@@ -43,7 +43,9 @@ struct Pinyin {
 fn pinyin() -> &'static Pinyin {
     static TABLE: OnceLock<Pinyin> = OnceLock::new();
     TABLE.get_or_init(|| {
-        // (Written by tools/i18n/pinyin.py; other readings come after a line of their own.)
+        // (Written by tools/i18n/pinyin.py: the characters of GB 2312's first level and those of
+        // the interface, read as macOS transliterates them. Other readings come after a line of
+        // their own.)
         let mut table = Pinyin {
             syllables: Vec::new(),
             readings: Vec::new(),

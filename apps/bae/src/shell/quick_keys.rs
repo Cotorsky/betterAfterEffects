@@ -95,6 +95,7 @@ pub(super) mod taken {
     use std::time::{Duration, Instant};
 
     static CAME: AtomicBool = AtomicBool::new(false);
+    static AWAY: AtomicBool = AtomicBool::new(false);
     static LOOKS: AtomicBool = AtomicBool::new(false);
 
     #[link(name = "CoreGraphics", kind = "framework")]
@@ -119,19 +120,27 @@ pub(super) mod taken {
         CAME.store(true, Ordering::Relaxed);
     }
 
-    /// Control went down: until it is up again, `then` runs should Space be pressed and
-    /// [`came`] not be said.
+    /// Another program is in front (or the screen is locked): what is pressed is not for BAE.
+    pub fn away() {
+        AWAY.store(true, Ordering::Relaxed);
+    }
+
+    /// Control went down in BAE's window: until it is up again, or [`away`] is said, `then` runs
+    /// should Space be pressed and [`came`] not be said. (Asking what is down is no listening to
+    /// the keyboard: macOS wants no permission for it.)
     pub fn look(then: impl FnOnce() + Send + 'static) {
         if LOOKS.swap(true, Ordering::Relaxed) {
             return;
         }
         CAME.store(false, Ordering::Relaxed);
+        AWAY.store(false, Ordering::Relaxed);
         let look = move || {
             let begun = Instant::now();
-            while control_is_down() && begun.elapsed() < Duration::from_secs(10) {
+            let away = || AWAY.load(Ordering::Relaxed);
+            while control_is_down() && !away() && begun.elapsed() < Duration::from_secs(10) {
                 if space_is_down() {
                     std::thread::sleep(Duration::from_millis(100));
-                    if !CAME.load(Ordering::Relaxed) {
+                    if !CAME.load(Ordering::Relaxed) && !away() {
                         then();
                     }
                     break;

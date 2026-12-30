@@ -5112,6 +5112,7 @@ fn look_for_control_space(
         {
             quick_keys::taken::came();
         }
+        WindowEvent::Focused(false) => quick_keys::taken::away(),
         WindowEvent::ModifiersChanged(m) if m.state() == ModifiersState::CONTROL => {
             let mut own = bae_ui::Chord::key(egui::Key::Space);
             own.mac_ctrl = true;
@@ -5591,6 +5592,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.cep.give_back_keyboard(viewport);
             }
         }
+        #[cfg(target_os = "macos")]
+        look_for_control_space(&event, view, &self.workspace, &self.proxy);
         if view.native && view.window.id() != id {
             self.float_event(event_loop, id, event);
             return;
@@ -5604,8 +5607,6 @@ impl ApplicationHandler<UserEvent> for Shell {
         if let Some(at) = pointer_unsaid(&event, &view.window, &view.egui_ctx) {
             view.egui_state.egui_input_mut().events.push(at);
         }
-        #[cfg(target_os = "macos")]
-        look_for_control_space(&event, view, &self.workspace, &self.proxy);
         #[cfg(windows)]
         let typing =
             matches!(event, WindowEvent::KeyboardInput { .. }) && view.egui_ctx.text_edit_focused();
@@ -5717,9 +5718,12 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::ControlSpace => {
                 let params = serde_json::json!({"console": true});
                 let inv = Invocation::with_params(bae_ui_motion::QUICK_APPLY, params);
-                if self
-                    .workspace
-                    .accepts_native_menu(self.app.resources(), &inv)
+                let main = self.view.as_ref().is_some_and(|v| v.window.has_focus());
+                let front = main || self.floats.borrow().any_focused();
+                if front
+                    && self
+                        .workspace
+                        .accepts_native_menu(self.app.resources(), &inv)
                 {
                     self.pending.push(inv);
                     self.request_redraw();
