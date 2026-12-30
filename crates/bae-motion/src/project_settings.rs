@@ -468,6 +468,42 @@ mod tests {
     }
 
     #[test]
+    fn project_audio_rate_round_trips_through_ae_and_defaults_in_old_projects() {
+        use bae_interop_ae as ae;
+        use bae_model::{Project, project::audio_rate};
+        fn no_effects(_: &str) -> Option<bae_model::EffectDef> {
+            None
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.bae");
+        Project::new().save_as(&old).unwrap();
+        assert_eq!(audio_rate(&Project::open(old).unwrap().stage), 48_000);
+        let mut reg = CommandRegistry::with_builtins();
+        crate::register_commands(&mut reg);
+        ae::register_commands(&mut reg, std::sync::Arc::new(no_effects)).unwrap();
+        let author = AuthorId::new("user:test").unwrap();
+        let mut stage = Stage::new();
+        reg.execute(&mut stage, &author, "comp.create", json!({}))
+            .unwrap();
+        let file = dir.path().join("audio.aep");
+        for rate in [44_100, 96_000] {
+            reg.execute(
+                &mut stage,
+                &author,
+                "project.set_settings",
+                json!({"audio_sample_rate":rate}),
+            )
+            .unwrap();
+            let doc = ae::export::export(&stage, &Default::default());
+            std::fs::write(&file, ae::aep::encode(&doc, &no_effects).unwrap()).unwrap();
+            stage = Stage::new();
+            reg.execute(&mut stage, &author, "ae.import", json!({"file":file}))
+                .unwrap();
+            assert_eq!(audio_rate(&stage), rate);
+        }
+    }
+
+    #[test]
     fn settings_go_to_the_project_prim_in_one_step() {
         let mut stage = Stage::new();
         let mut reg = CommandRegistry::with_builtins();

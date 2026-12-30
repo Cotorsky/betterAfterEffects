@@ -399,6 +399,50 @@ fn project_mix_rate_limits_bandwidth_without_changing_the_output_clock() {
     assert_eq!(seek, heard[464..592]);
 }
 
+#[test]
+#[ignore = "timing of one second of preview"]
+fn time_twenty_tracks_on_a_44100_hz_device() {
+    use bae_media::mix::AudioMix;
+    use bae_model::{AuthorId, CommandRegistry, PrimPath, Value};
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tracks.wav");
+    write_wav(&path, 2, &signal(2 * RATE as usize));
+    let (mut stage, comp) = footage_comp(&path, &[], &[]);
+    let reg = CommandRegistry::with_builtins();
+    let user = AuthorId::new("user:test").unwrap();
+    for i in 1..20 {
+        let path = format!("/comp/layers/track{i}");
+        reg.execute(
+            &mut stage,
+            &user,
+            "prim.create",
+            json!({"path":path,"prim_type":"Layer"}),
+        )
+        .unwrap();
+        for (attr, value) in [
+            ("source", Value::PrimRef(PrimPath::new("/clip").unwrap())),
+            ("out_point", Value::Time(Time::from_seconds(2.))),
+        ] {
+            reg.execute(
+                &mut stage,
+                &user,
+                "attr.set",
+                json!({"path":path,"attr":attr,"value":value}),
+            )
+            .unwrap();
+        }
+    }
+    let mut mix = AudioMix::from_stage(&stage, &comp);
+    let mut output = vec![[0.; 2]; 44_100];
+    let begin = std::time::Instant::now();
+    for (i, block) in output.chunks_mut(512).enumerate() {
+        mix.render(i as i64 * 512, 44100, block).unwrap();
+    }
+    eprintln!("20 tracks 48 kHz to 44.1 kHz: {:?}", begin.elapsed());
+    assert!(output.iter().any(|frame| frame[0] > 9.));
+}
+
 /// Footage that loops is heard without a gap, a click or a sample too many: the
 /// samples AE 26.2.1 renders at 48 kHz around each seam (each says where in the
 /// file it is from).
