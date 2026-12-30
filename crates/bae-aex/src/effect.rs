@@ -39,12 +39,14 @@ use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
 pub mod dialog;
 pub mod drawn;
 mod excess;
+mod hearing;
 mod idle;
 mod moments;
 mod own_blur;
 pub mod scene;
 pub mod scripts;
 
+pub use hearing::hear;
 pub use idle::idle;
 
 /// How much memory the plug-in took that a failed effect's `message` says was stopped for
@@ -1959,6 +1961,10 @@ impl AexEffect {
         let mut plugins = PLUGINS.lock();
         plugins.retain(|p| p.strong_count() > 0);
         plugins.push(Arc::downgrade(effect));
+        if effect.changes_sound() {
+            let makes = effect.caps.audio.synthesizes;
+            bae_model::effect::note_sound_effect(&effect.def.match_name, makes);
+        }
     }
 
     /// The effect `def` (parameters `params`) rendered by `plugin`.
@@ -4404,6 +4410,11 @@ fn space_rect(out: IRect, s: f64) -> IRect {
 impl Effect for AexEffect {
     fn def(&self) -> &EffectDef {
         &self.def
+    }
+
+    /// (One that is only about sound is not asked for a picture: AE.)
+    fn renders_pixels(&self) -> bool {
+        !self.caps.audio.effect_only
     }
 
     /// BAE's own once the plug-in failed, also where the effects were taken from

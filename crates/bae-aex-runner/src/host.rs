@@ -52,6 +52,18 @@ pub use keys::receive_keys;
 pub use lists::receive_list;
 pub use tree::receive_effects;
 mod sound;
+mod sounding;
+
+/// Stereo samples (-1 to 1) in another form: bytes a sample and channels, whole numbers with
+/// or without a sign, or floats of four bytes.
+pub(crate) fn sound_form(
+    pcm: &[f32],
+    count: usize,
+    [bytes, channels]: [i32; 2],
+    signed: bool,
+) -> Vec<u8> {
+    sound::form(pcm, count, bytes, channels, i32::from(signed))
+}
 mod times;
 #[cfg(test)]
 mod transfer_test;
@@ -59,6 +71,7 @@ mod transfer_test;
 pub use dialog::{Asks, Frames, Pick};
 pub use events::Editors;
 pub use kept::Around;
+pub use sounding::Sounding;
 
 /// What went wrong.
 #[derive(Debug)]
@@ -687,6 +700,14 @@ static AGAIN: AtomicBool = AtomicBool::new(false);
 /// Whether it did since this was asked last.
 pub fn wants_frames_again() -> bool {
     AGAIN.swap(false, Ordering::Relaxed)
+}
+
+/// The plug-in wants what it draws in the panels drawn again (`PF_OutFlag_REFRESH_UI`).
+static REFRESH: AtomicBool = AtomicBool::new(false);
+
+/// Whether it did since this was asked last.
+pub fn wants_panels_again() -> bool {
+    REFRESH.swap(false, Ordering::Relaxed)
 }
 
 /// PF_TouchActiveItem: the runner has no panel to redraw.
@@ -2698,6 +2719,7 @@ const NO_DEVICE: ae::A_u_long = ae::A_u_long::MAX;
 struct GpuSetup {
     data: usize,
     framework: ae::PF_GPU_Framework,
+    device: &'static crate::gpu::Device,
 }
 
 /// A float world (ARGB) as tightly packed GPU rows (BGRA float).
@@ -5673,12 +5695,6 @@ impl Module {
         module.global = out.global_data;
         module.out_flags = out.out_flags as u32;
         module.out_flags2 = out.out_flags2 as u32;
-        let sound = ae::PF_OutFlag_AUDIO_EFFECT_TOO as u32
-            | ae::PF_OutFlag_AUDIO_EFFECT_ONLY as u32
-            | ae::PF_OutFlag_I_SYNTHESIZE_AUDIO as u32;
-        if module.out_flags & sound != 0 {
-            crate::gaps::not_yet("changed sound");
-        }
         // Param 0 is the layer the effect is on.
         // SAFETY: an all-zero PF_ParamDef is a valid layer param.
         setup.added.push(unsafe { std::mem::zeroed() });
@@ -6056,6 +6072,17 @@ impl Module {
             );
         }
         drop(doing);
+        // (While it is still known who asked.)
+        if [
+            ae::PF_Cmd_EVENT as u32,
+            ae::PF_Cmd_USER_CHANGED_PARAM as u32,
+            ae::PF_Cmd_UPDATE_PARAMS_UI as u32,
+            ae::PF_Cmd_DO_DIALOG as u32,
+        ]
+        .contains(&cmd)
+        {
+            crate::aegp::later::deliver();
+        }
         now_running(outer);
         trace!(
             "{name} -> {code} out_flags={:#x} out_flags2={:#x} width={} height={} message={:?}",
@@ -6081,6 +6108,9 @@ impl Module {
         ];
         if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0 {
             AGAIN.store(true, Ordering::Relaxed);
+        }
+        if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_REFRESH_UI as u32 != 0 {
+            REFRESH.store(true, Ordering::Relaxed);
         }
         Ok(out)
     }
@@ -7154,55 +7184,61 @@ impl Module {
                 {
                     return None;
                 }
-                let device = crate::gpu::device()?;
-                let framework = device.framework();
-                let mut input = ae::PF_GPUDeviceSetupInput {
-                    what_gpu: framework,
-                    device_index: 0,
-                };
-                let mut output = ae::PF_GPUDeviceSetupOutput {
-                    gpu_data: std::ptr::null_mut(),
-                };
-                let mut extra = ae::PF_GPUDeviceSetupExtra {
-                    input: &mut input,
-                    output: &mut output,
-                };
-                let mut call = Call::default();
-                let mut in_data = self.in_data(&mut call);
-                match self.run(
-                    ae::PF_Cmd_GPU_DEVICE_SETUP as u32,
-                    "GPU_DEVICE_SETUP",
-                    &mut in_data,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    (&raw mut extra).cast(),
-                ) {
-                    Ok(out)
-                        if out.out_flags2 as u32
-                            & ae::PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 as u32
-                            != 0 =>
-                    {
-                        eprintln!(
-                            "bae-aex-runner: {} renders on the GPU ({})",
-                            self.descriptor.name,
-                            crate::gpu::framework_name(framework)
-                        );
-                        Some(GpuSetup {
-                            data: output.gpu_data as usize,
-                            framework,
-                        })
-                    }
-                    Ok(_) => {
-                        eprintln!("bae-aex-runner: the plug-in does not render on this GPU");
-                        None
-                    }
-                    Err(e) => {
-                        eprintln!("bae-aex-runner: {e}");
-                        None
-                    }
-                }
+                let directx =
+                    self.out_flags2 & ae::PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING as u32 != 0;
+                crate::gpu::offered(directx).find_map(|device| self.gpu_on(device))
             })
             .as_ref()
+    }
+
+    /// [`Self::gpu`] on `device`; `None`: the plug-in does not take it.
+    fn gpu_on(&self, device: &'static crate::gpu::Device) -> Option<GpuSetup> {
+        crate::gpu::take(device);
+        let framework = device.framework();
+        let mut input = ae::PF_GPUDeviceSetupInput {
+            what_gpu: framework,
+            device_index: 0,
+        };
+        let mut output = ae::PF_GPUDeviceSetupOutput {
+            gpu_data: std::ptr::null_mut(),
+        };
+        let mut extra = ae::PF_GPUDeviceSetupExtra {
+            input: &mut input,
+            output: &mut output,
+        };
+        let mut call = Call::default();
+        let mut in_data = self.in_data(&mut call);
+        match self.run(
+            ae::PF_Cmd_GPU_DEVICE_SETUP as u32,
+            "GPU_DEVICE_SETUP",
+            &mut in_data,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            (&raw mut extra).cast(),
+        ) {
+            Ok(out)
+                if out.out_flags2 as u32 & ae::PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 as u32 != 0 =>
+            {
+                eprintln!(
+                    "bae-aex-runner: {} renders on the GPU ({})",
+                    self.descriptor.name,
+                    crate::gpu::framework_name(framework)
+                );
+                Some(GpuSetup {
+                    data: output.gpu_data as usize,
+                    framework,
+                    device,
+                })
+            }
+            Ok(_) => {
+                eprintln!("bae-aex-runner: the plug-in does not render on this GPU");
+                None
+            }
+            Err(e) => {
+                eprintln!("bae-aex-runner: {e}");
+                None
+            }
+        }
     }
 
     /// SMART_RENDER_GPU: the frame's worlds as GPU worlds (BGRA float)
@@ -7222,7 +7258,8 @@ impl Module {
             code: ae::PF_Err_INTERNAL_STRUCT_DAMAGED as i32,
             message: e,
         };
-        let device = crate::gpu::device().ok_or_else(|| gpu_error("no GPU".into()))?;
+        let device = setup.device;
+        crate::gpu::take(device);
         // SAFETY: as the caller accepts.
         let frame = unsafe { &mut *frame };
         let mut made: Vec<ae::PF_EffectWorld> = Vec::new();
@@ -7717,6 +7754,8 @@ pub struct Instance {
     first: ae::PF_Handle,
     /// It is only rendered: the user works with another.
     render_only: bool,
+    /// Its SEQUENCE_SETUP asked for the options dialog.
+    asks_dialog: std::cell::Cell<bool>,
     /// The layer it was set up on.
     made_on: (When, [i32; 2]),
     /// The [`Kept::id`] of what it was set up with.
@@ -8022,6 +8061,7 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
     let display = |flags: i16| ValueDisplay {
         percent: flags as i32 & ae::PF_ValueDisplayFlag_PERCENT as i32 != 0,
         pixel: flags as i32 & ae::PF_ValueDisplayFlag_PIXEL as i32 != 0,
+        reverse: flags as i32 & ae::PF_ValueDisplayFlag_REVERSE as i32 != 0,
     };
     // SAFETY: each arm reads the union member of the definition's type.
     let kind = unsafe {

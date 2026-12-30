@@ -625,6 +625,23 @@ pub struct Sound {
     pub pcm: Pcm,
 }
 
+/// A stretch of a layer's sound that a plug-in changes, in stereo samples of the layer's own
+/// time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundBlock {
+    /// The first one, from the beginning of what the layer shows.
+    pub start: i64,
+    /// How many.
+    pub count: i64,
+    /// Where the layer ends.
+    pub total: i64,
+    /// Samples a second.
+    pub rate: u32,
+}
+
+/// What a stretch of the sound is before the effect: `(start, count)`.
+pub type SoundBefore<'a> = &'a mut dyn FnMut(i64, i64) -> Vec<f32>;
+
 /// The samples of [`Sound`], sent as bytes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pcm(pub Vec<f32>);
@@ -1422,13 +1439,25 @@ pub enum DialogAction {
     /// Only PF_Cmd_UPDATE_PARAMS_UI: which controls it shows with the values
     /// there are.
     Update,
+    /// [`DialogAction::Update`] of one the user just added, which may ask for its options
+    /// dialog ([`DialogResult::asks_dialog`]).
+    Added,
     /// Nothing but its sequence setup: what the plug-in keeps of a new one is in
     /// [`DialogResult::kept`].
     New,
+    /// PF_Cmd_GET_EXTERNAL_DEPENDENCIES: the files it needs, in [`DialogResult::message`].
+    Files,
     /// PF_Cmd_EVENT on a control the plug-in draws itself.
     Event(UiEvent),
+    /// PF_Cmd_AUDIO_SETUP, PF_Cmd_AUDIO_RENDER and PF_Cmd_AUDIO_SETDOWN of a stretch of the
+    /// layer's sound; the values are those at its beginning.
+    Sound(SoundBlock),
     /// PF_Cmd_DO_DIALOG.
     Options,
+    /// The dialog of a new one that asked for it: its sequence setup and then
+    /// PF_Cmd_DO_DIALOG. AE (26.2.1) does not add the effect when that is cancelled or fails
+    /// ([`DialogResult::refused`]), and leaves out what it sets of the parameters it was given.
+    First,
     /// PF_Cmd_ABOUT.
     About,
 }
@@ -1441,8 +1470,11 @@ impl DialogAction {
             self,
             DialogAction::Changed(_)
                 | DialogAction::Update
+                | DialogAction::Added
                 | DialogAction::New
                 | DialogAction::Event(_)
+                | DialogAction::Files
+                | DialogAction::Sound(_)
         )
     }
 }
@@ -1451,11 +1483,20 @@ impl DialogAction {
     /// The user may do something in a window of the plug-in's until it answers.
     pub fn may_take_long(self) -> bool {
         match self {
-            DialogAction::Update | DialogAction::New => false,
-            DialogAction::Event(event) => event.kind == UiEventKind::Click,
+            DialogAction::Update
+            | DialogAction::Added
+            | DialogAction::New
+            | DialogAction::Files
+            | DialogAction::Sound(_) => false,
+            DialogAction::Event(event) => {
+                matches!(event.kind, UiEventKind::Click | UiEventKind::Key(_))
+            }
             // (It may say something about the value.)
             DialogAction::Changed(_) => true,
-            DialogAction::Button(_) | DialogAction::Options | DialogAction::About => true,
+            DialogAction::Button(_)
+            | DialogAction::Options
+            | DialogAction::First
+            | DialogAction::About => true,
         }
     }
 }
@@ -1511,6 +1552,10 @@ pub struct DialogResult {
     pub controls: ParamControls,
     /// About text or a message for the user.
     pub message: String,
+    /// `message` is about something that went wrong: the plug-in says so
+    /// (`PF_OutFlag_DISPLAY_ERROR_MESSAGE`), or it failed with it.
+    #[serde(default)]
+    pub is_error: bool,
     /// After a [`DialogAction::Event`].
     pub ui: Option<UiAnswer>,
     /// What the plug-in keeps besides its parameters, if that changed.
@@ -1520,6 +1565,21 @@ pub struct DialogResult {
     /// else did that they go by (`PF_OutFlag_FORCE_RERENDER`, `PF_ForceRerender`).
     #[serde(default)]
     pub again: bool,
+    /// After [`DialogAction::Sound`]: what it sounds like now.
+    #[serde(default)]
+    pub sound: Option<Pcm>,
+    /// Everything the plug-ins draw in the panels is to be drawn again
+    /// (`PF_OutFlag_REFRESH_UI`).
+    #[serde(default)]
+    pub refresh: bool,
+    /// After [`DialogAction::Added`]: it needs its options dialog to work at all
+    /// (`PF_OutFlag_SEND_DO_DIALOG`, which counts only in SEQUENCE_SETUP).
+    #[serde(default)]
+    pub asks_dialog: bool,
+    /// After [`DialogAction::First`]: the user cancelled the dialog, or it failed; `message`
+    /// says why.
+    #[serde(default)]
+    pub refused: bool,
 }
 
 /// Asks the user for a colour, with this title and starting from this one
@@ -1653,6 +1713,8 @@ pub enum Request {
     },
     /// The answer to [`Reply::PickColor`].
     Picked(Option<Rgba>),
+    /// The answer to [`Reply::SoundBefore`].
+    SoundIs(Pcm),
     /// The answer to [`Reply::Asks`].
     Answer(Answer),
     /// An instance is no longer used.
@@ -1680,6 +1742,13 @@ pub enum Reply {
         title: String,
         /// The colour it starts from.
         color: Rgba,
+    },
+    /// The plug-in wants this stretch of the sound it changes ([`SoundBefore`]).
+    SoundBefore {
+        /// The first sample.
+        start: i64,
+        /// How many.
+        count: i64,
     },
     /// The user closed the dialog.
     Dialog(DialogResult),
@@ -2389,10 +2458,43 @@ impl Runner {
         &mut self,
         plugin: PathBuf,
         effect: u32,
+        dialog: Dialog,
+        input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+        pick: PickColor<'_>,
+        script: RunScript<'_>,
+    ) -> Result<DialogResult, RunnerError> {
+        let silence = &mut |_, count: i64| vec![0.0; count.max(0) as usize * 2];
+        self.dialog_with_sound(plugin, effect, dialog, input, pick, script, silence)
+    }
+
+    /// Has the plug-in change a stretch of sound ([`DialogAction::Sound`]); `before` is asked
+    /// what it is without it.
+    pub fn sound(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
+        dialog: Dialog,
+        script: RunScript<'_>,
+        before: SoundBefore<'_>,
+    ) -> Result<Vec<f32>, RunnerError> {
+        let pick = &mut |_: &str, _| None;
+        let nothing = |_, _| None;
+        let done = self.dialog_with_sound(plugin, effect, dialog, nothing, pick, script, before)?;
+        done.sound
+            .map(|Pcm(sound)| sound)
+            .ok_or_else(|| RunnerError::Failed("it gave no sound".into()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dialog_with_sound(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
         mut dialog: Dialog,
         mut input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
         pick: PickColor<'_>,
         script: RunScript<'_>,
+        before: SoundBefore<'_>,
     ) -> Result<DialogResult, RunnerError> {
         let within = (!dialog.action.may_take_long()).then_some(self.answer_within);
         let _turn = within.map(|_| self.turn());
@@ -2438,6 +2540,11 @@ impl Runner {
                     let (result, stamp) = script(&asked);
                     self.send(&Request::ScriptDone { result, stamp })?;
                 }
+                Reply::SoundBefore { start, count } => {
+                    let sound = before(start, count);
+                    self.send(&Request::SoundIs(Pcm(sound)))?;
+                }
+                Reply::NeedsSounds(asks) => return Err(RunnerError::NeedsSounds(asks)),
                 Reply::DialogFrame(at, scale) => {
                     let (size, shm) = if let Some((size, pixels)) = input(at, scale) {
                         self.frame_memory(pixels.len())?;

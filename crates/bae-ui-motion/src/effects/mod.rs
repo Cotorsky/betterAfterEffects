@@ -653,6 +653,7 @@ pub(crate) fn is_audio(cx: &PanelContext<'_>, match_name: &str) -> bool {
     registries(cx.resources)
         .and_then(|r| r.def(match_name))
         .is_some_and(|d| d.category == "Audio")
+        || bae_model::effect::is_plugin_sound_effect(match_name)
 }
 
 /// AE's message when an effect only met lights and cameras.

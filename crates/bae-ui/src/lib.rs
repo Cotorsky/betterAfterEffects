@@ -29,6 +29,7 @@ pub mod form;
 pub mod history;
 pub mod i18n;
 pub mod icons;
+pub mod key_first;
 pub mod keylocks;
 pub mod keymap;
 pub mod menu;

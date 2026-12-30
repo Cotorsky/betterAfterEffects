@@ -173,6 +173,63 @@ pub(super) fn take_input_again(window: &Window) {
     }
 }
 
+/// Brings BAE's window in front of other programs' and gives it the keyboard: after a plug-in's
+/// window, or when a file is opened from elsewhere.
+///
+/// Windows lets a program do that while Alt is down, so winit presses it, and lets it go when the
+/// window has the keyboard already or not yet: then that Alt opened the menu bar, and the next
+/// key was the menu's (Ctrl+Z did nothing). Another key in between, one nobody has, and it does
+/// not.
+pub(super) fn to_front(window: &Window) {
+    #[cfg(not(windows))]
+    window.focus_window();
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+            SendInput, VIRTUAL_KEY, VK_MENU,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, IsIconic, IsWindowVisible, SetForegroundWindow,
+        };
+        /// Not the number of any key.
+        const NOBODYS: VIRTUAL_KEY = VIRTUAL_KEY(0xe8);
+        let Some(ours) = hwnd(window) else {
+            return;
+        };
+        let key = |key, up| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: key,
+                    dwFlags: match up {
+                        true => KEYEVENTF_KEYUP,
+                        false => KEYBD_EVENT_FLAGS(0),
+                    },
+                    ..Default::default()
+                },
+            },
+        };
+        let keys = [
+            key(VK_MENU, false),
+            key(NOBODYS, false),
+            key(NOBODYS, true),
+            key(VK_MENU, true),
+        ];
+        // SAFETY: the window is alive and of this thread; four keys as the system has them.
+        unsafe {
+            if GetForegroundWindow() == ours
+                || !IsWindowVisible(ours).as_bool()
+                || IsIconic(ours).as_bool()
+            {
+                return;
+            }
+            SendInput(&keys, size_of::<INPUT>() as i32);
+            let _ = SetForegroundWindow(ours);
+        }
+    }
+}
+
 #[cfg(not(any(target_os = "macos", windows)))]
 impl FileDialogs for Native {
     fn pick_project(&mut self) -> Option<PathBuf> {

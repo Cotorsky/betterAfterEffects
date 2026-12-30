@@ -760,6 +760,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     }
     let mut shell = Shell {
         aex_dialog: false,
+        aex_added: Default::default(),
         folders,
         folders_tried: false,
         aex_questions: None,
@@ -1038,6 +1039,7 @@ impl SmokeTest {
 
 struct Shell {
     aex_dialog: bool,
+    aex_added: aex_dialog::Added,
     /// Preferences ▸ Plug-in & Script Folders.
     folders: Option<crate::folders::Searcher>,
     /// A search there took folders that are not kept yet.
@@ -6060,7 +6062,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::OpenFiles(paths) => {
                 if let Some(view) = &self.view {
                     view.window.set_minimized(false);
-                    view.window.focus_window();
+                    dialogs::to_front(&view.window);
                 }
                 // A file command like File > Open: `dispatch` runs it through
                 // `view_state::run_file_command`, so the project's comps are restored.

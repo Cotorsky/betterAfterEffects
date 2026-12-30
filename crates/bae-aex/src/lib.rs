@@ -316,6 +316,7 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     };
     let registries = runtime.registries().clone();
     effect::scene::knows(&registries);
+    effect::hear();
     let notices = runtime.with_host(|h| h.notices().clone());
     let Some(runner) = runner_exe() else {
         // (An antivirus program may have taken it away.)
