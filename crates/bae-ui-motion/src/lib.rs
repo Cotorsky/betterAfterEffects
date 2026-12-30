@@ -87,6 +87,7 @@ pub use presets::{
     FindPlugged, PluggedPreset, RecentPresets, WritePreset, presets_changed, register_preset_index,
     register_preset_writer, register_recent_presets,
 };
+pub use quick_apply::console as quick_apply_console;
 pub use quick_apply::{
     QuickApply, close_quick_apply_console, quick_apply_asks_for_a_key, quick_apply_console_is_open,
     register_quick_apply,

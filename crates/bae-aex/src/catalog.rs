@@ -661,8 +661,8 @@ fn register_known(
         general,
         fx_console,
     } = found;
-    if fx_console {
-        crate::stay::found_fx_console();
+    if let Some(fx_console) = fx_console {
+        crate::stay::found_fx_console(fx_console);
     }
     let mut done = Registered {
         problems: skipped.iter().map(ToString::to_string).collect(),

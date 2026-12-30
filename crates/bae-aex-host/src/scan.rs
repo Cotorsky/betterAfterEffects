@@ -674,9 +674,10 @@ pub struct Found {
     /// Files with a general plug-in (AEGP): what may offer effects a suite
     /// ([`crate::general`]).
     pub general: Vec<PathBuf>,
-    /// Video Copilot's FX Console is among the files: BAE has all it does itself, takes over what
-    /// is set in it, and starts it nowhere.
-    pub fx_console: bool,
+    /// Video Copilot's FX Console, if it is among the files: BAE has all it does itself and takes
+    /// over what is set in it. It is started when the user wants it all the same, and never for a
+    /// suite.
+    pub fx_console: Option<PathBuf>,
 }
 
 /// Whether a plug-in is FX Console, by the name it gives itself. (What its file is called, and the
@@ -732,7 +733,7 @@ pub fn scan(folders: &[PathBuf]) -> Found {
             })
     };
     let (mut skipped, mut unread, mut general) = (shut, Vec::new(), Vec::new());
-    let mut fx_console = false;
+    let mut fx_console = None;
     let mut by_name: BTreeMap<String, Vec<Installed>> = BTreeMap::new();
     for path in files {
         if is_cineware(&path) {
@@ -772,7 +773,7 @@ pub fn scan(folders: &[PathBuf]) -> Found {
         for (i, d) in file.effects.into_iter().enumerate() {
             let name = d.match_name.as_str().to_owned();
             if is_fx_console(&d) {
-                fx_console = true;
+                fx_console = Some(path.clone());
                 continue;
             }
             if d.kind == PluginKind::Aegp

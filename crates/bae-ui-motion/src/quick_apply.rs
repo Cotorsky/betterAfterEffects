@@ -892,7 +892,7 @@ impl DialogHost for QuickApply {
 }
 
 /// The console alone, which has keys of its own.
-fn console() -> Invocation {
+pub fn console() -> Invocation {
     Invocation::with_params(OPEN, json!({"console": true}))
 }
 

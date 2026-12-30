@@ -1,20 +1,39 @@
-//! Control+Space opens the console of Edit ▸ Quick Apply also where macOS changes the input method
-//! with it and gives it to no program.
+//! The keys that open the console of Edit ▸ Quick Apply where somebody else hears them as well:
+//! plug-ins that look at the keyboard themselves, and macOS, which changes the input method with
+//! Control+Space and gives it to no program.
 
+use bae_aex::stay::Keys;
 use bae_ui::Chord;
-use bae_ui_motion::QUICK_APPLY;
 
 use crate::ui::Workspace;
 
-/// The keys that open Quick Apply, its console or all of it.
+/// The keys that open the console now; none where it is switched off.
 pub(super) fn opens(workspace: &Workspace) -> impl Iterator<Item = Chord> {
+    let console = bae_ui_motion::quick_apply_console();
     let bindings = workspace.keymap().bindings.iter();
-    let its = bindings.filter(|b| b.action == QUICK_APPLY);
+    let its = bindings.filter(move |b| b.invocation() == console);
     its.map(|b| b.chord)
+}
+
+/// The same as plug-ins that stay are told of them: what BAE acts on nobody else hears of.
+pub(super) fn kept(workspace: &Workspace) -> Vec<Keys> {
+    opens(workspace).map(keys).collect()
+}
+
+fn keys(chord: Chord) -> Keys {
+    const MAC: bool = cfg!(target_os = "macos");
+    Keys {
+        ctrl: if MAC { chord.mac_ctrl } else { chord.command },
+        shift: chord.shift,
+        alt: chord.alt,
+        command: MAC && chord.command,
+        key: chord.key.name().to_owned(),
+    }
 }
 
 /// Control+Space where macOS takes it for itself: while Control is down, whether Space is pressed
 /// and the window does not hear of it.
+#[cfg(target_os = "macos")]
 pub(super) mod taken {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
@@ -85,24 +104,17 @@ pub(super) mod taken {
 mod tests {
     use super::*;
 
+    /// Plug-ins are told of the keys by the names both systems have for them.
     #[test]
-    fn keys_are_the_same_on_both_sides() {
-        for text in [
-            "Ctrl+Space",
-            "Cmd+Enter",
-            "Shift+Tab",
-            "Alt+Shift+F5",
-            "Cmd+A",
-        ] {
-            let own = Chord::parse(text).unwrap();
-            assert_eq!(chord(&keys(own)), Some(own), "{text}");
-        }
-        let ctrl_space = Keys {
-            ctrl: true,
-            key: "Space".into(),
-            ..Default::default()
+    fn keys_are_told_as_they_are_pressed() {
+        let told = |text: &str| {
+            let keys = keys(Chord::parse(text).unwrap());
+            ([keys.ctrl, keys.shift, keys.alt, keys.command], keys.key)
         };
-        assert_eq!(chord(&ctrl_space), Chord::parse("Ctrl+Space").ok());
-        assert_eq!(keys(Chord::parse("Ctrl+Space").unwrap()), ctrl_space);
+        let is = |with, key: &str| (with, key.to_owned());
+        assert_eq!(told("Ctrl+Space"), is([true, false, false, false], "Space"));
+        assert_eq!(told("Shift+Tab"), is([false, true, false, false], "Tab"));
+        let mac = cfg!(target_os = "macos");
+        assert_eq!(told("Cmd+Alt+G"), is([!mac, false, true, mac], "G"));
     }
 }

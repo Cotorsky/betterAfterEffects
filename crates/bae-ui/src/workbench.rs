@@ -162,6 +162,8 @@ pub struct Workbench {
     extensions_gen: u64,
     active: String,
     keymap: Keymap,
+    /// What [`Self::without_keys`] was told.
+    without_keys: Vec<Invocation>,
     state: WorkbenchState,
     requests: PanelRequests,
     tool: usize,
@@ -367,6 +369,7 @@ impl Workbench {
             extensions_gen: u64::MAX,
             active: String::new(),
             keymap: Keymap::default(),
+            without_keys: Vec::new(),
             state,
             requests: PanelRequests::default(),
             tool: 1,
@@ -668,6 +671,17 @@ impl Workbench {
             Some(overrides) => base.with_overrides(overrides),
             None => base,
         };
+        let without = &self.without_keys;
+        (self.keymap.bindings).retain(|b| !without.contains(&b.invocation()));
+    }
+
+    /// These commands have no keys for now, whatever they are bound to: what is switched off leaves
+    /// its keys to others. The shortcut editor has them all the same.
+    pub fn without_keys(&mut self, commands: Vec<Invocation>) {
+        if self.without_keys != commands {
+            self.without_keys = commands;
+            self.rebuild_keymap();
+        }
     }
 
     /// Gives a command the one key of its own ([`ids::BIND_KEY`]).

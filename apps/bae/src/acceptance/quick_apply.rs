@@ -103,3 +103,38 @@ fn the_keys_that_open_it_close_it() {
     key(&mut h, Modifiers::NONE, Key::Enter);
     assert_eq!(effects(&h), [vec![BLUR.to_owned()]]);
 }
+
+/// Switched off in the preferences it leaves its keys to others at once (FX Console, a plug-in of
+/// that kind), whatever keys they are, and has them again when it is switched on. AE's own Quick
+/// Apply stays.
+#[test]
+fn switched_off_it_leaves_its_keys_to_others() {
+    let mut h = gui();
+    comp_with(&mut h, &["shape:rect"]);
+    let switch = |h: &mut Ui, on: bool| {
+        let prefs = h.state().prefs.clone();
+        let mut changed = (*prefs.current()).clone();
+        assert!(changed.set(bae_prefs::keys::QUICK_SEARCH_BY_BAE, on));
+        prefs.set(changed).unwrap();
+        settle(h);
+    };
+    let bound = |h: &mut Ui| {
+        let console = bae_ui_motion::quick_apply_console();
+        let keymap = h.state_mut().workspace.keymap();
+        let its = keymap.bindings.iter().filter(|b| b.invocation() == console);
+        its.map(|b| b.chord.to_string()).collect::<Vec<_>>()
+    };
+    let as_it_came = bound(&mut h);
+    assert_eq!(as_it_came.len(), 1);
+    switch(&mut h, false);
+    assert!(bound(&mut h).is_empty());
+    key(&mut h, CONTROL, Key::Space);
+    assert!(!is_open(&h) && !h.state().is_playing());
+    key(&mut h, Modifiers::COMMAND, Key::Enter);
+    assert!(is_open(&h));
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    switch(&mut h, true);
+    assert_eq!(bound(&mut h), as_it_came);
+    key(&mut h, CONTROL, Key::Space);
+    assert!(is_open(&h));
+}

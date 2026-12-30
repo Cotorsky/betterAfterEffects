@@ -1,6 +1,5 @@
 //! What the user has set in FX Console, for the window of BAE's that takes its place: the keys
-//! it opens with, its shortcuts, favourites and blacklist. BAE never starts the plug-in
-//! ([`bae_aex_host::scan::Found::fx_console`]), and its files are only read. They are in
+//! it opens with, its shortcuts, favourites and blacklist. Its files are only read. They are in
 //! `VideoCopilot` in the user's application data, else in everybody's (as version 1.0.7 writes
 //! and reads them on macOS and Windows):
 //!
@@ -16,22 +15,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use super::keys;
-
-/// A combination of keys, the key by the name it has in BAE's shortcuts (`Space`, `A`, `F5`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Keys {
-    /// Ctrl is held.
-    pub ctrl: bool,
-    /// Shift is held.
-    pub shift: bool,
-    /// Alt, or Option, is held.
-    pub alt: bool,
-    /// Cmd, or the Windows key, is held.
-    pub command: bool,
-    /// The key itself, by its name.
-    pub key: String,
-}
+use bae_aex_host::stay::{Keys, keys};
 
 /// What the user has set in FX Console ([`super::console_settings`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

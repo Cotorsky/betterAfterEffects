@@ -1,6 +1,6 @@
 //! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): those that ask AE for idle
-//! time. FX Console, which is one, is not started: BAE has a window of its own for what it does,
-//! and takes over what is set in it ([`console_settings`]). Which ones do is known once each was started; what they asked
+//! time. FX Console, which is one, is not started while BAE's own window for what it does is used
+//! ([`use_quick_search`]), which takes over what is set in it ([`console_settings`]). Which ones do is known once each was started; what they asked
 //! for is kept with the file's stamp, so that of the others none is started again, and
 //! somebody without such a plug-in has no process more.
 //!
@@ -14,10 +14,11 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
+pub use bae_aex_host::stay::Keys;
 use bae_aex_host::stay::{Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::CompFacts;
-pub use fx_console::{ConsoleFavorite, ConsoleItem, ConsoleSettings, ConsoleShortcut, Keys};
+pub use fx_console::{ConsoleFavorite, ConsoleItem, ConsoleSettings, ConsoleShortcut};
 use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 
@@ -25,7 +26,6 @@ use crate::catalog::stamp;
 use crate::effect::comp_info;
 
 mod fx_console;
-mod keys;
 
 /// What is known of a general plug-in's file from when it was started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -86,8 +86,14 @@ struct Bae {
     /// What `now` was made of: in front, the active comp's id, the project's stamp, in Chinese.
     of: Option<(bool, Option<u32>, u64, bool)>,
     now: Now,
-    /// With the number and the name each was started with.
-    residents: Vec<(u64, String, Resident)>,
+    residents: Vec<Staying>,
+}
+
+struct Staying {
+    /// It was started as this one.
+    number: u64,
+    is_fx_console: bool,
+    resident: Resident,
 }
 
 static BAE: Mutex<Bae> = Mutex::new(Bae {
@@ -98,6 +104,7 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
         active_comp: None,
         stamp: 0,
         chinese: false,
+        kept: Vec::new(),
     },
     residents: Vec::new(),
 });
@@ -130,23 +137,87 @@ pub fn tell(owner: usize, front: bool, active_comp: Option<&CompFacts>, stamp: u
         active_comp: active_comp.map(|c| comp_info(c, 1.0)),
         stamp,
         chinese,
+        kept: std::mem::take(&mut bae.now.kept),
     };
-    for (.., resident) in &bae.residents {
-        resident.tell(bae.now.clone());
+    for one in &bae.residents {
+        one.resident.tell(bae.now.clone());
     }
 }
 
-/// FX Console is installed ([`bae_aex_host::scan::Found::fx_console`]).
-static FX_CONSOLE: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn found_fx_console() {
-    FX_CONSOLE.store(true, Ordering::Release);
+/// BAE acts on these combinations of keys itself from here on, and on no others: plug-ins that
+/// stay do not see them. They look at the keyboard on their own, some thirty times a second, so
+/// that what BAE makes of a key does not keep it from them (one that finds effects by name, like
+/// BAE's own window, may open with the same Ctrl+Space). May be said at any time, before there are
+/// any too.
+pub fn keep_keys(keys: Vec<Keys>) {
+    let mut bae = BAE.lock();
+    if bae.now.kept == keys {
+        return;
+    }
+    bae.now.kept = keys;
+    for one in &bae.residents {
+        one.resident.tell(bae.now.clone());
+    }
 }
 
-/// The keys FX Console opens its window with in After Effects, if it is installed. Reads a small
-/// file.
+/// BAE's own Quick Search is used, in the place of FX Console.
+static BUILT_IN: AtomicBool = AtomicBool::new(true);
+/// FX Console, if it is installed.
+static FX_CONSOLE: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// What plug-ins that stay are started with, once they may be.
+static STARTS: Mutex<Option<Starts>> = Mutex::new(None);
+
+#[derive(Clone)]
+struct Starts {
+    runner: PathBuf,
+    kept: PathBuf,
+    notices: Notices,
+}
+
+pub(crate) fn found_fx_console(path: PathBuf) {
+    *FX_CONSOLE.lock() = Some(path);
+}
+
+/// Whether BAE's own Quick Search is used (Preferences), also while BAE runs: FX Console, if it is
+/// installed, is ended then, and started when it is not.
+pub fn use_quick_search(on: bool) {
+    if BUILT_IN.swap(on, Ordering::AcqRel) == on {
+        return;
+    }
+    if on {
+        end_fx_console();
+        return;
+    }
+    // (Before BAE's window is there it starts with the others.)
+    let (Some(starts), Some(path)) = (STARTS.lock().clone(), FX_CONSOLE.lock().clone()) else {
+        return;
+    };
+    let start = move || start_all(vec![path], &starts);
+    let name = "bae-aex-fx-console".to_owned();
+    if let Err(e) = std::thread::Builder::new().name(name).spawn(start) {
+        tracing::warn!("FX Console is not started: {e}");
+    }
+}
+
+fn end_fx_console() {
+    let (gone, owner) = {
+        let mut bae = BAE.lock();
+        let gone: Vec<Staying> = bae.residents.extract_if(.., |r| r.is_fx_console).collect();
+        (gone, bae.owner)
+    };
+    if gone.is_empty() {
+        return;
+    }
+    // (Its process ends with it. It may have had a window open that BAE's waited for.)
+    drop(gone);
+    bae_platform::process::take_input_again(owner.unwrap_or_default());
+}
+
+/// The keys FX Console opens its window with in After Effects, if it is installed and BAE's own
+/// window takes its place. Reads a small file.
 pub fn console_keys() -> Option<Keys> {
-    (FX_CONSOLE.load(Ordering::Acquire)).then(fx_console::window_keys)
+    let takes = BUILT_IN.load(Ordering::Acquire) && FX_CONSOLE.lock().is_some();
+    takes.then(fx_console::window_keys)
 }
 
 /// What the user has set in FX Console, if it is installed: shortcuts, favourites, blacklist, for
@@ -155,7 +226,7 @@ pub fn console_keys() -> Option<Keys> {
 pub fn console_settings(
     effects: impl IntoIterator<Item = bae_app::InstalledEffect>,
 ) -> Option<ConsoleSettings> {
-    if !FX_CONSOLE.load(Ordering::Acquire) {
+    if FX_CONSOLE.lock().is_none() {
         return None;
     }
     let mut names = std::collections::HashMap::new();
@@ -175,12 +246,33 @@ pub fn console_settings(
 /// The processes of the plug-ins that stay.
 pub fn processes() -> Vec<u32> {
     let bae = BAE.lock();
-    bae.residents.iter().map(|(.., r)| r.process()).collect()
+    bae.residents.iter().map(|r| r.resident.process()).collect()
 }
 
-/// Starts those of the general plug-ins in `files` that stay, once BAE's window is there;
-/// what they ask for is kept at `kept`.
-pub(crate) fn start(files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices: &Notices) {
+/// Starts those of the general plug-ins in `files` that stay, once BAE's window is there, and FX
+/// Console where the user wants it; what they ask for is kept at `kept`.
+pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices: &Notices) {
+    let starts = Starts {
+        runner: runner_exe.to_owned(),
+        kept: kept.to_owned(),
+        notices: notices.clone(),
+    };
+    // (Under the lock: what the user changes now is seen here, or finds what it needs.)
+    let mut known = STARTS.lock();
+    *known = Some(starts.clone());
+    if !BUILT_IN.load(Ordering::Acquire) {
+        files.extend(FX_CONSOLE.lock().clone());
+    }
+    drop(known);
+    start_all(files, &starts);
+}
+
+fn start_all(files: Vec<PathBuf>, starts: &Starts) {
+    let Starts {
+        runner: runner_exe,
+        kept,
+        notices,
+    } = starts;
     static KEPT: OnceLock<Arc<Mutex<Kept>>> = OnceLock::new();
     let runner = stamp(runner_exe);
     let known = std::fs::read(kept)
@@ -273,13 +365,21 @@ pub(crate) fn start(files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices
             kept: kept.clone(),
             notices: notices.clone(),
         };
-        let name = host.name.clone();
+        let is_fx_console = FX_CONSOLE.lock().as_ref() == Some(&host.path);
         // (Under the lock: what BAE says from here on reaches it, and its end finds it.)
         let mut bae = BAE.lock();
+        // (The user may have changed that meanwhile.)
+        if is_fx_console && BUILT_IN.load(Ordering::Acquire) {
+            continue;
+        }
         match Resident::new(left, host) {
             Ok(resident) => {
                 resident.tell(bae.now.clone());
-                bae.residents.push((number, name, resident));
+                bae.residents.push(Staying {
+                    number,
+                    is_fx_console,
+                    resident,
+                });
             }
             Err(e) => tracing::warn!("an AE plug-in cannot stay: {e}"),
         }
@@ -342,7 +442,7 @@ impl Serves for Host {
     fn ended(self, why: RunnerError) {
         let owner = {
             let mut bae = BAE.lock();
-            bae.residents.retain(|(n, ..)| *n != self.number);
+            bae.residents.retain(|r| r.number != self.number);
             bae.owner
         };
         // (It may have had a window open that BAE's waited for.)

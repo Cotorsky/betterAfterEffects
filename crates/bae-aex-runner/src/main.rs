@@ -760,8 +760,11 @@ fn scan_cli() -> u8 {
     for f in &general {
         println!("general plug-in {}", f.display());
     }
-    if fx_console {
-        println!("FX Console: BAE has its own window for that, and does not start it");
+    if let Some(f) = fx_console {
+        println!(
+            "FX Console, which BAE has a window of its own for {}",
+            f.display()
+        );
     }
     for s in &skipped {
         println!("skipped {s}");

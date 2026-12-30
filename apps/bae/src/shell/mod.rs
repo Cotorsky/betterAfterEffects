@@ -43,7 +43,7 @@ mod open_documents;
 mod play_report;
 mod pointer_size;
 mod project_read;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod quick_keys;
 mod redraws;
 #[cfg(any(windows, test))]
@@ -3643,6 +3643,7 @@ impl Shell {
             let front = view.window.has_focus()
                 || self.floats.borrow().any_focused()
                 || bae_platform::process::is_in_front();
+            bae_aex::stay::keep_keys(quick_keys::kept(&self.workspace));
             bae_aex::stay::tell(owner, front, facts.as_ref(), stamp);
         }
         let mut changed = false;
