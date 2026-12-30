@@ -143,7 +143,10 @@ mod tests {
             modifiers: Modifiers::NONE,
             then: None,
         };
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let frame = |look: &mut dyn FnMut(&mut egui::Ui)| {
+            ctx.run_ui(Default::default(), look).textures_delta.clear();
+        };
+        frame(&mut |ui| {
             assert!(!is_claimed(ui.ctx()));
             assert!(claim(ui.ctx(), one).is_empty());
             assert!(is_claimed(ui.ctx()));
@@ -155,8 +158,8 @@ mod tests {
         });
         // Nobody says so any more.
         for _ in 0..2 {
-            let _ = ctx.run_ui(Default::default(), |_| {});
+            frame(&mut |_| {});
         }
-        let _ = ctx.run_ui(Default::default(), |ui| assert!(!is_claimed(ui.ctx())));
+        frame(&mut |ui| assert!(!is_claimed(ui.ctx())));
     }
 }

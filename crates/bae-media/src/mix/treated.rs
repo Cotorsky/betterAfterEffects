@@ -587,7 +587,7 @@ mod tests {
     #[test]
     fn a_plug_in_may_make_the_sound_or_fail() {
         let mut s = Scene::new(RATE, &["TEST Half", "TEST Tone", "TEST Broken"]);
-        s.set("/main/layers/clip", "kind", Value::Enum("solid".into()));
+        s.set("/item", "has_audio", Value::Bool(false));
         let (heard, blocks) = s.heard(0, 60_000, 6_000);
         assert!(heard.iter().all(|v| *v == 0.25));
         assert_eq!(blocks.iter().filter(|b| b.0 == "TEST Broken").count(), 1);
