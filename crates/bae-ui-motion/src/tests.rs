@@ -9299,4 +9299,6 @@ fn items_dropped_on_new_folder_select_just_the_folder() {
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].parent(), Some(PrimPath::root()));
     assert_eq!(h.stage.children(&selected[0]).len(), 1);
+    h.frame("project", &mut project, Vec::new());
+    assert!(project.is_renaming());
 }
