@@ -2,6 +2,21 @@
 use super::call_system;
 use std::fs;
 
+#[cfg(windows)]
+#[test]
+fn call_system_decodes_system_output() {
+    use bae_platform::code_page;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output.txt");
+    let bytes = code_page::encode(0, "中文 café").unwrap();
+    let expected = code_page::decode(0, &bytes).unwrap();
+    fs::write(&path, bytes).unwrap();
+    assert_eq!(
+        call_system(&format!(r#"type "{}""#, path.display())).unwrap(),
+        expected
+    );
+}
+
 #[test]
 fn call_system_preserves_quoted_arguments_and_shell_operators() {
     let dir = tempfile::tempdir().unwrap();
