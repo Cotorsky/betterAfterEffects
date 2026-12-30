@@ -6328,3 +6328,45 @@ fn expand_change_identifies_expression_properties_and_retiming() {
         json!({"layers":[instance],"allow_changes":true}),
     );
 }
+
+fn expansion_lookup(expression: &str) -> Vec<bae_motion::unprecompose::Problem> {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    fx.layer(&source, "shape", json!({}));
+    let control = fx.layer(&parent, "shape", json!({"name":"Control"}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source,"name":"Shot"}));
+    fx.run(
+        "attr.set_expression",
+        json!({"path":control,"attr":"transform:opacity","source":expression}),
+    );
+    bae_motion::unprecompose::problems(&fx.stage, &[instance])
+}
+
+#[test]
+fn expansion_lookup_unrelated_literal_name() {
+    assert!(expansion_lookup(r#"thisComp.layer("Control").effect("Shot")(1)"#).is_empty());
+}
+
+#[test]
+fn expansion_lookup_selected_name() {
+    let p = expansion_lookup("thisComp.layer /* comment */ ('Shot').opacity");
+    assert!(p[0].blocking && p[0].reason.contains("expression references"));
+}
+
+#[test]
+fn expansion_lookup_selected_index() {
+    let p = expansion_lookup("thisComp.layer(1).opacity");
+    assert!(p[0].blocking && p[0].reason.contains("expression references"));
+}
+
+#[test]
+fn expansion_lookup_other_index() {
+    let p = expansion_lookup("thisComp.layer(2).opacity");
+    assert!(!p[0].blocking && p[0].reason.contains("number"));
+}
+
+#[test]
+fn expansion_lookup_computed_index() {
+    let p = expansion_lookup("thisComp.layer(1 + index).opacity");
+    assert!(!p[0].blocking && p[0].reason.contains("number"));
+}

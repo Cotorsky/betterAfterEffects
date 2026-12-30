@@ -272,8 +272,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("Masks clip the combined image.", "蒙版作用于合成后的画面。"),
     (
-        "An expression may reference the selected layer and cannot be redirected.",
-        "表达式可能引用选中图层，无法自动改指。",
+        "An expression references the selected layer and cannot be redirected.",
+        "表达式引用选中图层，无法自动改指。",
+    ),
+    (
+        "This expression looks up layers by number. Layer numbers change after expansion.",
+        "按编号找图层，解开后编号会变。",
     ),
     (
         "An expression uses time in a shifted or stretched composition.",

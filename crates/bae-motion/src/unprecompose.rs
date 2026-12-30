@@ -358,6 +358,7 @@ struct Expressions {
     retimed: HashSet<PrimPath>,
     parents: HashSet<PrimPath>,
     names: HashSet<String>,
+    indices: HashSet<usize>,
 }
 
 impl Expressions {
@@ -370,38 +371,58 @@ impl Expressions {
         let mut context = false;
         let mut other_comp = false;
         let mut time = false;
-        let mut named = false;
-        for (range, kind) in bae_anim::expression_tokens(text) {
-            let token = &text[range];
-            match kind {
-                ExpressionToken::Identifier => match token {
-                    "layer" | "layers" => layers = true,
-                    "comp" => other_comp = true,
-                    "index" | "parent" | "hasParent" | "thisComp" | "numLayers" | "marker"
-                    | "activeCamera" => context = true,
-                    "time" => time = true,
-                    _ => {}
-                },
-                ExpressionToken::String => {
-                    named |= token
-                        .get(1..token.len().saturating_sub(1))
-                        .is_some_and(|s| self.names.contains(s));
+        let mut direct = false;
+        let mut numbered = false;
+        let tokens: Vec<_> = bae_anim::expression_tokens(text)
+            .into_iter()
+            .filter(|(_, kind)| *kind != ExpressionToken::Comment)
+            .map(|(range, _)| &text[range])
+            .collect();
+        for (i, &token) in tokens.iter().enumerate() {
+            match token {
+                "layer" | "layers" => {
+                    layers = true;
+                    // Inspect only the argument. Effect names and comments are not layer names.
+                    match &tokens[i + 1..] {
+                        ["(", arg, ")", ..] | ["[", arg, "]", ..] => {
+                            let name = serde_json::from_str::<String>(arg).ok().or_else(|| {
+                                arg.strip_prefix('\'')?
+                                    .strip_suffix('\'')
+                                    .map(str::to_owned)
+                            });
+                            if let Some(name) = name {
+                                direct |= self.names.contains(&name);
+                            } else {
+                                numbered = true;
+                                direct |= arg.parse::<f64>().is_ok_and(|n| {
+                                    n.fract() == 0. && self.indices.contains(&(n as usize))
+                                });
+                            }
+                        }
+                        _ => numbered = true,
+                    }
                 }
+                "comp" => other_comp = true,
+                "index" | "parent" | "hasParent" | "thisComp" | "numLayers" | "marker"
+                | "activeCamera" => context = true,
+                "time" => time = true,
                 _ => {}
             }
         }
         let moving = self.sources.contains(&comp);
         let retimed = time && self.retimed.contains(&comp);
-        // A dynamic layer lookup in the destination (or through comp()) can
-        // point at an instance being removed. Do not consent away that link.
-        let blocking =
-            layers && (self.parents.contains(&comp) || (other_comp && (!moving || named)));
-        if !(blocking || moving && (layers || other_comp || context || retimed)) {
+        let external = self.parents.contains(&comp) || (other_comp && !moving);
+        let blocking = external && direct;
+        if !(external && (direct || numbered)
+            || moving && (layers || other_comp || context || retimed))
+        {
             return;
         }
         let layer = query::owning_layer(stage, path).unwrap_or_else(|| path.clone());
         let why = if blocking {
-            "An expression may reference the selected layer and cannot be redirected."
+            "An expression references the selected layer and cannot be redirected."
+        } else if external && numbered {
+            "This expression looks up layers by number. Layer numbers change after expansion."
         } else if retimed {
             "An expression uses time in a shifted or stretched composition."
         } else {
@@ -449,6 +470,11 @@ pub fn problems(stage: &Stage, layers: &[PrimPath]) -> Vec<Problem> {
             report.warn(comp, "Solo would change which layers are visible.");
         }
         let stack = query::comp_layers(stage, comp);
+        for (i, layer) in stack.iter().enumerate() {
+            if layers.contains(layer) {
+                expressions.indices.insert(i + 1);
+            }
+        }
         for pair in stack.windows(2) {
             if layers.contains(&pair[0])
                 && let Some(v) = stage.prim(&pair[1])
