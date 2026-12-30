@@ -2574,7 +2574,11 @@ impl Panel for CompositionViewer {
                 Align2::RIGHT_BOTTOM,
                 hint.as_deref().unwrap_or_else(|| tr("Preparing…")),
                 theme::small(),
-                color::TEXT_DIM,
+                if hint.is_some() {
+                    color::TEXT
+                } else {
+                    color::TEXT_DIM
+                },
             );
         }
         // AE names the reduced resolution in the viewer's corner.
