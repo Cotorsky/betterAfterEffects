@@ -637,7 +637,8 @@ mod tests {
 
     /// An AE parameter type is kept when there is one and left out of the
     /// JSON when not, so files from before read the same.
-    /// AE has room for 31 bytes; an effect is found by its plug-in's whole name too.
+    /// AE has room for 31 bytes; an effect is found by its plug-in's whole name too, and one
+    /// that is registered by its whole name by what AE has of it.
     #[test]
     fn a_long_match_name_is_known_by_what_ae_keeps_of_it() {
         let whole = "Universe_Stylize_Error_Diffuse_Dither";
@@ -664,7 +665,8 @@ mod tests {
         let ours = "com.example.a-rather-long-plugin/effect";
         all.register(def(ours));
         assert_eq!(all.get(ours).unwrap().match_name, ours);
-        assert!(all.get(&ours[..31]).is_none());
+        assert_eq!(all.get(&ours[..31]).unwrap().match_name, ours);
+        assert!(all.registered(&ours[..31]).is_none());
     }
 
     #[test]
