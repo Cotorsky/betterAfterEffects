@@ -229,6 +229,8 @@ impl Module {
         mut extra: ae::PF_EventExtra,
         editor: &mut Editor,
     ) -> Result<ae::PF_EventExtra, Error> {
+        let kind = extra.e_type;
+        let refresh = REFRESH.load(Ordering::Relaxed);
         let out = self.run(
             ae::PF_Cmd_EVENT as u32,
             "EVENT",
@@ -237,6 +239,18 @@ impl Module {
             std::ptr::null_mut(),
             (&raw mut extra).cast(),
         )?;
+        // One that says so whenever it draws, or whenever the pointer moves, would be drawn
+        // for ever.
+        let quiet = [
+            ae::PF_Event_DRAW,
+            ae::PF_Event_ADJUST_CURSOR,
+            ae::PF_Event_MOUSE_EXITED,
+            ae::PF_Event_NEW_CONTEXT,
+            ae::PF_Event_CLOSE_CONTEXT,
+        ];
+        if quiet.map(|e| e as ae::PF_EventType).contains(&kind) {
+            REFRESH.store(refresh, Ordering::Relaxed);
+        }
         if !out.sequence_data.is_null() {
             editor.instance.sequence = out.sequence_data;
             data.sequence_data = out.sequence_data;
@@ -1182,7 +1196,8 @@ pub(super) mod tests {
     }
 
     /// A control that counts with the A key, asks to be drawn at every other idle event and
-    /// says in its colour whether its panel is the active one.
+    /// says in its colour whether its panel is the active one. It wants everything drawn again
+    /// whatever it hears, but for keys that are not its own and clicks.
     unsafe extern "C" fn keys(
         cmd: ae::PF_Cmd,
         in_data: *mut ae::PF_InData,
@@ -1212,6 +1227,10 @@ pub(super) mod tests {
                 c if c == ae::PF_Cmd_EVENT as u32 => {
                     let e = &mut *extra.cast::<ae::PF_EventExtra>();
                     let state = &mut (**e.contextH).plugin_state;
+                    let says = [ae::PF_Event_KEYDOWN, ae::PF_Event_DO_CLICK];
+                    if !says.map(|e| e as ae::PF_EventType).contains(&e.e_type) {
+                        o.out_flags |= ae::PF_OutFlag_REFRESH_UI as i32;
+                    }
                     match e.e_type {
                         t if t == ae::PF_Event_KEYDOWN as ae::PF_EventType => {
                             let key = e.u.key_down;
@@ -1263,6 +1282,10 @@ pub(super) mod tests {
             (done.values, done.ui.unwrap())
         };
         let _ = wants_panels_again();
+        // Drawn once, that is all: it says so every time.
+        assert!(!ask(UiEventKind::Draw).1.same && !wants_panels_again());
+        assert!(ask(UiEventKind::Hover).1.same && !wants_panels_again());
+        assert!(ask(UiEventKind::Left).1.same && !wants_panels_again());
         let (values, ui) = ask(UiEventKind::Key(0x8000_0041));
         assert_eq!(values, [(1, Value::Float(5.0))]);
         assert!(ui.handled && !ui.same && wants_panels_again());
@@ -1270,7 +1293,7 @@ pub(super) mod tests {
         let (values, ui) = ask(UiEventKind::Key(42));
         assert!(values.is_empty() && !ui.handled && ui.same && !wants_panels_again());
         assert!(ask(UiEventKind::Active(true)).1.same);
-        assert!(ask(UiEventKind::Idle).1.same);
+        assert!(ask(UiEventKind::Idle).1.same && wants_panels_again());
         assert!(!ask(UiEventKind::Idle).1.same);
         assert!(ask(UiEventKind::Idle).1.same);
         let (_, ui) = ask(UiEventKind::Click);

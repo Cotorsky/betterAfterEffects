@@ -91,6 +91,9 @@ pub(crate) struct Own {
     /// Whether its panel was the one in use, as the plug-in knows it.
     active: Option<bool>,
     idle: Idle,
+    /// It is drawn again for no other reason than that a plug-in wanted that
+    /// ([`Look::refreshed`]): nothing it did itself.
+    refreshing: bool,
     /// The picture is not to be drawn before the button is up.
     holds: bool,
 }
@@ -382,19 +385,17 @@ impl Own {
             *pass = Pass::now(ui.ctx());
             cx.invoke_with(ACTION, json!(request));
         } else if self.waiting.is_none() && asked.visible {
-            let next = self.next_event().or_else(|| {
-                let due = self.look.as_ref() != Some(&look)
-                    && (!asked.playing || self.look.is_none())
-                    && !self.never;
+            let next = self.next_event();
+            // (What the user pressed comes before a drawing that is due.)
+            let next = next.or_else(|| self.next_key(now, event));
+            let next = next.or_else(|| {
+                let due = self.is_due(&look, asked.playing);
                 due.then(|| event(UiEventKind::Draw, asked.rect.min, 0))
             });
-            let next = next.or_else(|| self.next_key(now, event));
             let next = next.or_else(|| self.hover(ui, asked.hover, event));
             let next = next.or_else(|| self.nothing_happened(ui, &asked, now, event));
             if let Some(event) = next {
-                if !matches!(event.kind, UiEventKind::Idle) {
-                    self.idle.in_vain = 0;
-                }
+                self.is_told(event.kind);
                 self.waiting = Some(ui.input(|i| i.time));
                 if !event.kind.is_quiet() {
                     self.look = Some(look);
@@ -495,7 +496,7 @@ impl Own {
         if answer.same {
             return;
         }
-        self.idle.in_vain = 0;
+        self.does_something();
         self.follows = answer.drag;
         self.never = answer.never;
         if std::mem::replace(&mut self.empty, answer.drawing.is_empty()) != self.empty {
@@ -672,6 +673,42 @@ impl Own {
         {
             self.events
                 .push_back(event(UiEventKind::Active(asked.active), Pos2::ZERO, 0));
+        }
+    }
+
+    /// Whether it is to be drawn again for `look`.
+    fn is_due(&mut self, look: &Look, playing: bool) -> bool {
+        self.refreshing = false;
+        if self.never {
+            return false;
+        }
+        let Some(before) = &self.look else {
+            return true;
+        };
+        if before == look || playing {
+            return false;
+        }
+        let refreshed = Look {
+            refreshed: look.refreshed,
+            ..before.clone()
+        };
+        self.refreshing = refreshed == *look;
+        true
+    }
+
+    /// The plug-in is told of `kind` now.
+    fn is_told(&mut self, kind: UiEventKind) {
+        self.refreshing &= kind == UiEventKind::Draw;
+        if kind != UiEventKind::Idle {
+            self.does_something();
+        }
+    }
+
+    /// Something happens, and it hears of idle time again. (Not when it is only drawn once more
+    /// because it said so in its idle time: it would never end.)
+    fn does_something(&mut self) {
+        if !self.refreshing {
+            self.idle.in_vain = 0;
         }
     }
 
@@ -1206,6 +1243,39 @@ mod tests {
         assert_eq!(own.next_event().map(|e| e.point[0]), Some(3));
         own.follows = true;
         assert_eq!(own.next_event().map(|e| e.point[0]), Some(4));
+    }
+
+    /// A plug-in that wants everything drawn again in each idle event: that ends too.
+    #[test]
+    fn drawing_it_all_again_is_nothing_the_plug_in_did() {
+        let look = |refreshed, scale| Look {
+            values: Vec::new(),
+            frame: [0; 4],
+            scale,
+            interface: Interface::DARK,
+            over: None,
+            refreshed,
+        };
+        let mut own = Own::default();
+        assert!(own.is_due(&look(0, 1.0), true));
+        own.look = Some(look(0, 1.0));
+        assert!(!own.is_due(&look(0, 1.0), false) && !own.is_due(&look(1, 1.0), true));
+        let mut told = 0;
+        while own.idle.every().is_some() {
+            own.idle.in_vain += 1;
+            own.is_told(UiEventKind::Idle);
+            // It says so, and is drawn.
+            told += 1;
+            assert!(own.is_due(&look(told, 1.0), false));
+            own.is_told(UiEventKind::Draw);
+            own.look = Some(look(told, 1.0));
+            own.does_something();
+        }
+        assert_eq!(told, 14);
+        // The panel is another size: it is drawn, and hears of idle time again.
+        assert!(own.is_due(&look(told + 1, 2.0), false));
+        own.is_told(UiEventKind::Draw);
+        assert!(own.idle.every().is_some());
     }
 
     /// A plug-in that does nothing with idle time is not told of it for ever; a key waits its
