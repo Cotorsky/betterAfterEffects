@@ -1088,28 +1088,78 @@ fn effect_parameters_are_numbered_as_in_ae() {
     assert_eq!(got, norm(json!([4, "Property", 6, 3])));
 }
 
-/// A shape group's Scale has two numbers, a layer's three: given two, that one's depth is 100.
+/// What of a shape has two numbers takes two, by `setValue` and at keyframes; a layer's Scale has
+/// three, and of two numbers its depth is 100 (0.2.11 gave a group's Scale that depth too, and
+/// refused it).
 #[test]
-fn a_shape_groups_scale_has_no_depth() {
+fn shapes_take_values_of_two_numbers() {
     let got = Fx::new().ok(
         r#"
-        var c = app.project.items.addComp("C", 100, 100, 1, 1, 25), r = c.layers.addShape();
+        var c = app.project.items.addComp("C", 100, 100, 1, 1, 25), r = c.layers.addShape(), said = [];
         r(2).addProperty("ADBE Vector Group");
-        var s = r(2)(1)("ADBE Vector Transform Group")("ADBE Vector Scale"), own = r("ADBE Transform Group")("ADBE Scale");
-        s.setValue([50, 60]);
+        var group = r(2)(1), inside = group(2), moves = group("ADBE Vector Transform Group");
+        function two(name, p) {
+            p.setValue([5, 6]);
+            var is = [name, p.value.join()];
+            p.setValueAtTime(0, [1, 2]);
+            p.setValuesAtTimes([1], [[3, 4]]);
+            p.setValueAtKey(1, [7, 8]);
+            said.push(is.concat(p.numKeys, p.keyValue(1).join(), p.keyValue(2).join()).join(" "));
+        }
+        two("scale", moves("ADBE Vector Scale"));
+        two("position", moves("ADBE Vector Position"));
+        two("anchor", moves("ADBE Vector Anchor"));
+        var rect = inside.addProperty("ADBE Vector Shape - Rect");
+        two("rect size", rect("ADBE Vector Rect Size"));
+        two("rect position", rect("ADBE Vector Rect Position"));
+        var ellipse = inside.addProperty("ADBE Vector Shape - Ellipse");
+        two("ellipse size", ellipse("ADBE Vector Ellipse Size"));
+        two("ellipse position", ellipse("ADBE Vector Ellipse Position"));
+        two("star position", inside.addProperty("ADBE Vector Shape - Star")("ADBE Vector Star Position"));
+        var fill = inside.addProperty("ADBE Vector Graphic - G-Fill");
+        two("fill start", fill("ADBE Vector Grad Start Pt"));
+        two("fill end", fill("ADBE Vector Grad End Pt"));
+        var stroke = inside.addProperty("ADBE Vector Graphic - G-Stroke");
+        two("stroke start", stroke("ADBE Vector Grad Start Pt"));
+        two("stroke end", stroke("ADBE Vector Grad End Pt"));
+        var copies = inside.addProperty("ADBE Vector Filter - Repeater")("ADBE Vector Repeater Transform");
+        two("repeater scale", copies("ADBE Vector Repeater Scale"));
+        two("repeater position", copies("ADBE Vector Repeater Position"));
+        two("repeater anchor", copies("ADBE Vector Repeater Anchor"));
+        var wiggle = inside.addProperty("ADBE Vector Filter - Wiggler")("ADBE Vector Wiggler Transform");
+        two("wiggle scale", wiggle("ADBE Vector Wiggler Scale"));
+        two("wiggle position", wiggle("ADBE Vector Wiggler Position"));
+        two("wiggle anchor", wiggle("ADBE Vector Wiggler Anchor"));
+        var own = r("ADBE Transform Group")("ADBE Scale");
         own.setValue([70, 80]);
-        var said = [s.value.join(), own.value.join()];
-        s.setValueAtTime(0, [10, 20]);
-        s.setValuesAtTimes([1], [[30, 40]]);
-        s.setValueAtKey(1, [11, 22]);
-        said.push(s.numKeys, s.keyValue(1).join(), s.keyValue(2).join());
+        said.push(own.value.join());
         said;
         "#,
     );
-    assert_eq!(
-        got,
-        norm(json!(["50,60", "70,80,100", 2, "11,22", "30,40"]))
-    );
+    let mut want: Vec<String> = [
+        "scale",
+        "position",
+        "anchor",
+        "rect size",
+        "rect position",
+        "ellipse size",
+        "ellipse position",
+        "star position",
+        "fill start",
+        "fill end",
+        "stroke start",
+        "stroke end",
+        "repeater scale",
+        "repeater position",
+        "repeater anchor",
+        "wiggle scale",
+        "wiggle position",
+        "wiggle anchor",
+    ]
+    .map(|name| format!("{name} 5,6 2 7,8 3,4"))
+    .into();
+    want.push("70,80,100".into());
+    assert_eq!(got, json!(want));
 }
 
 #[test]
