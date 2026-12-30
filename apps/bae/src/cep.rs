@@ -969,7 +969,7 @@ fn host_origin() -> String {
 }
 
 /// The path of the page that posts what pages kept at [`PAGE_ORIGIN`]
-/// ([`bae_cep::bridge::STORED_PAGE`]).
+/// ([`bae_cep::bridge::stored_page`]).
 pub const STORED_PATH: &str = "/__stored";
 
 /// The address of the page in `file`, of the bundle in `folder`: its `file:` URL, as in CEP.

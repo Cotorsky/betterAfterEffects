@@ -7,7 +7,7 @@
   if (window.__adobe_cep__) {
     return;
   }
-  // (wry's window.ipc takes nothing from file: pages. In the order they were posted: BAE
+  // (Not wry's window.ipc, a name a page may want. In the order they were posted: BAE
   // takes them as they come in. What a page makes of XMLHttpRequest later changes nothing.)
   var Request = window.XMLHttpRequest;
   var open = Request.prototype.open;

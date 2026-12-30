@@ -4,6 +4,7 @@
 //! something BAE draws lies over ([`cep_cut`]), dropped when the panel closes. The page is a `file:` page, as in
 //! CEP, and talks to BAE through the `bae-cep` scheme ([`bae_cep::bridge`]).
 
+#[cfg(windows)]
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -115,7 +116,6 @@ impl Drop for View {
 pub(super) struct CepViews {
     views: HashMap<PanelId, View>,
     /// What pages posted, in order.
-    inbox: Rc<RefCell<Vec<(PanelId, String)>>>,
     /// The context menus pages set.
     context_menus: HashMap<PanelId, Vec<MenuItem>>,
     /// The context menu shown last: its page and its items' ids.
@@ -185,7 +185,7 @@ impl CepViews {
                 Some(Ok(())) => {}
             }
             let panel = PanelId::new(loaded.key.clone());
-            match self.create(window, &loaded, pages, None, &panel, wake) {
+            match self.create(window, &loaded, pages, None, &panel) {
                 Ok(webview) => {
                     self.views.insert(
                         panel,
@@ -248,14 +248,7 @@ impl CepViews {
                 let Some(loaded) = pages.extensions.by_key(&placement.key) else {
                     continue;
                 };
-                match self.create(
-                    &host,
-                    loaded,
-                    pages,
-                    Some(shown.bounds),
-                    &placement.panel,
-                    wake,
-                ) {
+                match self.create(&host, loaded, pages, Some(shown.bounds), &placement.panel) {
                     Ok(webview) => {
                         self.views.insert(
                             placement.panel.clone(),
@@ -467,12 +460,10 @@ impl CepViews {
         pages: &crate::cep::PageInfo,
         bounds: Option<[f64; 4]>,
         panel: &PanelId,
-        wake: &Rc<dyn Fn()>,
     ) -> wry::Result<wry::WebView> {
         let folder = loaded.bundle.folder.clone();
         let file_access = loaded.extension.file_access();
         let host = pages.host.page(panel, loaded.extension.node());
-        let (inbox, panel, wake) = (self.inbox.clone(), panel.clone(), wake.clone());
         let [r, g, b, _] = bae_ui::theme::color::PANEL.to_array();
         let [x, y, w, h] = bounds.unwrap_or_default();
         cep_cut::before_the_first();
@@ -511,13 +502,6 @@ impl CepViews {
             )
             .with_asynchronous_custom_protocol(SCHEME.to_owned(), move |_, request, responder| {
                 serve(&folder, file_access, &host, request, responder)
-            })
-            // (Of the page at `STORED_PATH`: wry passes on nothing from file: pages.)
-            .with_ipc_handler(move |request: Request<String>| {
-                inbox
-                    .borrow_mut()
-                    .push((panel.clone(), request.into_body()));
-                wake();
             });
         if stored {
             // Then the page ([`Self::open_page`]).
@@ -554,9 +538,8 @@ impl CepViews {
     /// What the pages posted since the last call; `posted`: those BAE answers
     /// ([`crate::cep::HostCalls::take_posted`]).
     pub fn take(&self, posted: Vec<(PanelId, String)>) -> Vec<(PanelId, Arc<Loaded>, Message)> {
-        let mut all = std::mem::take(&mut *self.inbox.borrow_mut());
-        all.extend(posted);
-        all.into_iter()
+        posted
+            .into_iter()
             .filter_map(|(panel, text)| {
                 let loaded = self.views.get(&panel)?.loaded.clone();
                 match Message::parse(&text) {
@@ -1159,7 +1142,8 @@ fn serve(
 ) {
     let path = request.uri().path();
     if path == crate::cep::STORED_PATH {
-        let page = bridge::STORED_PAGE.as_bytes().to_vec();
+        let page = bridge::stored_page(&format!("/{}/__post", crate::cep::page_token()));
+        let page = page.into_bytes();
         responder.respond(response(Some((page, "text/html; charset=utf-8"))));
         return;
     }

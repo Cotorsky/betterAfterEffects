@@ -74,6 +74,47 @@ test("a server is closed once the last who connected has gone, as in Node", asyn
   assert.equal(said.at(-1), "the other");
 });
 
+// A bundler's page calls its own things what it likes, `ipc`, `process`, `global`: a name of ours that it could not take
+// ended its script ("Cannot assign to read only property", "has already been declared").
+test("a page may take every name BAE puts into it, and BAE's own go on", () => {
+  const files = { "/panel/a.txt": "text", "/panel/m.js": "module.exports = [typeof process, typeof Buffer, typeof require, require('path').sep, Buffer.from('ab').toString('hex')];" };
+  class Request {
+    open(method, url) { this.url = url; }
+    setRequestHeader() {}
+    send(body) {
+      const args = JSON.parse(body || "{}"), text = files[args.path];
+      let result = { err: 3 };
+      if (text !== undefined && this.url.endsWith("/fs/stat")) result = { err: 0, data: { isFile: true } };
+      if (text !== undefined && this.url.endsWith("/fs/readFile")) result = { err: 0, data: text };
+      if (this.url.includes("/files/") && text !== undefined) result = { err: 0, data: Buffer.from(text).toString("base64") };
+      this.status = 200;
+      this.responseText = JSON.stringify(result);
+    }
+  }
+  const ctx = {
+    BAE_CONSTANTS: { platform: "darwin", cwd: "/panel", extensionFolder: "/panel", pageFolder: "/panel", pageFile: "/panel/index.html", extensionId: "a", extensions: [], hostOrigin: "" },
+    XMLHttpRequest: Request, setTimeout, clearTimeout, setInterval, clearInterval, TextEncoder, TextDecoder, URL, URLSearchParams, queueMicrotask,
+    performance, btoa, atob, AbortController, fetch() {}, addEventListener() {}, localStorage: {}, navigator: {},
+    document: { addEventListener() {}, createElement: () => ({ style: {} }) }, location: { href: "file:///panel/index.html", protocol: "file:" },
+  };
+  ctx.window = ctx;
+  const before = new Set(Object.getOwnPropertyNames(ctx));
+  for (const file of ["bridge.js", "cep.js", "node.js", "node_more.js"]) vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src", file), "utf8"), ctx);
+  const ours = Object.getOwnPropertyNames(ctx).filter(name => !before.has(name));
+  assert.deepEqual([...ours].sort(), ["Buffer", "__adobe_cep__", "__baeSocket", "__bae_cep", "__dirname", "__filename", "cep", "cep_node", "clearImmediate",
+    "global", "module", "process", "require", "setImmediate"]);
+  for (const name of ours) {
+    const how = Object.getOwnPropertyDescriptor(ctx, name);
+    assert.ok(how.configurable && how.writable, name);
+  }
+  const load = ctx.require, taken = ours.filter(name => !name.startsWith("__bae") && name !== "__adobe_cep__");
+  vm.runInNewContext(`"use strict"; for (const name of ${JSON.stringify(taken)}) window[name] = "mine";`, ctx);
+  vm.runInNewContext(taken.map(name => `const ${name} = "the page's";`).join("\n"), ctx);
+  assert.deepEqual([...load("/panel/m.js")], ["object", "function", "function", "/", "6162"]);
+  assert.equal(load("fs").readFileSync("/panel/a.txt", "utf8"), "text");
+  assert.equal(ctx.process, "mine");
+});
+
 // What Node 17.7.2 says of the same.
 test("a module's timers are Node's, and the page can stop them", async () => {
   const number = set => (...args) => +set(...args);
