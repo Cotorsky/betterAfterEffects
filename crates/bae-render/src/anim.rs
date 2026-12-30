@@ -28,8 +28,8 @@ use crate::error::RenderError;
 use crate::eval::CompEvaluator;
 use crate::graph::MAX_DEPTH;
 use crate::input::{
-    CustomContent, Dependency, FootageRef, FrameBlend, LayerContent, RenderComp, RenderEffect,
-    RenderLayer, RenderMask, TrackMatte, hash_value,
+    CustomContent, Dependency, EffectLimit, FootageRef, FrameBlend, LayerContent, RenderComp,
+    RenderEffect, RenderLayer, RenderMask, TrackMatte, hash_value,
 };
 use crate::light::{Falloff, Light, LightKind, Material, ShadowMode};
 use crate::motion::{CompMotionBlur, LayerSample};
@@ -492,11 +492,24 @@ impl AnimEvaluator {
         }
         // (Kept for [`CompEvaluator::evaluate_beyond`], which asks for the same frame again.)
         let ec = match depth {
-            0 => self.inner.evaluate_comp_shared(stage, comp, time),
-            _ => self.inner.evaluate_comp(stage, comp, time).map(Arc::new),
+            0 => self.evaluated(stage, comp, time)?,
+            _ => {
+                let ec = self.inner.evaluate_comp(stage, comp, time);
+                Arc::new(ec.map_err(|e| RenderError::Other(format!("{comp}: {e}")))?)
+            }
         };
-        let ec = ec.map_err(|e| RenderError::Other(format!("{comp}: {e}")))?;
         self.convert(stage, &ec, depth)
+    }
+
+    /// A comp's layers at `time`, before [`Self::convert`].
+    pub fn evaluated(
+        &mut self,
+        stage: &Stage,
+        comp: &PrimPath,
+        time: Time,
+    ) -> Result<Arc<EvaluatedComp>, RenderError> {
+        let ec = self.inner.evaluate_comp_shared(stage, comp, time);
+        ec.map_err(|e| RenderError::Other(format!("{comp}: {e}")))
     }
 
     /// Converts one evaluated comp (nested comps are evaluated on demand).
@@ -858,6 +871,7 @@ impl AnimEvaluator {
         let guide_ok = !l.switches.guide || (depth == 0 && switches.guides);
         let mut out = RenderLayer::new(l.path.clone(), LayerContent::None);
         out.pace = l.pace;
+        out.sound = l.kind == LayerKind::Audio;
         // Advanced 3D extrudes 3D text and shape layers.
         out.extrusion = match (&l.geometry, ec.advanced_3d, l.switches.three_d) {
             (Some(g), true, true) => g.extrusion_depth,
@@ -999,12 +1013,16 @@ impl AnimEvaluator {
                     mask
                 })
                 .collect();
-            out.effect_masks = l
+            out.effect_limits = l
                 .effects
                 .iter()
                 .filter_map(|e| {
-                    let mask = l.masks.iter().find(|m| Some(&m.path) == e.mask.as_ref())?;
-                    Some((e.path.clone(), render_mask(mask)))
+                    let mask = l.masks.iter().find(|m| Some(&m.path) == e.mask.as_ref());
+                    (mask.is_some() || e.opacity < 1.0).then(|| EffectLimit {
+                        effect: e.path.clone(),
+                        mask: mask.map(render_mask),
+                        opacity: e.opacity as f32,
+                    })
                 })
                 .collect();
             out.layer_styles =
@@ -1021,6 +1039,9 @@ impl AnimEvaluator {
                             .filter_map(|(id, v)| Some((id.parse().ok()?, v.clone())))
                             .collect(),
                     });
+            if bae_gpu::software_card::is_old() {
+                out.leave_styles_out();
+            }
             // The fx switch turns the whole effect stack off; All On turns even
             // the effects on that are off themselves (AE 26.2.1).
             let all_on = switches.effects == SwitchUse::Checked;
@@ -1914,7 +1935,7 @@ fn wireframe(l: &mut RenderLayer) {
         (None, None) => {}
     }
     l.effects.clear();
-    l.effect_masks.clear();
+    l.effect_limits.clear();
     l.layer_styles = None;
     l.track_matte = None;
     l.adjustment = false;

@@ -552,17 +552,17 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
         return e.base.sample(cx);
     }
     let running = limit::Running::start(&e.source);
+    let older = on_older_engine();
+    let (source, fast) = e.read_by(older);
     // AE's ExtendScript engine knows ES3 only: later syntax is its syntax error.
-    if SCOPE.with(|s| s.borrow().as_ref().is_some_and(|s| s.project.extendscript))
-        && let Some((line, message)) = es3_error(&e.source)
-    {
+    if older && let Some((line, message)) = es3_error(source) {
         record_error(cx, e, format!(" at line {line}: {message}"));
         return e.base.sample(cx);
     }
     // Compiled expressions run in Rust. Those reading only their own property
     // need no stack entry or dependency; the others are on the stack like JS
     // (cycles, the depth limit). Anything unusual falls back to JS.
-    let fast = e.fast.as_ref().filter(|_| fast_enabled());
+    let fast = fast.filter(|_| fast_enabled());
     let comp = fast.and_then(|_| scope_comp(cx.comp));
     if let Some(v) = comp.as_deref().and_then(|c| {
         e.settled.get(c.epoch, |cached| {
@@ -638,7 +638,7 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
         return pre;
     }
     count(&e.source, Run::JavaScript);
-    let (func, reads_value) = match compile(ctx, &e.source) {
+    let (func, reads_value) = match compile(ctx, source) {
         Ok(f) => f,
         Err(msg) => {
             count(&e.source, Run::Error);
@@ -778,12 +778,13 @@ pub(crate) fn evaluate_selector(
         return None;
     }
     let running = limit::Running::start(&e.source);
-    if let Some(f) = e.fast.as_ref().filter(|_| fast_enabled())
+    let (source, fast) = e.read_by(on_older_engine());
+    if let Some(f) = fast.filter(|_| fast_enabled())
         && let Some(v) = eval_fast_selector(f, cx, e, index, total, selector_value)
     {
         return Some(v);
     }
-    let (func, reads_value) = match compile(ctx, &e.source) {
+    let (func, reads_value) = match compile(ctx, source) {
         Ok(f) => f,
         Err(msg) => {
             record_error(cx, e, msg);
@@ -1506,6 +1507,11 @@ pub(crate) fn memoize_pre(cx: &Cx<'_, '_>, e: &ExprProp) {
     });
 }
 
+/// Whether the project's expressions are for AE's legacy ExtendScript engine.
+fn on_older_engine() -> bool {
+    SCOPE.with(|s| s.borrow().as_ref().is_some_and(|s| s.project.extendscript))
+}
+
 /// AE ExtendScript's syntax error for a source: line, message.
 type Es3Error = Option<(usize, String)>;
 
@@ -2095,6 +2101,7 @@ fn property_chain(
         let id = attr.strip_prefix("param:").and_then(|i| i.parse().ok());
         match control_param_names(&e.match_name) {
             Some([name, _]) if attr == "param:0001" => name.to_owned(),
+            _ if attr == bae_model::effect::OPACITY_ATTR => "Effect Opacity".to_owned(),
             _ => id
                 .and_then(|id| crate::effect_params::effect_params()?.name(&e.match_name, id))
                 .unwrap_or_else(|| attr.to_owned()),
@@ -2988,7 +2995,18 @@ fn legacy_puppet(e: &crate::eval::CompiledEffect) -> bool {
     )
 }
 
-/// An effect by its name (else its match name) or 1-based index (AE).
+/// A name without the number it got as the second or third of its kind, and that with its space.
+fn unnumbered(name: &str) -> (&str, &str) {
+    let kind = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    match kind.strip_suffix(' ') {
+        Some(kind) if kind.len() + 1 < name.len() => name.split_at(kind.len()),
+        _ => (name, ""),
+    }
+}
+
+/// An effect by its name (else its match name) or 1-based index (AE). Also by the name the app
+/// shows in Chinese while it was not renamed: the project has the English one
+/// (`effect("滑块控制")`, `effect("滑块控制 2")`).
 fn find_effect<'a>(
     effects: &'a [crate::eval::CompiledEffect],
     which: fast::Which<'_>,
@@ -2998,7 +3016,18 @@ fn find_effect<'a>(
         fast::Which::Name(name) => effects
             .iter()
             .find(|e| e.name == name)
-            .or_else(|| effects.iter().find(|e| e.match_name == name)),
+            .or_else(|| effects.iter().find(|e| e.match_name == name))
+            .or_else(|| {
+                let defined = crate::effect_params::effect_params()?;
+                let (shown, number) = unnumbered(name);
+                effects.iter().find(|e| {
+                    let own = e.name.strip_suffix(number).filter(|own| !own.is_empty());
+                    own.is_some_and(|own| {
+                        let new = defined.default_name(&e.match_name, shown);
+                        new.is_some_and(|new| new == own)
+                    })
+                })
+            }),
     }
 }
 
@@ -3504,6 +3533,17 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                 // The properties added to it (AE: no others).
                 let attrs: Vec<&str> = a.attrs.iter().map(|(n, _)| &**n).collect();
                 o.set("attrs", attrs)?;
+                // Its font axes: the attribute, After Effects' place, the names.
+                let axes: Vec<Vec<String>> = (a.attrs.iter())
+                    .filter_map(|(name, _)| {
+                        let tag = name.strip_prefix(bae_model::font_axis::PREFIX)?;
+                        let of = format!("{}{tag}", bae_model::font_axis::OF_PREFIX);
+                        let axis = bae_model::font_axis::Axis::said(a.static_str(&of)?)?;
+                        let place = axis.slot.to_string();
+                        Some(vec![name.to_string(), place, axis.name, axis.title])
+                    })
+                    .collect();
+                o.set("axes", axes)?;
                 Ok(Some(o))
             },
         )?,

@@ -77,12 +77,14 @@ mod pick;
 mod playback;
 mod prefs;
 mod presets;
+mod styles_lacking;
 mod vision_bake;
 pub use presets::{
     FindPlugged, PluggedPreset, RecentPresets, WritePreset, presets_changed, register_preset_index,
     register_preset_writer, register_recent_presets,
 };
 pub use vision_bake::last_failure as generation_failure;
+pub mod plugin_menus;
 pub mod presence;
 mod preview_snapshot;
 pub mod progress_metadata;
@@ -420,6 +422,9 @@ impl AppModule for MotionUiModule {
                 windows,
             });
         let _ = app.register_arc::<dyn ActionHandler>("bae-ui-motion.scripts", script_actions);
+        let commands: std::sync::Arc<dyn ActionHandler> =
+            std::sync::Arc::new(plugin_menus::PluginCommands);
+        let _ = app.register_arc::<dyn ActionHandler>("bae-ui-motion.plugin-menus", commands);
         let menu = app.registry::<MenuItemSpec>();
         menu.batch(|tx| {
             for (id, item) in menus::items() {
