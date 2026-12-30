@@ -418,6 +418,9 @@ fn place(err: &ScriptError) -> Option<String> {
     let name = path.file_name()?.to_string_lossy();
     let text = std::fs::read(path).ok()?;
     let text = String::from_utf8_lossy(&text);
+    if crate::jsxbin::is_jsxbin(&text) {
+        return None;
+    }
     // (AE's own line ends: a file of an old Mac has only returns.)
     let lines = text.replace("\r\n", "\n").replace('\r', "\n");
     let line = lines.lines().nth(err.line as usize - 1)?.trim();
