@@ -148,8 +148,9 @@ impl CepViews {
     /// the first time, told `pages`, moved into another window with its
     /// panel), the pages of panels not drawn hidden, those of closed panels
     /// (not in `open`) dropped. `zoom` turns egui points into the window's
-    /// logical pixels; `wake` wakes the event loop when a page posts. Returns
-    /// the panels whose pages were dropped.
+    /// logical pixels; `wake` wakes the event loop when a page's
+    /// process ended (heard of on Windows). Returns the panels whose pages were
+    /// dropped.
     #[expect(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
@@ -159,7 +160,7 @@ impl CepViews {
         placements: Vec<Placement>,
         open: &[PanelId],
         pages: &crate::cep::PageInfo,
-        wake: &Rc<dyn Fn()>,
+        #[cfg_attr(not(windows), expect(unused_variables))] wake: &Rc<dyn Fn()>,
     ) -> Vec<PanelId> {
         if !self.activated {
             self.activated = true;
