@@ -91,11 +91,19 @@ pub fn plan_import(
     effects: EffectLookup<'_>,
     options: &ImportOptions,
 ) -> Result<ImportPlan, crate::Error> {
-    plan_for(doc, file, &Destination::of(stage), effects, options)
+    plan_for(
+        doc,
+        file,
+        &Destination::of(stage),
+        effects,
+        options,
+        &mut Inputs::default(),
+    )
 }
 
 /// The only parts of the destination an import reads. Capture the real
 /// collaboration tag, without materializing another copy of the whole stage.
+#[derive(Debug, PartialEq)]
 pub(crate) struct Destination {
     tag: Option<String>,
     names: HashSet<String>,
@@ -120,12 +128,22 @@ impl Destination {
     }
 }
 
+/// Results of disk searches, in source order. A new destination changes
+/// neither the source items nor which PSD layer they refer to.
+#[derive(Debug, Default)]
+pub(crate) struct Inputs {
+    pub files: Option<Vec<Option<bae_model::asset::AssetFile>>>,
+    styles: HashMap<PrimPath, BTreeMap<u32, Value>>,
+    luts: HashMap<String, Option<AttrSpec>>,
+}
+
 pub(crate) fn plan_for(
     doc: &Interchange,
     file: &Path,
     target: &Destination,
     effects: EffectLookup<'_>,
     options: &ImportOptions,
+    inputs: &mut Inputs,
 ) -> Result<ImportPlan, crate::Error> {
     let project_name = doc
         .source
@@ -158,6 +176,8 @@ pub(crate) fn plan_for(
         file,
         psd_layers: HashMap::new(),
         psd: None,
+        styles: &mut inputs.styles,
+        luts: &mut inputs.luts,
         effects,
         report: ImportReport::new(folder.clone()),
         moved: Vec::new(),
@@ -242,14 +262,15 @@ pub(crate) fn plan_for(
     let base_dir = bae_model::project::folder_of(file);
     let project_dir = options.project_dir.as_deref().map(Path::new);
     // The footage files, many at a time: a disk can be slow, or away.
-    let search = crate::relink::ProjectSearch::new(base_dir, project_dir, doc);
     let assets: Vec<_> = items
         .iter()
         .filter(|(_, _, kind)| *kind == "asset")
         .map(|(old, tree, _)| (old, *tree))
         .collect();
-    let files = search.find_all(&assets);
-    for ((old, tree), file) in assets.iter().zip(&files) {
+    let files = inputs.files.get_or_insert_with(|| {
+        crate::relink::ProjectSearch::new(base_dir, project_dir, doc).find_all(&assets)
+    });
+    for ((old, tree), file) in assets.iter().zip(files.iter()) {
         let key = tree.spec.attrs.get(bae_model::psd::LayerImage::KEY);
         if let Some(Value::Int(key)) = key.and_then(|a| a.value.as_ref())
             && let Some(file) = file
@@ -263,7 +284,7 @@ pub(crate) fn plan_for(
             }
         }
     }
-    let mut files = files.into_iter();
+    let mut files = files.iter().cloned();
     for (old, tree, kind) in &items {
         let new = &placed[old];
         let mut t = (*tree).clone();
@@ -543,6 +564,8 @@ struct Importer<'a> {
     file: &'a Path,
     /// The footage items that are a layer of a PSD: its file here, and which.
     psd_layers: HashMap<PrimPath, (std::path::PathBuf, bae_model::psd::LayerKey)>,
+    styles: &'a mut HashMap<PrimPath, BTreeMap<u32, Value>>,
+    luts: &'a mut HashMap<String, Option<AttrSpec>>,
     /// The last PSD looked into (`None`: it cannot be read).
     psd: Option<(std::path::PathBuf, Option<bae_interop_psd::format::PsdFile>)>,
     effects: EffectLookup<'a>,
@@ -656,15 +679,17 @@ impl Importer<'_> {
         let Some((path, key)) = self.psd_layers.get(source).cloned() else {
             return;
         };
-        if self.psd.as_ref().is_none_or(|(p, _)| *p != path) {
-            let file = std::fs::read(&path).ok();
-            let file = file.and_then(|b| bae_interop_psd::format::PsdFile::from_bytes(&b).ok());
-            self.psd = Some((path, file));
-        }
-        let Some((_, Some(file))) = &self.psd else {
-            return;
-        };
-        let of_file = bae_interop_psd::import::styles(file, key);
+        let of_file = self.styles.entry(source.clone()).or_insert_with(|| {
+            if self.psd.as_ref().is_none_or(|(p, _)| *p != path) {
+                let file = std::fs::read(&path).ok();
+                let file = file.and_then(|b| bae_interop_psd::format::PsdFile::from_bytes(&b).ok());
+                self.psd = Some((path, file));
+            }
+            let Some((_, Some(file))) = &self.psd else {
+                return BTreeMap::new();
+            };
+            bae_interop_psd::import::styles(file, key)
+        });
         let pattern = group("patternFill").then_some(ids::PATTERN_TILE);
         let stroke = group("frameFX").then_some(ids::STROKE_GRADIENT);
         let wanted = pattern.into_iter().chain(stroke);
@@ -940,7 +965,7 @@ impl Importer<'_> {
         if effect.as_deref() == Some(crate::aep::lumetri::EFFECT)
             && let Some(def) = &def
         {
-            for lut in crate::aep::lumetri::choose_luts(&mut out, def, self.file) {
+            for lut in crate::aep::lumetri::choose_luts(&mut out, def, self.file, self.luts) {
                 self.report.add(
                     EntryKind::Property,
                     crumbs,

@@ -57,8 +57,7 @@ pub(crate) fn import_path(cx: &mut PanelContext<'_>, file: &Path) {
     let dialogs = super::shared(cx.resources);
     let mut dialogs = dialogs.lock();
     let batch = dialogs.ae_import.get_or_insert_with(|| Batch {
-        project: project(cx),
-        revision: cx.stage.revision(),
+        stage_id: cx.stage.instance_id(),
         ..Default::default()
     });
     batch.files.push_back(file.to_owned());
@@ -84,15 +83,14 @@ fn project_dir(cx: &PanelContext<'_>) -> Option<PathBuf> {
 /// command added. A cancelled worker has no access to the destination.
 #[derive(Debug, Default)]
 pub(crate) struct Batch {
-    project: Option<PathBuf>,
-    revision: u64,
+    stage_id: u64,
     files: std::collections::VecDeque<PathBuf>,
     reading: Option<mpsc::Receiver<Result<bae_interop_ae::PreparedImport, String>>>,
     submitted: Option<(u64, mpsc::Receiver<ImportReport>)>,
     done: usize,
 }
 
-const CHANGED: &str = "The project changed. Please import again.";
+const CHANGED: &str = "The project was closed or replaced. Import stopped.";
 const READING: &str = "Reading AE project {current} of {total}…";
 
 pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
@@ -104,6 +102,17 @@ pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
         return false;
     };
     let title = tr("Import AE Project");
+    let changed = batch.stage_id != cx.stage.instance_id();
+    if changed || bae_ui::ProjectReadOnly::of(cx.resources) {
+        import.discard();
+        let reason = if changed {
+            CHANGED
+        } else {
+            bae_ui::read_only::READ_ONLY
+        };
+        super::alert(cx, title, tr(reason).to_owned());
+        return false;
+    }
     let frame = ctx.cumulative_frame_nr();
     if let Some((sent, report)) = &batch.submitted {
         // egui can do multiple passes before the host dispatches this frame.
@@ -116,7 +125,7 @@ pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
         let Ok(report) = report.try_recv() else {
             return false;
         };
-        if batch.project != project(cx) || !cx.stage.has_prim(&report.folder) {
+        if !cx.stage.has_prim(&report.folder) {
             return false;
         }
         dialogs
@@ -124,17 +133,12 @@ pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
             .waiting
             .push_back(Dialog::AeImportReport(Box::new(report)));
         batch.submitted = None;
-        batch.revision = cx.stage.revision();
         batch.done += 1;
         batch.files.pop_front();
     }
     let Some(file) = batch.files.front() else {
         return false;
     };
-    if batch.project != project(cx) || batch.revision != cx.stage.revision() {
-        super::alert(cx, title, tr(CHANGED).to_owned());
-        return false;
-    }
     if batch.reading.is_none() {
         let dir = project_dir(cx).map(|p| p.to_string_lossy().into_owned());
         let work = import.prepare(cx.stage, file.to_string_lossy().into_owned(), dir);
@@ -163,7 +167,8 @@ pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
         Ok(Ok(prepared)) => {
-            let (params, report) = import.queue(prepared);
+            let dir = project_dir(cx).map(|p| p.to_string_lossy().into_owned());
+            let (params, report) = import.queue_into(prepared, dir);
             cx.invoke_with("ae.import", params);
             batch.reading = None;
             batch.submitted = Some((frame, report));
@@ -388,7 +393,7 @@ const SEVERAL: &str = "After Effects keeps only the beginning of the name, and t
 /// Chinese strings (AE's Simplified Chinese terms).
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Import AE Project", "导入 AE 工程"),
-    (CHANGED, "工程已更改，请重新导入。"),
+    (CHANGED, "工程已关闭或切换，导入已停止。"),
     (READING, "正在读取 AE 工程（{current}/{total}）…"),
     ("Could not read the AE project.", "无法读取 AE 工程。"),
     (
