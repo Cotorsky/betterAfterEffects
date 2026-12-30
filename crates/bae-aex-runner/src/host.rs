@@ -53,6 +53,17 @@ pub use lists::receive_list;
 pub use tree::receive_effects;
 mod sound;
 mod sounding;
+
+/// Stereo samples (-1 to 1) in another form: bytes a sample and channels, whole numbers with
+/// or without a sign, or floats of four bytes.
+pub(crate) fn sound_form(
+    pcm: &[f32],
+    count: usize,
+    [bytes, channels]: [i32; 2],
+    signed: bool,
+) -> Vec<u8> {
+    sound::form(pcm, count, bytes, channels, i32::from(signed))
+}
 mod times;
 #[cfg(test)]
 mod transfer_test;
@@ -6029,6 +6040,17 @@ impl Module {
             );
         }
         drop(doing);
+        // (While it is still known who asked.)
+        if [
+            ae::PF_Cmd_EVENT as u32,
+            ae::PF_Cmd_USER_CHANGED_PARAM as u32,
+            ae::PF_Cmd_UPDATE_PARAMS_UI as u32,
+            ae::PF_Cmd_DO_DIALOG as u32,
+        ]
+        .contains(&cmd)
+        {
+            crate::aegp::later::deliver();
+        }
         now_running(outer);
         trace!(
             "{name} -> {code} out_flags={:#x} out_flags2={:#x} width={} height={} message={:?}",

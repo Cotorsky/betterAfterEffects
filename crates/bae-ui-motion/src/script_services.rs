@@ -565,6 +565,38 @@ impl Desktop {
         Ok(json!([size[0], size[1], corner.x, corner.y]))
     }
 
+    /// What a comp or a piece of footage (`item`) sounds like, for an AE plug-in that asks:
+    /// `count` samples from `start` seconds on, left and right as numbers of 32 bits, to a file.
+    fn item_sound(&self, stage: &Stage, args: &Value) -> Result<Value> {
+        let path_of = |name: &str| {
+            let path = args[name].as_str().map(PrimPath::new).transpose();
+            path.map_err(|e| e.to_string())
+        };
+        let number = |name: &str| args[name].as_f64().ok_or("expected a number");
+        let rate = number("rate")? as u32;
+        let count = number("count")? as usize;
+        let start = bae_model::Time::from_seconds(number("start")?);
+        let assets = bae_render::AssetFiles::open(self.0.project.get().as_deref());
+        let place = |asset: &bae_model::PrimView<'_>| assets.file(asset).ok().flatten();
+        let mut mix = match (path_of("comp")?, path_of("item")?) {
+            (Some(comp), _) => bae_media::mix::AudioMix::with_files(stage, &comp, &place),
+            (None, Some(item)) => bae_media::mix::AudioMix::from_footage(stage, &item, &place),
+            _ => return Err("expected a composition or footage".into()),
+        };
+        let mut sound = vec![[0.0f32; 2]; count];
+        let from = bae_media::audio::time_to_sample(start, rate);
+        // (By pieces, as it is made for a file.)
+        for (i, part) in sound.chunks_mut(4096).enumerate() {
+            mix.render(from + (i * 4096) as i64, rate, part)
+                .map_err(|e| e.to_string())?;
+        }
+        let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
+        let bytes = sound.as_flattened().iter().flat_map(|v| v.to_le_bytes());
+        let bytes: Vec<u8> = bytes.collect();
+        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(json!(count))
+    }
+
     /// A composition as AE's plug-ins are told of it while nothing of it is drawn.
     fn scene(&self, stage: &Stage, args: &Value) -> Result<Value> {
         let comp = PrimPath::new(args["comp"].as_str().ok_or("expected a composition")?)
@@ -1163,6 +1195,7 @@ impl bae_script::ScriptApplication for Desktop {
             "memoryInUse" => Ok(json!(bae_platform::memory::resident_bytes().unwrap_or(0))),
             "saveFrameToPng" => self.save_frame(stage, args),
             "framePixels" => self.frame_pixels(stage, args),
+            "itemSound" => self.item_sound(stage, args),
             "scene" => self.scene(stage, args),
             "quit" => self.post(bae_ui::Invocation::new(bae_ui::action::ids::QUIT)),
             // `project.close(options)`: AE's CloseOptions as Close Project's

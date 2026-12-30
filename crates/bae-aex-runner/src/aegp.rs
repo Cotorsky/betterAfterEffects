@@ -791,6 +791,8 @@ fn color_settings_suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_IsRGBColorProfile", profiles::is_rgb, Of, Is),
         f!("AEGP_SetWorkingColorSpace", profiles::set_working, Id, ae::AEGP_CompH, Of),
         f!("AEGP_DoesViewHaveColorSpaceXform", pictures::view_changes_colors, ae::AEGP_ItemViewP, Is),
+        f!("AEGP_XformWorkingToViewColorSpace", pictures::to_view_colors, ae::AEGP_ItemViewP, ae::AEGP_WorldH, ae::AEGP_WorldH),
+        f!("AEGP_GetBlendingTables", pictures::blending_tables, ae::PR_RenderContextH, *mut ae::PF_EffectBlendingTables),
         f!("AEGP_IsOCIOColorManagementUsed", ocio_used, Id, Is),
         f!("AEGP_GetOCIOConfigurationFile", ocio_configuration, Id, Text),
         f!("AEGP_GetOCIOConfigurationFilePath", ocio_file, Id, Text),
@@ -1007,10 +1009,12 @@ mod footage;
 mod hash;
 mod idle;
 mod idle_effects;
+mod item_sound;
 mod items;
 mod iterate;
 mod keyframes;
 mod keys_idle;
+pub(crate) mod later;
 mod layers;
 mod library;
 mod lights;
@@ -1144,6 +1148,8 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             (&raw const *render::OPTIONS_SUITE2).cast()
         }
         n if n == ae::kAEGPRenderOptionsSuite => pictures::options_suite(version)?,
+        n if n == ae::kAEGPItemViewSuite => pictures::view_suite(version)?,
+        n if n == ae::kAEGPRenderAsyncManagerSuite => later::suite(version)?,
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion1) => {
             (&raw const *render::RENDER_SUITE1).cast()
         }
@@ -3307,6 +3313,12 @@ unsafe extern "C" fn driver_version<const MAJOR: i16, const MINOR: i16>(
     }
 }
 
+/// AEGP_GetMainHWND where there are none: AE (26.2.1, macOS) leaves what it is given as it is.
+#[cfg(not(windows))]
+unsafe extern "C" fn no_hwnd(_: *mut c_void) -> ae::A_Err {
+    ok()
+}
+
 fn utility_suite(version: i32) -> Option<*const c_void> {
     type Version = unsafe extern "C" fn(*mut ae::A_short, *mut ae::A_short) -> ae::A_Err;
     let mut given = application::given();
@@ -3318,6 +3330,11 @@ fn utility_suite(version: i32) -> Option<*const c_void> {
                 crate::host::dialog::main_hwnd,
                 unsafe extern "C" fn(*mut c_void) -> ae::A_Err
             ),
+        ),
+        #[cfg(not(windows))]
+        (
+            "AEGP_GetMainHWND",
+            slot!(no_hwnd, unsafe extern "C" fn(*mut c_void) -> ae::A_Err),
         ),
         (
             "AEGP_StartQuietErrors",

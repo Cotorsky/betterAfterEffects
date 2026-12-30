@@ -75,7 +75,7 @@ impl Editor {
 
 pub(super) static CUSTOM_UI_SUITE: ae::PF_EffectCustomUISuite2 = ae::PF_EffectCustomUISuite2 {
     PF_GetDrawingReference: Some(crate::drawbot::drawing_reference),
-    PF_GetContextAsyncManager: missing!(PF_EffectCustomUISuite2.PF_GetContextAsyncManager),
+    PF_GetContextAsyncManager: Some(crate::aegp::later::manager),
 };
 
 /// Which of AE's tools is chosen: a control in Effect Controls only ever sees
