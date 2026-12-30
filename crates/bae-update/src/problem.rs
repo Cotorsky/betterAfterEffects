@@ -100,8 +100,13 @@ impl Problem {
             Problem::NotAPackage => tr("This copy of BAE did not come from a package, so it cannot update itself.").into(),
             Problem::OwnCopy => tr("This copy of BAE was changed, so it was not replaced.").into(),
             Problem::InUse(programs) => {
+                let named = crate::others::named(programs);
+                // (It begins the sentence.)
+                let mut rest = named.chars();
+                let first = rest.next().into_iter().flat_map(char::to_uppercase);
+                let named: String = first.chain(rest).collect();
                 tr("{programs} is open and uses BAE’s files. Close it first, then BAE can be updated.")
-                    .replace("{programs}", &crate::others::named(programs))
+                    .replace("{programs}", &named)
             }
             Problem::Elsewhere => tr("Another BAE is downloading this version right now.").into(),
             Problem::DoesNotStart(why) => {

@@ -183,5 +183,7 @@ mod tests {
         );
         // What 0.2.12 wrote.
         assert_eq!(named("bae.exe"), "another BAE");
+        let said = Problem::InUse("bae mcp".into()).sentence();
+        assert!(said.starts_with("An AI tool (bae mcp) is open"), "{said}");
     }
 }
