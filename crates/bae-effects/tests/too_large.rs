@@ -325,7 +325,13 @@ fn a_picture_that_is_too_large_is_drawn_coarser_and_looks_the_same() {
             let (got, said) = draw(&gpu, renderer, layers.clone());
             let (mean, most) = apart(&got, &want);
             println!("{what}, {card}: {mean:.4}, {most:.3} at most; the layer {shows:.3}");
-            if mean > 0.012 || most > 0.35 || shows < 0.02 || !said.is_empty() {
+            // (All of the tiles are fifty times the comp: as coarse as the frame itself.)
+            let coarse = card == "small" && what.starts_with("tiles, all of them");
+            let good = match coarse {
+                true => mean < 0.06 && said.len() == 1,
+                false => mean < 0.012 && most < 0.35 && said.is_empty(),
+            };
+            if !good || shows < 0.02 {
                 wrong.push(format!(
                     "{what}, {card}: {mean:.4} {most:.3} {shows:.3} {said:?}"
                 ));

@@ -34,6 +34,10 @@ impl Default for Room {
     }
 }
 
+/// Pixels of a picture for each of the frame (to a side) with which it looks as it would with
+/// more: with one it is softer.
+const FINE_ENOUGH: f64 = 2.0;
+
 /// So many times coarser at most: a picture that is still too large then is not worth it.
 pub(crate) const COARSEST: u32 = 64;
 
@@ -186,11 +190,12 @@ impl Builder<'_, '_> {
             (b.crowded, b.reach) = (outer, reach);
             planned
         };
-        // No coarser than the canvas shows it; and how much coarser nobody sees.
+        // No coarser than the canvas shows it; and how much coarser nobody sees: with two of
+        // its pixels, at least, for one of the frame.
         let fine = (widened / self.magnified.max(1e-6))
             .floor()
             .clamp(1.0, widened);
-        let seen = |b: &Self| allowed / b.magnified.max(1e-6);
+        let seen = |b: &Self| allowed / b.magnified.max(1e-6) / FINE_ENOUGH;
         let (mut times, mut op) = (fine, first.clone());
         if times < widened {
             match again(self, visiting, times)? {
@@ -234,7 +239,6 @@ impl Builder<'_, '_> {
             }
         }
         if let OpInput::Image(picture) = op.input {
-            // More than a pixel of the frame from each of its pixels.
             let shows = times > seen(self).max(fine) + 1e-6;
             if shows && pass != LayerPass::Shadow {
                 self.coarse.insert(picture, comp.layers[index].path.clone());
@@ -405,7 +409,7 @@ impl Builder<'_, '_> {
                 None => return Ok(None),
             }
         }
-        if times > self.allowed + 1e-6 {
+        if times > (self.allowed / FINE_ENOUGH).max(1.0) + 1e-6 {
             self.coarse.insert(node, layer.path.clone());
         } else {
             self.coarse.remove(&node);
