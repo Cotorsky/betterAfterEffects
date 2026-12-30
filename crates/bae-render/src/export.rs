@@ -1395,6 +1395,8 @@ pub struct ExportSettings {
     pub color_space: String,
     /// Keep working buffer values in color-managed projects.
     pub preserve_rgb: bool,
+    /// Convert to linear light. None keeps the original floating-point output rule.
+    pub linear_light: Option<bool>,
     /// Encoder threads for image sequences; `None`: one per core.
     pub threads: Option<usize>,
     /// Maximum number of GPU frames awaiting readback.
@@ -1440,7 +1442,11 @@ impl ExportSettings {
         }
         let float = self.format == ExportFormat::Exr
             || (self.format == ExportFormat::Tiff && self.bits == Some(32));
-        output_color_in(stage, float, &self.color_space)
+        let linear = match self.linear_light {
+            Some(on) if crate::input::project_working_space(stage).is_managed() => on,
+            _ => float,
+        };
+        output_color_in(stage, linear, &self.color_space)
     }
 
     /// Settings with defaults for `format` writing to `path`.
@@ -1453,6 +1459,7 @@ impl ExportSettings {
             start_number: None,
             color_space: String::new(),
             preserve_rgb: false,
+            linear_light: None,
             threads: None,
             frames_in_flight: READBACK_DEPTH,
             alpha: ExportAlpha::default(),
@@ -3222,6 +3229,45 @@ mod ahead_tests {
         assert_eq!(default, output_color(&stage, true));
         let gray = default.unwrap().apply([0.5; 3]);
         assert!((gray[0] - 0.21404114).abs() < 0.000001);
+    }
+
+    #[test]
+    fn linear_output_uses_the_file_depth_and_keeps_default_pixels() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let mut output = ExportSettings::new(ExportFormat::Tiff, "test.tif");
+        output.bits = Some(32);
+        output.linear_light = Some(false);
+        assert_eq!(output.output_transform(&stage), output_color(&stage, true));
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        reg.execute(&mut stage,&author,"attr.set",json!({"path":"/project","attr":"working_space","value":Value::String("sRGB IEC61966-2.1".into())})).unwrap();
+        for (format, bits, float) in [
+            (ExportFormat::Png, 8, false),
+            (ExportFormat::Tiff, 16, false),
+            (ExportFormat::Tiff, 32, true),
+            (ExportFormat::Exr, 16, true),
+        ] {
+            output.format = format;
+            output.bits = Some(bits);
+            output.linear_light = None;
+            assert_eq!(output.output_transform(&stage), output_color(&stage, float));
+            output.linear_light = Some(false);
+            assert!(output.output_transform(&stage).is_none());
+            output.linear_light = Some(true);
+            assert_eq!(output.output_transform(&stage), output_color(&stage, true));
+            output.preserve_rgb = true;
+            assert!(output.output_transform(&stage).is_none());
+            output.preserve_rgb = false;
+        }
     }
 
     /// A frame that takes longer to draw than an export waits, and once lacks something, is

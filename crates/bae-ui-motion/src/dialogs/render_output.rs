@@ -889,6 +889,7 @@ pub struct OutputModule {
     /// Color: the Output Color Space (empty: the working space) and Show all.
     color_space: String,
     preserve_rgb: bool,
+    linear_light: Option<bool>,
     working_space: Option<String>,
     all_spaces: bool,
     /// Only OCIO projects supply a configuration.
@@ -981,6 +982,7 @@ impl OutputModule {
             },
             color_space: out.color_space.clone(),
             preserve_rgb: out.preserve_rgb,
+            linear_light: out.linear_light,
             working_space: None,
             all_spaces: false,
             ocio: None,
@@ -1089,6 +1091,7 @@ impl OutputModule {
                         it.straight = self.straight;
                         it.color_space.clone_from(&self.color_space);
                         it.preserve_rgb = self.preserve_rgb;
+                        it.linear_light = self.linear_light;
                         it.start_number = self.start.filter(|_| o.format.is_image());
                         it.geometry = self.geo.clone();
                         it.audio = o.audio;
@@ -1627,13 +1630,32 @@ impl OutputModule {
                     bae_ui::widgets::checkbox(ui, &mut self.all_spaces, tr("Show all"));
                 });
             });
-            dialog::enabled_ui(ui, false, |ui| {
+            let can_linearize = working.is_some() && self.ocio.is_none() && !self.preserve_rgb;
+            dialog::enabled_ui(ui, can_linearize, |ui| {
                 ui.add_space(13.0);
                 dialog::line(ui, 24.0, |ui| {
                     dialog::label_to(ui, 118.0, tr("Convert To Linear Light:"));
                     dialog::at_x(ui, 128.0);
-                    dialog::fixed_dropdown(ui, "om-linear", tr("On for 32 bpc"), 200.0);
+                    let choices = [Some(false), Some(true), None];
+                    let names = ["Off", "On", "On for 32 bpc"].map(tr);
+                    let selected = choices
+                        .iter()
+                        .position(|v| *v == self.linear_light)
+                        .unwrap_or(2);
+                    let id = ui.id().with("om-linear");
+                    if let Some(i) = bae_ui::widgets::menu_dropdown(
+                        ui,
+                        id,
+                        names[selected],
+                        &names.map(Some),
+                        200.0,
+                        tr("Convert To Linear Light:"),
+                    ) {
+                        self.linear_light = choices[i];
+                    }
                 });
+            });
+            dialog::enabled_ui(ui, false, |ui| {
                 ui.add_space(12.0);
                 dialog::line(ui, 24.0, |ui| {
                     dialog::at_x(ui, 131.0);
@@ -2360,6 +2382,7 @@ pub(crate) const STRINGS: &[&str] = &[
     "Color values are written as the working color space has them.",
     "Show all",
     "Convert To Linear Light:",
+    "On",
     "On for 32 bpc",
     "Embed color space",
     "Color management is off. To turn color management on, go to Project Settings.",

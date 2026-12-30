@@ -861,6 +861,7 @@ pub struct QueueOutput {
     /// ([`bae_render::export::ExportSettings::color_space`]); empty: the working space.
     pub color_space: String,
     pub preserve_rgb: bool,
+    pub linear_light: Option<bool>,
     /// Resize and Crop.
     pub geometry: OutputGeometry,
     /// Output Audio, sample rate, bit depth and channels.
@@ -996,6 +997,7 @@ impl QueueOutput {
             start_number: None,
             color_space: String::new(),
             preserve_rgb: false,
+            linear_light: None,
             geometry: OutputGeometry::default(),
             audio: QueueAudio::for_format(format),
             replace_agreed: None,
@@ -1023,6 +1025,7 @@ impl QueueOutput {
             && self.start_number.is_none()
             && self.color_space.is_empty()
             && !self.preserve_rgb
+            && self.linear_light.is_none()
             && !self.geometry.resize
             && !self.geometry.crop
             && (self.format.is_image() || self.audio == QueueAudio::for_format(self.format))
@@ -1900,6 +1903,7 @@ fn export_settings(
     }
     settings.color_space.clone_from(&job.color_space);
     settings.preserve_rgb = job.preserve_rgb;
+    settings.linear_light = job.linear_light;
     let g = &job.geometry;
     if g.resize
         && let Some(size) = g.size
