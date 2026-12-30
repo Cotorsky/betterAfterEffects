@@ -1471,6 +1471,12 @@ pub trait Effect: Send + Sync {
         false
     }
 
+    /// Where the effect puts the picture, when it does nothing else to it
+    /// ([`EffectParams::scale`] is 1 here).
+    fn moved(&self, _params: &EffectParams<'_>) -> Option<Moved> {
+        None
+    }
+
     /// How much more than the comp shows of its layer the effect is asked to
     /// draw, on each side, as a part of the comp's size: for an effect whose
     /// picture depends on what of the layer it is asked for.
@@ -1915,6 +1921,21 @@ pub fn card_is_tight() -> bool {
     false
 }
 
+/// What an app registry of effects has for `match_name`, by its id
+/// ([`registry_id`]) or by what an AE project has left of a long one
+/// ([`bae_model::effect::whole_name`]).
+pub fn registered<T: ?Sized + Send + Sync + 'static>(
+    registry: &bae_app::Registry<T>,
+    match_name: &str,
+) -> Option<Arc<T>> {
+    registry.get(&registry_id(match_name)).or_else(|| {
+        let all = registry.snapshot();
+        let ids = all.iter().map(|e| e.id().as_ref());
+        all.get(bae_model::effect::whole_name(match_name, ids)?)
+            .cloned()
+    })
+}
+
 /// The id of effect `match_name` in the app registries
 /// (`Registry<bae_model::EffectDef>`, `Registry<dyn Effect>`): registry ids
 /// have no whitespace, AE matchNames do (`ADBE Gaussian Blur 2`), so
@@ -1951,6 +1972,17 @@ pub const DEEP_GLOW_ID: &str = "bae.effects/deep-glow";
 
 /// The same for LaForge's Crates Long Shadow.
 pub const LONG_SHADOW_ID: &str = "bae.effects/long-shadow";
+
+/// Where an effect puts a picture ([`Effect::moved`]), in the layer's pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moved {
+    /// At the frame.
+    pub to: glam::DAffine2,
+    /// While the shutter is open, where that differs.
+    pub shutter: Vec<glam::DAffine2>,
+    /// 0 to 1.
+    pub opacity: f32,
+}
 
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
@@ -1992,10 +2024,15 @@ impl EffectLibrary {
         self.interpolator.as_ref()
     }
 
-    /// The implementation of `match_name`.
+    /// The implementation of `match_name`, also by what an AE project has left
+    /// of it ([`bae_model::effect::whole_name`]).
     pub fn get(&self, match_name: &str) -> Option<&Arc<dyn Effect>> {
-        self.effects
-            .get(bae_model::effect::registered_name(match_name))
+        let name = bae_model::effect::registered_name(match_name);
+        self.effects.get(name).or_else(|| {
+            let names = self.effects.keys().map(String::as_str);
+            let name = bae_model::effect::whole_name(match_name, names)?;
+            self.effects.get(name)
+        })
     }
 
     /// Number of registered effects.
