@@ -626,7 +626,7 @@ fn a_number_is_dragged_while_controls_are_drawn() {
                         a.commands
                             .execute(&mut a.stage, &a.author, "attr.set", set)
                             .unwrap();
-                        let changed = dialog::questions(&a.stage, before, true);
+                        let changed = dialog::questions(&a.stage, before, dialog::By::Edit);
                         // (Only when the plug-in has answered what it was asked before.)
                         let _ = send.try_send((a.stage.reading_copy(), changed));
                         let began = std::time::Instant::now();
