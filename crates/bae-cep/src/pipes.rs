@@ -76,7 +76,7 @@ impl Going {
     }
 
     /// How much was moved once it has ended; `wait` milliseconds at most, then it is called off.
-    fn end(mut self, pipe: &OwnedHandle, started: bool, wait: u32) -> io::Result<usize> {
+    fn end(self, pipe: &OwnedHandle, started: bool, wait: u32) -> io::Result<usize> {
         let error = io::Error::last_os_error();
         if !started && error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
             return Err(error);
