@@ -1025,6 +1025,37 @@ fn duplicate_move_stretch_points_and_effects() {
 
 /// `setPropertyParameters` stores a Dropdown Menu Control's own items on the
 /// effect (`menu_items`, a JSON list), as AE keeps them per instance.
+/// AE's controls for a colour, a point, a point in 3D and a checkbox, registered on `fx`.
+fn register_controls(fx: &Fx) {
+    use bae_model::ParamKind as K;
+    for (kind, param, default) in [
+        ("Color", K::Color, Value::Color([1.0, 0.0, 0.0, 1.0])),
+        ("Point", K::Point, Value::Vec2([0.0; 2])),
+        ("Point3D", K::Point3d, Value::Vec3([0.0; 3])),
+        ("Checkbox", K::Checkbox, Value::Bool(false)),
+    ] {
+        let name = format!("ADBE {kind} Control");
+        let control = EffectDef {
+            match_name: name.clone(),
+            name: format!("{kind} Control"),
+            category: "Expression Controls".into(),
+            plugin: None,
+            params: vec![bae_model::EffectParamDef {
+                id: 1,
+                name: kind.into(),
+                match_name: Some(format!("{name}-0001")),
+                kind: param,
+                default: Some(default),
+                flags: Default::default(),
+            }],
+            thread_safe: true,
+            gpu: false,
+        };
+        let id = name.replace(' ', "%20");
+        fx.defs.register(Owner::Core, &id, control).unwrap();
+    }
+}
+
 /// AE's Dropdown Menu Control, registered on `fx`.
 fn register_dropdown(fx: &Fx) {
     let dropdown = EffectDef {
@@ -3401,7 +3432,9 @@ fn temporal_ease_of_keys_without_their_own() {
 /// Effects' (26.2.1, curve.txt), also with a curve that swings back.
 #[test]
 fn a_curve_on_every_selected_property_as_in_ae() {
-    let out = Fx::new().ok(include_str!("compat/curve.jsx"));
+    let mut fx = Fx::new();
+    register_controls(&fx);
+    let out = fx.ok(include_str!("compat/curve.jsx"));
     let (ours, ae) = (out.as_str().unwrap(), include_str!("compat/curve.txt"));
     assert_eq!(ours.lines().count(), ae.lines().count(), "{ours}");
     let parts = |line: &str| -> Vec<String> {
@@ -3427,7 +3460,9 @@ fn a_curve_on_every_selected_property_as_in_ae() {
 /// to the same script; a size has one for each of its numbers.)
 #[test]
 fn a_colour_and_a_place_have_one_ease() {
-    let out = Fx::new().ok(r#"
+    let mut fx = Fx::new();
+    register_controls(&fx);
+    let out = fx.ok(r#"
         var c = app.project.items.addComp("C", 400, 300, 1, 6, 25), l = c.layers.addSolid([1, 0.5, 0], "S", 60, 60, 1), sh = c.layers.addShape(), E = function (s, i) { return new KeyframeEase(s, i); };
         var kinds = ["ADBE Color Control", "ADBE Point Control", "ADBE Point3D Control"];
         for (var n = 0; n < 3; n++) l.property("ADBE Effect Parade").addProperty(kinds[n]);
