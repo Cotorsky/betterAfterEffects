@@ -733,3 +733,33 @@ fn ae_bezier_warp_draws_the_folded_sheet_over_the_front() {
     let part = run(&gpu, F16, fx, params, &input, tile, 1.);
     assert_close(&part, &full, tile, 0.001, "folded tile");
 }
+
+#[test]
+fn bezier_warp_resolves_partial_coverage_outside_the_pixel_center() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(120, 120);
+    let input = Pixels::new(rect, |_, _| [1.; 4]);
+    // Shear an opaque rectangle. At y = 1.5 the edge is at x = 119.25.
+    // The centre misses it, but a quarter of the area is covered.
+    // Depending on the 4x MSAA pattern, one or two samples are inside.
+    let handles = [
+        [0., 0.],
+        [40., 0.],
+        [80., 0.],
+        [120., 0.],
+        [100., 40.],
+        [80., 80.],
+        [60., 120.],
+        [20., 120.],
+        [-20., 120.],
+        [-60., 120.],
+        [-40., 80.],
+        [-20., 40.],
+    ];
+    let params = (1..=12).zip(handles.map(Value::Vec2)).collect();
+    let out = run(&gpu, F16, builtin("ADBE BEZMESH"), params, &input, rect, 1.);
+    let edge = out.get(119, 1);
+    assert!(matches!(edge[3], 0.25 | 0.5), "{edge:?}");
+    assert_eq!(edge[0], edge[3]);
+    assert_eq!(out.get(118, 1), [1.; 4]);
+}

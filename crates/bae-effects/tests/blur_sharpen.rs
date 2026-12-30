@@ -538,3 +538,31 @@ fn a_point_of_light_becomes_the_iris_as_in_after_effects() {
         }
     }
 }
+
+#[test]
+fn wide_smart_blur_does_not_repeat_a_thin_line() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(384, 32);
+    let source = Pixels::new(rect, |x, _| {
+        let v = if x == 192 { 136. } else { 128. };
+        [v / 255., v / 255., v / 255., 1.]
+    });
+    for radius in [25., 50., 100.] {
+        let params = vec![(1, Value::Float(radius)), (2, Value::Float(100.))];
+        let out = run(
+            &gpu,
+            F32,
+            builtin("ADBE Smart Blur"),
+            params,
+            &source,
+            rect,
+            1.,
+        );
+        // At this contrast all taps see the line. A second peak large
+        // enough to survive rounding to 8 bpc would show a ghost.
+        for x in 0..384 {
+            let v = out.get(x, 16)[0] * 255.;
+            assert!((v - 128.).abs() < 0.5, "radius {radius} at {x} gave {v}");
+        }
+    }
+}

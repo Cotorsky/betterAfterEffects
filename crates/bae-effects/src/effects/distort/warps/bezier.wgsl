@@ -11,7 +11,7 @@ struct Bezier {
 
 struct Vertex {
     @builtin(position) position: vec4f,
-    @location(0) read_at: vec2f,
+    @location(0) @interpolate(perspective, centroid) read_at: vec2f,
 }
 
 fn bernstein(t: f32) -> vec4f {
@@ -36,5 +36,8 @@ fn vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) row: u32) 
 
 @fragment
 fn fragment(v: Vertex) -> @location(0) vec4f {
-    return fx_stored(fx_bilinear(src, u.image, v.read_at, false), u.store);
+    // Coverage comes from the rasterizer. Do not mix in transparent
+    // texels outside the patch a second time at partially covered edges.
+    let at = clamp(v.read_at, u.layer.xy + 0.5, u.layer.xy + u.layer.zw - 0.5);
+    return fx_stored(fx_bilinear(src, u.image, at, false), u.store);
 }

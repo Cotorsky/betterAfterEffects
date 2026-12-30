@@ -44,6 +44,16 @@ fn subdivisions(net: &Patch, quality: f64) -> u32 {
     (needed.clamp(4., 512.) as u32).next_power_of_two()
 }
 
+// As in the mesh renderer, hardware resolve is portable for RGBA16F
+// but not for RGBA32F. Keep the latter at its full channel precision.
+fn samples(format: wgpu::TextureFormat) -> u32 {
+    if format == wgpu::TextureFormat::Rgba16Float {
+        4
+    } else {
+        1
+    }
+}
+
 pub(super) fn draw(
     target: &mut dyn EffectTarget,
     p: Params<'_>,
@@ -69,6 +79,22 @@ pub(super) fn draw(
     let rt = gpu::runtime(target.gpu());
     let pipelines = pipelines(&rt, target.format())?;
     let out = target.allocate_drawn(image_grid::pixel_rect(roi, grid), grid, target.format())?;
+    let count = samples(target.format());
+    let msaa = (count > 1).then(|| {
+        rt.device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some(LABEL),
+                size: out.texture.size(),
+                mip_level_count: 1,
+                sample_count: count,
+                dimension: wgpu::TextureDimension::D2,
+                format: target.format(),
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TRANSIENT_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+    });
     let mesh = subdivisions(&net, p.f(14));
     let [w, h] = roi.size().map(|n| n as f32);
     let mut u = UniformWriter::with_size(208);
@@ -100,12 +126,16 @@ pub(super) fn draw(
         .begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(LABEL),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &out.view,
+                view: msaa.as_ref().unwrap_or(&out.view),
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target: msaa.is_some().then_some(&out.view),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
+                    store: if msaa.is_some() {
+                        wgpu::StoreOp::Discard
+                    } else {
+                        wgpu::StoreOp::Store
+                    },
                 },
             })],
             depth_stencil_attachment: None,
@@ -170,7 +200,10 @@ pub(super) fn pipelines(
                 ..Default::default()
             },
             depth_stencil: None,
-            multisample: Default::default(),
+            multisample: wgpu::MultisampleState {
+                count: samples(format),
+                ..Default::default()
+            },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("fragment"),
