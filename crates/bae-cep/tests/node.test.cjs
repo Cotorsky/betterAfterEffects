@@ -114,6 +114,19 @@ test("a page may take every name BAE puts into it, and BAE's own go on", () => {
   assert.equal(ctx.process, "mine");
 });
 
+// AE 26.2.1's answers.
+test("what a panel sends another arrives as what it says", () => {
+  class Request { open() {} setRequestHeader() {} send() {} }
+  const ctx = { BAE_CONSTANTS: { extensionId: "a", extensions: [], hostEnvironment: "{}" }, XMLHttpRequest: Request, console, addEventListener() {}, setTimeout, clearTimeout,
+    document: { addEventListener() {}, createElement: () => ({ style: {} }) }, location: { href: "file:///panel/index.html", protocol: "file:" }, navigator: {} };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
+  const got = [];
+  ctx.__adobe_cep__.addEventListener("t", e => got.push(typeof e.data + " " + (typeof e.data === "string" ? e.data : JSON.stringify(e.data))));
+  for (const data of ['{"a":1}', "[1,2]", "5", "true", '"q"', "null", "plain", "{bad", "", "{a:1}", "undefined", "1e3", "<x/>"]) ctx.__bae_cep.dispatch({ type: "t", data });
+  assert.deepEqual(got, ['object {"a":1}', "object [1,2]", "number 5", "boolean true", "string q", "object null", "string plain", "string {bad", "string ", "string {a:1}", "string undefined", "number 1000", "string <x/>"]);
+});
+
 // What Node 17.7.2 says of the same.
 test("a module's timers are Node's, and the page can stop them", async () => {
   const number = set => (...args) => +set(...args);
