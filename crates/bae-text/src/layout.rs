@@ -834,13 +834,13 @@ pub(crate) fn moving(layouts: &[&TextLayout]) -> Option<Vec<Moving>> {
 }
 
 /// Per source character (`chars` of them): variation settings moving its
-/// font's axes by `offsets` (`(tag, offset per source character)`) from where
-/// `layout` has them, within each axis's range. Characters without an offset,
-/// and axes their font does not have, get none.
+/// font's axes as `moves` say (`(tag, move per source character)`) from where
+/// `layout` has them, within each axis's range. Characters that stay, and
+/// axes their font does not have, get none.
 pub(crate) fn axis_targets(
     layout: &TextLayout,
     chars: usize,
-    offsets: &[([u8; 4], Vec<f64>)],
+    moves: &[([u8; 4], Vec<crate::animator::AxisMove>)],
 ) -> Vec<Vec<parley::FontVariation>> {
     let mut out = vec![Vec::new(); chars];
     let mut seen = vec![false; chars];
@@ -854,12 +854,13 @@ pub(crate) fn axis_targets(
                 if i >= chars || std::mem::replace(&mut seen[i], true) {
                     continue;
                 }
-                for (tag, offs) in offsets {
-                    let d = offs.get(i).copied().unwrap_or(0.0);
+                for (tag, of) in moves {
+                    let stays = crate::animator::STAYS;
+                    let (times, plus) = of.get(i).copied().unwrap_or(stays);
                     let Some(axis) = axes.iter().find(|a| a.tag().to_be_bytes() == *tag) else {
                         continue;
                     };
-                    if d == 0.0 {
+                    if (times, plus) == stays {
                         continue;
                     }
                     let n = run
@@ -879,8 +880,9 @@ pub(crate) fn axis_targets(
                             hi = mid;
                         }
                     }
-                    let value =
-                        ((lo + hi) / 2.0 + d as f32).clamp(axis.min_value(), axis.max_value());
+                    let own = f64::from((lo + hi) / 2.0);
+                    let value = (own * times + plus) as f32;
+                    let value = value.clamp(axis.min_value(), axis.max_value());
                     out[i].push(parley::FontVariation::new(
                         parley::setting::Tag::new(tag),
                         value,
@@ -1780,6 +1782,17 @@ fn shape_paragraph(
             names
         })
         .collect();
+    // What a font lacks that counts its weight from 1: its substitutes do not.
+    let mut foreign = Vec::new();
+    for (i, (_, _, face)) in faces.iter().enumerate() {
+        if let FontMatch::Found(face) = face
+            && face.weight_from_one()
+        {
+            let start = range_of(i).start;
+            let lacked = fonts.lacked(face, &display.text[range_of(i)]);
+            foreign.extend(lacked.into_iter().map(|r| start + r.start..start + r.end));
+        }
+    }
     // What is known to be a box in its font is drawn with another one at once.
     let mut lent = Vec::new();
     for (i, (_, style, _)) in faces.iter().enumerate() {
@@ -1958,6 +1971,15 @@ fn shape_paragraph(
                 );
             }
             i = j;
+        }
+        // (On their scale Skia's 2.7, a bold, is the thinnest there is. In After Effects they are
+        // regular, whatever Skia is.)
+        for at in &foreign {
+            let own = [
+                StyleProperty::FontWeight(FontWeight::NORMAL),
+                StyleProperty::FontVariations(parley::FontVariations::List(Vec::new().into())),
+            ];
+            own.into_iter().for_each(|p| builder.push(p, at.clone()));
         }
         for (at, family) in lent {
             let families = vec![

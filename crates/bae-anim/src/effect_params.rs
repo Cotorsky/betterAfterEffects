@@ -5,6 +5,7 @@
 
 use std::sync::{Arc, RwLock};
 
+use bae_model::effect::{curves, lumetri, mesh};
 use bae_model::{AttrSpec, PrimView, Time, Value, layer_styles};
 
 use crate::curve::Curve;
@@ -27,6 +28,11 @@ pub trait EffectParams: Send + Sync {
     /// The position AE gives parameter `id` ([`Self::id_at`]'s inverse):
     /// `thisProperty.propertyIndex`, and what the pick whip writes.
     fn position(&self, match_name: &str, id: u32) -> Option<usize>;
+    /// The name the project has for a new effect `match_name` (English) when the app shows it as
+    /// `shown` in another language. (An expression may call it as it is shown.)
+    fn default_name(&self, _match_name: &str, _shown: &str) -> Option<String> {
+        None
+    }
     /// The defaults of effect `match_name`'s parameters that are the same on
     /// any layer, by id: what a parameter an instance does not store reads
     /// as (the model leaves defaults out; AE has a value for every
@@ -154,6 +160,9 @@ pub fn value_range(view: &PrimView<'_>, attr: &str) -> Option<(f64, f64)> {
         }?;
         return (min <= max).then_some((min, max));
     }
+    if let Some(axis) = bae_model::font_axis::of(view, attr) {
+        return Some((axis.min, axis.max));
+    }
     let range = crate::schema::range(view.prim_type(), attr)?;
     Some(match attr {
         // A range in characters, words or lines instead of percent.
@@ -186,10 +195,8 @@ pub fn curve_of(view: &PrimView<'_>, attr: &str, spec: &AttrSpec) -> Option<Curv
     Some(as_told(view, attr, curve))
 }
 
-fn as_told(view: &PrimView<'_>, attr: &str, mut curve: Curve) -> Curve {
-    if counts(view, attr) {
-        curve = curve.counting();
-    }
+fn as_told(view: &PrimView<'_>, attr: &str, curve: Curve) -> Curve {
+    let curve = going(view, attr, curve);
     match value_range(view, attr) {
         Some((min, max)) => curve.with_clamp(min, max),
         None => curve,
@@ -203,8 +210,26 @@ pub fn keyed_value(view: &PrimView<'_>, attr: &str, spec: &AttrSpec, t: Time) ->
     Some(as_told(view, attr, curve).sample(t))
 }
 
-/// Whether `attr` is a slider of whole numbers of the effect `view`.
-pub(crate) fn counts(view: &PrimView<'_>, attr: &str) -> bool {
-    parameter(view, attr)
-        .is_some_and(|(name, id)| effect_params().is_some_and(|params| params.counts(name, id)))
+/// `curve`, of `attr` of `view`, going from one keyframe to the next as the effect has it.
+pub(crate) fn going(view: &PrimView<'_>, attr: &str, curve: Curve) -> Curve {
+    match parameter(view, attr) {
+        Some(("ADBE CurvesCustom", 1)) => curve.going(|a, b, way| match (a, b) {
+            (Value::FloatList(a), Value::FloatList(b)) => {
+                Some(Value::FloatList(curves::between(a, b, way)))
+            }
+            _ => None,
+        }),
+        Some(("ADBE MESH WARP", 4)) => curve.going(|a, b, way| match (a, b) {
+            (Value::Bytes(a), Value::Bytes(b)) => {
+                Some(Value::Bytes(mesh::between(a, b, way)?.into()))
+            }
+            _ => None,
+        }),
+        Some(("ADBE Lumetri", id)) => match lumetri::between(id) {
+            Some(between) => curve.going(between),
+            None => curve,
+        },
+        Some((name, id)) if effect_params().is_some_and(|p| p.counts(name, id)) => curve.counting(),
+        _ => curve,
+    }
 }

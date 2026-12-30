@@ -35,7 +35,7 @@ use crate::keys::{KeySet, KeysHeld};
 use crate::layers::{CompList, ListTold, ListsHeld};
 use crate::memory::{self, Watch};
 use crate::params::{ParamDescriptor, ParamValue};
-use crate::stay::{Now, Stays};
+use crate::stay::{MenuCommand, Now, Stays};
 use crate::turns::{Turn, Turns};
 use crate::ui::{Rgba, UiAnswer, UiEvent, UiEventKind};
 
@@ -48,6 +48,72 @@ pub const RENDER_TIMEOUT: Duration = Duration::from_secs(10);
 /// The CPU time a runner process has used so far, where the platform tells
 /// (`bae_platform::process::cpu_time`): whether it still works on a frame.
 pub type CpuTime = fn(&Helper) -> Option<Duration>;
+
+/// How many plug-ins are being loaded now and do nothing, as far as their CPU time is known
+/// ([`Runner::watch_cpu`]): they wait for something that does not come, and hold up who waits
+/// for them.
+pub fn doing_nothing() -> usize {
+    IDLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static IDLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether a plug-in that is being loaded does something.
+struct Idle {
+    /// The CPU time it had used, and when.
+    last: (Option<Duration>, std::time::Instant),
+    /// When it last did something.
+    worked: std::time::Instant,
+    /// It is one of [`IDLE`].
+    counts: bool,
+}
+
+impl Idle {
+    /// How often it is looked at.
+    const EVERY: Duration = Duration::from_millis(500);
+    /// One that did nothing for so long is not at work. (Most are loaded in a tenth of that.)
+    const AFTER: Duration = Duration::from_secs(3);
+
+    fn new(cpu: Option<Duration>) -> Self {
+        let now = std::time::Instant::now();
+        Idle {
+            last: (cpu, now),
+            worked: now,
+            counts: false,
+        }
+    }
+
+    /// `cpu`: what it has used by `now`; `waits`: for the user, which is something else.
+    fn look(&mut self, cpu: Option<Duration>, waits: bool, now: std::time::Instant) {
+        let took = now.saturating_duration_since(self.last.1).as_secs_f64();
+        let works = match (self.last.0, cpu) {
+            (Some(before), Some(after)) => {
+                after.saturating_sub(before).as_secs_f64() >= Patience::FRAME.idle_cpu * took
+            }
+            _ => true,
+        };
+        if works || waits {
+            self.worked = now;
+        }
+        self.last = (cpu, now);
+        self.count(now.saturating_duration_since(self.worked) >= Self::AFTER);
+    }
+
+    fn count(&mut self, counts: bool) {
+        use std::sync::atomic::Ordering::Relaxed;
+        match (std::mem::replace(&mut self.counts, counts), counts) {
+            (false, true) => IDLE.fetch_add(1, Relaxed),
+            (true, false) => IDLE.fetch_sub(1, Relaxed),
+            _ => 0,
+        };
+    }
+}
+
+impl Drop for Idle {
+    fn drop(&mut self) {
+        self.count(false);
+    }
+}
 
 /// How long a frame's reply is waited for. A slow frame is not cut short
 /// while the plug-in works on it; a runner that waits for something that
@@ -283,6 +349,9 @@ pub enum LayerKind {
     Camera,
     /// A light.
     Light,
+    /// A sound, of which BAE sent no facts (with them it is an AV layer, as in AE): the frame
+    /// is not drawn again when it moves, unless the plug-in asks for the layer.
+    Sound,
 }
 
 /// [`LayerInfo::to_world`] of a layer placed as its comp.
@@ -408,6 +477,10 @@ pub struct FrameContext {
     /// The comp at other times the plug-in asked about before ([`PreRendered::moments_at`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moments: Vec<Moment>,
+    /// All that there is of the input (left, top, right, bottom, in its pixels), where the
+    /// frame has only the part of it that is needed. `None`: the frame has all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all: Option<[i32; 4]>,
 }
 
 /// The layers of the effect's comp and the masks of its layer at another time.
@@ -419,6 +492,53 @@ pub struct Moment {
     pub layers: Vec<CompLayer>,
     /// The masks then ([`FrameContext::masks`]).
     pub masks: Vec<MaskPath>,
+}
+
+/// A comp of the project while nothing of it is drawn, for a plug-in that asks in idle time:
+/// what the script `CompItem.__scene(time, whole, only)` gives, as JSON.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Scene {
+    /// The comp itself.
+    pub comp: CompInfo,
+    /// Comp time, seconds.
+    pub time: f64,
+    /// Its layers, the top one first, or those of them that were asked for: the ones to be
+    /// told whole with all there is of them, the others with what they are.
+    pub layers: Vec<CompLayer>,
+    /// The masks of those that are told whole and have any, by the layer's id.
+    pub masks: Vec<(u32, Vec<SceneMask>)>,
+}
+
+/// The modes of a mask as BAE writes them, in the order of AE's numbers.
+pub const MASK_MODES: [&str; 7] = [
+    "none",
+    "add",
+    "subtract",
+    "intersect",
+    "lighten",
+    "darken",
+    "difference",
+];
+
+/// What a layer's property tree does not say of a mask.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SceneMask {
+    /// Its own name, or the one BAE made up.
+    pub name: String,
+    /// The place in [`MASK_MODES`].
+    pub mode: u8,
+    /// Its other side counts.
+    pub inverted: bool,
+    /// Nobody changes it.
+    pub locked: bool,
+    /// Its tangents are reckoned from its points.
+    pub roto_bezier: bool,
+    /// Of its points for a variable feather.
+    pub linear_falloff: bool,
+    /// Its motion blur: 0 as the layer's, 1 off, 2 on (AEGP_MaskMBlur).
+    pub blur: u8,
+    /// Of its outline in the viewer: red, green, blue.
+    pub color: [f64; 3],
 }
 
 /// What a plug-in is told of a project OCIO manages the colours of.
@@ -465,6 +585,7 @@ impl FrameContext {
             ocio: self.ocio.clone(),
             masks_move: self.masks_move,
             moments: self.moments.clone(),
+            all: self.all,
         }
     }
 }
@@ -880,6 +1001,9 @@ pub struct StreamNode {
     pub text: Option<String>,
     /// Keyframed or driven by an expression.
     pub animated: bool,
+    /// The user switched it off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
     /// Of an effect: which it is, one of [`CompLayer::definitions`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<u64>,
@@ -1020,6 +1144,30 @@ pub struct SourceItem {
     /// Its comment in the Project panel.
     #[serde(default)]
     pub comment: String,
+    /// What footage and solids are made of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footage: Option<Footage>,
+}
+
+/// What footage is made of, and how it is read (AE's Footage suite).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Footage {
+    /// Its file; empty: a solid or a placeholder.
+    pub file: String,
+    /// A solid's colour.
+    pub color: Option<[f64; 3]>,
+    /// Frames a second in the file, and those assumed instead (0: the file's). A still and
+    /// sound have none.
+    pub rates: [f64; 2],
+    /// `straight`, `premultiplied`, `ignore`; empty: it has no alpha.
+    pub alpha: String,
+    /// What is opaque is transparent.
+    pub inverted: bool,
+    /// The colour it is multiplied with.
+    pub matte: [u8; 3],
+    /// How often it plays.
+    pub loops: i32,
 }
 
 /// A layer stream's value (AEGP_LayerStream `which`), its components in
@@ -1374,6 +1522,10 @@ pub struct PluginScript {
     pub source: String,
     /// The step of the user's it is a part of, if the plug-in began one.
     pub step: Option<UndoStep>,
+    /// It takes BAE a moment, and nobody waits for it: the plug-in asks by itself, in idle
+    /// time. While the user drags something or BAE plays, it has to wait.
+    #[serde(default)]
+    pub can_wait: bool,
 }
 
 /// What a plug-in does between AEGP_StartUndoGroup and AEGP_EndUndoGroup.
@@ -1477,6 +1629,8 @@ pub enum Request {
     },
     /// What the plug-ins that stay are told as it changes. No reply.
     Now(Now),
+    /// The user chose this command ([`MenuCommand::id`]) of a plug-in that stays. No reply.
+    Command(i32),
     /// What the script a plug-in asked to run (a [`Reply::Script`]) gave: its
     /// result as text, or its error.
     ScriptDone {
@@ -1554,6 +1708,8 @@ pub enum Reply {
     Asks(Asked),
     /// [`Request::Stay`].
     Stays(Stays),
+    /// The commands in the menus of a plug-in that stays, when they are others. No answer.
+    Commands(Vec<MenuCommand>),
     /// On Windows: this window of the plug-in's (an HWND) is to come before BAE's, which
     /// only the program in front may do. No answer.
     InFront(usize),
@@ -2409,12 +2565,7 @@ impl Runner {
             match self.message(until, &mut watch)? {
                 Some(message) => return self.reply(message),
                 None if waits(&self.windows) => {}
-                None => {
-                    return Err(self.stop(format!(
-                        "the plug-in did not answer within {} s and was stopped",
-                        timeout.as_secs()
-                    )));
-                }
+                None => return Err(self.not_answering(timeout)),
             }
         }
     }
@@ -2546,10 +2697,38 @@ impl Runner {
         self.receive_frame()
     }
 
-    /// [`Self::exchange`] for what loads the plug-in, which may wait for the user.
+    /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
+    /// does nothing meanwhile is among [`doing_nothing`].
     fn loads(&mut self, request: &Request) -> Result<Reply, RunnerError> {
         self.send(request)?;
-        self.receive_while(self.load_timeout, crate::windows::Open::any)
+        let timeout = self.load_timeout;
+        let mut until = std::time::Instant::now() + timeout;
+        let mut watch = Watch::default();
+        let mut idle = Idle::new(self.cpu.and_then(|f| f(&self.child)));
+        loop {
+            let look = std::time::Instant::now() + Idle::EVERY;
+            if let Some(message) = self.message(until.min(look), &mut watch)? {
+                return self.reply(message);
+            }
+            let waits = self.windows.any();
+            if std::time::Instant::now() >= until {
+                if !waits {
+                    return Err(self.not_answering(timeout));
+                }
+                until += timeout;
+            }
+            // (Of those that wait for the user BAE knows.)
+            let cpu = self.cpu.and_then(|f| f(&self.child));
+            idle.look(cpu, waits, std::time::Instant::now());
+        }
+    }
+
+    /// Stops the runner, whose plug-in did not answer for `timeout`.
+    fn not_answering(&mut self, timeout: Duration) -> RunnerError {
+        self.stop(format!(
+            "the plug-in did not answer within {} s and was stopped",
+            timeout.as_secs()
+        ))
     }
 
     /// Every effect of a plug-in file.
@@ -3005,6 +3184,42 @@ pub(crate) fn layer_of(id: u32) -> CompLayer {
         nested: None,
         keys: None,
         definitions: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+
+    /// A plug-in counts as doing nothing after three seconds without work, until it works
+    /// again, has a window open for the user, or is done.
+    #[test]
+    fn a_plug_in_that_waits_for_nothing_is_counted() {
+        let mut idle = Idle::new(Some(Duration::ZERO));
+        let begin = idle.worked;
+        let ms = Duration::from_millis;
+        let look = |idle: &mut Idle, at: u64, cpu: Option<u64>, waits| {
+            idle.look(cpu.map(ms), waits, begin + ms(at));
+            idle.counts
+        };
+        // It works, then it stands still.
+        assert!(!look(&mut idle, 500, Some(400), false));
+        assert!(!look(&mut idle, 3000, Some(401), false));
+        assert!(look(&mut idle, 3500, Some(401), false));
+        assert_eq!(doing_nothing(), 1);
+        assert!(look(&mut idle, 9000, Some(402), false));
+        assert!(!look(&mut idle, 9500, Some(700), false));
+        assert_eq!(doing_nothing(), 0);
+        // The user is asked something; then it stands still.
+        assert!(!look(&mut idle, 20_000, Some(700), true));
+        assert!(look(&mut idle, 23_000, Some(700), false));
+        // Of one whose CPU time is not known nothing is said.
+        assert!(!look(&mut idle, 40_000, None, false));
+        assert!(!look(&mut idle, 50_000, None, false));
+        assert!(!look(&mut idle, 50_500, Some(700), false));
+        assert!(look(&mut idle, 60_000, Some(700), false));
+        drop(idle);
+        assert_eq!(doing_nothing(), 0);
     }
 }
 

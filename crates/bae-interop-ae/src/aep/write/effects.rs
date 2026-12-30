@@ -840,6 +840,21 @@ impl Chunks {
         // written as a name of its own: AE 26.2.1 in Chinese turns off
         // `effect("Slider Control")(1)` when it shows 滑块控制.
         let name = name(effect);
+        // One may call it as BAE shows it in Chinese, whose project has the English name.
+        let shown = (!defs.is_quoted(name))
+            .then(|| {
+                let names = defs.default_names(mn);
+                let number = names.iter().find_map(|kind| {
+                    let number = name.strip_prefix(kind.as_str())?;
+                    let digits = number.strip_prefix(' ').unwrap_or(number);
+                    let second = digits.len() < number.len() && digits.parse::<u32>().is_ok();
+                    (number.is_empty() || second).then_some(number)
+                })?;
+                let mut shown = names.iter().map(|kind| format!("{kind}{number}"));
+                shown.find(|n| defs.is_quoted(n))
+            })
+            .flatten();
+        let name = shown.as_deref().unwrap_or(name);
         let renamed = defs.is_quoted(name)
             || def.as_ref().is_none_or(|d| d.name != name)
                 && !defs.default_names(mn).iter().any(|n| n == name);
@@ -933,7 +948,11 @@ impl Chunks {
                 {
                     let starts = p.def.map_or(0, |p| p.flags.default_ref);
                     let (tag, id) = match (p.kind, value) {
-                        (LAYER, Some(Value::PrimRef(r))) => (b"tdpi", layer_id(r.as_str())),
+                        // (One that is gone: where it starts, as AE has it.)
+                        (LAYER, Some(Value::PrimRef(r))) => {
+                            let own = (starts == OWN_LAYER).then_some(layer);
+                            (b"tdpi", layer_id(r.as_str()).or(own))
+                        }
                         (LAYER, _) if p.attr.is_none() && starts == OWN_LAYER => {
                             (b"tdpi", Some(layer))
                         }
@@ -1295,7 +1314,7 @@ mod tests {
     /// AE starts it on one (Stroke's Path: the first); one that has a mask is
     /// written with that mask's id, one left at AE's start is left out. A layer
     /// is always written, as in AE's own files: the effect's own too, which a
-    /// parameter nobody touched starts on.
+    /// parameter nobody touched starts on, and one whose layer is gone.
     #[test]
     fn references_are_written_where_ae_would_start_elsewhere() {
         use crate::aep::{Chunk, Fields, parse_chunks};
@@ -1318,6 +1337,8 @@ mod tests {
                 on(4, "Map", ParamKind::Layer, OWN_LAYER),
                 on(5, "Other Map", ParamKind::Layer, OWN_LAYER),
                 on(6, "No Map", ParamKind::Layer, 0),
+                on(7, "Gone Map", ParamKind::Layer, OWN_LAYER),
+                on(8, "Gone Other", ParamKind::Layer, 0),
             ],
             thread_safe: true,
             gpu: false,
@@ -1337,6 +1358,12 @@ mod tests {
             "param:0002".into(),
             AttrSpec::with_value(Value::PrimRef(second)),
         );
+        // Two that had a layer which is gone.
+        let gone = PrimPath::new("/comps/C/layers/M").unwrap();
+        for id in ["param:0007", "param:0008"] {
+            let gone = Value::PrimRef(gone.clone());
+            effect.attrs.insert(id.into(), AttrSpec::with_value(gone));
+        }
         // None, chosen in its menu.
         effect.attrs.insert(
             "param:0005".into(),
@@ -1410,6 +1437,8 @@ mod tests {
                 ("X Along Path-0004".to_owned(), Some(1)),
                 ("X Along Path-0005".to_owned(), Some(0)),
                 ("X Along Path-0006".to_owned(), Some(0)),
+                ("X Along Path-0007".to_owned(), Some(1)),
+                ("X Along Path-0008".to_owned(), Some(0)),
             ]
         );
     }

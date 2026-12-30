@@ -365,6 +365,16 @@ pub trait RenameFollower: Send + Sync {
 
     /// Whether the expression of an attribute has an error.
     fn fails(&self, stage: &crate::Stage, path: &PrimPath, attr: &str) -> bool;
+
+    /// What `attr.set` writes besides, before anything is written: values of an effect that AE
+    /// sets by itself with this one.
+    fn along(
+        &self,
+        stage: &crate::Stage,
+        path: &PrimPath,
+        attr: &str,
+        value: &Value,
+    ) -> Vec<(String, Value)>;
 }
 
 static RENAME_FOLLOWER: std::sync::RwLock<Option<std::sync::Arc<dyn RenameFollower>>> =
@@ -381,7 +391,7 @@ pub(crate) fn rename_follower() -> Option<std::sync::Arc<dyn RenameFollower>> {
 }
 
 /// A prim's name as expressions see it: its `name`, else its path name.
-fn shown_name(tx: &Transaction<'_>, path: &PrimPath) -> String {
+pub fn shown_name(tx: &Transaction<'_>, path: &PrimPath) -> String {
     tx.stage()
         .prim(path)
         .and_then(|v| v.value("name").and_then(Value::as_str).map(str::to_owned))
@@ -389,8 +399,9 @@ fn shown_name(tx: &Transaction<'_>, path: &PrimPath) -> String {
         .unwrap_or_else(|| path.name().to_owned())
 }
 
-/// `path`, called `old` until now, is called `new`: what follows that.
-fn renamed(
+/// `path`, called `old` until now, is called `new`: what follows that. Commands that rename
+/// call it by themselves; for one that puts a name back in another way (a rollback).
+pub fn renamed(
     tx: &mut Transaction<'_>,
     path: &PrimPath,
     old: &str,
@@ -428,12 +439,20 @@ impl Command for SetAttr {
             (Value::String(new), true) => Some((shown_name(tx, &p.path), new.clone())),
             _ => None,
         };
+        let along = match rename_follower() {
+            Some(f) if p.attr.starts_with("param:") => {
+                f.along(tx.stage(), &p.path, &p.attr, &p.value)
+            }
+            _ => Vec::new(),
+        };
         tx.ensure_spec(&p.path)?;
-        tx.apply(Op::SetValue {
-            path: p.path.clone(),
-            attr: p.attr.clone(),
-            value: Some(p.value),
-        })?;
+        for (attr, value) in std::iter::once((p.attr.clone(), p.value)).chain(along) {
+            tx.apply(Op::SetValue {
+                path: p.path.clone(),
+                attr,
+                value: Some(value),
+            })?;
+        }
         let shown = tx.stage().prim(&p.path);
         let keyframes = shown.and_then(|v| Some(v.attr(&p.attr)?.keyframes.len()));
         if let Some(keyframes) = keyframes.filter(|n| *n > 0) {

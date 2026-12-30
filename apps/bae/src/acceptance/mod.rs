@@ -25,6 +25,7 @@ mod activity_log;
 mod ae_import;
 mod ae_moves;
 mod ae_pictures;
+mod aex_commands;
 mod aex_examiner;
 mod another_project;
 mod appearance_colors;
@@ -841,7 +842,7 @@ pub(crate) fn native_menu(h: &mut Ui, registry_id: &str, clipboard: &str) -> boo
     let focused = h.ctx.text_edit_focused();
     let item = h.state().menu_item(registry_id);
     let id = item.invocation.id.clone();
-    let text = focused && menu::TEXT_EDIT_ACTIONS.contains(&id.as_str());
+    let text = focused && menu::field_takes(&id, bae_ui::keymap::repeats_lines(&h.ctx));
     // `AppMenu::sync` keeps these enabled while a text field has the keyboard.
     if !item.enabled && !text {
         return false;
@@ -1252,7 +1253,7 @@ pub(crate) fn in_child_at(test: &str, env: &[(&str, &str)], cwd: Option<&Path>) 
     for (k, v) in env {
         command.env(k, v);
     }
-    let output = output_within(&mut command, std::time::Duration::from_secs(600));
+    let output = output_within(&mut command, child_limit());
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -1260,6 +1261,14 @@ pub(crate) fn in_child_at(test: &str, env: &[(&str, &str)], cwd: Option<&Path>) 
         "child test {test} failed:\n{stdout}\n{stderr}"
     );
     false
+}
+
+/// How long a child may take: ten minutes where eight threads run at once, longer in
+/// proportion on a smaller machine. (On GitHub's Intel Mac, four slow cores, the four
+/// parts of the menu's test needed more than ten.)
+fn child_limit() -> std::time::Duration {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get() as u64);
+    std::time::Duration::from_secs(600 * 8 / threads.clamp(2, 8))
 }
 
 /// `Command::output` (stdin closed, output captured) that fails the test, and

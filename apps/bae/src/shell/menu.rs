@@ -59,6 +59,16 @@ pub const TEXT_EDIT_ACTIONS: &[&str] = &[
     "motion.select_all",
 ];
 
+/// Edit ▸ Duplicate: its key is the field's where a field repeats lines
+/// ([`bae_ui::keymap::repeats_lines`]).
+pub const DUPLICATE: &str = "motion.edit.duplicate";
+
+/// Whether the focused text field gets the command `id` of the menu (`lines`: it
+/// repeats its line on Ctrl/Cmd+D).
+pub fn field_takes(id: &str, lines: bool) -> bool {
+    TEXT_EDIT_ACTIONS.contains(&id) || (lines && id == DUPLICATE)
+}
+
 /// Whether a native menu command `id` runs now. A text field with the
 /// keyboard (`text_focused`) gets [`TEXT_EDIT_ACTIONS`] also while a modal
 /// dialog is open (a hub's token pasted into the hub dialog, a name into
@@ -69,7 +79,7 @@ pub fn native_menu_runs(id: &str, text_focused: bool, accepts: impl FnOnce() -> 
     (text_focused && TEXT_EDIT_ACTIONS.contains(&id)) || accepts()
 }
 
-/// The input a focused text field gets for a [`TEXT_EDIT_ACTIONS`] command
+/// The input a focused text field gets for a command it takes ([`field_takes`])
 /// (`clipboard`: the text Paste pastes).
 pub fn text_edit_event(id: &str, clipboard: impl FnOnce() -> String) -> egui::Event {
     let key = |key: egui::Key, shift: bool| egui::Event::Key {
@@ -88,6 +98,7 @@ pub fn text_edit_event(id: &str, clipboard: impl FnOnce() -> String) -> egui::Ev
         "edit.cut" => egui::Event::Cut,
         "edit.copy" => egui::Event::Copy,
         "edit.paste" => egui::Event::Paste(clipboard()),
+        DUPLICATE => key(egui::Key::D, false),
         _ => key(egui::Key::A, false),
     }
 }

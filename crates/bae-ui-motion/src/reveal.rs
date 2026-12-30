@@ -663,7 +663,18 @@ pub(crate) fn toggle_keys(
         return false;
     };
     here.retain(|(_, has)| *has == remove);
-    let keys: Vec<KeyRef> = here.into_iter().map(|(key, _)| key).collect();
+    let mut edits = Vec::new();
+    let mut keys: Vec<KeyRef> = here.into_iter().map(|(key, _)| key).collect();
+    if !remove {
+        // (What has no value here gets no keyframe.)
+        keys.retain(|k| {
+            let value = query::sample_attr(stage, &k.path, &k.attr, k.time);
+            edits.extend((value.as_ref()).map(
+                |value| json!({"path": k.path, "attr": k.attr, "time": k.time, "value": value}),
+            ));
+            value.is_some()
+        });
+    }
     s.selected_props = keys
         .iter()
         .map(|k| (k.path.clone(), k.attr.clone()))
@@ -671,16 +682,7 @@ pub(crate) fn toggle_keys(
     cx.one_step_named("Toggle Keyframes", |cx| {
         if remove {
             cx.invoke_with("key.delete", json!({ "keys": keys }));
-            return;
-        }
-        let edits: Vec<_> = keys
-            .iter()
-            .filter_map(|k| {
-                let value = query::sample_attr(stage, &k.path, &k.attr, k.time)?;
-                Some(json!({"path": k.path, "attr": k.attr, "time": k.time, "value": value}))
-            })
-            .collect();
-        if !edits.is_empty() {
+        } else if !edits.is_empty() {
             cx.invoke_with("attr.set_many", json!({"edits": edits, "auto_key": true}));
         }
     });
@@ -721,6 +723,30 @@ pub(crate) fn edit_expression(stage: &Stage, s: &mut Session, path: &PrimPath, a
     }
     s.open_groups.push(layer.to_string());
     s.open_groups.append(&mut above);
+}
+
+/// Enable Time Remapping: the Timeline lists Time Remap. A closed layer opens on it alone, it
+/// joins what a key has listed, and a layer twirled open, which lists all it has, stays as it
+/// is (AE 26.2.1).
+pub(crate) fn time_remap(stage: &Stage, s: &mut Session, layers: &[PrimPath]) {
+    const ATTR: &str = "time_remap";
+    for layer in layers {
+        let item = (layer.clone(), ATTR.to_owned());
+        if let Some(hidden) = s.hidden_rows.get_mut(layer) {
+            hidden.remove(&hidden_key(layer, &item));
+        }
+        let Some(now) = s.reveal.get(layer).cloned() else {
+            if !s.twirled.contains(layer) {
+                let alone = Reveal::Attrs(vec![item.1]);
+                s.reveal.insert(layer.clone(), alone);
+            }
+            continue;
+        };
+        let list = items_in(stage, layer, &props::layer_tree(stage, layer), &now);
+        let others = besides(s, layer).to_vec();
+        let next = joined(&now, list, vec![item], ATTR);
+        relist(s, layer, next, others);
+    }
 }
 
 /// The ids of the groups that lead to a property; false where it is not listed.

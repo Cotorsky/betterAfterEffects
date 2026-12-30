@@ -51,6 +51,8 @@ mod seen;
 pub(crate) mod system_color;
 mod upkeep;
 #[cfg(windows)]
+mod win_close;
+#[cfg(windows)]
 mod win_dpi;
 #[cfg(windows)]
 mod win_import;
@@ -110,6 +112,8 @@ pub(crate) const GPU_GONE_NOT_KEPT: &str = "The graphics driver stopped, and BAE
 pub(crate) const GPU_GONE: &str = "The graphics driver stopped, and BAE has to end.";
 /// BAE does not start.
 pub(crate) const NO_CARD: &str = "BAE found no graphics card it can use and cannot start. Update the graphics driver, or restart the computer.";
+/// Windows' software card is old, and draws most layer styles wrong (`bae_gpu::software_card`).
+pub(crate) const STYLES_LACK: &str = "No graphics card: some layer styles are not drawn.";
 /// Other programs have the graphics card's memory, and BAE gave some back for them.
 pub(crate) const CROWDED_NOTICE: &str = "Other programs have {others} of the graphics card's {total} of memory. BAE takes less for now and is slower.";
 /// The same, where the program that has most is known.
@@ -811,6 +815,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         editing_told: crate::collab::EditingTold::default(),
         editing_notice_at: None,
         lower_level_offered: false,
+        styles_lack_told: false,
         step_notice: Default::default(),
         plugin_failures: Default::default(),
         dismissed_plugin_waits: Default::default(),
@@ -1034,6 +1039,8 @@ struct Shell {
     editing_notice_at: Option<Instant>,
     /// The notice of too little graphics memory offered a lower performance level.
     lower_level_offered: bool,
+    /// The user was told that some layer styles are not drawn ([`STYLES_LACK`]).
+    styles_lack_told: bool,
     /// What of the last thing the user did could not be done.
     step_notice: ui::step_notice::StepNotice,
     /// Plug-ins that could not be loaded and the user has not looked at.
@@ -1368,7 +1375,8 @@ impl Shell {
         pointer_size::read();
         // Floating panels: OS windows of their own (`floating`), or drawn in
         // the main window.
-        let native_floating = floating::enabled() && self.smoke.is_none();
+        let native_floating = self.smoke.is_none()
+            && floating::enabled(&self.prefs.current(), window.available_monitors().count());
         egui_ctx.set_embed_viewports(!native_floating);
         if native_floating {
             floating::Floats::install(&self.floats);
@@ -3246,6 +3254,12 @@ impl Shell {
                 tr("“{layer}” has too many shapes to be drawn: it is missing in the picture.");
             self.set_notice(text.replace("{layer}", &name));
         }
+        // (Said once: it is so for as long as this computer has no graphics card.)
+        if bae_render::effect::styles_lacked()
+            && !std::mem::replace(&mut self.styles_lack_told, true)
+        {
+            self.set_notice(tr(STYLES_LACK).to_owned());
+        }
     }
 
     /// Named versions or branches of the open project that cannot be read
@@ -3394,6 +3408,42 @@ impl Shell {
                 }
             }
         }
+    }
+
+    /// The main window was asked to close: a floating panel drawn in it goes instead, where that
+    /// one is meant ([`win_close`]); whether one was.
+    #[cfg(windows)]
+    fn close_floating_panel(&mut self) -> bool {
+        let Some(view) = &self.view else {
+            return false;
+        };
+        if view.native || self.workspace.modal_open(self.app.resources()) {
+            return false;
+        }
+        let Some(by) = dialogs::hwnd(&view.window).and_then(win_close::meant) else {
+            return false;
+        };
+        let at = pointer_over(&view.window).map(|at| at / view.egui_ctx.zoom_factor());
+        let dock = self.workspace.dock_mut();
+        let under = at.and_then(|at| dock.floating_at(&view.egui_ctx, at));
+        // (A click in an extension's page is not heard by the dock.)
+        let worked_in = dock.floating_with(self.cep.with_keyboard());
+        let floating = match by {
+            win_close::By::Key => worked_in.or(under),
+            win_close::By::Pointer => under.or(worked_in),
+        };
+        tracing::info!(
+            ?by,
+            ?under,
+            ?worked_in,
+            "the main window was asked to close"
+        );
+        let Some(floating) = floating else {
+            return false;
+        };
+        dock.close_floating(floating);
+        view.window.request_redraw();
+        true
     }
 
     /// Runs the invocations collected since the last call: edits first, file
@@ -3579,15 +3629,35 @@ impl Shell {
         let facts = active
             .as_ref()
             .and_then(|c| bae_render::eval::comp_facts(self.document.stage(), c));
+        let front = (self.view.as_ref()).is_some_and(|v| v.window.has_focus())
+            || self.floats.borrow().any_focused()
+            || bae_platform::process::is_in_front();
         if self.smoke.is_none()
-            && let Some(view) = &self.view
+            && self.view.is_some()
             && let Some(owner) = self.owner_window()
         {
-            let front = view.window.has_focus()
-                || self.floats.borrow().any_focused()
-                || bae_platform::process::is_in_front();
-            bae_aex::stay::tell(owner, front, facts.as_ref(), stamp);
+            let selected = || {
+                use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+                let mut hash = DefaultHasher::new();
+                if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
+                    let s = session.lock();
+                    (&s.selected_layers, &s.selected_props, &s.selected_groups).hash(&mut hash);
+                    (&s.selected_effects, &s.selected_items).hash(&mut hash);
+                }
+                hash.finish()
+            };
+            bae_aex::stay::tell(owner, front, facts.as_ref(), stamp, selected);
+            if let Some(menu) = self.app.get_registry::<bae_ui::MenuItemSpec>() {
+                let owner = bae_app::Owner::plugin("bae-aex");
+                bae_ui_motion::plugin_menus::refresh(&menu, &owner);
+            }
         }
+        let plays = (self.app.resource::<bae_ui_motion::SharedSession>())
+            .is_some_and(|s| s.lock().is_playing());
+        let drags =
+            (self.view.as_ref()).is_some_and(|v| v.egui_ctx.input(|i| i.pointer.any_down()));
+        // (Who is at a window of a plug-in's while BAE plays would wait there.)
+        bae_aex::effect::scripts::set_busy(drags || plays && front);
         let mut changed = false;
         bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, asked| {
             let mut source = asked.source.clone();
@@ -3815,8 +3885,13 @@ impl Shell {
                 bae_cep::bridge::eval_result(Ok(&report.result))
             }
             report => {
-                if let Some(error) = report.and_then(|r| r.error) {
-                    tracing::info!("CEP panel {}: {error}", loaded.extension.id);
+                if let Some(error) = report.and_then(said_where) {
+                    // (What the page asked for: the functions are the host script's.)
+                    let asked: String = code.chars().take(120).collect();
+                    tracing::info!(
+                        "CEP panel {}: {error}, asked for {asked}",
+                        loaded.extension.id
+                    );
                 }
                 bae_cep::bridge::eval_result(Err(()))
             }
@@ -3851,7 +3926,7 @@ impl Shell {
             let (_, output) = self.document.run_with_output(&inv);
             if let Some(error) = serde_json::from_value::<bae_script::ScriptReport>(output)
                 .ok()
-                .and_then(|r| r.error)
+                .and_then(said_where)
             {
                 tracing::warn!("CEP panel {}: host script: {error}", loaded.extension.id);
             }
@@ -4328,7 +4403,7 @@ impl Shell {
         if native_floating {
             carry_drag(view, &self.floats, self.pressed_in, &mut input);
             let mut floats = self.floats.borrow_mut();
-            floats.begin(&view.viewport_info, input.time);
+            floats.begin(&view.egui_ctx, &view.viewport_info, input.time);
             input.viewports.extend(floats.infos());
             drop(floats);
             // A panel being dragged between windows: where the pointer is on
@@ -4339,7 +4414,11 @@ impl Shell {
             bae_ui::dock::set_pointer(&view.egui_ctx, pointer);
             bae_ui::dock::set_screens(
                 &view.egui_ctx,
-                screens(event_loop, view.egui_ctx.zoom_factor()),
+                screens(
+                    event_loop,
+                    view.window.scale_factor(),
+                    view.egui_ctx.zoom_factor(),
+                ),
             );
         }
         #[cfg(target_os = "macos")]
@@ -4397,6 +4476,9 @@ impl Shell {
             }
             if let Some(path) = opening {
                 project_read::progress(ui.ctx(), path);
+            }
+            if native_floating {
+                bae_ui::color_picker::aim_in_window(ui.ctx());
             }
         });
         self.ui_passes += 1;
@@ -4489,19 +4571,7 @@ impl Shell {
         let mut close_requested = false;
         // Screenshots the UI asked for (the color picker's eyedropper): the
         // frame is drawn a second time offscreen and read back below.
-        let screenshots: Vec<egui::UserData> = output
-            .viewport_output
-            .get(&egui::ViewportId::ROOT)
-            .map(|root| {
-                root.commands
-                    .iter()
-                    .filter_map(|c| match c {
-                        egui::ViewportCommand::Screenshot(u) => Some(u.clone()),
-                        _ => None,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let screenshots = screenshots_asked(&output.viewport_output, egui::ViewportId::ROOT);
         let screenshot_shapes = (!screenshots.is_empty()).then(|| output.shapes.clone());
         if let Some(root) = output.viewport_output.get(&egui::ViewportId::ROOT) {
             let cancel = root
@@ -4567,6 +4637,15 @@ impl Shell {
             );
         }
 
+        // The same of floating windows: what each shows and who asked.
+        let float_screenshots: Vec<_> = float_frames
+            .iter()
+            .filter_map(|(id, shapes, ppp)| {
+                let asked = screenshots_asked(&output.viewport_output, *id);
+                (!asked.is_empty()).then(|| (*id, shapes.clone(), *ppp, asked))
+            })
+            .collect();
+
         // (A new one may be on another display.)
         follow_displays(view, &self.floats.borrow());
         if let Some(registry) = registry.as_deref() {
@@ -4587,6 +4666,17 @@ impl Shell {
             shapes: output.shapes,
             textures_delta: main_textures,
             pixels_per_point: output.pixels_per_point,
+        };
+        // Set: the panels that are open, where the page of a closed one is still seen.
+        #[cfg(any(target_os = "macos", windows))]
+        let page_closed = if self.cep.is_idle() {
+            None
+        } else {
+            let mut open = self.workspace.open_panels();
+            if let Some(frame) = self.app.resource::<Arc<crate::cep::Frame>>() {
+                open.extend(frame.modal_panel());
+            }
+            self.cep.any_closed(&open).then_some(open)
         };
         let session = self.app.resource::<bae_ui_motion::SharedSession>();
         let (width, height) = view.surface.size();
@@ -4620,6 +4710,12 @@ impl Shell {
                 );
                 view.window.pre_present_notify();
                 let suboptimal = frame.is_suboptimal();
+                // The page goes as the frame comes: that one is ready first.
+                #[cfg(any(target_os = "macos", windows))]
+                if let Some(open) = page_closed {
+                    let _ = view.gpu.wait_idle_at_most(Duration::from_millis(250));
+                    self.cep.hide_closed(&open);
+                }
                 frame.present();
                 drew = before.elapsed();
                 if let Some(session) = session {
@@ -4703,15 +4799,16 @@ impl Shell {
         {
             let ppp = output.pixels_per_point;
             if let Some(image) = screenshot(view, shapes, [width, height], ppp, background) {
-                let image = Arc::new(image);
-                for user_data in screenshots {
-                    view.screenshots.push(egui::Event::Screenshot {
-                        viewport_id: egui::ViewportId::ROOT,
-                        user_data,
-                        image: image.clone(),
-                    });
-                }
-                view.window.request_redraw();
+                answer_screenshots(view, egui::ViewportId::ROOT, screenshots, image);
+            }
+        }
+        for (id, shapes, ppp, asked) in float_screenshots {
+            let size = (self.floats.borrow_mut().get_mut(id)).map(|f| f.surface.size());
+            if let Some((width, height)) = size
+                && !device_lost
+                && let Some(image) = screenshot(view, shapes, [width, height], ppp, background)
+            {
+                answer_screenshots(view, id, asked, image);
             }
         }
 
@@ -5170,11 +5267,13 @@ fn feed_event(
 }
 
 /// The screens' areas in points, on the global desktop
-/// (`bae_ui::dock::set_screens`).
-fn screens(event_loop: &ActiveEventLoop, zoom: f32) -> Vec<egui::Rect> {
+/// (`bae_ui::dock::set_screens`); on Windows in those of the main window, whose
+/// scale is `main` (`floating::desktop_unit`).
+fn screens(event_loop: &ActiveEventLoop, main: f64, zoom: f32) -> Vec<egui::Rect> {
+    let scale = |own| if cfg!(windows) { main } else { own };
     event_loop
         .available_monitors()
-        .map(|m| screen_rect(m.position(), m.size(), m.scale_factor(), zoom))
+        .map(|m| screen_rect(m.position(), m.size(), scale(m.scale_factor()), zoom))
         .collect()
 }
 
@@ -5222,6 +5321,38 @@ fn control_click_as_secondary(events: &mut [egui::Event], down: &mut bool) {
 /// Shows `path` in Finder / Explorer (Reveal Preferences).
 fn reveal(path: &std::path::Path) {
     bae_platform::reveal(path);
+}
+
+/// Who asked for a picture of the window `id` in this frame.
+fn screenshots_asked(
+    outputs: &egui::OrderedViewportIdMap<egui::ViewportOutput>,
+    id: egui::ViewportId,
+) -> Vec<egui::UserData> {
+    let commands = outputs.get(&id).into_iter().flat_map(|v| &v.commands);
+    commands
+        .filter_map(|c| match c {
+            egui::ViewportCommand::Screenshot(u) => Some(u.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Gives the picture of the window `id` to those who asked, with the main window's next input.
+fn answer_screenshots(
+    view: &mut WindowView,
+    id: egui::ViewportId,
+    asked: Vec<egui::UserData>,
+    image: egui::ColorImage,
+) {
+    let image = Arc::new(image);
+    for user_data in asked {
+        view.screenshots.push(egui::Event::Screenshot {
+            viewport_id: id,
+            user_data,
+            image: image.clone(),
+        });
+    }
+    view.window.request_redraw();
 }
 
 /// Draws `shapes` (this frame's UI, textures already uploaded) offscreen and
@@ -5282,6 +5413,16 @@ fn double_click_time() -> f64 {
         }
     }
     0.5
+}
+
+/// The error of an extension's script as the log has it: with the line it was in.
+#[cfg(any(target_os = "macos", windows))]
+fn said_where(report: bae_script::ScriptReport) -> Option<String> {
+    let error = report.error?;
+    Some(match report.error_at {
+        Some(at) => format!("{error} ({at})"),
+        None => error,
+    })
 }
 
 /// How far apart (physical pixels, either way) the clicks of a double-click
@@ -5549,6 +5690,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 view.window.request_redraw();
             }
             WindowEvent::CloseRequested => {
+                #[cfg(windows)]
+                if self.close_floating_panel() {
+                    return;
+                }
                 // Through the dispatch: unsaved changes are asked about first.
                 self.pending.push(Invocation::new(ids::QUIT));
             }
@@ -5686,8 +5831,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                 let floats = self.floats.clone();
                 let mut floats = floats.borrow_mut();
                 let typing_float = floats.focused().filter(|f| f.typing);
-                if menu::TEXT_EDIT_ACTIONS.contains(&inv.id.as_str())
-                    && let Some(view) = self.view.as_mut()
+                if let Some(view) = self.view.as_mut()
+                    && menu::field_takes(&inv.id, bae_ui::keymap::repeats_lines(&view.egui_ctx))
                     && (view.egui_ctx.text_edit_focused() || typing_float.is_some())
                 {
                     let event = menu::text_edit_event(&inv.id, || {

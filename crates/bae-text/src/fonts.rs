@@ -56,6 +56,16 @@ pub struct FontInstance {
     pub prefix: String,
 }
 
+impl FontFace {
+    /// Whether the font counts its weight from 1, the regular one (Apple's first
+    /// variable fonts: Skia, 0.48 to 3.2), not from 100 to 900 as all others.
+    pub(crate) fn weight_from_one(&self) -> bool {
+        let own = self.instance.iter().flat_map(|i| &i.variation);
+        own.clone()
+            .any(|(tag, value)| tag == b"wght" && *value < 10.)
+    }
+}
+
 impl FontInstance {
     /// The style in `name` (`2.500wght_1.100wdth`) when that is the font with
     /// its axes set by hand.
@@ -280,6 +290,20 @@ pub fn ask_fonts<T>(ask: impl Fn(&mut FontSystem) -> Option<T>) -> Option<T> {
     }
     wait_for_fonts();
     now()
+}
+
+/// What is to be said of the axis `tag` of the installed font `font` where it is animated
+/// ([`bae_model::font_axis`]), and where that font is on it.
+pub fn place_on_axis(font: &str, tag: &str) -> Option<(bae_model::font_axis::Axis, f64)> {
+    let (axis, at) = ask_fonts(|fonts| fonts.place_on_axis(font, tag))?;
+    let said = bae_model::font_axis::Axis {
+        min: f64::from(axis.min),
+        max: f64::from(axis.max),
+        name: axis.name,
+        title: String::new(),
+        slot: 0,
+    };
+    Some((said, f64::from(at)))
 }
 
 /// Has whoever reads the names of the fonts wait as long as it is there (tests).
@@ -1042,6 +1066,21 @@ impl FontSystem {
         })
     }
 
+    /// Where in `text` the characters are that `face` has no glyph for.
+    pub(crate) fn lacked(&mut self, face: &FontFace, text: &str) -> Vec<std::ops::Range<usize>> {
+        let file = self.file_of(face);
+        let font = file
+            .as_ref()
+            .and_then(|(info, data)| skrifa::FontRef::from_index(data.as_ref(), info.index()).ok());
+        let Some(map) = font.map(|font| font.charmap()) else {
+            return Vec::new();
+        };
+        text.char_indices()
+            .filter(|(_, c)| !c.is_control() && !c.is_whitespace() && map.map(*c).is_none())
+            .map(|(at, c)| at..at + c.len_utf8())
+            .collect()
+    }
+
     /// The PostScript name of the installed face `name` stands for: `name`
     /// itself when a face has it, a family's regular face for the family's
     /// name (`Arial` is `ArialMT`). It is what a `TextDocument` stores, and
@@ -1216,6 +1255,18 @@ impl FontSystem {
             return Vec::new();
         };
         axes_of(&f)
+    }
+
+    /// The axis `tag` of the font `name`, and where that font is on it.
+    fn place_on_axis(&mut self, name: &str, tag: &str) -> Option<(FontAxis, f32)> {
+        let axis = self.axes(name).into_iter().find(|axis| axis.tag == tag)?;
+        let FontMatch::Found(face) = self.resolve(name) else {
+            return None;
+        };
+        let place = face.instance.iter().flat_map(|i| &i.variation);
+        let at = place.into_iter().find(|(t, _)| t == tag.as_bytes());
+        let at = at.map_or(axis.default, |(_, at)| *at);
+        Some((axis, at))
     }
 
     /// The faces of `families`. (Of two with one name, the first.)

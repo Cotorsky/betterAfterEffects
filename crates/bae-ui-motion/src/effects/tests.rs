@@ -928,13 +928,25 @@ fn a_color_picked_for_color_neutralizer_sets_its_sliders() {
     assert!(super::picked_colors(&fx.stage, before, &|_| at).is_empty());
 }
 
+/// A parameter's own value as an earlier version left it in a project: nothing goes along.
+fn set_itself(fx: &mut Fx, effect: &PrimPath, id: u32, value: Value) {
+    let op = bae_model::Op::SetValue {
+        path: effect.clone(),
+        attr: bae_model::effect::param_attr(id),
+        value: Some(value),
+    };
+    let author = fx.author.clone();
+    fx.stage
+        .transact(&author, "old", |tx| tx.apply(op))
+        .unwrap();
+}
+
 /// Selective Color's four sliders show and edit the colour group its menu
 /// selects, as in AE: choosing another group, or setting a slider back to 0,
 /// loses nothing of any. What the sliders hold themselves (projects of 0.2.2)
 /// goes to their group first; a group's keyframes stay.
 #[test]
 fn selective_colors_sliders_are_the_selected_groups() {
-    use super::controls::{GroupEdit, group_edit};
     use bae_model::Time;
     use bae_model::effect::param_attr;
     const NAME: &str = "ADBE SelectiveColor";
@@ -946,26 +958,14 @@ fn selective_colors_sliders_are_the_selected_groups() {
         let default = if id == MENU { 1.0 } else { 0.0 };
         v.and_then(|v| v.as_f64()).unwrap_or(default)
     };
-    let keyed = |fx: &Fx, effect: &PrimPath, id: u32| {
-        let spec = bae_motion::query::attr_spec(&fx.stage, effect, &param_attr(id));
-        spec.is_some_and(|s| s.is_animated() || s.expression.is_some())
-    };
     // An edit in Effect Controls.
+    let def = bae_effects::get(NAME).unwrap().registered_def();
     let set = |fx: &mut Fx, effect: &PrimPath, id: u32, value: Value| {
-        let edit = crate::common::Edit::Commit(value.clone());
-        let to = group_edit(NAME, id, &edit, &mut |id| number(fx, effect, id), &|id| {
-            keyed(fx, effect, id)
-        });
-        let values = match to {
-            None => vec![(id, value)],
-            Some(GroupEdit::Of(detail)) => vec![(detail, value)],
-            Some(GroupEdit::All(values)) => values,
-        };
-        let edits: Vec<_> = values
-            .into_iter()
-            .map(|(id, v)| json!({"path": effect, "attr": param_attr(id), "time": Time::ZERO, "value": v}))
-            .collect();
-        fx.run("attr.set_many", json!({"edits": edits}));
+        let mut eval = crate::common::EvalCache::default();
+        let of = super::controls::row_param(&mut eval, &fx.stage, effect, &def, id, Time::ZERO);
+        let edit =
+            json!({"path": effect, "attr": param_attr(of), "time": Time::ZERO, "value": value});
+        fx.run("attr.set_at", edit);
     };
     let drawn = |fx: &Fx, text: &str| {
         let mut panel = crate::EffectControlsPanel::default();
@@ -994,18 +994,14 @@ fn selective_colors_sliders_are_the_selected_groups() {
     let kept = [9, 17].map(|id| number(&fx, &effect, id));
     assert_eq!(kept, [0.0, -23.0]);
 
-    // As 0.2.2 and scripts set them: the sliders' own.
+    // As 0.2.2 kept them: the sliders' own.
     let old = |fx: &mut Fx, effect: &PrimPath| {
         for (id, v) in [
             (MENU, menu(3)),
             (CYAN, Value::Float(31.0)),
             (YELLOW, Value::Float(-12.0)),
         ] {
-            let attr = param_attr(id);
-            fx.run(
-                "attr.set",
-                json!({"path": effect, "attr": attr, "value": v}),
-            );
+            set_itself(fx, effect, id, v);
         }
     };
     let state =
@@ -1084,9 +1080,13 @@ fn selective_colors_slider_rows_are_the_selected_groups() {
     }
     assert!(!def.param(27).unwrap().flags.cannot_animate);
     // What the sliders hold themselves is what their rows show.
-    set(&mut fx, 5, Value::Float(8.0));
+    set_itself(&mut fx, &effect, 5, Value::Float(8.0));
     assert_eq!(rows(&fx, Time::ZERO), [2, 3, 6, 9, 30]);
     set(&mut fx, 5, Value::Float(0.0));
+    assert_eq!(rows(&fx, Time::ZERO), [2, 27, 30, 9, 30]);
+    // What a script or an AI sets goes to the group.
+    set(&mut fx, 5, Value::Float(8.0));
+    assert_eq!(rows(&fx, Time::ZERO), [2, 27, 30, 9, 30]);
     // Also where keyframes of theirs pass 0.
     let attr = param_attr(3);
     let animated = json!({"path": effect, "attr": attr, "animated": true, "time": Time::ZERO});
@@ -2053,6 +2053,78 @@ fn presets_of_plug_ins_are_listed_in_a_folder_with_their_name() {
     assert_eq!(listed(), [top]);
 }
 
+/// A search leaves the headings away that have nothing below them, as in AE.
+#[test]
+fn a_search_shows_no_empty_folders_of_presets() {
+    use crate::presets::PresetIndex;
+    let mut fx = Fx::new();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Qwxz.baepreset"), "{}").unwrap();
+    let index = PresetIndex::with_plugged(
+        dir.path().to_path_buf(),
+        Box::new(Vec::new),
+        Box::new(Vec::new),
+    );
+    index.scan();
+    fx.resources.insert(std::sync::Arc::new(index));
+    let mut panel = browser::EffectsPanel::default();
+    let mut shown = |search: &str| {
+        panel.search(search);
+        let texts = drawn_texts(&fx, &mut panel);
+        ["* Animation Presets", "User Presets"].map(|t| texts.iter().any(|s| s == bae_ui::tr(t)))
+    };
+    assert_eq!(shown(""), [true, false], "closed at first");
+    assert_eq!(shown("qwxz"), [true, true]);
+    assert_eq!(shown("soft focus entrance"), [true, false]);
+    assert_eq!(shown("gaussian blur"), [false, false]);
+}
+
+/// What a search found can be folded all the same: its heading stays, until another search.
+#[test]
+fn a_folder_a_search_found_folds_and_keeps_its_heading() {
+    use crate::presets::PresetIndex;
+    let mut fx = Fx::new();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Qwxz.baepreset"), "{}").unwrap();
+    let index = PresetIndex::with_plugged(
+        dir.path().to_path_buf(),
+        Box::new(Vec::new),
+        Box::new(Vec::new),
+    );
+    index.scan();
+    fx.resources.insert(std::sync::Arc::new(index));
+    let mut panel = browser::EffectsPanel::default();
+    let at = |fx: &Fx, panel: &mut browser::EffectsPanel, label: &str| -> Option<Pos2> {
+        let (_, out) = fx.frame_with_input("effects", panel, Vec::new());
+        out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+    };
+    let heading = bae_ui::tr("User Presets");
+    panel.search("qwx");
+    assert!(at(&fx, &mut panel, "Qwxz").is_some());
+    let pos = at(&fx, &mut panel, heading).unwrap();
+    for pressed in [true, false] {
+        let event = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let events = vec![egui::Event::PointerMoved(pos), event];
+        fx.frame_with_input("effects", &mut panel, events);
+    }
+    assert!(at(&fx, &mut panel, "Qwxz").is_none());
+    assert!(at(&fx, &mut panel, heading).is_some());
+    panel.search("qwxz");
+    assert!(at(&fx, &mut panel, "Qwxz").is_some());
+    panel.search("gaussian blur");
+    assert!(at(&fx, &mut panel, heading).is_none());
+}
+
 /// Somebody with a script tool types into the search field of a narrow panel, letter by letter.
 /// The line that says where the script is was wider than the panel: the dock then scrolls it
 /// sideways, what is in it has other ids, and the field lost the keyboard after one letter.
@@ -2595,6 +2667,63 @@ fn select_all_in_effect_controls_selects_the_layers_effects() {
     );
     assert!(panel.on_action(&Invocation::new(crate::actions::ids::SELECT_ALL), &mut cx));
     assert_eq!(session.lock().selected_effects, effects);
+}
+
+#[test]
+fn twirl_and_fx_switch_apply_to_every_selected_effect() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effects: Vec<PrimPath> = ["ADBE Tint", "ADBE Fill"]
+        .iter()
+        .map(|m| fx.apply(&layer, m))
+        .collect();
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    session.lock().selected_effects = effects.clone();
+    let mut panel = crate::EffectControlsPanel::default();
+    let kind = "effect_controls";
+    fx.frame(kind, &mut panel);
+    let (_, out) = fx.frame_with_input(kind, &mut panel, Vec::new());
+    let fx_box = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r)
+                if r.rect.width() == 14.0
+                    && r.rect.height() == 14.0
+                    && r.corner_radius == 2.0.into() =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .expect("first effect's fx box");
+    let click = |fx: &mut Fx, panel: &mut crate::EffectControlsPanel, pos: Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut last = PanelRequests::default();
+        for event in [egui::Event::PointerMoved(pos), button(true), button(false)] {
+            last = fx.frame_with_input(kind, panel, vec![event]).0;
+        }
+        fx.exec_all(last);
+    };
+    // The fx switch disables every selected effect in one command.
+    click(&mut fx, &mut panel, fx_box.center());
+    for e in &effects {
+        assert_eq!(
+            bae_motion::query::static_value(&fx.stage.prim(e).unwrap(), "enabled"),
+            Some(Value::Bool(false)),
+            "{e} disabled"
+        );
+    }
+    // The disclosure arrow collapses every selected effect.
+    click(&mut fx, &mut panel, Pos2::new(9.0, fx_box.center().y));
+    for e in &effects {
+        assert!(!panel.controls.is_open(e), "{e} collapsed");
+    }
 }
 
 /// Copy two effects (values, keyframes, expressions), paste onto two layers:
