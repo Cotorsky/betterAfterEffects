@@ -6,7 +6,7 @@ Two extension panels are docked, a green page on the left and a blue one on the 
 whole time: a corner of BAE's window, a line between two panels, the corner of a floating panel. At each stop of the
 mouse, still held, each page is where its panel is: as far from the edges of the window as before, and exactly where it
 is once the mouse is let go. (Up to 0.2.11 the pages stayed where they were as long as an edge of the window was held.)
-Then the window is maximized and restored. Says how long the pages took of each frame. `--native`: floating panels are
+Then the window is maximized and restored, and the workspace changed and changed back. Says how long the pages took of each frame. `--native`: floating panels are
 windows of the system's. See bae_window.py: only for a computer nobody uses.
 """
 
@@ -52,6 +52,15 @@ def close(a, b, most=3):
     return bool(a) and bool(b) and all(abs(x - y) <= most for x, y in zip(a, b))
 
 
+def full_windows(on=None):
+    """Whether Windows shows a window's contents while an edge of it is held (a server draws only a frame), changed to `on`."""
+    was = C.c_int()
+    U.SystemParametersInfoW(0x26, 0, C.byref(was), 0)
+    if on is not None:
+        U.SystemParametersInfoW(0x25, int(on), None, 2)
+    return bool(was.value)
+
+
 def drag(results, mouse, bae, what, start, stops, expected):
     """Holds the mouse at `start` and goes to each of `stops`. `expected(mouse place)`: the pages' boxes there."""
     hand = mouse.hand
@@ -70,9 +79,13 @@ def drag(results, mouse, bae, what, start, stops, expected):
         picture.save(os.path.join(bae.out, f"{re.sub(r'[^a-z]+', '-', what)}-held-{n}.png"))
         good = all(close(seen[name], box) for name, box in want.items() if box)
         results.add(good, f"{what}, held, stop {n + 1}: the pages are at {seen}, to be at {want}")
+    held = edges(bae.window)
     hand.release()
     still(1.5, 25, 1.0)
     after, picture = pages()
+    # (Windows moves a window whose title is above the screen down once it is let go.)
+    dx, dy = (now - was for now, was in zip(edges(bae.window), held[:2]))
+    seen = {n: box and (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy) for n, box in seen.items()}
     picture.save(os.path.join(bae.out, f"{re.sub(r'[^a-z]+', '-', what)}-let-go.png"))
     good = all(close(seen[name], after[name], 2) for name in after if after[name])
     results.add(good, f"{what}: let go, the pages stay where they were: {seen}, {after}")
@@ -94,7 +107,7 @@ def main():
     os.makedirs(os.path.join(home, "config"))
     cover.COLORS = COLORS
     make(home, {n: COLORS[n] for n in ("green", "blue")}, FIELD, cover.SIDE)
-    before = unsigned("1")
+    before, shown = unsigned("1"), full_windows(True)
     if a.native:
         os.environ["BAE_NATIVE_FLOATING"] = "1"
     try:
@@ -123,6 +136,8 @@ def main():
                 # The blue one is at the right edge; the panels share what there is, so only what
                 # touches an edge is known beforehand.
                 now = edges(bae.window)
+                if not close(now[2:], (window[2] + at[0] - corner[0], window[3] + at[1] - corner[1]), 12):
+                    results.add(False, f"the window does not follow the mouse: {window}, {now}")
                 blue = first["blue"]
                 return {"blue": None if not blue else (pages()[0]["blue"] or blue)[:2] + (now[2] - (window[2] - blue[2]),) + (pages()[0]["blue"] or blue)[3:]}
 
@@ -166,8 +181,23 @@ def main():
             U.ShowWindow(bae.window, 9)
             still(3, 25)
             results.add(all(large.values()) and all(pages()[0].values()), f"maximized and restored, both pages are there: {large}")
+        if re.search(a.only, "workspace"):
+            was = pages()[0]
+            mouse.menu("Window", "Workspace", "Review")
+            still(3, 25)
+            other, picture = pages()
+            picture.save(os.path.join(bae.out, "another-workspace.png"))
+            mouse.menu("Window", "Workspace", "Default")
+            still(3, 25)
+            back, picture = pages()
+            picture.save(os.path.join(bae.out, "workspace-again.png"))
+            # (Where there is no tab, there is no page either.)
+            shown = {n: bool(mouse.rects(f"^Cover {n}$")) for n in ("green", "blue")}
+            good = all(close(back[n], was[n], 2) if there else not back[n] for n, there in shown.items())
+            results.add(good and any(shown.values()), f"another workspace and back: {was}, {other}, {back}")
     finally:
         unsigned(before)
+        full_windows(shown)
     with open(bae.log.name, encoding="utf-8", errors="replace") as log:
         took = re.findall(r"pages go with the frame.*?pages=(\d+).*?waited=([\d.]+)(µs|ms|s).*?moved=([\d.]+)(µs|ms|s)", log.read())
     unit = {"µs": 0.001, "ms": 1, "s": 1000}
