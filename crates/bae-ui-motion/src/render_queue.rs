@@ -4713,6 +4713,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn output_linear_light_template_is_optional_and_resets_to_float_only() {
+        let mut module =
+            QueueOutput::new(ExportFormat::Png, "image.png".into(), Default::default());
+        let baseline = export_settings(&module, "image.png".into(), None, None);
+        let mut old = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        assert!(old.get("linear_light").is_none());
+        let legacy: templates::Output = serde_json::from_value(old.clone()).unwrap();
+        for linear in [true, false] {
+            old["linear_light"] = serde_json::json!(linear);
+            let custom: templates::Output = serde_json::from_value(old.clone()).unwrap();
+            custom.apply(&mut module);
+            assert!(!legacy.matches(&module));
+            assert_eq!(
+                serde_json::to_value(templates::Output::capture(&module)).unwrap()["linear_light"],
+                linear
+            );
+            assert_ne!(
+                export_settings(&module, "image.png".into(), None, None),
+                baseline
+            );
+        }
+        legacy.apply(&mut module);
+        assert!(module.plain());
+        assert_eq!(
+            export_settings(&module, "image.png".into(), None, None),
+            baseline
+        );
+    }
+
     /// Templates saved by the previous version are kept, not reset.
     #[test]
     fn version_1_templates_load() {
