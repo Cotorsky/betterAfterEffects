@@ -323,7 +323,7 @@ mod tests {
             card.read(two, &mut back).unwrap();
             assert_eq!(back, bytes[256..1280]);
         }
-        assert!(card.write(two, &[0; 80_001]).is_err());
+        assert!(card.write(two, &vec![0; 80_001]).is_err());
         card.free(one);
         assert!(card.read(one, &mut [0; 4]).is_err());
     }
