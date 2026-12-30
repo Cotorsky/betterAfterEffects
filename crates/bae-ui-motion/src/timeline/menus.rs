@@ -5,6 +5,26 @@ use bae_model::ColdSort as _;
 
 use super::*;
 
+/// Project items and timeline layers use the same Edit > Label menu.
+/// Leave dragging to the row underneath the swatch.
+pub(crate) fn label_popup(
+    mut swatch: egui::Response,
+    cx: &mut PanelContext<'_>,
+    select: impl FnOnce(),
+) {
+    if swatch.secondary_clicked() {
+        swatch.flags |= egui::response::Flags::FAKE_PRIMARY_CLICKED;
+    }
+    if swatch.clicked() {
+        select();
+    }
+    common::popup_menu(&swatch, &mut |ui| {
+        if let Some(Node::Submenu(sub)) = catalog_entry("Edit", "Label") {
+            catalog_nodes(ui, cx, sub.children);
+        }
+    });
+}
+
 /// Keyframe Assistant ▸, as in Animation ▸ Keyframe Assistant (the command catalog).
 pub(crate) fn keyframe_assistant_menu(
     ui: &mut Ui,
@@ -445,9 +465,12 @@ pub(crate) fn catalog_entry(top: &str, title: &str) -> Option<&'static Node> {
     })
 }
 
-/// The entries of a menu of modes: title and token.
+/// The entries of a menu of modes: title and token. Dividers have no token.
 pub(super) fn modes_in(nodes: &[Node]) -> Vec<(&'static str, String)> {
     let mode = |n: &Node| {
+        if matches!(n, Node::Separator) {
+            return Some(("(-", String::new()));
+        }
         let Node::Item(it) = n else { return None };
         let params: serde_json::Value = serde_json::from_str(it.params).ok()?;
         Some((it.title, params["mode"].as_str()?.to_owned()))

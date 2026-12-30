@@ -765,6 +765,9 @@ fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpe
         crate::tools::ids::FREE_TRANSFORM => {
             spec.enabled_when(|cx| crate::path_menu::can_free_transform(cx.stage, cx.resources))
         }
+        actions::ids::UNPRECOMPOSE => {
+            spec.enabled_when(|cx| crate::unprecompose::enabled(cx.stage, cx.resources))
+        }
         crate::path_menu::GROUP => spec.enabled_when(crate::path_menu::can_group),
         crate::path_menu::UNGROUP => spec.enabled_when(crate::path_menu::can_ungroup),
         crate::viewer::view3d::ids::SHARE => {
@@ -1002,6 +1005,7 @@ impl ActionHandler for MotionActions {
 /// Chinese strings of this module (keys are the English text, see
 /// `bae_ui::i18n`).
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("File not found.", "找不到文件。"),
     ("Text Orientation", "文字方向"),
     // New layer menu
     ("New", "新建"),
