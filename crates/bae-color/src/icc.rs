@@ -88,7 +88,7 @@ fn parse(bytes: &[u8]) -> Option<Profile> {
     let count = word(bytes, 128)?;
     let table = bytes.get(132..)?.get(..count.checked_mul(12)?)?;
     let tag = |key: &[u8; 4]| {
-        let entry = table.chunks_exact(12).find(|e| &e[..4] == key)?;
+        let entry = table.as_chunks::<12>().0.iter().find(|e| &e[..4] == key)?;
         bytes.get(word(entry, 4)?..)?.get(..word(entry, 8)?)
     };
     let column = |key| {

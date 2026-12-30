@@ -1241,7 +1241,7 @@ fn check_input_profiles(depth: BitDepth) {
             let pixels = shown(&mut renderer, &scene, &comp, depth);
             assert_eq!(pixels.len(), 3);
             eprintln!("{} -> {target}: {pixels:?}", space.name);
-            for (j, (rgb, p)) in pixels.iter().zip(data.chunks_exact(4)).enumerate() {
+            for (j, (rgb, p)) in pixels.iter().zip(data.as_chunks::<4>().0).enumerate() {
                 let expected = if depth == BitDepth::Float32 {
                     measured_input(target, i)[j]
                 } else {
