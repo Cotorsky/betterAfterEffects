@@ -62,7 +62,7 @@ mod shape_tool;
 pub(crate) mod start;
 mod target_drag;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod text_convert;
 pub(crate) mod transform;
 mod type_tool;
