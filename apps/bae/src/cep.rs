@@ -183,6 +183,17 @@ impl Frame {
         ended.retain(|panel| open.contains(panel));
     }
 
+    /// A frame begins: where the one before had the pages is over. (Nobody may have taken that:
+    /// while an edge of the main window is dragged Windows lets only frames come.)
+    pub fn begin(&self) {
+        self.drawn.lock().unwrap().placements.clear();
+    }
+
+    /// Where this frame has the pages.
+    pub fn placements(&self) -> Vec<Placement> {
+        self.drawn.lock().unwrap().placements.clone()
+    }
+
     /// This frame's, emptying it for the next.
     pub fn take(&self) -> Drawn {
         std::mem::take(&mut self.drawn.lock().unwrap())
@@ -958,7 +969,7 @@ fn host_origin() -> String {
 }
 
 /// The path of the page that posts what pages kept at [`PAGE_ORIGIN`]
-/// ([`bae_cep::bridge::STORED_PAGE`]).
+/// ([`bae_cep::bridge::stored_page`]).
 pub const STORED_PATH: &str = "/__stored";
 
 /// The address of the page in `file`, of the bundle in `folder`: its `file:` URL, as in CEP.
@@ -1394,6 +1405,35 @@ fn percent_decode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Frames that nobody took what they drew from, as while an edge of the window is dragged: only
+    /// the last one's places are there, and what was chosen in any of them.
+    #[test]
+    fn a_frame_has_its_own_places_only() {
+        let frame = Frame::default();
+        let place = |x: f32| Placement {
+            panel: "cep.a".into(),
+            key: "cep.a".into(),
+            rect: egui::Rect::from_min_size(egui::pos2(x, 0.0), egui::vec2(100.0, 50.0)),
+            over: Vec::new(),
+            inert: false,
+            viewport: egui::ViewportId::ROOT,
+        };
+        for x in [10.0, 20.0, 30.0] {
+            frame.begin();
+            frame.drawn.lock().unwrap().placements.push(place(x));
+        }
+        let chosen = ("cep.a".into(), "one".to_owned(), "One".to_owned());
+        frame.drawn.lock().unwrap().chosen.push(chosen);
+        frame.begin();
+        frame.drawn.lock().unwrap().placements.push(place(40.0));
+        assert_eq!(frame.placements(), [place(40.0)]);
+        let drawn = frame.take();
+        assert_eq!(
+            (drawn.placements, drawn.chosen.len()),
+            (vec![place(40.0)], 1)
+        );
+    }
 
     /// AE 26.2.1: a panel of 420 × 300 and one of 900 × 600 both open with a page of 636 × 453.
     #[test]
