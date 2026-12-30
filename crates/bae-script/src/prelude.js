@@ -3303,12 +3303,69 @@
   g.BlendingMode = Object.freeze(modes);
   g.KeyframeInterpolationType = KeyframeInterpolationType;
   g.Item = Item;
-  g.BridgeTalk = {
-    appName: "aftereffects",
-    get appLocale() { return app.isoLanguage; },
-    appVersion: app.version,
-    appSpecifier: "aftereffects-" + parseInt(app.version, 10)
-  };
+  // Messages to other Adobe programs, for whom BAE is not there: each of them is one that is not
+  // installed, as they are to an After Effects that is alone (26.2.1). What a script sends to After
+  // Effects itself runs here, at once.
+  function BridgeTalk() {
+    this.sender = "";
+    this.target = "";
+    this.timeout = 0;
+    this.type = "ExtendScript";
+    this.body = "";
+    this.headers = {};
+  }
+  (function () {
+    function here(specifier) { return /^aftereffects(-|$)/i.test(String(specifier)); }
+    function answer(message, handler, type, body) {
+      if (typeof message[handler] !== "function") return;
+      var back = new BridgeTalk();
+      back.type = type;
+      back.sender = message.target;
+      back.target = BridgeTalk.appSpecifier;
+      back.body = String(body);
+      message[handler](back);
+    }
+    var methods = {
+      send: function (timeout) {
+        if (!here(this.target)) {
+          // (Only who waits for the answer hears why.)
+          if (timeout > 0) answer(this, "onError", "Error", "ERROR: TARGET COULD NOT BE LAUNCHED");
+          return false;
+        }
+        var result;
+        try { result = BridgeTalk.onReceive(this); } catch (e) { answer(this, "onError", "Error", e.message); return true; }
+        answer(this, "onResult", "Result", result === undefined ? "" : result);
+        return true;
+      },
+      sendResult: function () { return false; },
+      pump: function () { return false; },
+      toString: function () { return "[object BridgeTalk]"; }
+    };
+    for (var name in methods) Object.defineProperty(BridgeTalk.prototype, name, { value: methods[name], writable: true });
+    __lib.named(BridgeTalk.prototype, "BridgeTalk");
+    var own = {
+      appName: "aftereffects", appVersion: parseInt(app.version, 10) + ".0", appInfo: "", appInstance: "", appStatus: "IDLE"
+    };
+    own.appSpecifier = own.appName + "-" + own.appVersion;
+    for (name in own) Object.defineProperty(BridgeTalk, name, { value: own[name], enumerable: true });
+    Object.defineProperty(BridgeTalk, "appLocale", { get: function () { return app.isoLanguage; }, enumerable: true });
+    var calls = {
+      onReceive: function (message) { return (0, eval)(message.body); },
+      isRunning: here, isInstalled: here, launch: here,
+      getSpecifier: function (name) { return here(name) ? BridgeTalk.appSpecifier : null; },
+      getDisplayName: function (name) { return here(name) ? "Adobe After Effects" : null; },
+      getAppPath: function () { return ""; },
+      getTargets: function () { return []; },
+      getStatus: function (name) { return name === undefined || here(name) ? "IDLE" : "ISNOTINSTALLED"; },
+      ping: function (name) { return here(name) ? "" : "ISNOTINSTALLED"; },
+      bringToFront: function (name) { if (here(name)) app.activate(); },
+      loadAppScript: function () { return false; },
+      updateConnectorCache: function () {},
+      pump: function () { return false; }
+    };
+    for (name in calls) Object.defineProperty(BridgeTalk, name, { value: calls[name], writable: name === "onReceive", enumerable: name === "onReceive" });
+  })();
+  g.BridgeTalk = BridgeTalk;
   g.FolderItem = FolderItem;
   g.AVItem = AVItem;
   g.FootageItem = FootageItem;

@@ -25,6 +25,7 @@
 - **Bodymovin 导出时，纯色图层还是纯色。**以前被当成图片，导出的 Lottie 里多出一张图。文字图层、形状图层的“连续栅格化”在脚本里读到的是开着的，和 AE 一样。
 - **用 Adobe 的 XMP 库的脚本和扩展面板能跑了，比如 Bodymovin 和 Lottie 工作台。**它们把自己的设置存在工程的 XMP 里（`new ExternalObject("lib:AdobeXMPScript")`、`XMPMeta`、`app.project.xmpPacket`），以前一加载就停。现在读、写、列表、多语言文字都有，存进工程，下次打开还在；从 AE 工程导入会带过来，另存为 AE 工程也写回去。直接读写素材文件里的 XMP（`XMPFile`）还没有。
 - 脚本里能直接写 XML 了（`<a b="1">{x}</a>`、`x.item.@name`、`XML()`、`XMLList()`），和 AE 一样。
+- 脚本里用 `BridgeTalk` 找别的 Adobe 程序时不再出错停下：和只装了 AE 的电脑一样，回答是“没装”。发给 AE 自己的会照样执行。
 
 ## [0.2.11] - 2026-12-30
 

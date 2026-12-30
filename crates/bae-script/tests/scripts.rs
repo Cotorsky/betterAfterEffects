@@ -1083,6 +1083,35 @@ fn register_dropdown(fx: &Fx) {
 
 /// `property(n)` is AE's n-th parameter: the menu BAE has beside a layer
 /// parameter is not among them.
+/// AE 26.2.1 where no other Adobe program is known to it: no program is running or installed, and
+/// a message to one is not sent. (Asked about itself, that one says the same: it was alone.)
+#[test]
+fn messages_to_other_programs() {
+    let said = Fx::new().ok(
+        r#"
+        var said = [], b = new BridgeTalk();
+        said.push(typeof BridgeTalk, String(b), b instanceof BridgeTalk, b.type, typeof b.target, b.timeout, typeof b.onResult);
+        for (var k in b) said.push(k);
+        said.push(BridgeTalk.appName, /^aftereffects-\d+\.0$/.test(BridgeTalk.appSpecifier), BridgeTalk.appStatus);
+        said.push(BridgeTalk.isRunning("photoshop"), BridgeTalk.getSpecifier("illustrator"), BridgeTalk.getStatus("photoshop"),
+            BridgeTalk.launch("nonsense"), BridgeTalk.bringToFront("aftereffects"), BridgeTalk.getTargets(null).length);
+        b.target = "photoshop"; b.body = "1"; b.onError = function (m) { said.push(m.type + " " + m.body); };
+        said.push(b.send(), b.send(5));
+        var own = new BridgeTalk(); own.target = "aftereffects"; own.body = "var talked = 1 + 2; talked;";
+        own.onResult = function (m) { said.push(m.type + " " + m.body); };
+        said.push(own.send(), talked);
+        var w = new Window("palette"), tab = w.add("tabbedpanel").add("tab"); said.push(tab instanceof Panel, tab instanceof Group);
+        said.join();
+        "#,
+    );
+    assert_eq!(
+        said,
+        "function,[object BridgeTalk],true,ExtendScript,string,0,undefined,sender,target,timeout,type,body,headers,\
+         aftereffects,true,IDLE,false,,ISNOTINSTALLED,false,,0,Error ERROR: TARGET COULD NOT BE LAUNCHED,false,false,\
+         Result 3,true,3,true,false"
+    );
+}
+
 #[test]
 fn effect_parameters_are_numbered_as_in_ae() {
     let mut fx = Fx::new();
