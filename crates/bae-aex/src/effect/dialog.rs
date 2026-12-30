@@ -274,11 +274,27 @@ struct QuietRunner {
     plugin: std::path::PathBuf,
     /// Keep a user gesture together even if a background update intervenes.
     editor: bool,
-    runner: Arc<Mutex<Option<Runner>>>,
-    asked: Instant,
+    runner: Mutex<Option<Runner>>,
+    last_finished: Mutex<Instant>,
 }
 
-static QUIET: Mutex<Vec<QuietRunner>> = Mutex::new(Vec::new());
+static QUIET: Mutex<Vec<Arc<QuietRunner>>> = Mutex::new(Vec::new());
+
+impl QuietRunner {
+    // A request can outlive the whole idle interval while its editor is open.
+    // The pool owns one reference. Each active or queued request owns another.
+    fn keep(self: &Arc<Self>, now: Instant) -> bool {
+        Arc::strong_count(self) > 1 || now.duration_since(*self.last_finished.lock()) < QUIET_FOR
+    }
+}
+
+struct QuietUse(Arc<QuietRunner>);
+
+impl Drop for QuietUse {
+    fn drop(&mut self) {
+        *self.0.last_finished.lock() = Instant::now();
+    }
+}
 
 /// A plug-in may draw its editor button on a data parameter or on a
 /// separate control. Only pointer gestures belong on the user's desktop.
@@ -310,22 +326,21 @@ fn ask_quietly(
         let why = "it took too much memory when it was asked about its controls";
         return Err(RunnerError::Failed(why.into()));
     }
-    let runner = {
+    let in_use = {
         let mut all = QUIET.lock();
         let first = all.is_empty();
         let i = all
             .iter()
             .position(|q| q.plugin == plugin.path && q.editor == editor)
             .unwrap_or_else(|| {
-                all.push(QuietRunner {
+                all.push(Arc::new(QuietRunner {
                     plugin: plugin.path.clone(),
                     editor,
-                    runner: Arc::default(),
-                    asked: Instant::now(),
-                });
+                    runner: Mutex::new(None),
+                    last_finished: Mutex::new(Instant::now()),
+                }));
                 all.len() - 1
             });
-        all[i].asked = Instant::now();
         if first {
             // Ends with the last of them.
             let _ = std::thread::Builder::new()
@@ -334,23 +349,24 @@ fn ask_quietly(
                     loop {
                         std::thread::sleep(QUIET_FOR / 4);
                         let mut all = QUIET.lock();
+                        let now = Instant::now();
                         let (stay, over) = std::mem::take(&mut *all)
                             .into_iter()
-                            .partition(|q| q.asked.elapsed() < QUIET_FOR);
+                            .partition(|q| q.keep(now));
                         *all = stay;
                         let last = all.is_empty();
                         drop(all);
                         // Its plug-in is set down without the lock.
-                        drop::<Vec<QuietRunner>>(over);
+                        drop::<Vec<_>>(over);
                         if last {
                             break;
                         }
                     }
                 });
         }
-        all[i].runner.clone()
+        QuietUse(all[i].clone())
     };
-    let mut runner = runner.lock();
+    let mut runner = in_use.0.runner.lock();
     let mut ask = |runner: &mut Runner, mut dialog: Dialog| {
         if runner.is_unseen() {
             dialog.owner = bae_aex_host::windows::unseen_owner();
@@ -831,6 +847,29 @@ fn check_preview(result: DialogResult, error: Option<String>) -> Result<DialogRe
 mod tests {
     use super::*;
     use bae_model::{AuthorId, CommandRegistry};
+
+    #[test]
+    fn a_long_edit_is_not_idle_time() {
+        let old = Instant::now();
+        let slot = Arc::new(QuietRunner {
+            plugin: "test.aex".into(),
+            editor: true,
+            runner: Mutex::new(None),
+            last_finished: Mutex::new(old),
+        });
+        let active = QuietUse(slot.clone());
+        let queued = QuietUse(slot.clone());
+        let later = Instant::now() + QUIET_FOR;
+        assert!(slot.keep(later));
+        drop(active);
+        assert!(slot.keep(later + QUIET_FOR));
+        let before_close = Instant::now();
+        drop(queued);
+        let closed = *slot.last_finished.lock();
+        assert!(closed >= before_close);
+        assert!(slot.keep(closed + QUIET_FOR / 2));
+        assert!(!slot.keep(closed + QUIET_FOR));
+    }
 
     #[test]
     fn a_custom_editor_keeps_the_press_and_release_together() {
