@@ -201,6 +201,14 @@ pub(super) fn clear_selected(
 ) {
     let mut removed = false;
     for layer in layers {
+        if s.selected_groups.contains(&format!("{layer}#styles")) {
+            cx.invoke_with(
+                "layer.styles",
+                json!({"layers": [layer], "operation": "remove_all"}),
+            );
+            removed = true;
+            continue;
+        }
         let prefix = format!("{layer}#styles#");
         let tokens: Vec<_> = s
             .selected_groups

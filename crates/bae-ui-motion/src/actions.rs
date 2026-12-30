@@ -3955,7 +3955,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
     let layers = target_layers(stage, &s);
     let keys = s.selected_keys.clone();
     // Selected layer contents (shape groups, masks, effects, text animators).
-    let content: Vec<PrimPath> = s
+    let mut content: Vec<PrimPath> = s
         .selected_groups
         .iter()
         .filter_map(|g| crate::session::group_prim(g))
@@ -3968,6 +3968,36 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     .any(|l| p.as_str().starts_with(&format!("{l}/")))
         })
         .collect();
+    if id == ids::DELETE && keys.is_empty() {
+        // Clear on a container removes its children. The container itself
+        // need not have a prim, and can be selected alongside a child.
+        for layer in &layers {
+            for row in &s.selected_groups {
+                let Some((owner, group)) = row.split_once('#') else {
+                    continue;
+                };
+                if owner != layer.as_str() {
+                    continue;
+                }
+                match group {
+                    "masks" => content.extend(
+                        crate::masks::masks_of(stage, layer)
+                            .into_iter()
+                            .filter(|m| !crate::masks::locked(stage, m)),
+                    ),
+                    "effects" if s.selected_effects.is_empty() => {
+                        content.extend(bae_motion::effect::effects_of(stage, layer))
+                    }
+                    "contents" => {
+                        if let Ok(folder) = layer.child(query::CONTENTS) {
+                            content.extend(stage.children(&folder));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
     // AE: Duplicate on a top-level group (Effects, like Contents, Masks and
     // Transform) duplicates the layer.
     let effects_group = s.selected_groups.iter().any(|g| g.ends_with("#effects"));
@@ -4565,6 +4595,45 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             });
         }
         ids::DELETE => {
+            // Clearing Time Remap, including its last key, switches it off.
+            // A partial key selection still goes through key.delete.
+            let mut keys = keys;
+            let mut picks = std::collections::BTreeMap::new();
+            for key in &keys {
+                if key.attr == "time_remap" {
+                    *picks.entry(&key.path).or_insert(0) += 1;
+                }
+            }
+            if keys.is_empty() {
+                for (p, a) in &s.selected_props {
+                    if a == "time_remap" {
+                        picks.insert(p, 0);
+                    }
+                }
+            }
+            let remapped: Vec<_> = picks
+                .into_iter()
+                .filter_map(|(layer, count)| {
+                    let whole = count == 0
+                        || query::attr_spec(stage, layer, "time_remap")
+                            .is_some_and(|a| a.keyframes.len() == count);
+                    (whole && layers.contains(layer) && query::is_remapped(stage, layer))
+                        .then(|| layer.clone())
+                })
+                .collect();
+            if !remapped.is_empty() {
+                cx.invoke_with(
+                    "layer.time_remap",
+                    json!({"layers": remapped, "enabled": false}),
+                );
+                s.selected_props
+                    .retain(|(p, a)| a != "time_remap" || !remapped.contains(p));
+                keys.retain(|k| k.attr != "time_remap" || !remapped.contains(&k.path));
+                s.selected_keys.clear();
+                if keys.is_empty() {
+                    return true;
+                }
+            }
             if !keys.is_empty() {
                 // AE: a property that keeps some of its keyframes is not selected any more.
                 s.selected_props.retain(|(path, attr)| {

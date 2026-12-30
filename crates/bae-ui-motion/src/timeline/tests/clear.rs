@@ -61,8 +61,11 @@ fn outer_glow_only_and_undo() {
 
 #[test]
 fn layer_styles() {
-    let (mut h, layer, _) = styled();
+    let (mut h, layer, path) = styled();
     group(&mut h, &layer, &[], &format!("{layer}#styles"));
+    assert!(!h.stage.has_prim(&path));
+    h.undo();
+    assert!(h.stage.has_prim(&path));
 }
 
 #[test]
@@ -101,8 +104,11 @@ fn mask(h: &mut H) -> PrimPath {
 fn masks_group() {
     let mut h = H::new();
     let layer = h.layer.clone();
-    mask(&mut h);
+    let pair = [mask(&mut h), mask(&mut h)];
     group(&mut h, &layer, &[], &format!("{layer}#masks"));
+    assert!(pair.iter().all(|m| !h.stage.has_prim(m)));
+    h.undo();
+    assert!(pair.iter().all(|m| h.stage.has_prim(m)));
 }
 
 #[test]
@@ -143,6 +149,21 @@ fn contents_group_item() {
     let (layer, shape) = (path(&item["layer"]), path(&item["group"]));
     group(&mut h, &layer, &["contents"], &format!("{layer}#{shape}"));
     assert!(!h.stage.has_prim(&shape));
+}
+
+#[test]
+fn all_shape_contents() {
+    let mut h = H::new();
+    let item = h.run(
+        "shape.add",
+        json!({"comp": h.comp, "kind": "rect",
+        "position": [0, 0], "size": [100, 50]}),
+    );
+    let (layer, shape) = (path(&item["layer"]), path(&item["group"]));
+    group(&mut h, &layer, &[], &format!("{layer}#contents"));
+    assert!(!h.stage.has_prim(&shape));
+    h.undo();
+    assert!(h.stage.has_prim(&shape));
 }
 
 fn text() -> (H, PrimPath, PrimPath) {
@@ -201,6 +222,23 @@ fn time_remap_without_selected_keys() {
     h.apply(&h.action(&mut tl, Invocation::new(ids::TIME_REMAP)));
     h.session().lock().selected_props = vec![(layer.clone(), "time_remap".into())];
     clear(&mut h, &mut tl, &layer);
+    assert!(!query::is_remapped(&h.stage, &layer));
+    h.undo();
+    let spec = query::attr_spec(&h.stage, &layer, "time_remap").unwrap();
+    let keys: Vec<_> = spec
+        .keyframes
+        .keys()
+        .map(|t| KeyRef::new(layer.clone(), "time_remap", *t))
+        .collect();
+    assert_eq!(keys.len(), 2);
+    h.session().lock().selected_keys = vec![keys[0].clone()];
+    clear(&mut h, &mut tl, &layer);
+    assert!(query::is_remapped(&h.stage, &layer));
+    h.undo();
+    h.session().lock().selected_props = vec![(layer.clone(), "time_remap".into())];
+    h.session().lock().selected_keys = keys;
+    clear(&mut h, &mut tl, &layer);
+    assert!(!query::is_remapped(&h.stage, &layer));
 }
 
 #[test]
