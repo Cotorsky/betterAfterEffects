@@ -6,10 +6,6 @@ use egui::{ColorImage, Context};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the icon view in the next change")
-)]
 pub(crate) mod cells;
 mod items;
 mod rows;

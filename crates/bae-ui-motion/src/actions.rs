@@ -2806,13 +2806,22 @@ fn camera_focus(cx: &mut PanelContext<'_>, session: &SharedSession, id: &str) {
 /// File ▸ New ▸ New Folder: an “Untitled N” folder in the folder selected in
 /// the Project panel, else at the top level, selected and its name ready to be typed (AE).
 pub(crate) fn new_folder(cx: &mut PanelContext<'_>, session: &SharedSession) {
+    new_folder_in(cx, session, None);
+}
+
+pub(crate) fn new_folder_in(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    current: Option<PrimPath>,
+) {
     use crate::project::{ItemKind, item_kind};
     let parent = session
         .lock()
         .selected_items
         .first()
         .cloned()
-        .filter(|p| item_kind(cx.stage, p) == Some(ItemKind::Folder));
+        .filter(|p| item_kind(cx.stage, p) == Some(ItemKind::Folder))
+        .or(current);
     let root = PrimPath::root();
     let name = common::numbered(
         cx.stage,

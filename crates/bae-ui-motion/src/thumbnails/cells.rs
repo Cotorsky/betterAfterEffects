@@ -693,6 +693,11 @@ impl CellPictures {
     }
 
     #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.kept.values().filter(|p| p.shown.is_some()).count()
+    }
+
+    #[cfg(test)]
     pub(crate) fn is_waiting(&self) -> bool {
         !self.before.is_empty()
     }
