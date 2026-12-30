@@ -198,6 +198,17 @@ unsafe extern "C" fn idle(
     _: *mut ae::A_long,
 ) -> ae::A_Err {
     static DOWN: AtomicBool = AtomicBool::new(false);
+    // As those do that show what is selected: it asks BAE all the time, with a window over
+    // BAE's or without one.
+    if let Some(asks) = std::env::var_os("BAE_TEST_STAYS_ASKS") {
+        #[cfg(windows)]
+        if asks != "bare" {
+            window::shown();
+        }
+        let _ = asks;
+        script("String(app.project.numItems)");
+        return 0;
+    }
     say("idle");
     #[cfg(windows)]
     window::made();
@@ -493,6 +504,14 @@ mod window {
             ) as usize
         });
         *window as HWND
+    }
+
+    /// The window is seen, without the keyboard.
+    pub fn shown() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        let window = made();
+        // SAFETY: the window above; 8 is SW_SHOWNA.
+        ONCE.call_once(|| unsafe { _ = ShowWindow(window, 8) });
     }
 
     pub fn open() {
