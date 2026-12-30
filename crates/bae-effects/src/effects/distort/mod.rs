@@ -14,7 +14,7 @@ use bae_model::{EffectDef, Time, Value};
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 pub(crate) use catalog::entries as builtins;
 pub use catalog::options_zh;
-use glam::{DMat3, DVec2, DVec3};
+use glam::{DAffine2, DMat3, DVec2, DVec3};
 use gpu::{Binding, KernelKey, KernelSource, Resource, UniformWriter};
 use std::sync::Arc;
 
@@ -252,6 +252,21 @@ impl Effect for Distortion {
 
     fn filters_transformed_vectors(&self, _instance: &bae_render::RenderEffect) -> bool {
         self.kind == Kind::Transform
+    }
+
+    fn moved(&self, params: &EffectParams<'_>) -> Option<bae_render::effect::Moved> {
+        if self.kind != Kind::Transform {
+            return None;
+        }
+        let p = Params::new(&self.def, params);
+        let (origin, size) = layer(p, params.layer_bounds);
+        let to = self.matrix(p, origin, size);
+        let shutter = self.blur(p, origin, size).into_iter();
+        (to.determinant() != 0.).then(|| bae_render::effect::Moved {
+            to: DAffine2::from_mat3(to),
+            shutter: shutter.map(|(_, m)| DAffine2::from_mat3(m)).collect(),
+            opacity: (p.f(8) / 100.) as f32,
+        })
     }
 
     fn parameter_times(&self, p: &EffectParams<'_>) -> Vec<Time> {
