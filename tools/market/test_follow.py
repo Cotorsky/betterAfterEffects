@@ -140,7 +140,14 @@ class Follow(unittest.TestCase):
         self.assertEqual(wrong("org.bae.dots", [], repository=ours), [])
 
     def test_the_places_are_those_of_the_page_authors_read(self):
-        self.assertEqual(json.loads(kinds.FILE.read_text("utf-8")), kinds.read(kinds.PAGE))
+        file = json.loads(kinds.FILE.read_text("utf-8"))
+        self.assertEqual(file, kinds.with_others(kinds.read(kinds.PAGE), file))
+        # (A language more is written into the file only, and outlives a change of the page.)
+        was = [{"id": "a", "name": {"en": "Old", "ja": "あ"}, "kinds": [{"id": "b", "name": {"en": "B", "de": "b"}}]}]
+        page = [{"id": "a", "name": {"en": "New"}, "kinds": [{"id": "b", "name": {"en": "B"}}, {"id": "c", "name": {"en": "C"}}]}]
+        self.assertEqual(kinds.with_others(page, was), [
+            {"id": "a", "name": {"en": "New", "ja": "あ"},
+             "kinds": [{"id": "b", "name": {"en": "B", "de": "b"}}, {"id": "c", "name": {"en": "C"}}]}])
         there = checks.places(kinds.FILE)
         self.assertLessEqual({"effect/stylize", "ae-plugin/tool", "font", "tool/mask-path"}, there)
 

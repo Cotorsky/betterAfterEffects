@@ -5,6 +5,8 @@
     tools/market/kinds.py --check    ends with 1 if the file is not what the page says
 
 The page (docs/plugins/market-kinds.md) is what counts: BAE shows its left side by this file, in this order.
+It has the names in Chinese and English. Those in other languages are only in the file, and stay there:
+`"name": {"en": "Font", "zh-CN": "字体", "ja": "フォント"}`. Where one is missing, BAE shows the English.
 """
 import json
 import re
@@ -65,8 +67,21 @@ def plain(name):
     return re.sub(r"[（(].*[)）]$", "", name.replace("`", "")).strip()
 
 
+def with_others(new, old):
+    """`new` with the names that only `old` has: in the languages the page does not have."""
+    old = {one["id"]: one for one in old}
+    for one in new:
+        before = old.get(one["id"], {})
+        one["name"] = {**before.get("name", {}), **one["name"]}
+        for inside in ("kinds", "categories"):
+            if inside in one:
+                with_others(one[inside], before.get(inside, []))
+    return new
+
+
 def main():
-    text = json.dumps(read(PAGE), ensure_ascii=False, indent=1) + "\n"
+    now = json.loads(FILE.read_text("utf-8")) if FILE.is_file() else []
+    text = json.dumps(with_others(read(PAGE), now), ensure_ascii=False, indent=1) + "\n"
     if "--check" in sys.argv:
         same = FILE.is_file() and FILE.read_text("utf-8") == text
         print("market/kinds.json is as the page" if same else "market/kinds.json is not what the page says: run tools/market/kinds.py")

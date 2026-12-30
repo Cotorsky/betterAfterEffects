@@ -7,7 +7,7 @@ use std::sync::Arc;
 use bae_market::Installed;
 use bae_market::catalog::Remote;
 use bae_ui::files::{OpenRequest, SharedFilePicker};
-use bae_ui::i18n::{Lang, lang};
+use bae_ui::i18n::lang;
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::{self, color};
 use bae_ui::{Accessible as _, Invocation, Panel, PanelContext, dialog, tr, widgets};
@@ -121,10 +121,8 @@ impl MarketPanel {
 
 /// The name of an installed plug-in in the user's language.
 pub(crate) fn name_of(plugin: &Installed) -> &str {
-    let zh = (lang() == Lang::Zh)
-        .then(|| plugin.locale.get(&["plugin", "name"]))
-        .flatten();
-    zh.unwrap_or(&plugin.manifest.plugin.name)
+    let theirs = plugin.locale.get(&["plugin", "name"]);
+    theirs.unwrap_or(&plugin.manifest.plugin.name)
 }
 
 impl Panel for MarketPanel {
@@ -170,7 +168,7 @@ impl Panel for MarketPanel {
         let submit = side_entry(&mut foot_ui, tr("Submit a Plug-in"), None, false);
         let help = "Make your own effects, presets, templates and scripts, and put them into the market. The guide opens in the browser.";
         if submit.on_hover_text(tr(help)).clicked() {
-            let guide = bae_platform::links::plug_in_guide(lang() == Lang::Zh);
+            let guide = bae_platform::links::plug_in_guide(lang().tag());
             ui.ctx().open_url(egui::OpenUrl::new_tab(guide));
         }
         if self.bar_ui(&mut ui.new_child(UiBuilder::new().max_rect(bar))) {
@@ -306,13 +304,11 @@ fn side_entry(ui: &mut Ui, text: &str, count: Option<(usize, bool)>, on: bool) -
     };
     p.rect_filled(inner, 4.0, fill);
     let ink = if on { color::TEXT_STRONG } else { color::TEXT };
-    p.text(
-        inner.left_center() + vec2(10.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        text,
-        theme::body(),
-        ink,
-    );
+    // (A long word of another language ends in “…”, before the number.)
+    let room = inner.width() - 10.0 - if count.is_some() { 34.0 } else { 8.0 };
+    let words = crate::cards::lines(p, text, room, 1, ink);
+    let at = inner.left_center() + vec2(10.0, -words.size().y / 2.0);
+    p.galley(at, words, ink);
     if let Some((n, wants)) = count {
         let galley = p.layout_no_wrap(n.to_string(), theme::small(), Color32::WHITE);
         let center = inner.right_center() - vec2(14.0, 0.0);

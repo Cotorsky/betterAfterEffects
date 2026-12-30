@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 
-use bae_i18n::Lang;
 use bae_model::ColdSort as _;
 use bae_update::signature::{Statement, to_hex};
 use serde::{Deserialize, Serialize};
@@ -20,37 +19,43 @@ pub const FILE: &str = "catalog.json";
 /// The number of this format. A catalog of a later one is not read.
 pub const FORMAT: u32 = 1;
 
-/// A text in the languages BAE has.
+/// A text in the languages somebody wrote it in, by their BCP 47 tags: `en`, `zh-CN`, `ja`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Words {
-    pub en: String,
-    #[serde(rename = "zh-CN", default, skip_serializing_if = "Option::is_none")]
-    pub zh: Option<String>,
-}
+#[serde(transparent)]
+pub struct Words(BTreeMap<String, String>);
 
 impl Words {
-    pub fn new(en: &str, zh: Option<&str>) -> Self {
-        Self {
-            en: en.to_owned(),
-            zh: zh.map(str::to_owned),
-        }
+    /// `en`, and the same in `others`.
+    pub fn new(en: &str, others: impl IntoIterator<Item = (String, String)>) -> Self {
+        let mut all: BTreeMap<String, String> = others.into_iter().collect();
+        all.insert("en".to_owned(), en.to_owned());
+        all.retain(|_, text| !text.trim().is_empty());
+        Self(all)
     }
 
-    /// In the user's language.
+    /// In the language with this tag.
+    pub fn of(&self, tag: &str) -> Option<&str> {
+        self.0.get(tag).map(String::as_str)
+    }
+
+    /// In the user's language, else in English, else in any.
     pub fn get(&self) -> &str {
-        match (bae_i18n::lang(), &self.zh) {
-            (Lang::Zh, Some(zh)) => zh,
-            _ => &self.en,
-        }
+        let texts = self
+            .0
+            .iter()
+            .map(|(tag, text)| (tag.as_str(), text.as_str()));
+        let text = bae_i18n::in_theirs(texts).or_else(|| self.of("en"));
+        let any = || self.0.values().next().map(String::as_str);
+        text.or_else(any).unwrap_or_default()
     }
 
+    /// Whether `word` (in lower case) is in it, in whichever language.
     fn has(&self, word: &str) -> bool {
-        let has = |s: &str| s.to_lowercase().contains(word);
-        has(&self.en) || self.zh.as_deref().is_some_and(has)
+        (self.0.values()).any(|text| text.to_lowercase().contains(word))
     }
 
     pub fn is_empty(&self) -> bool {
-        self.en.is_empty()
+        self.0.values().all(|text| text.is_empty())
     }
 }
 
@@ -491,6 +496,23 @@ pub(crate) mod tests {
         no("");
         // An old one with the number of a new one, whoever put it there.
         no(&sign(&catalog(3), 4, ours));
+    }
+
+    #[test]
+    fn a_text_is_in_as_many_languages_as_somebody_wrote() {
+        let words = |json: serde_json::Value| -> Words { serde_json::from_value(json).unwrap() };
+        let all = words(serde_json::json!({"en": "Dots", "zh-CN": "网点", "ja": "ドット"}));
+        assert!(all.has("dots") && all.has("网点") && all.has("ドット") && !all.has("punkte"));
+        assert_eq!(
+            (all.get(), all.of("ja"), all.of("de")),
+            ("Dots", Some("ドット"), None)
+        );
+        // Without the user's language and without English it is what there is.
+        assert_eq!(words(serde_json::json!({"ja": "ドット"})).get(), "ドット");
+        assert!(words(serde_json::json!({})).is_empty() && Words::new("", []).is_empty());
+        let made = Words::new("Dots", [("ja".to_owned(), "ドット".to_owned())]);
+        let json = serde_json::to_string(&made).unwrap();
+        assert_eq!(json, r#"{"en":"Dots","ja":"ドット"}"#);
     }
 
     #[test]

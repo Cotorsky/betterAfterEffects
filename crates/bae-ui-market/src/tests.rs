@@ -273,7 +273,7 @@ fn the_guide_for_authors_is_one_click_away() {
             }
         }
     }
-    assert_eq!(opened, [bae_platform::links::plug_in_guide(false)]);
+    assert_eq!(opened, [bae_platform::links::plug_in_guide("en")]);
 }
 
 #[test]

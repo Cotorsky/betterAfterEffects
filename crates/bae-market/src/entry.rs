@@ -52,7 +52,7 @@ pub fn enter(
     let (plugin, id) = (&manifest.plugin, staged.id());
     let about = manifest.market.as_ref();
     let about = about.ok_or_else(|| missing("[market]"))?;
-    let words = |en: &str, path: &[&str]| Words::new(en, locale.get(path));
+    let words = |en: &str, path: &[&str]| Words::new(en, locale.all(path));
     let (size, sha256) = measure(package)?;
     let follow = match url {
         Some(url) if follow && url.contains("/releases/download/") => {

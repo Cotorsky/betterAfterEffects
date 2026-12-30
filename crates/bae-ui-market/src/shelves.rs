@@ -36,7 +36,8 @@ pub(crate) fn groups(catalog: &Catalog) -> Vec<Group> {
         (Kind::Template, "Project Templates"),
     ];
     let group = |(kind, title): (Kind, &str)| {
-        let name = Words::new(title, bae_ui::i18n::translation(title));
+        // (In the language of now: the catalog of then is gone with the next one.)
+        let name = Words::new(bae_ui::tr(title), []);
         Group {
             id: kind.id().to_owned(),
             name: name.clone(),

@@ -842,17 +842,16 @@ fn release_entry(store: &Store, matches: &ArgMatches) -> Result<Answer, Problem>
 
 /// The name in the user's language.
 fn name(manifest: &PluginManifest, locale: &Locale) -> String {
-    let zh = (bae_i18n::lang() == bae_i18n::Lang::Zh).then(|| locale.get(&["plugin", "name"]));
-    zh.flatten().unwrap_or(&manifest.plugin.name).to_owned()
+    let theirs = locale.get(&["plugin", "name"]);
+    theirs.unwrap_or(&manifest.plugin.name).to_owned()
 }
 
 /// `Vignette 1.0.0, com.example.vignette`, what it is and by whom.
 fn summary(manifest: &PluginManifest, locale: &Locale) -> String {
     let p = &manifest.plugin;
     let mut text = format!("{} {} ({})", name(manifest, locale), p.version, p.id);
-    let zh =
-        (bae_i18n::lang() == bae_i18n::Lang::Zh).then(|| locale.get(&["plugin", "description"]));
-    let description = zh.flatten().unwrap_or(&p.description);
+    let theirs = locale.get(&["plugin", "description"]);
+    let description = theirs.unwrap_or(&p.description);
     if !description.is_empty() {
         text += &format!("\n{description}");
     }

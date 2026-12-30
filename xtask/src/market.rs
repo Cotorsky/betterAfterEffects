@@ -225,10 +225,12 @@ fn entries(dir: &Path) -> Result<Vec<Value>> {
             file.file_stem().is_some_and(|s| s == id),
             "{shown} is about {id}: the file has to be called {id}.json"
         );
-        for language in ["en", "zh-CN"] {
-            let Some(name) = entry["name"][language].as_str() else {
-                continue;
-            };
+        // (In every language it has a name in: people search in all of them.)
+        let called = entry["name"]
+            .as_object()
+            .into_iter()
+            .flat_map(|all| all.values());
+        for name in called.filter_map(Value::as_str) {
             let other = names.insert(name.to_lowercase(), id.to_owned());
             if let Some(other) = other.filter(|o| o != id) {
                 bail!("{shown}: {other} is called “{name}”, too");
