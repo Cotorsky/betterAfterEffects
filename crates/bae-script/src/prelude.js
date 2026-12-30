@@ -3171,8 +3171,6 @@
     });
   };
   g.alert = function (msg) { H("alert", { text: String(msg) }); };
-  // ExtendScript's clearOutput(): empties the run's console log.
-  g.clearOutput = function () { H("clearOutput"); };
   // No modal questions during a run: confirm answers "no", prompt the default.
   g.confirm = function (msg) { H("log", { text: "confirm: " + String(msg) + " → false" }); return false; };
   g.prompt = function (msg, def) { return def === undefined ? null : def; };
