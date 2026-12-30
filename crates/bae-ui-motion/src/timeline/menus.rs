@@ -1113,7 +1113,7 @@ pub(crate) fn animator_add_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, animator
             .map(|layer| actions::text_font_axes(cx.stage, &layer))
             .unwrap_or_default();
         ui.add_enabled_ui(!axes.is_empty(), |ui| {
-            common::long_submenu(ui, tr("Variable Font Axes"), &mut |ui| {
+            common::submenu(ui, tr("Variable Font Axes"), &mut |ui| {
                 let mut animate = |ui: &mut Ui, tags: &[&str]| {
                     cx.invoke_with(
                         "text.animate",
