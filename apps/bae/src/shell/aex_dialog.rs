@@ -419,3 +419,30 @@ fn allow_foreground(_pid: u32) {
         let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(_pid);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What draws layers for plug-ins lets the window's frames through, however heavy the layer:
+    /// controls ask for it while the user drags. It stays from one question to the next.
+    #[test]
+    fn drawing_for_plug_ins_yields_to_the_window() {
+        let draws = |gpu| Draws {
+            gpu,
+            sources: None,
+            effects: None,
+            media: None,
+        };
+        let mut there = Drawing::None;
+        assert!(draws(None).on(&mut there).is_none());
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let first = draws(Some(gpu.clone())).on(&mut there).unwrap();
+        assert!(first.yields_to_ui());
+        // (Not set again: it is the same one.)
+        first.yield_to_ui(false);
+        assert!(!draws(Some(gpu)).on(&mut there).unwrap().yields_to_ui());
+    }
+}
