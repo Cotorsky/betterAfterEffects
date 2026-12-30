@@ -69,6 +69,143 @@ fn glow() -> DeepGlow {
     .unwrap()
 }
 
+/// The first Deep Glow with some of its controls, by its own numbers for them.
+fn first_glow(params: Vec<(u32, Value)>) -> impl Fn(&Arc<GpuContext>, &Pixels) -> Pixels {
+    let number = |id, value: f64| EffectParamDef {
+        id,
+        name: String::from("数"),
+        match_name: None,
+        kind: ParamKind::Slider {
+            valid_min: 0.0,
+            valid_max: 2000.0,
+            slider_min: 0.0,
+            slider_max: 500.0,
+            precision: 2,
+            integer: false,
+            display: "none".into(),
+        },
+        default: Some(Value::Float(value)),
+        flags: Default::default(),
+    };
+    let menu = |id, options: &[&str], value| EffectParamDef {
+        kind: ParamKind::Popup {
+            options: options.iter().map(|o| (*o).to_owned()).collect(),
+        },
+        default: Some(Value::Int(value)),
+        ..number(id, 0.0)
+    };
+    let switch = |id, on| EffectParamDef {
+        kind: ParamKind::Checkbox,
+        default: Some(Value::Bool(on)),
+        ..number(id, 0.0)
+    };
+    let color = EffectParamDef {
+        kind: ParamKind::Color,
+        default: Some(Value::Color([1.0; 4])),
+        ..number(38, 0.0)
+    };
+    let glow = DeepGlow::of(&EffectDef {
+        match_name: "PEDG".into(),
+        name: "Deep Glow".into(),
+        category: String::new(),
+        plugin: None,
+        params: vec![
+            number(1, 500.0),
+            number(2, 1.0),
+            menu(8, &["Screen", "Add"], 1),
+            switch(13, false),
+            menu(14, &["Red & Green", "Red & Blue", "Green & Blue"], 2),
+            number(15, 0.25),
+            menu(23, &["Glow Input", "Final Render"], 2),
+            number(24, 100.0),
+            switch(25, true),
+            switch(37, false),
+            color,
+            menu(39, &["Multiply", "Overlay", "Soft Light"], 1),
+            number(41, 100.0),
+        ],
+        thread_safe: true,
+        gpu: true,
+    })
+    .unwrap();
+    move |gpu, input| {
+        let inst = instance("PEDG", params.clone());
+        let p = EffectParams {
+            float: true,
+            ..EffectParams::new(&inst)
+        };
+        let mut target = Standalone::new(gpu.clone(), F32);
+        let image = input.upload(gpu, F32);
+        let out = glow.encode(&mut target, &p, &image, input.rect).unwrap();
+        target.finish().unwrap();
+        Pixels::download(gpu, &out)
+    }
+}
+
+/// The first Deep Glow: its light falls off as 1.6.8's does (the numbers are measured), a tint
+/// multiplies the numbers of the glow, and channels are moved by a part of the layer.
+#[test]
+fn the_first_deep_glow_has_a_look_of_its_own() {
+    let Some(gpu) = context() else { return };
+    let only = |more: &[(u32, Value)]| {
+        let mut params = vec![
+            (8, Value::Int(2)),
+            (24, Value::Float(0.0)),
+            (25, Value::Bool(false)),
+        ];
+        params.extend_from_slice(more);
+        params
+    };
+    let dot = disc(512, [256.0, 256.0], 2.0);
+    // Light times the square of the distance, at a radius of 500 and of 128.
+    let measured = [
+        (
+            500.0,
+            &[(16, 2.396), (32, 2.202), (64, 1.702), (128, 0.704)][..],
+        ),
+        (128.0, &[(12, 2.205), (19, 1.797), (29, 1.111)][..]),
+    ];
+    for (radius, light) in measured {
+        let out = first_glow(only(&[(1, Value::Float(radius))]))(&gpu, &dot);
+        for (r, there) in light {
+            let v = out.get(256 + r, 256)[0].powf(2.2) * (*r as f32 + 0.5).powi(2);
+            assert!((v / there - 1.0).abs() < 0.12, "{radius}, {r}: {v} {there}");
+        }
+    }
+
+    let tint = [
+        (37, Value::Bool(true)),
+        (38, Value::Color([1.0, 0.3, 0.1, 1.0])),
+    ];
+    let plain = first_glow(only(&[]))(&gpu, &dot).get(290, 256);
+    let red = first_glow(only(&tint))(&gpu, &dot).get(290, 256);
+    for (k, part) in [1.0, 0.3, 0.1].into_iter().enumerate() {
+        assert!((red[k] / plain[k] - part).abs() < 0.01, "{red:?} {plain:?}");
+    }
+
+    // What glows, 5 % of 512 by 256 up and to the left for red, the other way for blue.
+    let wide = Pixels::new(IRect::from_size(512, 256), |x, y| {
+        let on = (240..272).contains(&x) && (120..136).contains(&y);
+        [f32::from(u8::from(on)); 4]
+    });
+    let moved = vec![
+        (23, Value::Int(1)),
+        (13, Value::Bool(true)),
+        (15, Value::Float(5.0)),
+    ];
+    let out = first_glow(moved)(&gpu, &wide);
+    let (left, middle, right) = (out.get(218, 110), out.get(256, 128), out.get(294, 145));
+    assert!(
+        left[0] > 0.99 && left[1] < 0.01 && left[2] < 0.01,
+        "{left:?}"
+    );
+    assert!(middle[1] > 0.99, "{middle:?}");
+    assert!(
+        right[2] > 0.99 && right[0] < 0.01 && right[1] < 0.01,
+        "{right:?}"
+    );
+}
+
 /// Only the light, as it is added.
 fn only_light(radius: f64) -> Vec<(u32, Value)> {
     vec![
