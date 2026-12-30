@@ -1,13 +1,12 @@
-#[rustfmt::skip]
 mod table;
 
 use std::{cmp::min, mem::size_of};
 
 use lebe::io::{ReadPrimitive, WriteEndian};
-use table::{EXP_TABLE, LOG_TABLE};
+use table::{exp_table, log_table};
 
 use crate::{
-    compression::{mod_p, ByteVec},
+    compression::{half_table::HalfTable, mod_p, ByteVec},
     error::usize_to_i32,
     io::Data,
     meta::attribute::ChannelList,
@@ -21,16 +20,16 @@ const BLOCK_SAMPLE_COUNT: usize = 4;
 const BLOCK_X_BYTE_COUNT: usize = BLOCK_SAMPLE_COUNT * size_of::<u16>();
 
 #[inline]
-fn convert_from_linear(s: &mut [u16; 16]) {
+fn convert_from_linear(s: &mut [u16; 16], table: &HalfTable) {
     for v in s {
-        *v = EXP_TABLE[*v as usize];
+        *v = table[*v as usize];
     }
 }
 
 #[inline]
-fn convert_to_linear(s: &mut [u16; 16]) {
+fn convert_to_linear(s: &mut [u16; 16], table: &HalfTable) {
     for v in s {
-        *v = LOG_TABLE[*v as usize];
+        *v = table[*v as usize];
     }
 }
 
@@ -361,6 +360,9 @@ pub fn decompress(
         let x_byte_count = x_sample_count * bytes_per_sample;
         let cd_start = channel.tmp_start_index;
 
+        // BAE patch: asked for once a channel, not for each block (see table.rs).
+        let table = channel.quantize_linearly.then(log_table);
+
         for y in (0..y_sample_count).step_by(BLOCK_SAMPLE_COUNT) {
             // Compute index in output (decompressed) buffer. We have 4 rows,
             // because we will uncompress 4 by 4 data blocks.
@@ -400,8 +402,8 @@ pub fn decompress(
                     remaining_le -= 14;
                 }
 
-                if channel.quantize_linearly {
-                    convert_to_linear(&mut s);
+                if let Some(table) = table {
+                    convert_to_linear(&mut s, table);
                 }
 
                 // Get resting samples from the line to copy in temp buffer
@@ -612,6 +614,9 @@ pub fn compress(
         let x_byte_count = x_sample_count * size_of::<u16>();
         let cd_start = channel.tmp_start_index;
 
+        // BAE patch: asked for once a channel, not for each block (see table.rs).
+        let table = channel.quantize_linearly.then(exp_table);
+
         for y in (0..y_sample_count).step_by(BLOCK_SAMPLE_COUNT) {
             // Copy the next 4x4 pixel block into array s.
             // If the width, cd.nx, or the height, cd.ny, of
@@ -668,8 +673,8 @@ pub fn compress(
 
                 // Compress the contents of array `s` and append the results to
                 // the output buffer.
-                if channel.quantize_linearly {
-                    convert_from_linear(&mut s);
+                if let Some(table) = table {
+                    convert_from_linear(&mut s, table);
                 }
 
                 b44_end += pack(
@@ -692,7 +697,7 @@ mod test {
     use crate::{
         compression::{
             b44,
-            b44::{convert_from_linear, convert_to_linear},
+            b44::{convert_from_linear, convert_to_linear, exp_table, log_table},
             ByteVec,
         },
         image::validate_results::ValidateResult,
@@ -712,8 +717,8 @@ mod test {
         let s2 = s1;
 
         // Apply two reversible conversion.
-        convert_from_linear(&mut s1);
-        convert_to_linear(&mut s1);
+        convert_from_linear(&mut s1, exp_table());
+        convert_to_linear(&mut s1, log_table());
 
         // And check.
         for (u1, u2) in s1.iter().zip(&s2) {

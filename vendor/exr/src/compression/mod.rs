@@ -8,6 +8,7 @@ mod b44;
 #[doc(hidden)]
 pub mod dwa;
 
+mod half_table; // BAE patch
 mod piz;
 mod pxr24;
 mod rle;

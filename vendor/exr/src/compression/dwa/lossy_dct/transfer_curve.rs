@@ -6,17 +6,16 @@ use std::sync::OnceLock;
 
 use half::f16;
 
-pub(super) fn to_nonlinear_table() -> &'static [u16; 65536] {
-    static TABLE: OnceLock<[u16; 65536]> = OnceLock::new();
+use crate::compression::half_table::{half_table, HalfTable};
+
+pub(super) fn to_nonlinear_table() -> &'static HalfTable {
+    // BAE patch: boxed, or the program has 128 KiB of zeros for it.
+    static TABLE: OnceLock<Box<HalfTable>> = OnceLock::new();
 
     TABLE.get_or_init(|| {
         // Build the forward transfer table lazily so the hot path stays cheap
         // once the table is initialized.
-        let mut table = [0u16; 65536];
-        for (bits, slot) in table.iter_mut().enumerate() {
-            *slot = dwa_convert_to_nonlinear(f16::from_bits(bits as u16)).to_bits();
-        }
-        table
+        half_table(dwa_convert_to_nonlinear)
     })
 }
 
@@ -46,17 +45,14 @@ fn dwa_convert_to_nonlinear(x: f16) -> f16 {
 }
 
 /// The stored nonlinear --> linear lookup table for all half bit patterns
-pub(super) fn to_linear_table() -> &'static [u16; 65536] {
-    static TABLE: OnceLock<[u16; 65536]> = OnceLock::new();
+pub(super) fn to_linear_table() -> &'static HalfTable {
+    // BAE patch: boxed, or the program has 128 KiB of zeros for it.
+    static TABLE: OnceLock<Box<HalfTable>> = OnceLock::new();
 
     TABLE.get_or_init(|| {
         // Build the nonlinear -> linear transfer table lazily and reuse it
         // across every chunk.
-        let mut table = [0u16; 65536];
-        for (bits, slot) in table.iter_mut().enumerate() {
-            *slot = dwa_convert_to_linear(f16::from_bits(bits as u16)).to_bits();
-        }
-        table
+        half_table(dwa_convert_to_linear)
     })
 }
 
