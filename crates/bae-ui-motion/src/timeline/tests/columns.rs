@@ -360,7 +360,7 @@ fn the_line_is_not_in_the_way_of_an_in_point() {
 }
 
 #[test]
-fn mode_and_matte_widths_follow_their_own_dividers_and_survive_reopening() {
+fn mode_and_matte_share_the_divider_and_survive_reopening() {
     use crate::timeline::{Column, SW};
     let mut h = H::new();
     let layer = h.layer.clone();
@@ -375,7 +375,6 @@ fn mode_and_matte_widths_follow_their_own_dividers_and_survive_reopening() {
         (
             divider - start,
             toggle.x - divider,
-            divider,
             at.x + cols.right(Column::Modes),
             cols.width(Column::Name),
         )
@@ -390,34 +389,28 @@ fn mode_and_matte_widths_follow_their_own_dividers_and_survive_reopening() {
         .1
         .center()
         .y;
-    let drag = |h: &mut H, tl: &mut TimelinePanel, x: f32, dx: f32| {
-        let p = pos2(x, y);
-        h.drag(tl, p, p + vec2(dx, 0.), Modifiers::NONE);
-        h.frame(tl, Vec::new(), Modifiers::NONE);
-    };
-    let (a, b, x, _, name) = read(&tl);
-    drag(&mut h, &mut tl, x, 36.);
-    let (c, d, _, end, _) = read(&tl);
+    let (a, b, x, name) = read(&tl);
+    let p = pos2(x, y);
+    h.drag(&mut tl, p, p + vec2(60., 0.), Modifiers::NONE);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let (c, d, ..) = read(&tl);
     assert!(
-        (c - a - 36.).abs() < 1. && (d - b).abs() < 1.,
-        "mode divider {a} {b} -> {c} {d}"
-    );
-    drag(&mut h, &mut tl, end, 24.);
-    let (e, f, ..) = read(&tl);
-    assert!(
-        (e - c).abs() < 1. && (f - d - 24.).abs() < 1.,
-        "matte divider"
+        (c - a - 30.).abs() < 1. && (d - b - 30.).abs() < 1.,
+        "shared divider {a} {b} -> {c} {d}"
     );
     let state = tl.save_state().unwrap();
     let mut tl = TimelinePanel::from_state(Some(&state));
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
-    assert_eq!((read(&tl).0, read(&tl).1), (e, f));
+    assert_eq!((read(&tl).0, read(&tl).1), (c, d));
+    h.width = tl.last_axis.unwrap().left + 230.;
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert_eq!(read(&tl).3, name);
     h.width = 560.;
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
-    let (g, k, _, _, narrow) = read(&tl);
-    assert_eq!((g, k), (e, f));
-    assert!(narrow < name && narrow >= 65.);
+    let (g, k, _, narrow) = read(&tl);
+    assert_eq!((g, k), (c, d));
+    assert_eq!(narrow, 100.);
     h.width = 1280.;
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
-    assert_eq!(read(&tl).4, name);
+    assert_eq!(read(&tl).3, name);
 }
