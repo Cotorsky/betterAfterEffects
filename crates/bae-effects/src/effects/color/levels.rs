@@ -16,7 +16,7 @@ use crate::gpu::UniformWriter;
 use crate::params::Params;
 use crate::target::{EffectTarget, TargetEffect};
 pub(crate) use bae_anim::shown_sets::LEVELS as DEFAULT;
-use bae_anim::shown_sets::{channels_in, numbers};
+use bae_anim::shown_sets::channels_in;
 use bae_model::{EffectDef, Value};
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderEffect, RenderError};
 

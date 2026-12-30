@@ -26,7 +26,6 @@ const UNIFORM_SIZE: usize = 96;
 const MOST: u32 = 4094;
 
 pub(super) fn builtin() -> Builtin {
-    let block = [1.0, 127.0];
     let (def, names) = DefBuilder::stored("ADBE Block Dissolve").build();
     rust_builtin(
         (Arc::new(BlockDissolve { def }), names),

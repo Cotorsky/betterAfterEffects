@@ -34,22 +34,6 @@ fn whole_layer(p: Params<'_>, roi: IRect) -> IRect {
     roi.union(&image_grid::layer_rect(p.p))
 }
 
-/// AE's 3D View menu (with its separators).
-pub(crate) const VIEWS: [&str; 12] = [
-    "Stereo Pair (Side by Side)",
-    "Over Under",
-    "Interlace Upper L Lower R",
-    "Difference",
-    "(-",
-    "Red Green LR",
-    "Red Blue LR",
-    "(-",
-    "Balanced Red Green LR",
-    "Balanced Red Blue LR",
-    "(-",
-    "Balanced Colored Red Blue",
-];
-
 pub(super) fn builtin() -> Builtin {
     let (def, labels) = DefBuilder::stored("ADBE 3D Glasses2").build();
     rust_builtin(

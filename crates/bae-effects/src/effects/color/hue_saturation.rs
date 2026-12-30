@@ -24,7 +24,7 @@ use crate::gpu::UniformWriter;
 use crate::params::Params;
 use crate::target::{EffectTarget, TargetEffect};
 use bae_anim::shown_sets::ChannelRange;
-use bae_model::{EffectDef, Value};
+use bae_model::EffectDef;
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderEffect, RenderError};
 
 pub(super) const UNIFORM_BYTES: usize = 64 + 6 * 32;
@@ -156,6 +156,7 @@ impl HueSaturation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bae_model::Value;
 
     #[test]
     fn range_points_keep_their_order() {
