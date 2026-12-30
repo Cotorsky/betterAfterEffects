@@ -193,50 +193,72 @@ pub(super) fn to_front(window: &Window) {
     #[cfg(not(windows))]
     window.focus_window();
     #[cfg(windows)]
-    {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-            SendInput, VIRTUAL_KEY, VK_MENU,
-        };
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetForegroundWindow, IsIconic, IsWindowVisible, SetForegroundWindow,
-        };
-        /// Not the number of any key.
-        const NOBODYS: VIRTUAL_KEY = VIRTUAL_KEY(0xe8);
-        let Some(ours) = hwnd(window) else {
-            return;
-        };
-        let key = |key, up| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: key,
-                    dwFlags: match up {
-                        true => KEYEVENTF_KEYUP,
-                        false => KEYBD_EVENT_FLAGS(0),
-                    },
-                    ..Default::default()
-                },
-            },
-        };
-        let keys = [
-            key(VK_MENU, false),
-            key(NOBODYS, false),
-            key(NOBODYS, true),
-            key(VK_MENU, true),
-        ];
-        // SAFETY: the window is alive and of this thread; four keys as the system has them.
-        unsafe {
-            if GetForegroundWindow() == ours
-                || !IsWindowVisible(ours).as_bool()
-                || IsIconic(ours).as_bool()
-            {
-                return;
-            }
-            SendInput(&keys, size_of::<INPUT>() as i32);
-            let _ = SetForegroundWindow(ours);
-        }
+    if let Some(ours) = hwnd(window) {
+        handle_to_front(ours);
     }
+}
+
+/// [`to_front`] where nobody is: a plug-in's window went with its process, and Windows put its
+/// desktop there, as BAE's own could not be used yet.
+#[cfg(windows)]
+pub(super) fn to_front_of_nobody(window: &Window) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetShellWindow};
+    // SAFETY: gives windows or none.
+    let (front, desktop) = unsafe { (GetForegroundWindow(), GetShellWindow()) };
+    if front.is_invalid() || front == desktop {
+        to_front(window);
+    }
+}
+
+/// [`to_front`], from any thread.
+#[cfg(windows)]
+pub(super) fn handle_to_front(ours: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, IsIconic, IsWindowVisible, SetForegroundWindow,
+    };
+    // SAFETY: BAE's window, which may be gone.
+    unsafe {
+        if GetForegroundWindow() == ours
+            || !IsWindowVisible(ours).as_bool()
+            || IsIconic(ours).as_bool()
+        {
+            return;
+        }
+        may_be_in_front();
+        let _ = SetForegroundWindow(ours);
+    }
+}
+
+/// Windows lets this program put a window in front now, whoever had the last key ([`to_front`]).
+#[cfg(windows)]
+pub(super) fn may_be_in_front() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+        VIRTUAL_KEY, VK_MENU,
+    };
+    /// Not the number of any key.
+    const NOBODYS: VIRTUAL_KEY = VIRTUAL_KEY(0xe8);
+    let key = |key, up| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                dwFlags: match up {
+                    true => KEYEVENTF_KEYUP,
+                    false => KEYBD_EVENT_FLAGS(0),
+                },
+                ..Default::default()
+            },
+        },
+    };
+    let keys = [
+        key(VK_MENU, false),
+        key(NOBODYS, false),
+        key(NOBODYS, true),
+        key(VK_MENU, true),
+    ];
+    // SAFETY: four keys as the system has them.
+    unsafe { SendInput(&keys, size_of::<INPUT>() as i32) };
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]

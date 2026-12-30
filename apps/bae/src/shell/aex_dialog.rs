@@ -258,6 +258,10 @@ impl Shell {
             }
             Err(e) => {
                 tracing::warn!("an AE plug-in did not answer a change: {e}");
+                #[cfg(windows)]
+                if let Some(view) = &self.view {
+                    dialogs::to_front_of_nobody(&view.window);
+                }
                 None
             }
         };
