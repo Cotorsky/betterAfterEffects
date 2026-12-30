@@ -704,14 +704,24 @@ pub(crate) fn apply_to_layers(
     if let Some(recent) = cx.resources.get::<Arc<RecentPresets>>() {
         recent.note(source);
     }
-    // AE selects the layers it goes on (a drop's target too).
-    let time = {
+    // AE selects the layers it goes on (a drop's target too) and the effects it
+    // brings: applied again, it takes their place.
+    let params = {
         let session = crate::common::session(cx.resources);
         let mut s = session.lock();
         s.selected_layers = layers.to_vec();
-        s.active_time()
+        let mut params = parts.params(layers, s.active_time());
+        params["selected"] = json!(s.selected_effects);
+        let before = |l| bae_motion::effect::effects_of(cx.stage, l);
+        if !parts.content.effects.is_empty() {
+            s.expect(crate::session::Pending::NewEffects {
+                layers: layers.to_vec(),
+                before: layers.iter().flat_map(before).collect(),
+            });
+        }
+        params
     };
-    cx.invoke_with("effect.apply_preset", parts.params(layers, time));
+    cx.invoke_with("effect.apply_preset", params);
     crate::effects::open_controls(cx, &layers[0]);
 }
 
