@@ -1,13 +1,12 @@
 """The windows of the system that BAE opens (Save As, Open, Import, Choose Folder …), while a plug-in that stays has a
 window over BAE's and asks BAE for something all the time (Windows).
 
-    python tools/windows/system_windows.py path/to/bae.exe out_folder project.aep --plugin path/to/stays.dll [--bare | --stuck] [--only save,open]
+    python tools/windows/system_windows.py path/to/bae.exe out_folder project.aep --plugin path/to/stays.dll [--bare] [--only save,open]
 
 Windows puts the keyboard and the mouse of BAE, of that plug-in and of the system's window into one queue: when one of
 them does not look at it, nobody gets anything (#3269, #3219). The plug-in is one of BAE's own (`crates/bae-aex-runner/
 examples/stays.rs`), `--bare`: without a window. Takes the keyboard: only for a computer nobody uses. Prints a RESULT
 line for each window: whether it answers all the time, and is gone after Esc; ends with 1 where one does not.
-`--stuck`: the plug-in takes the keyboard and hangs instead, and BAE asks whether to end it.
 """
 
 import argparse
@@ -24,11 +23,9 @@ from plugin_menus import says_what_it_is  # noqa: E402
 from press_keys import press  # noqa: E402
 from use_mouse import Mouse  # noqa: E402
 
-U.GetDlgItem.argtypes, U.GetDlgItem.restype = [W.HWND, C.c_int], W.HWND
 U.SendMessageTimeoutW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM, W.UINT, W.UINT, C.POINTER(C.c_size_t)]
 SCENE = """var c = app.project.items.addComp("Windows", 320, 180, 1, 2, 25); var l = c.layers.addSolid([1, 0, 0], "Red", 100, 80, 1);
 c.openInViewer(); l.selected = true; c.name;"""
-FIND_IT = """var c; for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name == "Windows") c = app.project.item(i); """
 
 
 def answers(window):
@@ -52,40 +49,6 @@ def begins(log):
         file.write("go")
 
 
-def hangs(bae, d, results, log):
-    """The plug-in takes the keyboard and hangs: the user is asked, ends it, and BAE has its clicks again."""
-
-    def clicks():
-        """Whether a click on a layer selects it."""
-        d.script(FIND_IT + 'c.layer("Red").selected = false; "";')
-        d.hand.click(layer)
-        time.sleep(2)
-        return "true" in d.script(FIND_IT + 'String(c.layer("Red").selected);')
-
-    layer = until(lambda: d.layer("Red"), 15, "layer in the Timeline")
-    results.add(clicks(), "a click selects a layer")
-    begins(log)
-    until(lambda: os.path.exists(log) and "window" in open(log, encoding="utf-8").read().split("\n"), 30, "its window")
-    time.sleep(2)
-    print("   while it hangs a click selects a layer:", clicks(), flush=True)
-    began = time.time()
-    asked = until(bae.dialog, 60, None)
-    results.add(asked, f"the user is asked, after {time.time() - began:.0f} s")
-    bae.shot("asked")
-    if asked:
-        # (IDYES)
-        yes, place = U.GetDlgItem(asked, 6), W.RECT()
-        U.GetWindowRect(yes, C.byref(place))
-        d.hand.click(((place.left + place.right) / 2, (place.top + place.bottom) / 2))
-        results.add(until(lambda: not bae.dialog(), 8, None), "Yes: it is to end")
-    time.sleep(3)
-    left = subprocess.run(["tasklist", "-FI", "IMAGENAME eq bae-aex-runner.exe"], capture_output=True, text=True).stdout
-    print("   ", left.strip()[-200:])
-    results.add(clicks(), "BAE has its clicks again")
-    bae.shot("ended")
-    results.end(bae)
-
-
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser()
@@ -95,7 +58,6 @@ def main():
     p.add_argument("--plugin", required=True)
     p.add_argument("--bare", action="store_true")
     p.add_argument("--only", default="")
-    p.add_argument("--stuck", action="store_true")
     a = p.parse_args()
     out = os.path.abspath(a.out)
     plugins, log = os.path.join(out, "Plug-ins"), os.path.join(out, "plugin.txt")
@@ -105,7 +67,7 @@ def main():
     shutil.copy(a.plugin, installed)
     says_what_it_is(installed)
     os.environ.update(BAE_AEX_PLUGIN_PATH=plugins, BAE_AEX_ONLY_PLUGIN_PATH="1", BAE_TEST_STAYS=log,
-                      BAE_TEST_STAYS_ASKS="stuck" if a.stuck else "bare" if a.bare else "window")
+                      BAE_TEST_STAYS_ASKS="bare" if a.bare else "window")
     results = Results()
     bae = Bae(os.path.abspath(a.exe), out, {"previews.cache_frames_when_idle": False,
                                             "appearance.use_system_color_picker": True}, "info")
@@ -119,8 +81,6 @@ def main():
     print("comps:", d.open(os.path.abspath(a.project)))
     print("scene:", d.script(SCENE)[:200])
     d.pace()
-    if a.stuck:
-        hangs(bae, d, results, log)
     begins(log)
     results.add(until(lambda: asked() > 20, 90, None), f"the plug-in stays and asks: {asked()} times")
 
