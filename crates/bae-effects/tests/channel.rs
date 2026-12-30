@@ -4,6 +4,23 @@ use bae_render::IRect;
 use common::*;
 
 #[test]
+fn ae_generator_burn_black_channel_on_white() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(4, 4);
+    let src = Pixels::new(rect, |_, _| [0.5, 0., 0.75, 1.]);
+    let out = run(
+        &gpu,
+        F32,
+        builtin("ADBE Solid Composite"),
+        vec![(4, Value::Int(11))],
+        &src,
+        rect,
+        1.,
+    );
+    assert_eq!(out.get(1, 1), [1., 0., 1., 1.]);
+}
+
+#[test]
 fn channel_aliases_preserve_alpha_and_share_blend_operations() {
     let Some(gpu) = context() else { return };
     let r = IRect::from_size(4, 3);
