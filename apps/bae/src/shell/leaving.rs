@@ -122,9 +122,11 @@ pub(super) fn puts_away(away: PuttingAway) {
 
 /// Waits until they are there.
 pub(super) fn wait_put_away() {
+    // (In this order: while the step before still counts, the thread that looks may end BAE, and
+    // has to find what is written, to wait for it.)
+    writes("the projects' files");
     let away = AWAY.lock().unwrap().take();
     if let Some(away) = away {
-        writes("the projects' files");
         away.wait();
     }
 }

@@ -1191,6 +1191,36 @@ fn a_connection_that_comes_back_makes_room_too() {
     });
 }
 
+/// What was put aside under an AI tool may run for days: the next version does not mind.
+#[cfg(windows)]
+#[test]
+fn what_was_put_aside_and_still_runs_is_not_in_the_way() {
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let folder = computer.install("0.2.6");
+    let program = program(&folder);
+    let aside = folder
+        .join(".update/aside/1")
+        .join(program.file_name().unwrap());
+    std::fs::create_dir_all(aside.parent().unwrap()).unwrap();
+    std::fs::copy(&program, &aside).unwrap();
+    let mut old = Command::new(&aside)
+        .arg("sleep")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _ = old.stdout.as_mut().unwrap().read(&mut [0; 8]);
+    let said = computer.update(&program, &releases, "start");
+    assert!(!said.contains("problem"), "{said}");
+    computer.hears("0.2.7 First");
+    // Nor does cleaning up.
+    computer.run(&program, &["x.bae"]);
+    computer.hears("0.2.7 Nothing");
+    assert!(old.try_wait().unwrap().is_none() && aside.is_file());
+    old.kill().unwrap();
+    old.wait().unwrap();
+}
+
 #[test]
 fn what_is_in_the_way_is_said() {
     let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
