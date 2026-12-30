@@ -1653,8 +1653,6 @@ mod tests {
         t
     }
 
-    /// Text selectors in AE's places: a Range Selector's range in Index
-    /// units, a Wiggly Selector's properties at its top level.
     /// As it is added a selector takes all characters; with anything else set, not all or not wholly.
     #[test]
     fn only_a_selector_as_it_was_added_selects_all() {
@@ -1692,6 +1690,8 @@ mod tests {
         }
     }
 
+    /// Text selectors in AE's places: a Range Selector's range in Index
+    /// units, a Wiggly Selector's properties at its top level.
     #[test]
     fn text_selectors_in_ae_words() {
         let float = |v: f64| serde_json::json!({"value": {"type": "float", "value": v}});
