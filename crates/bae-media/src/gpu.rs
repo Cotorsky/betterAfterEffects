@@ -1894,7 +1894,7 @@ mod tests {
         let width = limit + 15;
         let mut frame = sample_picture(width, 3);
         frame.alpha = AlphaMode::Straight;
-        for px in frame.data.chunks_exact_mut(4) {
+        for px in frame.data.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&[255, 0, 0, 128]);
         }
         let part = crate::compact::Part {
@@ -1974,7 +1974,7 @@ mod tests {
             ..FrameRequest::new(0)
         };
         let mut frame = sample_picture(1920, 30000);
-        for px in frame.data[1920 * 4 * 29996..].chunks_exact_mut(4) {
+        for px in frame.data[1920 * 4 * 29996..].as_chunks_mut::<4>().0 {
             px.copy_from_slice(&[0, 255, 0, 255]);
         }
         let picture = Compact::of(frame, &request);
