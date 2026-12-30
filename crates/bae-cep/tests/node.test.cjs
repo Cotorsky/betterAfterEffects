@@ -48,8 +48,49 @@ function page(platform, root, web = {}) {
   for (const file of ["node.js", "node_more.js"]) {
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src", file), "utf8"), ctx);
   }
+  ctx.require.window = ctx;
   return ctx.require;
 }
+
+// What Node 17.7.2 says of the same.
+test("a module's timers are Node's, and the page can stop them", async () => {
+  const number = set => (...args) => +set(...args);
+  const file = "/panel/lib/timers.js", source = `
+    const said = [], timers = require("timers");
+    const once = setTimeout(function (a) { said.push(["ran", a, this === once, once._destroyed]); }, 5, "x");
+    said.push(once.constructor.name, once.hasRef(), once.unref() === once, once.hasRef(), once.ref() === once, typeof +once,
+      once._idleTimeout, once._repeat, once._destroyed, once.refresh() === once);
+    let turns = 0;
+    const often = setInterval(() => { if (++turns === 2) clearInterval(often); }, 1);
+    said.push(often._repeat);
+    const never = () => said.push("never");
+    const a = setTimeout(never, 5); said.push(a.close() === a, a._destroyed, a.hasRef(), a.refresh() === a);
+    const b = setTimeout(never, 5); clearTimeout(+b);
+    const c = setTimeout(never, 5); clearInterval(String(+c));
+    [undefined, null, {}, "x"].forEach(clearTimeout); clearImmediate(); clearImmediate(null);
+    const soon = setImmediate(x => said.push(["soon", x]), 7);
+    said.push(soon.constructor.name, soon.hasRef(), soon.unref() === soon, soon.hasRef(), typeof +soon, soon.refresh, soon.close);
+    const not = setImmediate(never); clearImmediate(not); said.push(not._destroyed);
+    for (const call of [() => setTimeout("x", 1), () => setInterval(), () => setImmediate(5)]) {
+      try { call(); } catch (error) { said.push([error.name, error.code, error.message].join(" ")); }
+    }
+    let again = 0;
+    const more = setTimeout(() => { if (++again < 3) more.refresh(); }, 2);
+    module.exports = { said, end: () => [turns, again, often._destroyed], late: setTimeout(never, 20), later: call => setTimeout(call, 1) };`;
+  const web = { reads: { [file]: source }, setTimeout: number(setTimeout), setInterval: number(setInterval), clearTimeout, clearInterval };
+  const load = page("darwin", "/panel", web), { said, end, late, later } = load(file);
+  clearTimeout(+late);
+  await new Promise(done => setTimeout(done, 80));
+  const bad = "TypeError ERR_INVALID_CALLBACK Callback must be a function. Received ";
+  const all = [...said], ran = all.filter(Array.isArray).map(one => JSON.stringify(one)).sort();
+  assert.deepEqual(ran, ['["ran","x",true,false]', '["soon",7]']);
+  assert.deepEqual(all.filter(one => !Array.isArray(one)), ["Timeout", true, true, false, true, "number", 5, null, false, true, 1,
+    true, true, true, true, "Immediate", true, true, false, "number", undefined, undefined, true, bad + "'x'", bad + "undefined", bad + "5"]);
+  assert.deepEqual([...end()], [2, 3, true]);
+  // Who puts other timers in their place gets the module's, too.
+  load.window.setTimeout = call => ["watched", typeof call];
+  assert.deepEqual([...later(() => 1)], ["watched", "function"]);
+});
 
 for (const [platform, root] of [["win32", "C:\\测试\\CEP"], ["darwin", "/测试/CEP"]]) {
   test(platform + " loads bundled relative modules and distinguishes missing APIs from missing files", () => {

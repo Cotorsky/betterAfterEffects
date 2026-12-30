@@ -1183,14 +1183,96 @@
     };
     window.clearImmediate = clearTimeout;
   }
+  // A page's timers are numbers, Node's are objects with `unref` and the like: what a page loads with
+  // `require` has those (`Module._compile`). Such an object is its number where one is asked for, so the
+  // page and its modules can stop each other's.
+  var pageTimers = {};
+  ["setTimeout", "clearTimeout", "setInterval", "setImmediate", "clearImmediate"].forEach(function (name) {
+    pageTimers[name] = window[name].bind(window);
+  });
+  function timerClass(name, set, clear) {
+    function Timer(callback, delay, args, repeats) {
+      if (typeof callback !== "function") {
+        var error = new TypeError("Callback must be a function. Received " + inspect(callback));
+        error.code = "ERR_INVALID_CALLBACK";
+        throw error;
+      }
+      delay = +delay;
+      this._idleTimeout = delay >= 1 && delay <= 0x7fffffff ? Math.trunc(delay) : 1;
+      this._repeat = repeats ? this._idleTimeout : null;
+      this._destroyed = false;
+      hidden(this, "_run", function () {
+        callback.apply(this, args);
+        if (!repeats && !this._again) this._destroyed = true;
+      }.bind(this));
+      hidden(this, "_holds", true);
+      this._start();
+    }
+    var methods = {
+      _start: function () {
+        hidden(this, "_again", true);
+        hidden(this, "_id", pageTimers[this._repeat === null ? set : "setInterval"](function () {
+          this._again = false;
+          this._run();
+        }.bind(this), this._idleTimeout));
+        this._destroyed = false;
+      },
+      _stop: function () {
+        pageTimers[clear](this._id);
+        this._destroyed = this._stopped = true;
+      },
+      // (Nothing here waits for its timers before it ends.)
+      ref: function () { this._holds = true; return this; },
+      unref: function () { this._holds = false; return this; },
+      hasRef: function () { return this._holds; },
+    };
+    if (set === "setTimeout") {
+      methods.refresh = function () {
+        if (this._stopped) return this;
+        pageTimers[clear](this._id);
+        this._start();
+        return this;
+      };
+      methods.close = function () { this._stop(); return this; };
+    }
+    Object.defineProperty(Timer, "name", { value: name });
+    Object.keys(methods).forEach(function (key) { hidden(Timer.prototype, key, methods[key]); });
+    hidden(Timer.prototype, "_stopped", false);
+    hidden(Timer.prototype, Symbol.toPrimitive, function () { return this._id; });
+    return Timer;
+  }
+  function hidden(object, name, value) {
+    Object.defineProperty(object, name, { value: value, writable: true, configurable: true });
+  }
+  var Timeout = timerClass("Timeout", "setTimeout", "clearTimeout");
+  var Immediate = timerClass("Immediate", "setImmediate", "clearImmediate");
+  function stopTimer(timer, clear) {
+    if (timer instanceof Timeout || timer instanceof Immediate) timer._stop();
+    else if (typeof timer === "number" || typeof timer === "string") pageTimers[clear](+timer);
+  }
   var nodeTimers = {
-    setTimeout: window.setTimeout.bind(window),
-    clearTimeout: window.clearTimeout.bind(window),
-    setInterval: window.setInterval.bind(window),
-    clearInterval: window.clearInterval.bind(window),
-    setImmediate: window.setImmediate,
-    clearImmediate: window.clearImmediate,
+    setTimeout: function setTimeout(callback, delay) {
+      return new Timeout(callback, delay, Array.prototype.slice.call(arguments, 2), false);
+    },
+    clearTimeout: function clearTimeout(timer) { stopTimer(timer, "clearTimeout"); },
+    setInterval: function setInterval(callback, delay) {
+      return new Timeout(callback, delay, Array.prototype.slice.call(arguments, 2), true);
+    },
+    clearInterval: function clearInterval(timer) { stopTimer(timer, "clearTimeout"); },
+    setImmediate: function setImmediate(callback) {
+      return new Immediate(callback, 1, Array.prototype.slice.call(arguments, 1), false);
+    },
+    clearImmediate: function clearImmediate(timer) { stopTimer(timer, "clearImmediate"); },
   };
+  // What a module finds under these names: Node's, or what the page has put in their place (a test's
+  // clock, a library that watches all timers).
+  var timerNames = Object.keys(nodeTimers), pageHad = timerNames.map(function (name) { return window[name]; });
+  var moduleTimers = timerNames.map(function (name, at) {
+    var own = nodeTimers[name];
+    return window[name] === undefined ? own : Object.defineProperty(function () {
+      return (window[name] === pageHad[at] ? own : window[name]).apply(window, arguments);
+    }, "name", { value: name });
+  });
 
   // ---- fs ----
 
@@ -2915,8 +2997,8 @@
   };
   Module.prototype._compile = function (content, filename) {
     var url = "file://" + encodeURI(String(filename).replace(/\\/g, "/"));
-    var wrapper = (0, eval)("(function (exports, require, module, __filename, __dirname) {" + String(content).replace(/^#!.*/, "") + "\n})\n//# sourceURL=" + url);
-    return wrapper.call(this.exports, this.exports, makeRequire(this), this, filename, nodePath.dirname(String(filename)));
+    var wrapper = (0, eval)("(function (" + timerNames.join(", ") + ") { return (function (exports, require, module, __filename, __dirname) {" + String(content).replace(/^#!.*/, "") + "\n}); })\n//# sourceURL=" + url);
+    return wrapper.apply(null, moduleTimers).call(this.exports, this.exports, makeRequire(this), this, filename, nodePath.dirname(String(filename)));
   };
 
   var cache = Object.create(null);
