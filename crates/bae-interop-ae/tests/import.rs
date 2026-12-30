@@ -3059,12 +3059,12 @@ fn roto_brush_does_not_damage_the_aep() {
         .transact(&author, "test", |tx| tx.apply(off))
         .unwrap();
     let changed = patch(&theirs, &new, &write(&r)).unwrap();
-    assert_eq!(after(&changed), [*b"Utf8", *b"LIST"]);
-    let whole = mended(&changed).expect("mended");
-    assert_eq!(after(&whole), [*b"Utf8", *b"Utf8"]);
+    // (The text is the file's own, not one put in when it is saved.)
+    assert_eq!(after(&changed), [*b"Utf8", *b"Utf8"]);
+    assert_eq!(mended(&changed), None);
 
     // It is read back as it was changed.
-    let doc = bae_interop_ae::aep::read_aep(&whole, "roto.aep").unwrap();
+    let doc = bae_interop_ae::aep::read_aep(&changed, "roto.aep").unwrap();
     let mut back = Run::new();
     bae_interop_ae::open_document_into(&doc, path, &mut back.stage, &effects).unwrap();
     let brush = |r: &Run| {

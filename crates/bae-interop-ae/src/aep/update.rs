@@ -938,7 +938,7 @@ fn change(
             // AE keeps a text between a Roto Brush name and its settings.
             // The projection can omit it. Preserve even nonempty bytes and
             // their padding instead of repairing the file with empty text.
-            if name == ROTO
+            if name == super::roto::EFFECT
                 && i == 1
                 && c.is_list(b"sspc")
                 && let [mn, text, settings, ..] = source.chunks
@@ -1299,7 +1299,7 @@ fn a_roto_edit_keeps_the_source_text_exactly_once() {
     use super::write::Chunks;
     fn project(text: Option<&str>, enabled: bool) -> Vec<u8> {
         let mut body = Chunks::default();
-        body.leaf(b"tdmn", ROTO.as_bytes());
+        body.leaf(b"tdmn", super::roto::EFFECT.as_bytes());
         if let Some(text) = text {
             body.text(text);
         }
