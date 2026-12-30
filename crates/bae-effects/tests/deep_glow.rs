@@ -120,6 +120,8 @@ fn first_masked(
         params: vec![
             number(1, 500.0),
             number(2, 1.0),
+            number(4, 0.0),
+            number(5, 0.0),
             menu(8, &["Screen", "Add"], 1),
             switch(13, false),
             menu(14, &["Red & Green", "Red & Blue", "Green & Blue"], 2),
@@ -208,6 +210,31 @@ fn the_first_deep_glow_has_a_look_of_its_own() {
     let red = first_glow(only(&tint))(&gpu, &dot).get(290, 256);
     for (k, part) in [1.0, 0.3, 0.1].into_iter().enumerate() {
         assert!((red[k] / plain[k] - part).abs() < 0.01, "{red:?} {plain:?}");
+    }
+
+    // Under the threshold a gray of 0.4 glows by 0.4 times how soft it is; over it, as it is.
+    let gray = Pixels::new(IRect::from_size(128, 128), |_, _| [0.4, 0.4, 0.4, 1.0]);
+    let glows = |threshold: f64, soft: f64| {
+        let set = [
+            (1, Value::Float(20.0)),
+            (4, Value::Float(threshold)),
+            (5, Value::Float(soft)),
+        ];
+        first_glow(only(&set))(&gpu, &gray).get(64, 64)[0]
+    };
+    let all = glows(0.0, 0.0);
+    for (threshold, soft, part) in [
+        (30.0, 10.0, 1.0),
+        (50.0, 50.0, 0.4),
+        (50.0, 100.0, 0.4),
+        (80.0, 20.0, 0.1),
+        (50.0, 0.0, 0.0),
+    ] {
+        let there = glows(threshold, soft) / all;
+        assert!(
+            (there - part).abs() < 0.01,
+            "{threshold}, {soft}: {there} {part}"
+        );
     }
 
     // What glows, 5 % of 512 by 256 up and to the left for red, the other way for blue.

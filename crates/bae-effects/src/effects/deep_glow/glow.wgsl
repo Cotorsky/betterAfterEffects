@@ -82,10 +82,21 @@ fn passed(color: vec3<f32>) -> vec3<f32> {
     return mix(mix(on.rgb, on.www, u.cut.z), vec3(1.0 - on.w), u.cut.w);
 }
 
+// What of a colour glows of the first Deep Glow: a channel over the threshold does, one under it
+// by as much as it is light, and as the threshold is soft. (Its view of what glows shows
+// something else: `passed`.)
+fn first_passed(color: vec3<f32>) -> vec3<f32> {
+    let threshold = 0.5 * (u.cut.x + u.cut.y);
+    let soft = 0.5 * (u.cut.y - u.cut.x) / max(threshold, 1e-6);
+    return select(color * soft, vec3(1.0), color >= vec3(threshold));
+}
+
 // The light a (premultiplied) pixel gives.
 fn light(c: vec4<f32>) -> vec3<f32> {
     var rgb = max(c.rgb, vec3(0.0));
-    if has(CUT) { rgb *= passed(rgb); }
+    if has(CUT) {
+        if has(FIRST) { rgb *= first_passed(rgb); } else { rgb *= passed(rgb); }
+    }
     return min(powers(rgb, u.values.x), vec3(select(HUGE, 1.0, has(SCREEN))));
 }
 
