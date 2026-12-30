@@ -54,7 +54,7 @@ def places(d):
 
 def list_there(d):
     """Effects & Presets shows its list."""
-    if not d.rects(f"^{OPEN}$|^{BELOW[0]}$|Animation Presets"):
+    if not d.rects(f"^{OPEN}$|^{BELOW[0]}$|Animation Presets|^Find More in the Plug-in Market"):
         d.hand.click(middle(head(d)))
         d.settle()
 

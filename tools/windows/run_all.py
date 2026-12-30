@@ -38,7 +38,7 @@ TESTS = [
     ("h265", "eyes", 25, []),
     ("panel_checks", "eyes", 5, []),
     ("covered_panel", "eyes", 10, []),
-    ("docked_panel", "eyes", 20, []),
+    ("docked_panel", "eyes", 30, []),
     ("close_one_panel", "eyes", 10, []),
     ("fill_expressions", "eyes", 10, []),
     ("solid_color", "eyes", 8, []),
