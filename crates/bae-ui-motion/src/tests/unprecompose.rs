@@ -133,7 +133,7 @@ fn unprecompose_lists_external_children_before_reparenting() {
     else {
         panic!("missing parent list");
     };
-    assert_eq!(layers, [instance.clone()]);
+    assert_eq!(layers, std::slice::from_ref(&instance));
     assert!(message.contains("Follower"));
     assert!(h.stage.has_prim(&instance));
 }
