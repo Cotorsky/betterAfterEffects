@@ -1,6 +1,10 @@
 //! The system's curl, which fetches for BAE: nothing is linked for it.
 
+use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 /// Where it is, by its whole path: no other program of that name is started.
 pub fn program() -> PathBuf {
@@ -12,6 +16,39 @@ pub fn program() -> PathBuf {
     }
 }
 
+/// Whoever knows about certificates is out of reach without saying so: nobody is asked any more, for as
+/// long as this program runs. Windows waits for each, for every request, and no limit of curl's ends that.
+static NOBODY: AtomicBool = AtomicBool::new(false);
+
+/// How long that may take, once.
+const ENOUGH: Duration = Duration::from_secs(6);
+
+/// Whether a curl that was started at `since` with [`without_answer`]'s option, and has brought
+/// nothing, is to be stopped and started anew: with the option there is then, it asks nobody.
+pub fn waits_in_vain(since: Instant) -> bool {
+    cfg!(windows) && since.elapsed() > ENOUGH && !NOBODY.swap(true, Ordering::Relaxed)
+}
+
+/// Runs `command`, a curl with [`without_answer`]'s option that fetches something small.
+pub fn answer(command: &mut Command) -> io::Result<Output> {
+    if cfg!(windows) && !NOBODY.load(Ordering::Relaxed) {
+        use std::process::Stdio;
+        let (since, (say, hear)) = (Instant::now(), std::sync::mpsc::channel());
+        let child = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = child.spawn()?;
+        // (One that waits in vain ends by itself, a little later.)
+        std::thread::spawn(move || say.send(child.wait_with_output()));
+        if let Ok(done) = hear.recv_timeout(ENOUGH) {
+            return done;
+        }
+        waits_in_vain(since);
+        // (Of two options the later counts, and of these two this one. A place that does not answer
+        // at all is given up after 20 seconds, as before.)
+        command.args(["--ssl-no-revoke", "--connect-timeout", "14"]);
+    }
+    command.output()
+}
+
 /// The option (without its dashes) with which `curl` goes on where nobody can say whether a server's
 /// certificate was taken back. Windows' asks for each, and fails without an answer, as in many
 /// networks in China (`CRYPT_E_NO_REVOCATION_CHECK`, #3162). One that was taken back is refused as
@@ -21,7 +58,9 @@ pub fn program() -> PathBuf {
 pub fn without_answer(curl: &Path) -> Option<&'static str> {
     #[cfg(windows)]
     return Some(match version(curl) {
-        Some(version) if version >= (7, 70) => "ssl-revoke-best-effort",
+        Some(version) if version >= (7, 70) && !NOBODY.load(Ordering::Relaxed) => {
+            "ssl-revoke-best-effort"
+        }
         _ => "ssl-no-revoke",
     });
     #[cfg(not(windows))]
