@@ -4,7 +4,7 @@
 use bae_ui::native_menu::{self, Item};
 use bae_ui::theme::Face;
 use bae_ui::{Accessible as _, Chord, Invocation, dialog, tr};
-use egui::{Event, Id, Key, Modifiers, Order, Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Event, Id, ImeEvent, Key, Modifiers, Order, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::json;
 
 use super::look::{DOTS, Look, Symbol, centered, letters, scroll_bar, symbol};
@@ -69,12 +69,12 @@ pub(super) fn keys(ui: &Ui, held: &mut bool, by: &[Chord], numbers: bool) -> Key
     ui.input_mut(|i| {
         *held &= i.key_down(Key::Enter);
         i.events.retain(|event| {
-            // (A number comes as a letter, too.)
-            if let Event::Text(text) = event
+            // (A number comes as a letter, too; with an input method on, as what it has composed.)
+            if let Event::Text(text) | Event::Ime(ImeEvent::Commit(text)) = event
                 && numbers
-                && let Ok(n @ 1..=9) = text.parse::<usize>()
+                && let Some(n) = number(text)
             {
-                keys.done = Some(Done::Number(n - 1));
+                keys.done = Some(Done::Number(n));
                 return false;
             }
             let Event::Key {
@@ -113,6 +113,17 @@ pub(super) fn keys(ui: &Ui, held: &mut bool, by: &[Chord], numbers: bool) -> Key
         });
     });
     keys
+}
+
+/// Which of the number keys `text` is; a Chinese input method can have it write the wide ones.
+fn number(text: &str) -> Option<usize> {
+    let mut letters = text.chars();
+    let first = letters.next().filter(|_| letters.next().is_none())?;
+    let n = match first {
+        '\u{ff11}'..='\u{ff19}' => u32::from(first) - 0xff11,
+        _ => first.to_digit(10)?.checked_sub(1)?,
+    };
+    usize::try_from(n).ok()
 }
 
 /// Where what is applied goes with `modifiers` held (AE's Quick Apply).

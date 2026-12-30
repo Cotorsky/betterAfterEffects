@@ -64,14 +64,18 @@ class Keys(Quick):
 
     def switch(self):
         """Preferences > Previews > Built-in Replacements > Built-in Quick Search: clicks it, and OK."""
-        exactly = lambda name: [n for n in self.panels.read() if n[0] == name]
+        # (A menu's items have names, too, and no place while it is closed.)
+        exactly = lambda name: [n for n in self.panels.read() if n[0] == name and n[1] > 0 and n[3] - n[1] > 20]
         self.focus()
         press(CTRL, 0x12, 0xBA)  # Ctrl+Alt+;
-        page = until(lambda: exactly("预览") and exactly("确定") and exactly("预览"), 40, None)
+        first = until(lambda: exactly("确定") and exactly("启动和修复"), 40, None)
+        # The list of pages: those that begin where the first does.
+        page = first and [n for n in exactly("预览") if abs(n[1] - first[0][1]) < 4]
         if not page:
             self.bae.shot("no_preferences")
+            press(ESC)
             return False
-        _, left, top, right, bottom = min(page, key=lambda n: n[1])
+        _, left, top, right, bottom = page[0]
         click((left + right) / 2, (top + bottom) / 2)
         time.sleep(1)
         ok = exactly("确定")[0]
@@ -93,6 +97,22 @@ class Keys(Quick):
         self.bae.shot("switched")
         click((ok[1] + ok[3]) / 2, (ok[2] + ok[4]) / 2)
         return bool(until(lambda: not exactly("内置快速搜索"), 20, None))
+
+    def on_number(self, n, name):
+        """Puts what `name` finds on the number key `n`, in the console's settings."""
+        self.select(CIRCLES)
+        self.open(*KEYS)
+        self.click_on("设置")
+        time.sleep(2)
+        self.click_on(f"数字键 {n}")
+        letters(name)
+        time.sleep(2)
+        # (The first is the input method's where it is on.)
+        for _ in range(3):
+            press(ENTER)
+            time.sleep(1.5)
+        press(ESC)
+        self.closed()
 
     def nothing_left(self, before, what):
         """The console is gone and the layers are as `before`."""
@@ -297,6 +317,10 @@ def pinyin(quick):
     press(ESC)
     quick.closed()
     results.add(still, f"pinyin | pressed again while it is open: {first} > {second} > {third} | still open: {still}")
+
+    # A number comes from the input method as well.
+    quick.on_number(1, "gsmh")
+    quick.used("pinyin_number", CIRCLES, lambda: None, (ord("1"),), both, None, KEYS)
 
     # Composing: the letters are looked for as they come; the first Enter is the input method's.
     def composed():

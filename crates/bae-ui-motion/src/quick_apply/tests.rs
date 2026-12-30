@@ -471,6 +471,15 @@ fn a_number_applies_what_is_on_it() {
     fx.console();
     fx.write("cc");
     assert!(fx.frame(text("2")).is_empty() && fx.is_open());
+    // With a Chinese input method on they come from it, and may be wide.
+    fx.press(Key::Escape, Modifiers::NONE);
+    for digit in ["2", "\u{ff12}"] {
+        fx.console();
+        let commit = Event::Ime(egui::ImeEvent::Commit(digit.to_owned()));
+        assert_eq!(fx.frame(vec![commit])[0].params["match_name"], BLUR);
+        assert!(!fx.is_open());
+    }
+    fx.console();
     // With no layer selected they do nothing: there is only the note.
     fx.press(Key::Escape, Modifiers::NONE);
     fx.session().lock().selected_layers.clear();
