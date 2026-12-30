@@ -51,6 +51,11 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::Tiff,
     ExportFormat::Jpeg,
     ExportFormat::Targa,
+    ExportFormat::Dpx,
+    ExportFormat::Cineon,
+    ExportFormat::Psd,
+    #[cfg(windows)]
+    ExportFormat::Avi,
     ExportFormat::Exr,
     ExportFormat::H264,
     ExportFormat::Hevc,
@@ -391,6 +396,9 @@ fn mf_codec(format: ExportFormat) -> Option<bae_media::VideoCodec> {
 
 /// Formats the host can encode.
 pub fn format_available(format: ExportFormat) -> bool {
+    if format == ExportFormat::Avi {
+        return cfg!(windows);
+    }
     #[cfg(target_os = "macos")]
     if matches!(format, ExportFormat::Hevc | ExportFormat::QuickTimeHevc) {
         return !bae_media::apple::AvWriterFormat::hevc_encoder_missing();
@@ -451,7 +459,7 @@ pub enum Channels {
 /// Bits per channel a new output module of `format` writes: 8 (Millions of
 /// Colors), EXR half float (its 32-bit float option off, as in AE).
 pub fn default_bits(format: ExportFormat) -> u8 {
-    if format == ExportFormat::Exr { 16 } else { 8 }
+    depths(format).first().copied().unwrap_or(8)
 }
 
 /// The depths AE offers for `format` (bits per channel; EXR's Floating
@@ -460,6 +468,7 @@ pub fn default_bits(format: ExportFormat) -> u8 {
 /// picked in its Format Options (the Depth menu shows Millions of Colors).
 pub fn depths(format: ExportFormat) -> &'static [u8] {
     match format {
+        ExportFormat::Dpx | ExportFormat::Cineon => &[10],
         ExportFormat::Png => &[8, 16],
         ExportFormat::Tiff => &[8, 16, 32],
         ExportFormat::Exr => &[16, 32],
@@ -473,7 +482,7 @@ pub fn depths(format: ExportFormat) -> &'static [u8] {
 /// alpha, OpenEXR premultiplied (AE greys the menu).
 pub fn fixed_straight(format: ExportFormat, channels: Channels) -> Option<bool> {
     match (format, channels) {
-        (ExportFormat::Png, Channels::RgbAlpha) => Some(true),
+        (ExportFormat::Png | ExportFormat::Psd, Channels::RgbAlpha) => Some(true),
         (ExportFormat::Exr, Channels::RgbAlpha) => Some(false),
         _ => None,
     }
@@ -4243,6 +4252,10 @@ pub(crate) fn format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
         ExportFormat::Targa => "Targa Sequence",
+        ExportFormat::Dpx => "DPX/Cineon Sequence",
+        ExportFormat::Cineon => "Cineon Sequence",
+        ExportFormat::Psd => "Photoshop Sequence",
+        ExportFormat::Avi => "AVI",
         ExportFormat::Wav => "Waveform Audio (WAV)",
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::H264 => "H.264",
@@ -5843,6 +5856,7 @@ mod tests {
                 format_available(f),
                 f == ExportFormat::Wav
                     || f == ExportFormat::Gif
+                    || f == ExportFormat::Avi
                     || f == ExportFormat::QuickTimeAnimation
                     || f.is_prores()
                     || f.is_image()

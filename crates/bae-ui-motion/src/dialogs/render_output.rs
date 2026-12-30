@@ -648,8 +648,9 @@ enum AeFormat {
 const AE_FORMATS: &[(&str, AeFormat)] = &[
     ("AIFF", AeFormat::Missing),
     #[cfg(windows)]
-    ("AVI", AeFormat::Missing),
-    ("DPX/Cineon Sequence", AeFormat::Missing),
+    ("AVI", AeFormat::Is(ExportFormat::Avi)),
+    ("DPX/Cineon Sequence", AeFormat::Is(ExportFormat::Dpx)),
+    ("Cineon Sequence", AeFormat::Is(ExportFormat::Cineon)),
     ("H.264", AeFormat::Is(ExportFormat::H264)),
     (HEVC, AeFormat::Is(ExportFormat::Hevc)),
     ("Animated GIF", AeFormat::Is(ExportFormat::Gif)),
@@ -658,7 +659,7 @@ const AE_FORMATS: &[(&str, AeFormat)] = &[
     ("MP3", AeFormat::Missing),
     ("OpenEXR Sequence", AeFormat::Is(ExportFormat::Exr)),
     ("PNG Sequence", AeFormat::Is(ExportFormat::Png)),
-    ("Photoshop Sequence", AeFormat::Missing),
+    ("Photoshop Sequence", AeFormat::Is(ExportFormat::Psd)),
     ("QuickTime", AeFormat::QuickTime),
     ("Radiance Sequence", AeFormat::Missing),
     ("SGI Sequence", AeFormat::Missing),
@@ -674,6 +675,10 @@ fn ae_format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
         ExportFormat::Targa => "Targa Sequence",
+        ExportFormat::Dpx => "DPX/Cineon Sequence",
+        ExportFormat::Cineon => "Cineon Sequence",
+        ExportFormat::Psd => "Photoshop Sequence",
+        ExportFormat::Avi => "AVI",
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::Wav => "WAV",
         ExportFormat::H264 => "H.264",
@@ -704,7 +709,7 @@ fn format_menu(current: ExportFormat) -> Vec<(&'static str, Option<ExportFormat>
 }
 
 /// AE's Depth menu (a separator after Floating Point+).
-const DEPTHS: [&str; 9] = [
+const DEPTHS: [&str; 10] = [
     "256 Colors",
     "Millions of Colors",
     "Millions of Colors+",
@@ -714,6 +719,7 @@ const DEPTHS: [&str; 9] = [
     "Floating Point+",
     "256 Grays",
     "Floating Point Gray",
+    "10 bpc",
 ];
 
 /// The [`DEPTHS`] entry of `bits` per channel ("+": with alpha; OpenEXR is
@@ -722,6 +728,7 @@ fn depth_index(format: ExportFormat, channels: Channels, bits: u8) -> usize {
     let alpha = usize::from(channels == Channels::RgbAlpha);
     match (format, bits) {
         (ExportFormat::Exr, _) | (_, 32) => 5 + alpha,
+        (ExportFormat::Dpx | ExportFormat::Cineon, 10) => 9,
         (_, 16) => 3 + alpha,
         _ => 1 + alpha,
     }
@@ -748,7 +755,7 @@ fn audio_only(format: ExportFormat) -> bool {
 
 /// Whether the output can carry sound.
 fn has_audio(format: ExportFormat) -> bool {
-    !format.is_image() && format != ExportFormat::Gif
+    !format.is_image() && !matches!(format, ExportFormat::Gif | ExportFormat::Avi)
 }
 
 /// Which Format Options dialog a format has.
@@ -1513,6 +1520,7 @@ impl OutputModule {
                 tr("A silent audio track will be output if the composition has no audio.")
             }
             OutputAudio::Auto => tr("Audio will be output only if the composition has audio."),
+            OutputAudio::Off if format == ExportFormat::Avi => tr("AVI has no audio."),
             OutputAudio::Off => "",
         };
         dialog::enabled_ui(ui, audio, |ui| {
@@ -2323,6 +2331,8 @@ pub(crate) const STRINGS: &[&str] = &[
     "Include Source XMP Metadata",
     "Import & Replace Usage",
     "DPX/Cineon Sequence",
+    "Cineon Sequence",
+    "10 bpc",
     "IFF Sequence",
     "JPEG Sequence",
     "OpenEXR Sequence",
@@ -2367,6 +2377,7 @@ pub(crate) const STRINGS: &[&str] = &[
     "Audio Output On",
     "Audio Output Auto",
     "Audio Output Off",
+    "AVI has no audio.",
     "Audio will be output only if the composition has audio.",
     "A silent audio track will be output if the composition has no audio.",
     "8 Bit",
@@ -2460,6 +2471,21 @@ mod tests {
         assert!(format_menu(ExportFormat::H264).contains(&("Animated GIF", Some(gif))));
         assert!(!has_audio(gif) && !gif.is_image());
         assert_eq!(gif.extension(), "gif");
+    }
+
+    #[test]
+    fn film_and_photoshop_sequence_choices() {
+        let menu = format_menu(ExportFormat::Png);
+        for (ext, bits) in [("dpx", 10), ("cin", 10), ("psd", 8)] {
+            let f = ExportFormat::parse(ext).unwrap();
+            assert!(f.is_image());
+            assert_eq!(f.extension(), ext);
+            assert_eq!(render_queue::default_bits(f), bits);
+            assert!(menu.contains(&(ae_format_label(f), Some(f))));
+        }
+        let avi = ExportFormat::parse("avi").unwrap();
+        assert_eq!(menu.contains(&("AVI", Some(avi))), cfg!(windows));
+        assert!(!has_audio(avi) && !avi.is_image());
     }
 
     #[test]

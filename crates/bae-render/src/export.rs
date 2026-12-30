@@ -913,6 +913,14 @@ pub enum ExportFormat {
     Jpeg,
     /// Targa sequence (8 bit; not compressed by default, as AE).
     Targa,
+    /// 10-bit DPX sequence.
+    Dpx,
+    /// 10-bit Cineon sequence.
+    Cineon,
+    /// Single-layer Photoshop sequence.
+    Psd,
+    /// Uncompressed AVI.
+    Avi,
     /// OpenEXR sequence (half or float, premultiplied).
     Exr,
     /// Stereo 48 kHz PCM WAV.
@@ -950,7 +958,11 @@ const JPEG_QUALITY: u8 = 90;
 
 impl ExportFormat {
     /// Names accepted by [`Self::parse`] (`bae render --format`).
-    pub const NAMES: [&'static str; 18] = [
+    pub const NAMES: [&'static str; 22] = [
+        "dpx",
+        "cin",
+        "psd",
+        "avi",
         "png",
         "tiff",
         "jpeg",
@@ -979,6 +991,10 @@ impl ExportFormat {
             "tiff" | "tif" => Self::Tiff,
             "jpeg" | "jpg" => Self::Jpeg,
             "tga" => Self::Targa,
+            "dpx" => Self::Dpx,
+            "cin" => Self::Cineon,
+            "psd" => Self::Psd,
+            "avi" => Self::Avi,
             "exr" => Self::Exr,
             "h264" | "mp4" => Self::H264,
             "hevc" => Self::Hevc,
@@ -1010,6 +1026,10 @@ impl ExportFormat {
             Self::Tiff => "tiff",
             Self::Jpeg => "jpeg",
             Self::Targa => "tga",
+            Self::Dpx => "dpx",
+            Self::Cineon => "cin",
+            Self::Psd => "psd",
+            Self::Avi => "avi",
             Self::Exr => "exr",
             Self::H264 => "h264",
             Self::Hevc => "hevc",
@@ -1034,6 +1054,10 @@ impl ExportFormat {
             Self::Tiff => "tif",
             Self::Jpeg => "jpg",
             Self::Targa => "tga",
+            Self::Dpx => "dpx",
+            Self::Cineon => "cin",
+            Self::Psd => "psd",
+            Self::Avi => "avi",
             Self::Exr => "exr",
             Self::H264 | Self::Hevc => "mp4",
             Self::ProResProxy
@@ -1060,6 +1084,9 @@ impl ExportFormat {
             #[cfg(not(feature = "media"))]
             Self::QuickTimeHevc => false,
             Self::Wav
+            | Self::Avi
+            | Self::Dpx
+            | Self::Cineon
             | Self::Jpeg
             | Self::H264
             | Self::Hevc
@@ -1106,7 +1133,14 @@ impl ExportFormat {
     pub fn is_image(self) -> bool {
         matches!(
             self,
-            Self::Png | Self::Tiff | Self::Jpeg | Self::Targa | Self::Exr
+            Self::Png
+                | Self::Tiff
+                | Self::Jpeg
+                | Self::Targa
+                | Self::Exr
+                | Self::Dpx
+                | Self::Cineon
+                | Self::Psd
         )
     }
 
@@ -1671,6 +1705,11 @@ fn encode_settings(
     let codec = match format {
         ExportFormat::Wav => return Err(RenderError::Other("WAV uses the audio encoder".into())),
         ExportFormat::Png => VideoCodec::Png,
+        ExportFormat::Avi => VideoCodec::Avi,
+        ExportFormat::Psd => VideoCodec::Psd,
+        ExportFormat::Dpx | ExportFormat::Cineon => VideoCodec::Film {
+            cineon: format == ExportFormat::Cineon,
+        },
         ExportFormat::Tiff => VideoCodec::Tiff(match level {
             None | Some("none") => TiffCompression::None,
             Some("lzw") => TiffCompression::Lzw,
@@ -1918,6 +1957,7 @@ impl Sink {
             let output = settings.audio.output;
             let audio = if settings.format.is_image()
                 || settings.format == ExportFormat::Gif
+                || settings.format == ExportFormat::Avi
                 || output == AudioOutput::Off
             {
                 None
