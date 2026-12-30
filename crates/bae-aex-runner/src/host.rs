@@ -52,6 +52,7 @@ pub use keys::receive_keys;
 pub use lists::receive_list;
 pub use tree::receive_effects;
 mod sound;
+mod sounding;
 mod times;
 #[cfg(test)]
 mod transfer_test;
@@ -59,6 +60,7 @@ mod transfer_test;
 pub use dialog::{Asks, Frames, Pick};
 pub use events::Editors;
 pub use kept::Around;
+pub use sounding::Sounding;
 
 /// What went wrong.
 #[derive(Debug)]

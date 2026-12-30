@@ -51,6 +51,8 @@ pub struct Changes {
     asks_dialog: bool,
     refused: bool,
     refresh: bool,
+    /// After [`DialogAction::Sound`].
+    sound: Vec<f32>,
 }
 
 pub struct Writeback {
@@ -302,13 +304,62 @@ pub fn questions(stage: &Stage, before: u64, by: By) -> Vec<(PrimPath, DialogAct
 const QUIET_FOR: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// A runner that answers quiet questions, its plug-in loaded.
-struct QuietRunner {
+pub(super) struct QuietRunner {
     plugin: std::path::PathBuf,
+    /// There may be several of one plug-in.
+    number: usize,
     runner: Arc<Mutex<Option<Runner>>>,
     asked: Instant,
 }
 
 static QUIET: Mutex<Vec<QuietRunner>> = Mutex::new(Vec::new());
+
+/// The runner `number` of `plugin` among `these`, which stays for a while after it was asked for
+/// last.
+pub(super) fn stays(
+    these: &'static Mutex<Vec<QuietRunner>>,
+    plugin: &Plugin,
+    number: usize,
+) -> Arc<Mutex<Option<Runner>>> {
+    let mut all = these.lock();
+    let first = all.is_empty();
+    let i = all
+        .iter()
+        .position(|q| q.plugin == plugin.path && q.number == number)
+        .unwrap_or_else(|| {
+            all.push(QuietRunner {
+                plugin: plugin.path.clone(),
+                number,
+                runner: Arc::default(),
+                asked: Instant::now(),
+            });
+            all.len() - 1
+        });
+    all[i].asked = Instant::now();
+    if first {
+        // Ends with the last of them.
+        let _ = std::thread::Builder::new()
+            .name("bae-aex-quiet".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(QUIET_FOR / 4);
+                    let mut all = these.lock();
+                    let (stay, over) = std::mem::take(&mut *all)
+                        .into_iter()
+                        .partition(|q| q.asked.elapsed() < QUIET_FOR);
+                    *all = stay;
+                    let last = all.is_empty();
+                    drop(all);
+                    // Its plug-in is set down without the lock.
+                    drop::<Vec<QuietRunner>>(over);
+                    if last {
+                        break;
+                    }
+                }
+            });
+    }
+    all[i].runner.clone()
+}
 
 /// Asks `plugin` a quiet question in a runner of its own: not the one that
 /// renders, which may be busy with a frame.
@@ -322,45 +373,7 @@ fn ask_quietly(
         let why = "it took too much memory when it was asked about its controls";
         return Err(RunnerError::Failed(why.into()));
     }
-    let runner = {
-        let mut all = QUIET.lock();
-        let first = all.is_empty();
-        let i = all
-            .iter()
-            .position(|q| q.plugin == plugin.path)
-            .unwrap_or_else(|| {
-                all.push(QuietRunner {
-                    plugin: plugin.path.clone(),
-                    runner: Arc::default(),
-                    asked: Instant::now(),
-                });
-                all.len() - 1
-            });
-        all[i].asked = Instant::now();
-        if first {
-            // Ends with the last of them.
-            let _ = std::thread::Builder::new()
-                .name("bae-aex-quiet".into())
-                .spawn(|| {
-                    loop {
-                        std::thread::sleep(QUIET_FOR / 4);
-                        let mut all = QUIET.lock();
-                        let (stay, over) = std::mem::take(&mut *all)
-                            .into_iter()
-                            .partition(|q| q.asked.elapsed() < QUIET_FOR);
-                        *all = stay;
-                        let last = all.is_empty();
-                        drop(all);
-                        // Its plug-in is set down without the lock.
-                        drop::<Vec<QuietRunner>>(over);
-                        if last {
-                            break;
-                        }
-                    }
-                });
-        }
-        all[i].runner.clone()
-    };
+    let runner = stays(&QUIET, plugin, 0);
     let mut runner = runner.lock();
     let ask = |runner: &mut Runner, mut dialog: Dialog| {
         if runner.is_unseen() {
@@ -514,6 +527,7 @@ impl AexEffect {
             asks_dialog: result.asks_dialog,
             refused: result.refused,
             refresh: result.refresh,
+            sound: Vec::new(),
         })
     }
 }
@@ -571,6 +585,17 @@ pub fn new_state(name: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// Has the plug-in change a stretch of its layer's sound ([`DialogAction::Sound`]).
+pub(super) fn sound(
+    stage: &Stage,
+    request: Request,
+    before: bae_media::Before<'_>,
+) -> Result<Vec<f32>, String> {
+    let no_window = || unreachable!("sound has no pixels");
+    let done = run_with(stage, request, 0, |_| {}, no_window, None, before)?;
+    Ok(done.sound)
+}
+
 /// Called off the event loop on the document snapshot taken at the click.
 /// A dialog never borrows a render runner, its lock, or its watchdog.
 pub fn run(
@@ -580,6 +605,27 @@ pub fn run(
     foreground: impl FnOnce(u32),
     make_renderer: impl FnOnce() -> bae_render::Renderer,
     base: Option<std::path::PathBuf>,
+) -> Result<Changes, String> {
+    let silence = &mut |_, _| Vec::new();
+    run_with(
+        stage,
+        request,
+        owner,
+        foreground,
+        make_renderer,
+        base,
+        silence,
+    )
+}
+
+fn run_with(
+    stage: &Stage,
+    request: Request,
+    owner: usize,
+    foreground: impl FnOnce(u32),
+    make_renderer: impl FnOnce() -> bae_render::Renderer,
+    base: Option<std::path::PathBuf>,
+    before: bae_media::Before<'_>,
 ) -> Result<Changes, String> {
     let Request {
         effect,
@@ -710,6 +756,13 @@ pub fn run(
             .collect(),
     };
     let (own, at) = (l.path.clone(), l.time);
+    if let DialogAction::Sound(_) = action {
+        let sound = fx.sound(&params, dialog, before);
+        let sound = sound.map_err(|e| e.to_string())?;
+        let nothing = DialogResult::default();
+        let done = fx.changes(stage, effect, own, at, &previous, nothing, true)?;
+        return Ok(Changes { sound, ..done });
+    }
     if action.is_quiet() {
         let asked = ask_quietly(&fx.plugin, dialog, foreground);
         let mut result = asked.map_err(|e| e.to_string())?;

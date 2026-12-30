@@ -21,8 +21,8 @@ use bae_aex_host::ipc::{
 use bae_aex_host::params::ParamValue;
 use bae_aex_host::pipl::PluginKind;
 use bae_aex_runner::host::{
-    Around, Asks, Editors, Instance, Module, Pick, When, World, corner_to_world, layer_corner,
-    moved_point, read_plugin,
+    Around, Asks, Editors, Instance, Module, Pick, Sounding, When, World, corner_to_world,
+    layer_corner, moved_point, read_plugin,
 };
 use bae_aex_runner::{eprintln, general};
 use bae_ipc::shm::Mapping;
@@ -1111,6 +1111,7 @@ fn serve() -> u8 {
     // in AE: a crash in one's GLOBAL_SETDOWN would take the others with it.
     let mut quiet: Vec<((std::path::PathBuf, u32), Module)> = Vec::new();
     let mut editors = Editors::default();
+    let mut sounding = Sounding::default();
     let mut kept = AllKept::default();
     let _last = SetDown;
     let mut turn = general::turn();
@@ -1156,6 +1157,7 @@ fn serve() -> u8 {
                 if quiet.last().is_none_or(|(k, _)| *k != key) {
                     if let Some((_, module)) = quiet.last() {
                         module.close_all(std::mem::take(&mut editors));
+                        module.end_sound(std::mem::take(&mut sounding));
                     }
                     let loaded = match quiet.iter().position(|(k, _)| *k == key) {
                         Some(i) => Ok(quiet.remove(i)),
@@ -1183,6 +1185,10 @@ fn serve() -> u8 {
                         let pick = pick_through(line);
                         let frames = Asks::none().frames;
                         module.event(&mut editors, *dialog, event, Asks { frames, pick })
+                    }
+                    DialogAction::Sound(block) => {
+                        let mut before = sound_through(line);
+                        module.sound(&mut sounding, *dialog, block, &mut before)
                     }
                     _ => module.answer(*dialog, Asks::none()),
                 });
@@ -1335,6 +1341,27 @@ fn pick_through(
             _ => None,
         }
     })
+}
+
+/// What a layer sounds like before the effect, from BAE.
+fn sound_through(
+    line: Arc<
+        Mutex<(
+            impl io::Write + Send + 'static,
+            impl io::Read + Send + 'static,
+        )>,
+    >,
+) -> impl FnMut(i64, i64) -> Option<Vec<f32>> {
+    move |start, count| {
+        let mut line = line.lock().ok()?;
+        let (pipe, input) = &mut *line;
+        let _turn = general::turn();
+        write_message(pipe, &Reply::SoundBefore { start, count }).ok()?;
+        match serde_json::from_slice(&read_message(input).ok()?).ok()? {
+            Request::SoundIs(Pcm(sound)) => Some(sound),
+            _ => None,
+        }
+    }
 }
 
 /// `r` moved by `by` pixels.

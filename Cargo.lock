@@ -573,6 +573,7 @@ name = "bae-aex"
 version = "0.2.11"
 dependencies = [
  "bae-aex-host",
+ "bae-anim",
  "bae-app",
  "bae-catalog",
  "bae-color",
@@ -581,6 +582,7 @@ dependencies = [
  "bae-i18n",
  "bae-interop-ae",
  "bae-ipc",
+ "bae-media",
  "bae-model",
  "bae-motion",
  "bae-platform",
