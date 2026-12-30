@@ -146,6 +146,7 @@ BAE_PAGES = [
         'Item::Row(&[Item::Button("updates.github", "GitHub Downloads"), '
         'Item::Button("updates.site", "rimlight.studio Downloads")])',
         {
+            "Plug-ins": "插件",
             "New Versions": "新版本",
             "Check for new versions automatically": "自动检查新版本",
             "Download new versions in the background, then ask": "在后台先下好，再问我要不要更新",

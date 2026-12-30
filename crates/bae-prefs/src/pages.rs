@@ -334,6 +334,7 @@ pub const ZH: &[(&str, &str)] = &[
     ("Playfield", "运动场"),
     ("Plug-in & Script Folders", "插件和脚本文件夹"),
     ("Plug-in Processes:", "插件进程:"),
+    ("Plug-ins", "插件"),
     ("Plug-ins with an installer (Sapphire, Red Giant) have to be installed with it: copying their files is not enough.", "带安装程序的插件（蓝宝石、Red Giant）要用它的安装程序装，只拷文件不行。"),
     ("Plus & Minus", "加号和减号"),
     ("Preferences", "首选项"),
