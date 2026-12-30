@@ -1103,11 +1103,14 @@ impl Document {
         let viewing = self.viewing.as_ref().map_or_else(String::new, |v| {
             format!(" - {}", tr("{name} (Read Only)").replace("{name}", &v.name))
         });
+        let mut name = self.display_name();
+        if self.aep.as_ref().is_some_and(|s| s.saved_as_25()) {
+            name = tr("{name} (25.x)").replace("{name}", &name);
+        }
         format!(
-            "{} {} - {}{mark}{branch}{viewing}",
+            "{} {} - {name}{mark}{branch}{viewing}",
             bae_platform::APP_NAME,
-            bae_platform::VERSION,
-            self.display_name()
+            bae_platform::VERSION
         )
     }
 
@@ -2192,7 +2195,15 @@ impl Document {
             .save_destination()
             .map(Path::to_owned)
             .context("the project has not been saved yet")?;
+        if self.save_as_25_next() {
+            return self.save_as_25(&location);
+        }
         self.write(&location)
+    }
+
+    pub(crate) fn save_as_25(&mut self, path: &Path) -> anyhow::Result<()> {
+        anyhow::ensure!(crate::files::is_ae_project(path), "expected an .aep file");
+        self.begin_save(path, Kind::Ae25)
     }
 
     /// Save as a native folder, package or AE project and adopt its location.
