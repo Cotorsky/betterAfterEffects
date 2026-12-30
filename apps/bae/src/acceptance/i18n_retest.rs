@@ -455,7 +455,10 @@ fn chinese_ui_names_new_items_in_chinese() {
         }
     };
     settle(&mut h);
-    assert_eq!(h.state().doc.title(), "BAE - 未命名项目");
+    assert_eq!(
+        h.state().doc.title(),
+        format!("BAE {} - 未命名项目", bae_platform::VERSION)
+    );
     check(&h, "start", &mut problems);
 
     let made = make_everything(&mut h);
