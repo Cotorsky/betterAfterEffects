@@ -457,6 +457,7 @@ struct Footage {
     /// for ([`alpha_mode`]), whether it is inverted, and the times it loops.
     alpha: Option<(&'static str, [f64; 3])>,
     inverted: bool,
+    preserve_rgb: bool,
     /// Interpret As Linear Light, where it is not "On for 32 bpc", as AE
     /// gives every item.
     linear_light: Option<&'static str>,
@@ -637,6 +638,7 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
             kept: None,
             alpha: None,
             inverted: false,
+            preserve_rgb: false,
             linear_light: None,
             ocio: None,
             loops: 1,
@@ -700,6 +702,7 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
     Some(Footage {
         alpha,
         inverted: sspc.bit(69, 1),
+        preserve_rgb: footage_colors::preserves_rgb(pin),
         linear_light: match pin.list_child(b"CLRS").and_then(|c| c.child(b"linl")) {
             Some(l) if l.data.first() == Some(&0) => Some("off"),
             Some(l) if l.data.first() == Some(&1) => Some("on"),
@@ -1233,6 +1236,9 @@ impl<'a> Reader<'a> {
                         }
                         if f.inverted {
                             set(&mut t.spec, "ae:invertAlpha", Value::Bool(true));
+                        }
+                        if f.preserve_rgb {
+                            set(&mut t.spec, "preserve_rgb", Value::Bool(true));
                         }
                         if let Some(mode) = f.linear_light {
                             set(&mut t.spec, "linear_light", Value::Enum(mode.into()));
