@@ -867,47 +867,81 @@ fn row(
     r
 }
 
-/// `tell`s the script's listeners when the pointer comes over `rect` and goes, and with `presses`
-/// when its button goes down there and up again, with the place in the control.
+/// What the script's listeners of a control hear of the pointer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Pointer {
+    over: bool,
+    /// Its button went down over the control and is not up yet.
+    held: bool,
+    /// Where it was last, in the control.
+    at: egui::Vec2,
+}
+
+impl Pointer {
+    /// What there is to tell now, in order: the pointer is at `at` (`over` the control or beside
+    /// it), its button `down`, and `pressed` just now. Between two of these it may have been in
+    /// many places: only the last one is told, so a script that is slower than the hand is not
+    /// behind it. A button that is up is told whenever that is seen, also when it happened while
+    /// the script was away: nothing stays in the hand.
+    fn news(
+        &mut self,
+        (over, at): (bool, egui::Vec2),
+        (pressed, down): (bool, bool),
+    ) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if over != self.over {
+            out.push(if over { "mouseover" } else { "mouseout" });
+        }
+        // Held, it is followed beside the control too: a handle is dragged that way.
+        if at != self.at && (over || self.held) {
+            out.push("mousemove");
+        }
+        if over && pressed {
+            self.held = true;
+            out.push("mousedown");
+        }
+        if self.held && !down {
+            self.held = false;
+            out.push("mouseup");
+        }
+        (self.over, self.at) = (over, at);
+        out
+    }
+}
+
+/// `tell`s the script's listeners what the pointer does over `rect` (`presses`, `moves`: they
+/// listen to its button, to each place it is at), with the place in the control.
 fn follow(
     ui: &egui::Ui,
     rect: egui::Rect,
-    presses: bool,
+    (presses, moves): (bool, bool),
     clicked: bool,
     mut tell: impl FnMut(&str, Value),
 ) {
     let key = ui.id().with("scriptui follow");
-    let (was, held) = ui
-        .ctx()
-        .data(|d| d.get_temp::<(bool, bool)>(key))
-        .unwrap_or_default();
+    let was: Pointer = ui.ctx().data(|d| d.get_temp(key)).unwrap_or_default();
     let over = ui.rect_contains_pointer(rect);
-    let (down, up, at) = ui.input(|i| {
+    let (pressed, down, at) = ui.input(|i| {
         let pointer = &i.pointer;
-        (
-            pointer.primary_pressed(),
-            pointer.primary_released(),
-            pointer.interact_pos(),
-        )
+        // (Pressed and let go between two frames is both.)
+        let down = pointer.primary_down() && !pointer.primary_released();
+        (pointer.primary_pressed(), down, pointer.interact_pos())
     });
-    let at = at.map(|p| p - rect.min).unwrap_or_default();
-    let place = || json!([at.x.round(), at.y.round()]);
-    let mut now = (over, held);
-    if over != was {
-        tell(if over { "mouseover" } else { "mouseout" }, place());
-    }
-    if presses && over && down {
-        now.1 = true;
-        tell("mousedown", place());
-    }
-    if now.1 && up {
-        now.1 = false;
-        // (A click says so, too, and may close the window.)
-        if !clicked {
-            tell("mouseup", place());
+    let at = at.map_or(was.at, |p| (p - rect.min).round());
+    let mut now = was;
+    for kind in now.news((over, at), (pressed, down)) {
+        let wanted = match kind {
+            "mousemove" => moves,
+            "mousedown" => presses,
+            // (A click says so, too, and may close the window.)
+            "mouseup" => presses && !clicked,
+            _ => true,
+        };
+        if wanted {
+            tell(kind, json!([at.x, at.y]));
         }
     }
-    if now != (was, held) {
+    if now != was {
         ui.ctx().data_mut(|d| d.insert_temp(key, now));
     }
 }
@@ -1062,6 +1096,8 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                 let event = json!({"id": id, "kind": kind, "value": value, "modifiers": modifiers});
                 send(cx, window, event);
             };
+            let listens = (node["presses"] == true, node["moves"] == true);
+            let hears = node["hover"] == true || listens.0 || listens.1;
             // (A script's 12 is the size of the texts around it.)
             let body = egui::TextStyle::Body.resolve(ui.style()).size;
             let font = node["font"]["size"].as_f64().map(|size| {
@@ -1156,10 +1192,8 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         let has = node["type"] == "dialog" || focus_inside(ui, rect);
                         tell_keys(ui, has, |kind, key| event(cx, kind, key));
                     }
-                    if node["hover"] == true || node["presses"] == true {
-                        follow(ui, rect, node["presses"] == true, false, |kind, at| {
-                            event(cx, kind, at)
-                        });
+                    if hears {
+                        follow(ui, rect, listens, false, |kind, at| event(cx, kind, at));
                     }
                     return;
                 }
@@ -1454,12 +1488,10 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                 _ => {}
             }
             paint(ui, window, place, own.map_or(&[][..], Vec::as_slice));
-            if enabled && (node["hover"] == true || node["presses"] == true) {
+            if enabled && hears {
                 let rect = response.as_ref().map_or(place, |r| r.rect);
                 let clicked = response.as_ref().is_some_and(egui::Response::clicked);
-                follow(ui, rect, node["presses"] == true, clicked, |kind, at| {
-                    event(cx, kind, at)
-                });
+                follow(ui, rect, listens, clicked, |kind, at| event(cx, kind, at));
             }
             let Some(r) = response else {
                 return;
@@ -1534,6 +1566,33 @@ mod tests {
             dragged(|size| size, vec2(100., 100.)),
             (0, vec2(100., 100.))
         );
+    }
+
+    /// A handle dragged out of its control and let go there; one let go while the script was
+    /// away; a hand faster than the window.
+    #[test]
+    fn a_control_hears_where_the_pointer_is_until_it_lets_go() {
+        let mut p = Pointer::default();
+        let mut hears = |x: f32, y: f32, pressed: bool, down: bool| {
+            let over = (0. ..120.).contains(&x) && (0. ..40.).contains(&y);
+            p.news((over, vec2(x, y)), (pressed, down)).join(" ")
+        };
+        assert_eq!(hears(-5., 10., false, false), "");
+        assert_eq!(hears(5., 10., false, false), "mouseover mousemove");
+        assert_eq!(hears(5., 10., false, false), "");
+        assert_eq!(hears(30., 10., true, true), "mousemove mousedown");
+        assert_eq!(hears(30., 10., false, true), "");
+        assert_eq!(hears(90., 12., false, true), "mousemove");
+        assert_eq!(hears(-20., -8., false, true), "mouseout mousemove");
+        assert_eq!(hears(-30., -8., false, true), "mousemove");
+        assert_eq!(hears(-31., -8., false, false), "mousemove mouseup");
+        assert_eq!(hears(-40., -8., false, false), "");
+        // Pressed beside it, and dragged over it: not its own.
+        assert_eq!(hears(-40., -8., true, true), "");
+        assert_eq!(hears(10., 10., false, true), "mouseover mousemove");
+        assert_eq!(hears(10., 10., false, false), "");
+        // Pressed and let go between two frames.
+        assert_eq!(hears(10., 10., true, false), "mousedown mouseup");
     }
 
     /// The script of a docked panel hears of its place at first, too.
