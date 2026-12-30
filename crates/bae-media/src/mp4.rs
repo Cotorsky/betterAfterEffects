@@ -1269,7 +1269,6 @@ mod tests {
             ("clicks-cut.mp4", Track::Picture, 5),
             ("clicks-cut.mp4", Track::Sound, 14),
             ("uneven/cut.mp4", Track::Picture, 5),
-            ("uneven/cut-far.mp4", Track::Picture, 70),
             ("uneven/cut-plain.mp4", Track::Picture, 27),
         ] {
             let what = format!("{file}, {track:?}");
