@@ -2102,3 +2102,27 @@ fn empty_shape_properties_add_menu_and_transform_reset() {
     assert_eq!(r.invocations[0].id, crate::actions::ids::RESET_TRANSFORM);
     assert_eq!(h.session().lock().selected_layers, [layer]);
 }
+
+#[test]
+fn empty_shape_layers_accept_add_from_the_selection_toolbar() {
+    let mut h = H::new();
+    h.width = 2240.;
+    let comp = h.comp.clone();
+    let layers =
+        [(); 2].map(|_| path(&h.run("layer.create", json!({"comp":comp,"kind":"shape"}))["path"]));
+    h.session().lock().selected_layers = layers.to_vec();
+    h.painted_text = Some(Vec::new());
+    let mut tools = crate::ae_shells::ToolsPanel::new(crate::tools::shared(&h.resources));
+    h.frame(&mut tools, vec![], Modifiers::NONE);
+    let add = shape_control(&h, "Add:").right_center() + egui::vec2(12., 0.);
+    h.click(&mut tools, add, Modifiers::NONE);
+    h.frame(&mut tools, vec![], Modifiers::NONE);
+    let group = shape_control(&h, "Group (empty)").center();
+    let r = h.click(&mut tools, group, Modifiers::NONE);
+    assert_eq!(r.invocations[0].params["item"], "group");
+    assert_eq!(r.invocations[0].params["targets"], json!(layers));
+    h.apply(&r);
+    for layer in layers {
+        assert_eq!(h.stage.children(&layer.child("contents").unwrap()).len(), 1);
+    }
+}
