@@ -636,12 +636,12 @@ impl AppMenu {
             let recent = self.recent.take().map(|(_, paths)| paths);
             let lines = self.lines.take().map(|(_, lines)| lines);
             self.recent = special.recent.map(|sub| (sub, Vec::new()));
+            self.footage = special.footage.map(|sub| (sub, Arc::default(), false));
             self.lines = special.lines.map(|sub| (sub, Vec::new()));
             self.set_recent(recent.unwrap_or_default());
             self.set_lines(lines.unwrap_or_default());
         }
         if !unchanged.contains("Animation") {
-            self.footage = special.footage.map(|sub| (sub, Arc::default(), false));
             self.recent_presets = special.recent_presets.map(|sub| (sub, None));
         }
         if !unchanged.contains("Window") {
