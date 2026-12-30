@@ -4,6 +4,10 @@ use bae_model::{
     effect::exr::{self, CryptoSelection, Route, Routing},
 };
 
+fn counted_text(bytes: &[u8]) -> Option<&str> {
+    std::str::from_utf8(bytes.split(|&b| b == 0).next()?).ok()
+}
+
 fn c_string(bytes: &[u8]) -> Option<&str> {
     std::str::from_utf8(bytes.split_at(bytes.iter().position(|&b| b == 0)?).0).ok()
 }
@@ -30,6 +34,7 @@ fn matte_list(text: &str) -> Vec<String> {
             while let Some(c) = chars.next_if(|c| *c != ',') {
                 item.push(c);
             }
+            item.truncate(item.trim_end_matches(' ').len());
         }
         if !item.is_empty() {
             out.push(item);
@@ -53,8 +58,8 @@ pub(super) fn decode(name: &str, data: &[u8]) -> Option<Value> {
         };
         let manifest_end = 112usize.checked_add(length(96)?)?;
         let manifest: std::collections::HashMap<String, String> =
-            serde_json::from_str(c_string(data.get(112..manifest_end)?)?).unwrap_or_default();
-        let text = c_string(data.get(manifest_end..manifest_end.checked_add(length(104)?)?)?)?;
+            serde_json::from_str(counted_text(data.get(112..manifest_end)?)?).unwrap_or_default();
+        let text = counted_text(data.get(manifest_end..manifest_end.checked_add(length(104)?)?)?)?;
         // AE's selection names the mattes; `<hex>` for an ID without a name.
         let objects = matte_list(text)
             .iter()

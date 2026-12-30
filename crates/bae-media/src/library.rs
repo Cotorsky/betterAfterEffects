@@ -2452,10 +2452,35 @@ impl MediaLibrary {
         };
         let file = self.sources.lock().slots.get(&key)?.file.clone();
         let index = clamp_index(&file.info, frame_at(&file.info, time));
-        let frame = self
-            .cache
-            .get(&FrameKey::new(file.id, &FrameRequest { index, ..*request }))?;
-        Some(frame.channels?.info.clone())
+        // A sequence's beauty may have been decoded at Half or Quarter. Its
+        // other channels are full size, but only the variant used by the
+        // effect has the first-ranked IDs for picking.
+        let request = FrameRequest { index, ..*request };
+        let mut info = self.cache.channels(&FrameKey::new(file.id, &request));
+        if file.info.kind == MediaKind::ImageSequence
+            && info.as_ref().is_none_or(|i| !i.crypto.is_empty())
+        {
+            for downscale in [1, 2, 4] {
+                if downscale == request.downscale {
+                    continue;
+                }
+                let key = FrameKey::new(
+                    file.id,
+                    &FrameRequest {
+                        downscale,
+                        ..request
+                    },
+                );
+                if let Some(other) = self.cache.channels(&key)
+                    && info
+                        .as_ref()
+                        .is_none_or(|i| i.pick_bytes() < other.pick_bytes())
+                {
+                    info = Some(other);
+                }
+            }
+        }
+        info
     }
 
     /// Frame `request.index` decoded to the CPU (thumbnails, packaging, Agent

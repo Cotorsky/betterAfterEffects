@@ -377,9 +377,15 @@ fn crypto_pick(
         let Some(info) = frame.layers.get(&layer.path) else {
             continue;
         };
-        let Some(effect) = layer.effects.iter().find(|e| {
-            e.enabled && e.match_name == "Cryptomatte" && shown.effects.contains(&e.path)
-        }) else {
+        let mut pickers = layer
+            .effects
+            .iter()
+            .filter(|e| e.enabled && e.match_name == "Cryptomatte");
+        let Some(effect) = pickers
+            .clone()
+            .find(|e| shown.effects.contains(&e.path))
+            .or_else(|| pickers.find(|e| e.param(3).and_then(Value::as_bool) == Some(true)))
+        else {
             continue;
         };
         let mut sel: CryptoSelection = exr_controls::read(effect.param(1));
