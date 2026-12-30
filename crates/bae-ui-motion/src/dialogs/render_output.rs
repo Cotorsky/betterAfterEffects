@@ -1786,7 +1786,7 @@ impl OutputModule {
                 &converted,
                 if embeds {
                     tr("The output color space will be embedded.")
-                } else if matches!(self.o.format,ExportFormat::Png | ExportFormat::Tiff | ExportFormat::Jpeg | ExportFormat::Exr) || self.o.format.is_quicktime() {
+                } else if matches!(self.o.format,ExportFormat::Png | ExportFormat::Tiff | ExportFormat::Jpeg | ExportFormat::Exr | ExportFormat::H264 | ExportFormat::Hevc) || self.o.format.is_quicktime() {
                     tr("The output color space will not be embedded.")
                 } else {
                     tr("This format does not support embedded profiles.")

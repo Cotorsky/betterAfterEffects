@@ -4844,6 +4844,20 @@ mod tests {
         assert_eq!(settings(&module), original);
     }
 
+    #[test]
+    fn old_movie_templates_keep_the_encoder_defaults() {
+        let mut module =
+            QueueOutput::new(ExportFormat::ProRes, "file.mov".into(), Default::default());
+        let mut saved = serde_json::to_value(templates::Output::capture(&module)).unwrap();
+        saved.as_object_mut().unwrap().remove("embed_profile");
+        module.embed_profile = true;
+        let old: templates::Output = serde_json::from_value(saved).unwrap();
+        old.apply(&mut module);
+        let output = export_settings(&module, "file.mov".into(), None, None);
+        assert!(!output.embed_profile);
+        assert!(output.output_profile.is_empty() && output.linear_light.is_none());
+    }
+
     /// Templates saved by the previous version are kept, not reset.
     #[test]
     fn version_1_templates_load() {
