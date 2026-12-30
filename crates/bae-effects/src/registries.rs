@@ -82,7 +82,8 @@ fn put(global: &mut Option<EffectRegistries>, registries: EffectRegistries) {
 
 /// The names an effect has while nobody renamed it: in English, and in Chinese
 /// where that is another; `def` is the app's definition of it. As the panels
-/// show it, and AE for its own.
+/// show it, and AE for its own. Where BAE writes the name of a new one not as AE
+/// does ("Change To Color"), that is the third.
 pub fn default_names(match_name: &str, def: Option<&EffectDef>) -> Vec<String> {
     let (name, zh) = match bae_catalog::ae_effect(match_name) {
         Some(e) => (e.name, Some(e.name_zh)),
@@ -91,8 +92,9 @@ pub fn default_names(match_name: &str, def: Option<&EffectDef>) -> Vec<String> {
             None => return Vec::new(),
         },
     };
-    let zh = zh.filter(|zh| *zh != name);
-    [Some(name), zh]
+    let own = def.map(|def| &*def.name).filter(|own| *own != name);
+    let zh = zh.filter(|zh| own.is_some() || *zh != name);
+    [Some(name), zh, own]
         .into_iter()
         .flatten()
         .map(str::to_owned)
