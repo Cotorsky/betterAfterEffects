@@ -3418,6 +3418,42 @@ mod ahead_tests {
         assert_eq!(output.output_transform(&stage), Ok(None));
     }
 
+    #[test]
+    fn aces_empty_output_keeps_the_legacy_transform() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+        let mut stage = Stage::new();
+        let reg = CommandRegistry::with_builtins();
+        let author = AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "prim.create",
+            json!({"path":"/project","prim_type":"Project"}),
+        )
+        .unwrap();
+        for (attr, value) in [
+            ("working_space", "ACES/ACES - ACEScg"),
+            (
+                "ae:colorManagement",
+                r#"{"colorManagementSystem":1,"ocioConfigurationFile":"ACES 1.2"}"#,
+            ),
+        ] {
+            let params = json!({"path":"/project","attr":attr,"value":Value::String(value.into())});
+            reg.execute(&mut stage, &author, "attr.set", params)
+                .unwrap();
+        }
+        assert!(crate::input::project_working_space(&stage).ocio.is_some());
+        let mut output = ExportSettings::new(ExportFormat::Png, "image.png");
+        output.output_profile = "image P3".into();
+        assert_eq!(
+            output.output_transform(&stage).unwrap(),
+            output_color_in(&stage, false, "")
+        );
+        output.color_space = "Lost view".into();
+        assert_eq!(output.validate_output_target(&stage), Err("Lost view"));
+    }
+
     /// A frame that takes longer to draw than an export waits, and once lacks something, is
     /// drawn again and good; one that always lacks something fails.
     #[test]
