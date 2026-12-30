@@ -50,7 +50,7 @@ try{
         $item.WorkingDirectory=Split-Path -LiteralPath $entry
         $item.IconLocation="$main,0"
         $item.WindowStyle=7
-        $item.Description='BAE 0.2.7 - Cotorsky Parallel + GPU Staged'
+        $item.Description='BAE - Cotorsky Parallel + GPU Staged'
         $item.Save()
     }
 }catch{
