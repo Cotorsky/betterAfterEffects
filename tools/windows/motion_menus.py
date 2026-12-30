@@ -111,15 +111,41 @@ def animator(d):
     )
     count = int(result(d, props + "p.numProperties"))
     for name, match in (("Blur", "ADBE Text Blur"), ("Weight", "ADBE Text VF Axis 1")):
-        d.hand.click(d.middle("“Words” · Add:$", TIMELINE))
+        add = d.middle("“Words” · Add:$", TIMELINE)
+        d.hand.click(add)
         d.settle()
-        d.hand.click(d.middle("^Property$"))
+        # The submenu button can include its arrow in its accessible name.
+        # Hover through the open row; a second click can close the submenu.
+        prop = d.rects("Property")
+        x, y = add
+        row = 22 * d.bae.scale()
+        if prop:
+            print("property buttons", prop, flush=True)
+            left, top, right, bottom = min(prop, key=lambda r: abs(r[0]-x) + abs(r[1]-y))
+            x, y = (left + right) / 2, (top + bottom) / 2
+        else:
+            y += row
+        d.hand.go((x, y))
         d.settle()
+        d.bae.shot("properties-" + name)
+        left, top, right, bottom = d.rect("^Blur$")
+        d.hand.go(((left + right) / 2, y))
         if name == "Weight":
-            d.hand.click(d.middle("^Variable Font Axes$"))
+            axes = d.rects("Variable Font Axes")
+            if axes:
+                left, top, right, bottom = axes[-1]
+            else:
+                top, bottom = bottom, bottom + row
+            y = (top + bottom) / 2
+            d.hand.go(((left + right) / 2, y))
             d.settle()
+            d.bae.shot("axes")
+            target = d.middle("^Weight$")
+            d.hand.go((target[0], y))
+        else:
+            target = ((left + right) / 2, (top + bottom) / 2)
         d.bae.shot("add-" + name)
-        d.hand.click(d.middle(f"^{name}$"))
+        d.hand.click(target)
         d.settle()
         assert result(d, props + f'p.property("{match}").matchName') == match, name
         press("Ctrl+Z")
@@ -142,7 +168,8 @@ def main():
     d.scene()
     until(lambda: d.rects("“Blue” · Duration Bar$"), 30, "the project in the Timeline")
     d.pace()
-    for check in [home, settings, mask, precomp, icons, visible_keys, animator]:
+    checks = [home, settings, mask, precomp, icons, visible_keys, animator]
+    for check in ([animator] if "--animator" in sys.argv else checks):
         try:
             check(d)
             results.add(True, check.__name__)
