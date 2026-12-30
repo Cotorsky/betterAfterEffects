@@ -999,7 +999,7 @@
       else lines.push("request = " + quoted(this.method));
       if (this._options.rejectUnauthorized === false) lines.push("insecure");
       // (Windows asks whether a certificate was taken back, and would fail where it gets no answer.)
-      if (windows) lines.push(BAE.curlWithoutAnswer || "ssl-no-revoke");
+      if (BAE.curlWithoutAnswer) lines.push(BAE.curlWithoutAnswer);
       if (this._options.ca) lines.push("cacert = " + quoted(this._keep([].concat(this._options.ca).map(String).join("\n"))));
       const usual = { "user-agent": "User-Agent:", accept: "Accept:", expect: "Expect:", "content-type": "Content-Type:" };
       for (const name in usual) if (!this.hasHeader(name)) lines.push("header = " + quoted(usual[name]));

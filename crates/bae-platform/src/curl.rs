@@ -15,11 +15,15 @@ pub fn program() -> PathBuf {
 /// The option (without its dashes) with which `curl` goes on where nobody can say whether a server's
 /// certificate was taken back. Windows' asks for each, and fails without an answer, as in many
 /// networks in China (`CRYPT_E_NO_REVOCATION_CHECK`, #3162). One that was taken back is refused as
-/// ever, and all else about certificates stays checked. `None`: this one does not ask, or is from
-/// before 7.70, which stops at an option it does not know (Windows 10 came with 7.55).
+/// ever, and all else about certificates stays checked. One from before 7.70 stops at an option it
+/// does not know (Windows 10 came with 7.55): it is told not to ask. What is fetched with either is
+/// signed, or known by its digest. `None`: no other system's asks.
 pub fn without_answer(curl: &Path) -> Option<&'static str> {
     #[cfg(windows)]
-    return (version(curl)? >= (7, 70)).then_some("ssl-revoke-best-effort");
+    return Some(match version(curl) {
+        Some(version) if version >= (7, 70) => "ssl-revoke-best-effort",
+        _ => "ssl-no-revoke",
+    });
     #[cfg(not(windows))]
     {
         let _ = curl;
@@ -71,22 +75,23 @@ pub fn words(said: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    /// Windows' own knows the option (since 2021), and takes it; a program without a version, as an old
-    /// one, is not given it. No other system's needs it.
+    /// Windows' own knows the better option (since 2021), and takes it; a program without a version, as
+    /// an old one, gets the other, which is as old as Windows' curl. No other system's needs any.
     #[test]
-    fn only_a_curl_that_knows_the_option_gets_it() {
+    fn a_curl_gets_the_option_it_knows() {
         let curl = program();
         assert_eq!(
             without_answer(&curl),
             cfg!(windows).then_some("ssl-revoke-best-effort"),
         );
         let other = std::env::current_exe().unwrap();
-        assert_eq!(without_answer(&other), None);
-        assert_eq!(without_answer(Path::new("nowhere")), None);
+        let old = cfg!(windows).then_some("ssl-no-revoke");
+        assert_eq!(without_answer(&other), old);
+        assert_eq!(without_answer(Path::new("nowhere")), old);
         #[cfg(windows)]
-        {
+        for option in ["--ssl-revoke-best-effort", "--ssl-no-revoke"] {
             let asked = std::process::Command::new(&curl)
-                .args(["-q", "--ssl-revoke-best-effort", "--version"])
+                .args(["-q", option, "--version"])
                 .output()
                 .unwrap();
             assert!(asked.status.success(), "{}", words(&asked.stderr));
