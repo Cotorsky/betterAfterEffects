@@ -89,6 +89,7 @@ impl World {
             &packed.file,
             None,
             true,
+            &[],
             &self.folder(),
             "2026-12-28",
         )

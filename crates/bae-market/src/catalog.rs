@@ -64,6 +64,80 @@ pub enum Kind {
     Script,
 }
 
+impl Kind {
+    /// Its id in [`Catalog::groups`].
+    pub fn id(self) -> &'static str {
+        match self {
+            Kind::Effect => "effect",
+            Kind::Preset => "preset",
+            Kind::Template => "template",
+            Kind::Script => "script",
+        }
+    }
+}
+
+/// How many places a plug-in may be listed at.
+pub const MOST_SHELVES: usize = 4;
+
+/// A place in the market: `kind/category`, or a kind alone, by their ids in [`Catalog::groups`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Shelf(String);
+
+impl Shelf {
+    pub fn new(kind: &str, category: Option<&str>) -> Self {
+        Self(category.map_or_else(|| kind.to_owned(), |category| format!("{kind}/{category}")))
+    }
+
+    pub fn kind(&self) -> &str {
+        self.0.split('/').next().unwrap_or_default()
+    }
+
+    pub fn category(&self) -> Option<&str> {
+        self.0.split_once('/').map(|(_, category)| category)
+    }
+}
+
+impl std::fmt::Display for Shelf {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// What the left side of the market shows, in its order: groups of kinds, and the categories of
+/// each kind (`market/kinds.json`). A category can be added without a new BAE.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Group {
+    pub id: String,
+    pub name: Words,
+    #[serde(default)]
+    pub kinds: Vec<KindOf>,
+}
+
+/// A kind of plug-in: what it is called and how it is divided.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KindOf {
+    pub id: String,
+    pub name: Words,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<Category>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Category {
+    pub id: String,
+    pub name: Words,
+}
+
+/// Whether `groups` have the place.
+pub fn has_shelf(groups: &[Group], shelf: &Shelf) -> bool {
+    let mut kinds = groups.iter().flat_map(|group| &group.kinds);
+    let kind = kinds.find(|kind| kind.id == shelf.kind());
+    kind.is_some_and(|kind| {
+        (shelf.category()).is_none_or(|id| kind.categories.iter().any(|c| c.id == id))
+    })
+}
+
 /// Somebody who makes plug-ins.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Author {
@@ -153,6 +227,15 @@ pub struct Listing {
     pub repository: Option<String>,
     /// One of `bae_plugin::manifest::MARKET_CATEGORIES`.
     pub category: String,
+    /// Where it is listed, the main place first: [`Listing::places`] knows it of those without.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shelves: Vec<Shelf>,
+    /// There is a program in it that nobody but its author can read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sealed: bool,
+    /// It is had from this page only, not from the market: it has no versions here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
     /// More words it is found by, of both languages.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -171,6 +254,22 @@ impl Listing {
     /// The newest version for this BAE.
     pub fn newest(&self) -> Option<&Release> {
         (self.versions.iter().filter(|r| r.fits())).max_by(|a, b| a.version.cmp(&b.version))
+    }
+
+    /// Where it is listed, the main place first. One from before there were shelves is where its
+    /// kind and its category put it.
+    pub fn places(&self) -> Vec<Shelf> {
+        if !self.shelves.is_empty() {
+            return self.shelves.clone();
+        }
+        let place = match (self.kind, self.category.as_str()) {
+            (Kind::Effect, "transition") => ("transition", None),
+            (Kind::Effect, "color") => ("effect", Some("color-correction")),
+            (Kind::Effect, "motion" | "template" | "workflow" | "other") => ("effect", None),
+            (Kind::Effect, category) => ("effect", Some(category)),
+            (kind, _) => (kind.id(), None),
+        };
+        vec![Shelf::new(place.0, place.1)]
     }
 
     /// How well it is what `words` look for: 0 not at all.
@@ -214,6 +313,8 @@ pub struct Catalog {
     pub number: u64,
     /// When: `2026-12-28`.
     pub published: String,
+    /// Empty in one from before 0.2.13.
+    pub groups: Vec<Group>,
     pub plugins: Vec<Listing>,
     /// By the id of a plug-in, or by a whole repository ([`Repository::key`]).
     pub withdrawn: BTreeMap<String, Withdrawn>,
@@ -224,6 +325,8 @@ struct Raw {
     format: u32,
     number: u64,
     published: String,
+    #[serde(default)]
+    groups: Vec<serde_json::Value>,
     plugins: Vec<serde_json::Value>,
     #[serde(default)]
     withdrawn: BTreeMap<String, Withdrawn>,
@@ -265,10 +368,14 @@ impl Catalog {
             read.inspect_err(|e| tracing::info!("market: {id} is passed over: {e}"))
                 .ok()
         });
+        let groups = raw.groups.into_iter();
         Ok(Self {
             format: raw.format,
             number: raw.number,
             published: raw.published,
+            groups: groups
+                .filter_map(|g| serde_json::from_value(g).ok())
+                .collect(),
             plugins: plugins.collect(),
             withdrawn: raw.withdrawn,
         })
@@ -357,6 +464,14 @@ pub(crate) mod tests {
             ],
             "withdrawn": {"org.test.bad": {"versions": "<2", "why": {"en": "It deletes files."}}},
             "new": "of a later BAE",
+            "groups": [
+                {"id": "picture", "name": {"en": "Picture"}, "new": 1, "kinds": [
+                    {"id": "effect", "name": {"en": "Effect"}, "categories": [
+                        {"id": "stylize", "name": {"en": "Stylize", "zh-CN": "风格化"}}]},
+                    {"id": "transition", "name": {"en": "Transition"}},
+                ]},
+                {"of": "a later BAE"},
+            ],
         })
         .to_string()
     }
@@ -376,6 +491,38 @@ pub(crate) mod tests {
         no("");
         // An old one with the number of a new one, whoever put it there.
         no(&sign(&catalog(3), 4, ours));
+    }
+
+    #[test]
+    fn each_has_its_places() {
+        let catalog = Catalog::parse(&catalog(1)).unwrap();
+        let [picture] = &catalog.groups[..] else {
+            panic!("{:?}", catalog.groups);
+        };
+        assert_eq!((picture.id.as_str(), picture.kinds.len()), ("picture", 2));
+        let has = |shelf: &str| has_shelf(&catalog.groups, &Shelf(shelf.into()));
+        assert!(has("effect/stylize") && has("effect") && has("transition"));
+        assert!(!has("effect/later") && !has("font") && !has("stylize"));
+        // One of a catalog from before there were places.
+        let of = |more: &[(&str, serde_json::Value)]| -> Vec<String> {
+            let mut one = listing("org.test.one", "One", "一", &["1.0.0"]);
+            for (key, value) in more {
+                one[*key] = value.clone();
+            }
+            let one: Listing = serde_json::from_value(one).unwrap();
+            one.places().iter().map(Shelf::to_string).collect()
+        };
+        assert_eq!(of(&[]), ["effect/stylize"]);
+        assert_eq!(
+            of(&[("category", "color".into())]),
+            ["effect/color-correction"]
+        );
+        assert_eq!(of(&[("category", "transition".into())]), ["transition"]);
+        assert_eq!(of(&[("category", "other".into())]), ["effect"]);
+        let preset = [("kind", "preset".into()), ("category", "motion".into())];
+        assert_eq!(of(&preset), ["preset"]);
+        let given = serde_json::json!(["preset/in", "effect/stylize"]);
+        assert_eq!(of(&[("shelves", given)]), ["preset/in", "effect/stylize"]);
     }
 
     #[test]

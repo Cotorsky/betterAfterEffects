@@ -17,7 +17,7 @@ use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use serde_json::{Map, Value};
 
-use crate::catalog::{Catalog, Listing};
+use crate::catalog::{Catalog, Listing, Shelf};
 use crate::github::Address;
 use crate::{Ask, Done, Installed, Level, Market, Origin, Problem, Source, Staged, Store};
 
@@ -164,6 +164,11 @@ const COMMANDS: &[(&str, &str, &[Argument])] = &[
                 "no-follow",
                 Takes::Flag,
                 "Do not have the market take later releases of that repository by itself",
+            ),
+            (
+                "shelf",
+                Takes::Text("KIND/CATEGORY,..."),
+                "Where it is listed, up to 4, the main place first (docs/plugins/market-kinds.md)",
             ),
         ],
     ),
@@ -801,11 +806,20 @@ fn release_entry(store: &Store, matches: &ArgMatches) -> Result<Answer, Problem>
     let market = matches.get_one::<PathBuf>("market").expect("has a default");
     let url = matches.get_one::<String>("url").map(String::as_str);
     let follow = !matches.get_flag("no-follow");
+    let shelves = matches.get_one::<String>("shelf");
+    let shelves = shelves.into_iter().flat_map(|all| all.split(','));
+    let shelves: Vec<Shelf> = shelves
+        .map(|shelf| match shelf.trim().split_once('/') {
+            Some((kind, category)) => Shelf::new(kind, Some(category)),
+            None => Shelf::new(shelf.trim(), None),
+        })
+        .collect();
     let entry = crate::enter(
         &staged,
         package,
         url,
         follow,
+        &shelves,
         market,
         &bae_platform::today(),
     )?;
