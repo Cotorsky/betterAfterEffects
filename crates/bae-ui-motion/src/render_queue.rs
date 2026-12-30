@@ -4683,6 +4683,32 @@ mod tests {
         assert_eq!(item.outputs[0].output, first);
     }
 
+    #[test]
+    fn output_preserve_rgb_is_per_module_and_old_templates_keep_their_pixels() {
+        let new = || QueueOutput::new(ExportFormat::Tiff, "image.tif".into(), Default::default());
+        let mut module = new();
+        let old = templates::Output::capture(&module);
+        let mut saved = serde_json::to_value(&old).unwrap();
+        assert!(saved.get("preserve_rgb").is_none());
+        saved["preserve_rgb"] = serde_json::json!(true);
+        let imported: templates::Output = serde_json::from_value(saved).unwrap();
+        imported.apply(&mut module);
+        assert!(!module.plain());
+        assert!(!old.matches(&module));
+        assert_eq!(
+            serde_json::to_value(templates::Output::capture(&module)).unwrap()["preserve_rgb"],
+            true
+        );
+        let legacy = export_settings(&new(), "image.tif".into(), None, None);
+        let selected = export_settings(&module, "image.tif".into(), None, None);
+        assert_ne!(selected, legacy);
+        old.apply(&mut module);
+        assert_eq!(
+            export_settings(&module, "image.tif".into(), None, None),
+            legacy
+        );
+    }
+
     /// Templates saved by the previous version are kept, not reset.
     #[test]
     fn version_1_templates_load() {

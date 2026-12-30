@@ -3177,6 +3177,14 @@ fn export_continuous(
 mod ahead_tests {
     use super::*;
 
+    #[test]
+    fn unmanaged_half_gray_keeps_its_existing_float_output_gamma() {
+        let stage = Stage::new();
+        assert!(output_color(&stage, false).is_none());
+        let linear = output_color(&stage, true).unwrap().apply([0.5; 3]);
+        assert!((linear[0] - 0.18946457).abs() < 0.000001);
+    }
+
     /// A frame that takes longer to draw than an export waits, and once lacks something, is
     /// drawn again and good; one that always lacks something fails.
     #[test]
