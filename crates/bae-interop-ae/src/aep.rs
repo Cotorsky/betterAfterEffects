@@ -91,7 +91,9 @@ pub use ffx::{
 };
 pub use ffx_write::{FfxPart, write_ffx};
 pub(crate) use font_axes::kept as kept_font_axis;
-pub use font_records::{FontRecord, FontRecords, plainly_named_texts, with_font_records};
+pub use font_records::{
+    FontRecord, FontRecords, known_fonts, plainly_named_texts, with_font_records,
+};
 pub use found::FoundFootage;
 pub use lumetri::place_luts;
 pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
@@ -2200,6 +2202,9 @@ fn read_text(
         match mn.as_str() {
             "ADBE Text Document" if c.is_list(b"btds") => {
                 if let Some(a) = source_text(c, clock, layer, path, report) {
+                    if let Some(said) = font_kinds(c, &a) {
+                        set(spec, bae_model::FONT_KINDS, Value::String(said));
+                    }
                     let key = names::encode_names(&["ADBE Text Properties", &mn]);
                     spec.attrs.insert(key.into(), a);
                 }
@@ -2346,6 +2351,23 @@ fn text_animator(
         spec,
         children,
     }
+}
+
+/// What the file says of the fonts of the Source Text `text` besides their names
+/// ([`bae_model::font_kinds`]): it goes with the layer, for a computer that has not got them, and for
+/// the next file. `None`: they are plain Latin ones.
+fn font_kinds(btds: &Chunk<'_>, text: &AttrSpec) -> Option<String> {
+    let mut kinds = crate::aep_text::font_kinds(btds.list_child(b"btdk")?.data);
+    let mut used = HashSet::new();
+    let keys = text.keyframes.values().map(|k| &k.value);
+    for value in text.value.iter().chain(keys) {
+        if let Value::TextDocument(doc) = value {
+            used.insert(doc.style.font.as_str());
+            used.extend(doc.runs.iter().map(|r| r.style.font.as_str()));
+        }
+    }
+    kinds.retain(|font, _| used.contains(font.as_str()));
+    (!kinds.is_empty()).then(|| serde_json::to_string(&kinds).ok())?
 }
 
 /// Source Text (`btds`): key times in the `tdbs`, the documents (one per key,

@@ -1283,6 +1283,10 @@ impl bae_anim::SourceBounds for TextProvider {
         let r = bae_vector::VectorScene::from_group(&group).source_rect(include_extents)?;
         Some([r.x0, r.y0, r.width(), r.height()])
     }
+
+    fn fonts(&self, said: &str) {
+        crate::know_fonts(said);
+    }
 }
 
 impl bae_gpu::WarmUp for TextProvider {
