@@ -23,6 +23,7 @@ default-members = ["apps/bae"]
 # their upstream lints and formatting (see the `[patch.crates-io]` section below).
 exclude = [
     "vendor/epaint",
+    "vendor/exr",
     "vendor/loro-common",
     "vendor/loro-internal",
     "vendor/vello_common",
