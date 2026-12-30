@@ -7650,6 +7650,8 @@ pub struct Instance {
     first: ae::PF_Handle,
     /// It is only rendered: the user works with another.
     render_only: bool,
+    /// Its SEQUENCE_SETUP asked for the options dialog.
+    asks_dialog: std::cell::Cell<bool>,
     /// The layer it was set up on.
     made_on: (When, [i32; 2]),
     /// The [`Kept::id`] of what it was set up with.

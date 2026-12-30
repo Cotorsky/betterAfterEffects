@@ -246,7 +246,7 @@ fn installed_plugin_answers_a_change() {
         a.commands
             .execute(&mut a.stage, &a.author, "attr.set", set)
             .unwrap();
-        let questions = dialog::questions(&a.stage, before, true);
+        let questions = dialog::questions(&a.stage, before, dialog::By::Edit);
         shown(&mut a, "changed", questions);
     }
     std::fs::remove_dir_all(a.dir).unwrap();

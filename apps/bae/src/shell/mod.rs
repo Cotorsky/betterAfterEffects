@@ -742,6 +742,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     }
     let mut shell = Shell {
         aex_dialog: false,
+        aex_added: Default::default(),
         folders,
         folders_tried: false,
         aex_questions: None,
@@ -1008,6 +1009,7 @@ impl SmokeTest {
 
 struct Shell {
     aex_dialog: bool,
+    aex_added: aex_dialog::Added,
     /// Preferences ▸ Plug-in & Script Folders.
     folders: Option<crate::folders::Searcher>,
     /// A search there took folders that are not kept yet.

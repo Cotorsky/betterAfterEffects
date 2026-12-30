@@ -48,6 +48,8 @@ pub struct Changes {
     /// The control `DialogAction::Event` was about: its parameter's disk id and
     /// its panel.
     ui: Option<((u32, u64), UiAnswer)>,
+    asks_dialog: bool,
+    refused: bool,
 }
 
 pub struct Writeback {
@@ -61,6 +63,16 @@ impl Changes {
     pub fn take_ui(&mut self) -> Option<(PrimPath, u32, u64, UiAnswer)> {
         let ((param, panel), answer) = self.ui.take()?;
         Some((self.effect.clone(), param, panel, answer))
+    }
+
+    /// The effect, just added, needs its options dialog ([`DialogAction::First`]).
+    pub fn asks_dialog(&self) -> Option<&PrimPath> {
+        self.asks_dialog.then_some(&self.effect)
+    }
+
+    /// The dialog of a new effect was cancelled or failed: AE does not add the effect then.
+    pub fn refused(&self) -> Option<(&PrimPath, &str)> {
+        self.refused.then_some((&self.effect, &self.message))
     }
 
     /// Merge onto the live instance, preserving other parameters and UI edits.
@@ -213,10 +225,22 @@ pub fn before(stage: &Stage) -> u64 {
     revision
 }
 
-/// What AE plug-ins are asked about the changes since revision `before`; `edit`:
-/// the user changed values, so a plug-in that wants to know a parameter
-/// changed may change others.
-pub fn questions(stage: &Stage, before: u64, edit: bool) -> Vec<(PrimPath, DialogAction)> {
+/// The change whose [`questions`] are looked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// The user changed values: a plug-in that wants to know a parameter changed may change
+    /// others.
+    Edit,
+    /// The user added an effect. (Copies, presets and undone steps ask for no dialog in AE
+    /// 26.2.1, nor does a project that is opened.)
+    Adding,
+    /// Anything else.
+    Other,
+}
+
+/// What AE plug-ins are asked about the changes since revision `before`.
+pub fn questions(stage: &Stage, before: u64, by: By) -> Vec<(PrimPath, DialogAction)> {
+    let edit = by == By::Edit;
     let changes = || {
         let events = stage.changes_since(before).into_iter().flatten();
         events.flat_map(|event| &event.changes)
@@ -225,10 +249,12 @@ pub fn questions(stage: &Stage, before: u64, edit: bool) -> Vec<(PrimPath, Dialo
     for change in changes() {
         // (An edit of somebody else's effect makes it once more, in the
         // sublayer of the user: it is not new.)
-        if let bae_model::Change::PrimCreated { path } = change
-            && !edit
-            && controls_unasked(stage, path)
-        {
+        let bae_model::Change::PrimCreated { path } = change else {
+            continue;
+        };
+        if by == By::Adding && plugin_of(stage, path).is_some_and(|fx| fx.caps.has_dialog) {
+            ask.push((path.clone(), DialogAction::Added));
+        } else if !edit && controls_unasked(stage, path) {
             ask.push((path.clone(), DialogAction::Update));
         }
     }
@@ -340,7 +366,8 @@ fn ask_quietly(
     };
     let clicked = dialog.action.may_take_long();
     // One that was started for a click is no place for what the plug-in is asked without one.
-    let elsewhere = |r: &Runner| dialog.action == DialogAction::Update && r.is_for_user();
+    let unclicked = matches!(dialog.action, DialogAction::Update | DialogAction::Added);
+    let elsewhere = |r: &Runner| unclicked && r.is_for_user();
     let runner = match &mut *runner {
         Some(runner) if runner.alive() && !elsewhere(runner) => runner,
         gone => {
@@ -478,6 +505,8 @@ impl AexEffect {
             message: result.message,
             quiet,
             ui: None,
+            asks_dialog: result.asks_dialog,
+            refused: result.refused,
         })
     }
 }
@@ -999,7 +1028,7 @@ mod tests {
             ui: Default::default(),
             custom_ui_size: None,
         };
-        let plugin = |name: &str, send_update_params_ui: bool| {
+        let plugin = |name: &str, (send_update_params_ui, has_dialog): (bool, bool)| {
             let def = EffectDef {
                 match_name: name.into(),
                 name: name.into(),
@@ -1011,6 +1040,7 @@ mod tests {
             };
             let caps = EffectCaps {
                 send_update_params_ui,
+                has_dialog,
                 ..EffectCaps::default()
             };
             let params = vec![param(1, 11, true), param(2, 12, false)];
@@ -1027,8 +1057,9 @@ mod tests {
             AexEffect::track(&effect);
             effect
         };
-        let _shows = plugin("TEST Asked Shows", true);
-        let _still = plugin("TEST Asked Still", false);
+        let _shows = plugin("TEST Asked Shows", (true, false));
+        let _still = plugin("TEST Asked Still", (false, false));
+        let _dialog = plugin("TEST Asked Dialog", (false, true));
         let mut stage = Stage::new();
         let registry = CommandRegistry::with_builtins();
         let user = AuthorId::new("user:editor").unwrap();
@@ -1037,6 +1068,7 @@ mod tests {
             ("shows", "TEST Asked Shows"),
             ("still", "TEST Asked Still"),
             ("other", "TEST Asked Nobody"),
+            ("dialog", "TEST Asked Dialog"),
         ] {
             let before = before(&stage);
             let named = Value::String(match_name.into());
@@ -1063,8 +1095,17 @@ mod tests {
             });
             applied.unwrap();
             let expected = (name == "shows").then(|| (path(name), DialogAction::Update));
-            let asked = questions(&stage, before, false);
+            let asked = questions(&stage, before, By::Other);
             assert_eq!(asked, Vec::from_iter(expected), "{name}");
+            // It may want its dialog when the user adds it, not when it is copied or opened.
+            let added = questions(&stage, before, By::Adding);
+            let expected = match name {
+                "shows" => Some(DialogAction::Update),
+                "dialog" => Some(DialogAction::Added),
+                _ => None,
+            };
+            let expected = expected.map(|action| (path(name), action));
+            assert_eq!(added, Vec::from_iter(expected), "{name}");
         }
         // Somebody else's effect: the user's first edit makes it in their own
         // sublayer.
@@ -1085,7 +1126,11 @@ mod tests {
                 registry
                     .execute(&mut stage, &user, "attr.set", params)
                     .unwrap();
-                asked.extend(questions(&stage, before, edit));
+                asked.extend(questions(
+                    &stage,
+                    before,
+                    if edit { By::Edit } else { By::Other },
+                ));
             }
             Vec::from_iter(asked.into_iter().map(|(_, action)| action))
         };

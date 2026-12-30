@@ -1110,6 +1110,16 @@ impl Document {
         )
     }
 
+    /// The group of the user's last step ([`bae_model::Stage::undo_group`]).
+    pub fn undo_group(&self) -> Option<bae_model::UndoGroup> {
+        self.project.stage.undo_group(&self.author)
+    }
+
+    /// What was just undone was a step still going on ([`bae_model::Stage::forget_undone`]).
+    pub fn forget_undone(&mut self) {
+        self.project.stage.forget_undone(&self.author);
+    }
+
     /// Labels for the Edit menu: `(can_undo, undo label, can_redo, redo label)`.
     /// Neither while the user may only read the project (they are refused).
     pub fn undo_state(&self) -> (Option<String>, Option<String>) {

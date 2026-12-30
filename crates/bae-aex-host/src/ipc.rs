@@ -1411,6 +1411,9 @@ pub enum DialogAction {
     /// Only PF_Cmd_UPDATE_PARAMS_UI: which controls it shows with the values
     /// there are.
     Update,
+    /// [`DialogAction::Update`] of one the user just added, which may ask for its options
+    /// dialog ([`DialogResult::asks_dialog`]).
+    Added,
     /// Nothing but its sequence setup: what the plug-in keeps of a new one is in
     /// [`DialogResult::kept`].
     New,
@@ -1418,6 +1421,10 @@ pub enum DialogAction {
     Event(UiEvent),
     /// PF_Cmd_DO_DIALOG.
     Options,
+    /// The dialog of a new one that asked for it: its sequence setup and then
+    /// PF_Cmd_DO_DIALOG. AE (26.2.1) does not add the effect when that is cancelled or fails
+    /// ([`DialogResult::refused`]), and leaves out what it sets of the parameters it was given.
+    First,
     /// PF_Cmd_ABOUT.
     About,
 }
@@ -1430,6 +1437,7 @@ impl DialogAction {
             self,
             DialogAction::Changed(_)
                 | DialogAction::Update
+                | DialogAction::Added
                 | DialogAction::New
                 | DialogAction::Event(_)
         )
@@ -1440,11 +1448,14 @@ impl DialogAction {
     /// The user may do something in a window of the plug-in's until it answers.
     pub fn may_take_long(self) -> bool {
         match self {
-            DialogAction::Update | DialogAction::New => false,
+            DialogAction::Update | DialogAction::Added | DialogAction::New => false,
             DialogAction::Event(event) => event.kind == UiEventKind::Click,
             // (It may say something about the value.)
             DialogAction::Changed(_) => true,
-            DialogAction::Button(_) | DialogAction::Options | DialogAction::About => true,
+            DialogAction::Button(_)
+            | DialogAction::Options
+            | DialogAction::First
+            | DialogAction::About => true,
         }
     }
 }
@@ -1509,6 +1520,14 @@ pub struct DialogResult {
     /// else did that they go by (`PF_OutFlag_FORCE_RERENDER`, `PF_ForceRerender`).
     #[serde(default)]
     pub again: bool,
+    /// After [`DialogAction::Added`]: it needs its options dialog to work at all
+    /// (`PF_OutFlag_SEND_DO_DIALOG`, which counts only in SEQUENCE_SETUP).
+    #[serde(default)]
+    pub asks_dialog: bool,
+    /// After [`DialogAction::First`]: the user cancelled the dialog, or it failed; `message`
+    /// says why.
+    #[serde(default)]
+    pub refused: bool,
 }
 
 /// Asks the user for a colour, with this title and starting from this one
