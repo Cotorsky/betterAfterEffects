@@ -324,8 +324,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("BAE Interchange File", "BAE 交换文件"),
     ("After Effects Project", "After Effects 项目"),
     (
-        "not read from .aep files yet: export the project with the BAE script to bring it over",
-        "暂时不能从 .aep 文件读取：用 BAE 导出脚本导出项目即可带过来",
+        "BAE cannot read this from .aep files yet; it may look different from After Effects",
+        "BAE 暂时读不了 .aep 里的这一项，画面可能和 AE 不一样",
     ),
     (
         "AE strokes are preserved. BAE computes its own matte for supported selections. Edges may differ.",

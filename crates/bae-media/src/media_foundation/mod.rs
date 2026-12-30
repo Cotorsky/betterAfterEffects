@@ -13,6 +13,7 @@
 //! device); software-decoded ones are uploaded.
 
 mod color;
+mod edits;
 mod encode;
 mod platform;
 mod preroll;
@@ -38,6 +39,7 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::core::{GUID, Interface};
 
 use crate::gpu::YuvTextures;
+use crate::mp4::Track;
 use crate::source::{check_index, sniff_iso_bmff};
 use crate::timing::{self, Stage};
 use crate::yuv::{self, YuvLayout, YuvTransform};
@@ -121,33 +123,23 @@ impl MediaFormat for MediaFoundationFormat {
     }
 }
 
-// The first sample is meant to appear at t=0. Some MF readers timestamp
-// it one or two frames late despite the MP4 edit that removes the reorder delay.
-// Do not infer an offset from the first sample returned *after* a seek.
-fn reorder_delay(s: crate::mp4::SampleTime, rate: FrameRate) -> Option<i64> {
-    let delay = s.decode.checked_neg()?;
-    (s.sync
-        && s.presentation == 0
-        && delay > 0
-        && (1..=2).any(|n| delay.abs_diff(timestamp(n, rate)) <= 2))
-    .then_some(delay)
-}
-
 struct Source {
     reader: IMFSourceReader,
     info: MediaInfo,
     display: crate::orientation::Display,
     rate: FrameRate,
     start: i64,
-    // Verified composition offset, pending the first decoded timestamp.
-    probe_delay: Option<i64>,
     /// How long before `start` the first picture is shown ([`crate::mp4::Fragments`]).
     wait: i64,
     /// Whether `start` goes by the first picture. Of a movie in fragments no table says when
     /// that is: the first sample does.
     placed: bool,
+    /// How much later than its header says the reader gives the pictures of a movie with edits
+    /// ([`edits`]), once `start` goes by that ([`Self::by_the_edits`]).
+    unedited: Option<i64>,
     /// How far the reader can be sent. Of a movie that has its first fragment in the header
-    /// Media Foundation takes that one's length for the whole, and refuses what is beyond.
+    /// Media Foundation takes that one's length for the whole, and refuses what is beyond. Of
+    /// one whose times come late it is needed, too.
     length: Option<i64>,
     /// The frame the reader's next sample is due at, at the earliest.
     next: Option<i64>,
@@ -390,13 +382,7 @@ impl Source {
                 .and_then(|moov| times(moov, rate, count))
                 .unwrap_or((Times::Unknown, 0));
             let start = start + late;
-            let length = fragments.and_then(|_| {
-                let length = reader.GetPresentationAttribute(
-                    MF_SOURCE_READER_MEDIASOURCE.0 as u32,
-                    &MF_PD_DURATION,
-                );
-                i64::try_from(&length.ok()?).ok()
-            });
+            let length = fragments.and_then(|_| length(&reader));
             let (x, y) = pair(native.GetUINT64(&MF_MT_PIXEL_ASPECT_RATIO).unwrap_or(0));
             let hevc = moov.as_deref().and_then(crate::mp4::hevc_layout);
             // Avoid interpreting YUY2, AYUV or Y410 buffers as NV12.
@@ -436,19 +422,11 @@ impl Source {
                 info,
                 rate,
                 start,
-                probe_delay: if fragments.is_none()
-                    && start == 0
-                    && std::env::var_os("BAE_DISABLE_MF_PTS_CORRECTION").is_none()
-                {
-                    moov.as_deref()
-                        .and_then(crate::mp4::video_samples)
-                        .and_then(|mut samples| samples.next())
-                        .and_then(|s| reorder_delay(s, rate))
-                } else {
-                    None
-                },
                 wait,
                 placed: fragments.is_none(),
+                unedited: (moov.as_deref())
+                    .is_none_or(|moov| !crate::mp4::is_edited(moov, Track::Picture))
+                    .then_some(0),
                 length,
                 next: Some(0),
                 late,
@@ -756,6 +734,24 @@ impl Source {
         Ok((flags, time, sample))
     }
 
+    /// Counts the frames of a movie with edits by them, whatever the reader makes of them. (Not
+    /// when it is opened: a project may have hundreds of movies, and the file is read for it.)
+    fn by_the_edits(&mut self) -> i64 {
+        if let Some(late) = self.unedited {
+            return late;
+        }
+        let path = &self.info.path;
+        let late = crate::mp4::read_moov(path)
+            .and_then(|moov| edits::late(&self.platform, path, &moov, Track::Picture))
+            .unwrap_or(0);
+        self.start += late;
+        if late > 0 && self.length.is_none() {
+            // Its times go on after the end of the movie, but it is not sent there.
+            self.length = length(&self.reader);
+        }
+        *self.unedited.insert(late)
+    }
+
     /// Counts the frames of a movie in fragments from its first picture, as those of others
     /// ([`times`]). Writers that make no edits leave it as late as the later ones are reordered.
     fn place(&mut self) -> Result<(), MediaError> {
@@ -825,9 +821,6 @@ impl Source {
     /// The picture at frame `index`: the last one that is not later.
     fn read_picture(&mut self, index: i64, retain_preroll: bool) -> Result<IMFSample, MediaError> {
         check_index(&self.info, index)?;
-        if index != 0 && self.probe_delay.is_some() {
-            self.read_picture(0, false)?;
-        }
         if let Some(picture) = &self.current
             && (picture.from..=picture.until).contains(&index)
         {
@@ -837,6 +830,7 @@ impl Source {
         let first_to_keep = (index - PREROLL_FRAMES).max(0);
         let mut saving = None;
         self.configure()?;
+        self.by_the_edits();
         self.place()?;
         // The last one that is not later so far. An even movie has another for each frame: its
         // decoder gets the one before back first.
@@ -867,10 +861,10 @@ impl Source {
                     Times::Unknown => self.late,
                     Times::Even | Times::Uneven => 0,
                 };
-                self.reader.SetCurrentPosition(
-                    &GUID::zeroed(),
-                    &(self.start - early + timestamp(target, self.rate)).into(),
-                )?;
+                let position = self.start - early + timestamp(target, self.rate);
+                let last = self.length.map_or(i64::MAX, |length| (length - 1).max(0));
+                self.reader
+                    .SetCurrentPosition(&GUID::zeroed(), &position.min(last).into())?;
             }
             loop {
                 let (flags, pts, sample) = self.read()?;
@@ -884,13 +878,6 @@ impl Source {
                     }
                 }
                 if let Some(sample) = sample {
-                    if let Some(delay) = self.probe_delay.take()
-                        // Readers can also normalize an empty leading movie edit
-                        // themselves. In that case subtracting it again loses frames.
-                        && (pts==0 || pts.abs_diff(delay) <= 2)
-                    {
-                        self.start = pts;
-                    }
                     let mut n = frame_index(pts - self.start, self.rate);
                     if self.wait > 0 {
                         n = n.max(0);
@@ -943,6 +930,15 @@ impl Source {
             }
         }
     }
+}
+
+/// How long the movie is by what its reader says.
+fn length(reader: &IMFSourceReader) -> Option<i64> {
+    // SAFETY: a query.
+    let length = unsafe {
+        reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)
+    };
+    i64::try_from(&length.ok()?).ok()
 }
 
 /// How the pictures of the movie `moov` is the header of are spaced at `rate`, of which it has

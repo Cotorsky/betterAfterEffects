@@ -1,13 +1,13 @@
 <div align="center">
   <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/bae.svg" width="56" alt="">
   <h1>BetterEffects · Cotorsky Windows 定制版</h1>
-  <p><strong>基于 BAE 0.2.10</strong> · Windows x64 · Apache 2.0</p>
+  <p><strong>基于 BAE 0.2.11</strong> · Windows x64 · Apache 2.0</p>
   <p>简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/FELIXDAD/BetterEffects">上游项目</a> · <a href="docs/user/README.md">使用手册</a></p>
 </div>
 
 这个分支面向在 Windows 上继续制作 After Effects 工程的用户。主要改进包括减少变速和散景镜头的重复计算，让旧工程、脚本面板和第三方效果能继续使用，以及在 AE 与 BAE 之间保存工程时保留更多原始信息。
 
-[选择版本](#选择版本) · [三项修复](#三项修复) · [渲染优化](#渲染优化) · [插件适配](#插件适配) · [工作区与面板](#工作区与面板) · [编译与试渲染](#编译与试渲染) · [排查与回退](#排查与回退)
+[选择版本](#选择版本) · [版本与兼容性](#版本与兼容性) · [渲染优化](#渲染优化) · [插件适配](#插件适配) · [工作区与面板](#工作区与面板) · [编译与试渲染](#编译与试渲染) · [排查与回退](#排查与回退)
 
 ## 选择版本
 
@@ -17,7 +17,7 @@
 | 使用原作者发布的版本 | `main` 分支 | 下载[官方安装包](https://github.com/FELIXDAD/BetterEffects/releases) |
 | 只给 Adobe AE 添加工具 | [独立插件与脚本](local/windows/plugins/README.md) | 按需选择，单独构建和部署 |
 
-**上游 BAE 提供的基础能力**包括 AEP 读写、合成和时间轴、关键帧曲线、表达式、文字与蒙版、3D、插件宿主、多人协作、版本历史和 MCP。详见[原版介绍](https://github.com/FELIXDAD/BetterEffects/blob/v0.2.10/README.md)、[0.2.10 说明](docs/releases/0.2.10.md)和[更新记录](CHANGELOG.md)。
+**上游 BAE 提供的基础能力**包括 AEP 读写、合成和时间轴、关键帧曲线、表达式、文字与蒙版、3D、插件宿主、多人协作、版本历史和 MCP。详见[原版介绍](https://github.com/FELIXDAD/BetterEffects/blob/v0.2.11/README.md)、[0.2.11 说明](docs/releases/0.2.11.md)和[更新记录](CHANGELOG.md)。
 
 <picture>
   <source srcset="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/feat-aep.webp" type="image/webp">
@@ -26,15 +26,24 @@
 
 *界面示例来自上游项目。官方安装包和应用内官方更新不包含本分支的定制改动。*
 
-## 三项修复
+## 版本与兼容性
 
-这些改动补充了官方 0.2.10 的兼容处理。每项都可以独立审查。
+### 0.2.11 已经提供的功能
+
+| 功能 | 当前实现 |
+| --- | --- |
+| Roto 笔刷 | [#3164](https://github.com/FELIXDAD/BetterEffects/pull/3164) 已随官方版本发布。改名、改开关后增量保存 AEP 时保留原文字记录。通用参数读写和 BAE 自绘笔触的传播修正也沿用上游 |
+| 网格变形 | [官方网格模块](crates/bae-model/src/effect/mesh.rs)负责网格解析、关键帧插值和编辑。移除重复采样器，仅对可核实的旧版静态矩形网格保留方向修复 |
+| MP4 与 MOV | 采用官方的 [Media Foundation 时间校正](crates/bae-media/src/media_foundation/mod.rs)，移除定制的首帧补偿。升级后建议复核曾经手工补偿过的音画同步点 |
+| 效果不透明度 | 采用官方的效果混合逻辑。保留帧优化仅在效果完全不透明、无需蒙版混合且其余条件满足时跳过原始输入 |
+
+### 定制分支继续提供的功能
 
 | 场景 | 此分支做了什么 | 验证范围 |
 | --- | --- | --- |
 | [带关键帧的可变字体轴](crates/bae-interop-ae/src/aep/update.rs) | 修复缺少轴名称的旧 AEP 时，从首条完整的二维关键帧中取回 `wght` 等四字符标识。静态轴仍走原来的读取路径 | 仓库样例修复后与完整文件逐字节一致，另测空列表、截断和意外步长 |
-| [Roto 笔刷往返保存](crates/bae-interop-ae/src/aep/roto.rs) | 增量保存时保留原始文字记录。另存为 `.bae` 时按效果实例保留笔触数据、算法版本和质量参数 | 在 AE 2027 检查 Classic 前景笔触及参数，逐帧对比颜色和透明度。[回归测试](crates/bae-interop-ae/tests/import.rs) |
-| [带黑白点阵的字体](crates/bae-text/src/render.rs) | 把有轮廓的字形交给 Vello 统一解算，保持字形位置、描边与粗斜体变换一致。彩色字形继续走图片路径 | 保留原 GPU 测试的 2/255 透明度差上限，另测缺字位置和 Windows 字体 |
+| [Roto 笔刷往返保存](crates/bae-interop-ae/src/aep/roto.rs) | 另存为 `.bae` 时按效果实例保留笔触数据、算法版本和质量参数 | 在 AE 2027 检查 Classic 前景笔触及参数，逐帧对比颜色和透明度。[回归测试](crates/bae-interop-ae/tests/import.rs) |
+| [带黑白点阵的字体](crates/bae-text/src/render.rs) | 把有轮廓的字形交给 Vello 统一解算，保持字形位置、描边与粗斜体变换一致。彩色字形继续走图片路径 | 保留定制版的 2/255 透明度差上限，同时测试仿粗和仿斜，另测缺字位置和 Windows 字体 |
 
 ### 用 AE 的 Roto 笔触预览、渲染和交回工程
 
@@ -45,7 +54,7 @@
 - **验证范围**为 AE 2027 中未冻结的 Classic 前景笔触。完整分辨率逐帧检查了前景轮廓、颜色和透明度。两款软件各自计算遮罩，边缘数值可能略有不同。半分辨率下，混色边缘可能偏移约一个预览像素。交付前请以完整分辨率复核。
 - 冻结缓存、复杂毛发、调整边缘笔触和新版模型的画面仍需单独核对。旧版 `.bae` 若已丢失笔触，请从保留笔触的原始 AEP 重新导入。交回 AE 时另存新的 AEP，并在图层面板核对笔触与算法版本。
 
-读写模块采用了上游 [#3119](https://github.com/FELIXDAD/BetterEffects/pull/3119) 和 [#3145](https://github.com/FELIXDAD/BetterEffects/pull/3145) 的部分实现，另外适配了 AE 2027 新增的 `/mk_quality` 和五个分组结束标记。[工程互操作说明](docs/user/ae-interop.md)
+渲染部分见 [#3180](https://github.com/FELIXDAD/BetterEffects/pull/3180)。读写模块采用了上游 [#3119](https://github.com/FELIXDAD/BetterEffects/pull/3119) 和 [#3145](https://github.com/FELIXDAD/BetterEffects/pull/3145) 的部分实现，另外适配了 AE 2027 新增的 `/mk_quality` 和五个分组结束标记。[工程互操作说明](docs/user/ae-interop.md)
 
 ## 渲染优化
 
@@ -56,7 +65,7 @@
 | 多层散景和静态效果 | 对相互独立的两层 Bokeh 并行计算。输入和参数未变时可复用 Bokeh、Glitch 处理结果 | [双层调度](crates/bae-aex/src/effect/parallel.rs) · [效果缓存](crates/bae-aex/src/effect.rs) |
 | 嵌套合成与导出 | 按子合成实际时间准备后续帧，跨帧复用求值结果，并行准备可安全并行的依赖 | [嵌套时间](crates/bae-render/src/export/nested.rs) · [依赖准备](crates/bae-render/src/export/dependencies.rs) |
 | 显存不足 | 收缩提前计算的窗口。可将少量已完成的时间样本保存在系统内存，内存紧张时回收 | [缓存预算](crates/bae-aex/src/effect/temporal_cache.rs) |
-| 旧工程画面 | 修正矩形网格行列顺序、部分 MP4 首帧时间偏移，并按当前伪效果实例的定义查找参数 | [网格](crates/bae-model/src/mesh_warp.rs) · [解码](crates/bae-media/src/media_foundation/mod.rs) · [表达式](crates/bae-anim/src/expr/mod.rs) |
+| 旧工程画面 | 兼容未修改的旧矩形网格，按当前伪效果实例的定义查找参数 | [网格](crates/bae-model/src/mesh_warp.rs) · [表达式](crates/bae-anim/src/expr/mod.rs) |
 
 ### 三个容易混淆的 GPU 选项
 

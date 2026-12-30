@@ -660,50 +660,6 @@ fn benchmark_upload() {
     }
 }
 
-/// An edit which cancels decoder reordering is not an intentional
-/// leading gap. A nonzero first presentation or a nonsync sample is.
-#[test]
-fn mf_reorder_probe_requires_a_cancelled_frame_delay() {
-    let rate = FrameRate::new(24, 1);
-    let frame = timestamp(1, rate);
-    let sample = crate::mp4::SampleTime {
-        decode: -frame - 1,
-        presentation: 0,
-        sync: true,
-    };
-    assert_eq!(reorder_delay(sample, rate), Some(frame + 1));
-    assert_eq!(
-        reorder_delay(
-            crate::mp4::SampleTime {
-                decode: -2 * frame,
-                ..sample
-            },
-            rate
-        ),
-        Some(2 * frame)
-    );
-    for other in [
-        crate::mp4::SampleTime {
-            presentation: frame,
-            ..sample
-        },
-        crate::mp4::SampleTime {
-            decode: 0,
-            ..sample
-        },
-        crate::mp4::SampleTime {
-            decode: -3 * frame,
-            ..sample
-        },
-        crate::mp4::SampleTime {
-            sync: false,
-            ..sample
-        },
-    ] {
-        assert_eq!(reorder_delay(other, rate), None);
-    }
-}
-
 /// A fixture by every way Windows has of naming it, the plain one first; those that
 /// this computer does not have are left out.
 fn by_every_name(fixture: &str) -> Vec<std::path::PathBuf> {

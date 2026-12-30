@@ -884,17 +884,19 @@ fn a_font_with_bitmaps_draws_as_without_them() {
         font(include_bytes!("fonts/bitmaps.ttf")),
         font(include_bytes!("fonts/outlines.ttf")),
     ];
-    type StyleCase = (&'static str, fn(&mut TextDocument));
-    let ways: [StyleCase; 4] = [
+    type Way = (&'static str, fn(&mut TextDocument));
+    let ways: [Way; 6] = [
         ("plain", |_| {}),
         ("stroked", |d| {
             d.style.stroke_color = Some([1.0, 1.0, 1.0, 1.0]);
             d.style.stroke_width = 3.0;
         }),
-        ("faux", |d| {
+        ("bold", |d| d.style.faux_bold = true),
+        ("bold and italic", |d| {
             d.style.faux_bold = true;
             d.style.faux_italic = true;
         }),
+        ("italic", |d| d.style.faux_italic = true),
         ("scaled", |d| d.style.horizontal_scale = 150.0),
     ];
     for (way, set) in ways {

@@ -4,7 +4,7 @@
 
 pub(super) const EFFECT: &str = "ADBE Samurai";
 /// The indexed group containing AE paint atoms.
-pub(super) const STROKES: &str = "ADBE Samurai Strokes Group";
+pub const STROKES: &str = "ADBE Samurai Strokes Group";
 /// The effect's attributes with that text and with the inside of that group.
 pub(super) const TEXT: &str = "ae:rotoText";
 pub(super) const KEPT: &str = "ae:rotoStrokes";

@@ -1,13 +1,13 @@
 <div align="center">
   <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/bae.svg" width="56" alt="">
   <h1>BetterEffects · Cotorsky edition for Windows</h1>
-  <p><strong>Based on BAE 0.2.10</strong> · Windows x64 · Apache 2.0</p>
+  <p><strong>Based on BAE 0.2.11</strong> · Windows x64 · Apache 2.0</p>
   <p><a href="README.md">简体中文</a> · English · <a href="https://github.com/FELIXDAD/BetterEffects">Upstream project</a> · <a href="docs/user/README.md">User guide</a></p>
 </div>
 
 This fork helps Windows users keep working on After Effects projects. It reduces repeated work in retimed and defocused shots, supports older effects and panels, and preserves more information when saving AEP files.
 
-[Choose a version](#choose-a-version) · [Three compatibility fixes](#three-compatibility-fixes) · [Rendering](#rendering) · [Plug-in adapters](#plug-in-adapters) · [Workspaces and panels](#workspaces-and-panels) · [Build and test](#build-and-test) · [Troubleshooting](#troubleshooting)
+[Choose a version](#choose-a-version) · [Version and compatibility](#version-and-compatibility) · [Rendering](#rendering) · [Plug-in adapters](#plug-in-adapters) · [Workspaces and panels](#workspaces-and-panels) · [Build and test](#build-and-test) · [Troubleshooting](#troubleshooting)
 
 ## Choose a version
 
@@ -17,7 +17,7 @@ This fork helps Windows users keep working on After Effects projects. It reduces
 | Use the original release | `main` branch | Download an [official installer](https://github.com/FELIXDAD/BetterEffects/releases) |
 | Add tools to Adobe AE only | [Standalone plug-ins and scripts](local/windows/plugins/README.md) | Build and install the pieces you need separately |
 
-**Upstream BAE** provides AEP import and export, compositions, timeline editing, animation curves, expressions, text, masks, 3D, plug-in hosting, collaboration, version history and MCP. See the [original overview](https://github.com/FELIXDAD/BetterEffects/blob/v0.2.10/README.en.md), [0.2.10 release notes](docs/releases/0.2.10.md) and [changelog](CHANGELOG.md).
+**Upstream BAE** provides AEP import and export, compositions, timeline editing, animation curves, expressions, text, masks, 3D, plug-in hosting, collaboration, version history and MCP. See the [original overview](https://github.com/FELIXDAD/BetterEffects/blob/v0.2.11/README.en.md), [0.2.11 release notes](docs/releases/0.2.11.md) and [changelog](CHANGELOG.md).
 
 <picture>
   <source srcset="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/feat-aep.webp" type="image/webp">
@@ -26,15 +26,24 @@ This fork helps Windows users keep working on After Effects projects. It reduces
 
 *Interface shown by the upstream project. Official installers and in-app upstream updates do not include this fork’s customizations.*
 
-## Three compatibility fixes
+## Version and compatibility
 
-Each change builds on the upstream 0.2.10 implementation and can be reviewed independently.
+### Included in upstream 0.2.11
+
+| Area | Implementation |
+| --- | --- |
+| Roto Brush | [#3164](https://github.com/FELIXDAD/BetterEffects/pull/3164) shipped upstream. Incremental AEP edits retain the original text record when renaming or toggling a brush. Shared parameter handling and native stroke propagation use upstream code. |
+| Mesh Warp | The [upstream mesh module](crates/bae-model/src/effect/mesh.rs) handles decoding, keyframe interpolation and editing. A small compatibility check remains for verifiable, unedited rectangular grids from older projects. |
+| MP4 and MOV | Use [upstream Media Foundation timing](crates/bae-media/src/media_foundation/mod.rs). The extra first-frame correction has been removed. Recheck any clips whose synchronization you previously adjusted by hand. |
+| Effect Opacity | Follow upstream effect blending. Held-frame pruning requires full opacity, no mask blend and the existing dependency checks. |
+
+### Retained in this fork
 
 | Scenario | What changed here | What was checked |
 | --- | --- | --- |
 | [Animated variable font axes](crates/bae-interop-ae/src/aep/update.rs) | Recover a missing four-character axis tag such as `wght` from the first complete two-component key. Static properties keep their own path. | The repaired fixture matches the undamaged file byte for byte. Tests also cover empty lists, truncated data and unexpected strides. |
-| [Roto Brush round trips](crates/bae-interop-ae/src/aep/roto.rs) | Keep the original text record on incremental saves. Store strokes, algorithm version and quality controls per effect instance in `.bae` files. | Inspect Classic foreground strokes and settings in AE 2027 and compare color and alpha frame by frame. [Regression tests](crates/bae-interop-ae/tests/import.rs) |
-| [Fonts with monochrome bitmaps](crates/bae-text/src/render.rs) | Use Vello’s outline resolver for glyphs with outlines. This keeps placement, strokes, faux bold and slant consistent. Color glyphs keep their picture path. | Keep the original GPU test’s 2/255 alpha tolerance and check missing glyph positions and Windows fonts. |
+| [Roto Brush round trips](crates/bae-interop-ae/src/aep/roto.rs) | Store strokes, algorithm version and quality controls per effect instance in `.bae` files. | Inspect Classic foreground strokes and settings in AE 2027 and compare color and alpha frame by frame. [Regression tests](crates/bae-interop-ae/tests/import.rs) |
+| [Fonts with monochrome bitmaps](crates/bae-text/src/render.rs) | Use Vello’s outline resolver for glyphs with outlines. This keeps placement, strokes, faux bold and slant consistent. Color glyphs keep their picture path. | Use a 2/255 alpha tolerance including combined faux bold and italic and check missing glyph positions and Windows fonts. |
 
 ### Previewing, rendering and returning AE Roto Brush projects
 
@@ -45,7 +54,7 @@ Open an AEP with native strokes or a `.bae` that already preserves them. Enable 
 - **Validation covers unfrozen Classic foreground strokes in AE 2027.** Full-resolution checks compare foreground contours, color and alpha frame by frame. Independent matte calculations can produce small edge differences. Mixed pixels at half resolution may shift the contour by about one preview pixel. Review at Full before delivery.
 - Verify frozen caches, fine hair, Refine Edge strokes and newer model output separately. If an older `.bae` already lost the strokes, import the original AEP again. For handoff, save a new AEP and check the strokes and algorithm version in the AE Layer panel.
 
-The reader and writer adapt parts of upstream [#3119](https://github.com/FELIXDAD/BetterEffects/pull/3119) and [#3145](https://github.com/FELIXDAD/BetterEffects/pull/3145) with additional handling for AE 2027’s `/mk_quality` and five group terminators. [AE interoperability](docs/user/ae-interop.md)
+See [#3180](https://github.com/FELIXDAD/BetterEffects/pull/3180) for the renderer changes. The reader and writer adapt parts of upstream [#3119](https://github.com/FELIXDAD/BetterEffects/pull/3119) and [#3145](https://github.com/FELIXDAD/BetterEffects/pull/3145) with additional handling for AE 2027’s `/mk_quality` and five group terminators. [AE interoperability](docs/user/ae-interop.md)
 
 ## Rendering
 
@@ -56,7 +65,7 @@ The reader and writer adapt parts of upstream [#3119](https://github.com/FELIXDA
 | Bokeh and static effects | Run two independent Bokeh layers in parallel when eligible. Reuse Bokeh and Glitch results while inputs and parameters match. | [Layer scheduling](crates/bae-aex/src/effect/parallel.rs) · [Cache](crates/bae-aex/src/effect.rs) |
 | Nested compositions and export | Prepare work at each child composition’s actual time, reuse evaluations and prepare independent dependencies in parallel. | [Nested timing](crates/bae-render/src/export/nested.rs) · [Dependencies](crates/bae-render/src/export/dependencies.rs) |
 | Low VRAM | Reduce lookahead and keep a few completed samples in system RAM. Trim the cache when host memory runs low. | [Cache limits](crates/bae-aex/src/effect/temporal_cache.rs) |
-| Legacy projects | Correct rectangular mesh orientation and late first frames in affected MP4 files. Resolve pseudo-effect parameters from each instance. | [Mesh Warp](crates/bae-model/src/mesh_warp.rs) · [Decoder](crates/bae-media/src/media_foundation/mod.rs) · [Expressions](crates/bae-anim/src/expr/mod.rs) |
+| Legacy projects | Correct legacy rectangular grids when their original data still matches. Resolve pseudo-effect parameters from each instance. | [Mesh Warp](crates/bae-model/src/mesh_warp.rs) · [Expressions](crates/bae-anim/src/expr/mod.rs) |
 
 ### Which GPU setting does what?
 
