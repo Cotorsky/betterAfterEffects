@@ -145,7 +145,7 @@ fn every_installed_plugin_draws() {
                     step: None,
                 };
                 let stage = a.stage.reading_copy();
-                let no_pixels = || unreachable!();
+                let no_pixels = || None;
                 let mut changes = dialog::run(&stage, request, 0, |_| {}, no_pixels, None)?;
                 let (.., ui) = changes.take_ui().ok_or("no answer")?;
                 most = most.max(Some(ui.drawing.len()));
@@ -214,7 +214,7 @@ fn installed_plugin_answers_a_change() {
                 step: None,
             };
             let stage = a.stage.snapshot_reader()().unwrap();
-            let changes = dialog::run(&stage, request, 0, |_| {}, || unreachable!(), None);
+            let changes = dialog::run(&stage, request, 0, |_| {}, || None, None);
             let answer = changes.unwrap().prepare(&a.stage).unwrap();
             println!("{what}: {action:?} in {:?}", began.elapsed());
             for edit in &answer.edits {
@@ -351,14 +351,7 @@ fn installed_plugin_draws_its_controls() {
                 step: None,
             };
             let began = std::time::Instant::now();
-            let changes = dialog::run(
-                &a.stage.reading_copy(),
-                request,
-                0,
-                |_| {},
-                || unreachable!(),
-                None,
-            );
+            let changes = dialog::run(&a.stage.reading_copy(), request, 0, |_| {}, || None, None);
             let mut changes = match changes {
                 Ok(changes) => changes,
                 Err(e) => {
@@ -461,12 +454,13 @@ fn preset_round_trip() {
         action: DialogAction::Button(button),
         step: None,
     };
+    let mut renderer = bae_render::Renderer::new(gpu.clone());
     let changes = dialog::run(
         &stage.snapshot_reader()().unwrap(),
         request,
         0,
         |_| {},
-        || bae_render::Renderer::new(gpu.clone()),
+        || Some(&mut renderer),
         None,
     )
     .unwrap()

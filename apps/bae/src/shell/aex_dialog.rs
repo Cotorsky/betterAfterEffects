@@ -15,6 +15,50 @@ pub(super) struct Question {
     base: Option<std::path::PathBuf>,
     /// The window a plug-in's own one belongs to (Windows).
     owner: usize,
+    /// It may look at the layer.
+    draws: Draws,
+}
+
+/// Draws layers for plug-ins, on this card.
+type Drawing = Option<(Arc<GpuContext>, bae_render::Renderer)>;
+
+/// How long it stays after the last question: a plug-in that shows the layer in its control asks
+/// again and again.
+const DRAWING_STAYS: Duration = Duration::from_secs(5);
+
+/// What it takes to draw a layer for a plug-in.
+pub(super) struct Draws {
+    /// `None`: BAE has no window yet.
+    gpu: Option<Arc<GpuContext>>,
+    sources: Option<Arc<bae_app::Registry<dyn bae_render::SourceProvider>>>,
+    effects: Option<Arc<bae_app::Registry<dyn bae_render::Effect>>>,
+    media: Option<Arc<bae_media::MediaLibrary>>,
+}
+
+impl Draws {
+    /// The renderer in `there`, made if there is none.
+    fn on(self, there: &mut Drawing) -> Option<&mut bae_render::Renderer> {
+        let gpu = self.gpu?;
+        let same = |(before, _): &(Arc<GpuContext>, _)| Arc::ptr_eq(before, &gpu);
+        if !there.as_ref().is_some_and(same) {
+            let mut renderer = bae_render::Renderer::new(gpu.clone());
+            renderer.yield_to_ui(true);
+            if let Some(sources) = self.sources {
+                for e in sources.snapshot().iter() {
+                    renderer.providers_mut().register(e.item().clone());
+                }
+            }
+            if let Some(media) = self.media {
+                renderer.set_media_library(media);
+            }
+            *there = Some((gpu, renderer));
+        }
+        let (_, renderer) = there.as_mut()?;
+        if let Some(effects) = self.effects {
+            renderer.sync_effects(&effects);
+        }
+        Some(renderer)
+    }
 }
 
 /// Whether the user changes values with command `id`: not Reset, a preset or a
@@ -119,6 +163,7 @@ impl Shell {
             stage: self.document.stage().reading_copy(),
             base: self.project_folder(),
             owner: self.owner_window().unwrap_or_default(),
+            draws: self.draws_for_plug_ins(),
         };
         let questions = self.aex_questions.get_or_insert_with(|| {
             let (send, receive) = std::sync::mpsc::channel();
@@ -142,6 +187,15 @@ impl Shell {
         return dialogs::hwnd(&_view.window).map(|h| h.0 as usize);
         #[cfg(not(windows))]
         Some(0)
+    }
+
+    fn draws_for_plug_ins(&self) -> Draws {
+        Draws {
+            gpu: self.view.as_ref().map(|view| view.gpu.clone()),
+            sources: self.app.get_registry::<dyn bae_render::SourceProvider>(),
+            effects: self.app.get_registry::<dyn bae_render::Effect>(),
+            media: self.app.resource::<Arc<bae_media::MediaLibrary>>().cloned(),
+        }
     }
 
     fn project_folder(&self) -> Option<std::path::PathBuf> {
@@ -268,17 +322,14 @@ impl Shell {
                 return;
             }
         };
-        let Some(view) = self.view.as_ref() else {
+        if self.view.is_none() {
             return;
-        };
-        let gpu = view.gpu.clone();
+        }
+        let draws = self.draws_for_plug_ins();
         let Some(owner) = self.owner_window() else {
             self.set_notice(tr("Could not get the parent window for the plug-in.").to_owned());
             return;
         };
-        let sources = self.app.get_registry::<dyn bae_render::SourceProvider>();
-        let effects = self.app.get_registry::<dyn bae_render::Effect>();
-        let media = self.app.resource::<Arc<bae_media::MediaLibrary>>().cloned();
         let base = self
             .document
             .location()
@@ -300,29 +351,9 @@ impl Shell {
                     watch.start(pid, name);
                 };
                 let result = snapshot().map_err(|e| e.to_string()).and_then(|stage| {
-                    dialog::run(
-                        &stage,
-                        request,
-                        owner,
-                        allow_foreground,
-                        move || {
-                            let mut renderer = bae_render::Renderer::new(gpu);
-                            renderer.yield_to_ui(true);
-                            if let Some(registry) = effects {
-                                renderer.sync_effects(&registry);
-                            }
-                            if let Some(sources) = sources {
-                                for e in sources.snapshot().iter() {
-                                    renderer.providers_mut().register(e.item().clone());
-                                }
-                            }
-                            if let Some(media) = media {
-                                renderer.set_media_library(media);
-                            }
-                            renderer
-                        },
-                        base,
-                    )
+                    let mut drawing = Drawing::None;
+                    let draws = || draws.on(&mut drawing);
+                    dialog::run(&stage, request, owner, allow_foreground, draws, base)
                 });
                 let _ = proxy.send_event(UserEvent::AexDialog(Box::new(result)));
             });
@@ -413,8 +444,19 @@ impl Shell {
 
 /// Asks the plug-ins, one question after the other.
 fn answer(questions: &std::sync::mpsc::Receiver<Question>, proxy: &Proxy) {
+    use std::sync::mpsc::RecvTimeoutError::Timeout;
     let mut waiting = std::collections::VecDeque::new();
-    while let Some(question) = waiting.pop_front().or_else(|| questions.recv().ok()) {
+    let mut drawing = Drawing::None;
+    let next = |drawing: &mut Drawing| {
+        if drawing.is_some() {
+            match questions.recv_timeout(DRAWING_STAYS) {
+                Err(Timeout) => *drawing = None,
+                asked => return asked.ok(),
+            }
+        }
+        questions.recv().ok()
+    };
+    while let Some(question) = waiting.pop_front().or_else(|| next(&mut drawing)) {
         waiting.extend(questions.try_iter());
         // A later one about the same effect says which controls to show too.
         let later = |q: &Question| {
@@ -445,7 +487,7 @@ fn answer(questions: &std::sync::mpsc::Receiver<Question>, proxy: &Proxy) {
             question.request,
             question.owner,
             allow_foreground,
-            || unreachable!("no pixels are read for a quiet question"),
+            || question.draws.on(&mut drawing),
             question.base,
         );
         if let (Err(e), Some((effect, param, panel))) = (&result, control) {
