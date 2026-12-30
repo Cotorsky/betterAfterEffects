@@ -191,6 +191,36 @@ pub fn footage_space(
     Ok(detect(tags))
 }
 
+/// A still's embedded profile takes precedence over its file tags. Explicit
+/// overrides, OCIO and Preserve RGB retain the usual interpretation.
+pub fn image_transform(
+    tags: &SourceTags,
+    profile: Option<&std::sync::Arc<[u8]>>,
+    interp: &Interpretation,
+    working: &WorkingSpace,
+    samples: Samples,
+) -> Result<ColorTransform, ColorError> {
+    if let Some(bytes) = profile
+        && working.is_managed()
+        && working.ocio.is_none()
+        && !interp.preserve_rgb
+        && interp.override_space.is_none()
+    {
+        if let Some(profile) = crate::icc::read(bytes) {
+            let media = profile.space(interp.linear_light_active(samples));
+            return working.take(&media, Described::Profile);
+        }
+        return input_transform(
+            &SourceTags::srgb(),
+            interp,
+            working,
+            samples,
+            crate::ae_working_space,
+        );
+    }
+    input_transform(tags, interp, working, samples, crate::ae_working_space)
+}
+
 /// The transform from decoded footage values to buffer values, applying the
 /// footage's interpretation and the project working space.
 ///

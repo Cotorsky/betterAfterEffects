@@ -1200,3 +1200,32 @@ fn third_party_rgb_profiles_only_change_managed_images() {
         }
     }
 }
+
+#[test]
+fn explicit_interpretation_takes_precedence_over_embedded_curves() {
+    use bae_color::{
+        Interpretation, LinearLight, SourceTags, WorkingSpace, builtin,
+        interpret::{Samples, image_transform},
+    };
+    let bytes = rgb_input_profile(&builtin::DISPLAY_P3).into();
+    let working = WorkingSpace::managed(builtin::SRGB);
+    let convert = |interp: Interpretation, profile| {
+        image_transform(
+            &SourceTags::srgb(),
+            Some(profile),
+            &interp,
+            &working,
+            Samples::Whole,
+        )
+        .unwrap()
+    };
+    assert!(convert(Interpretation::auto().preserving_rgb(), &bytes).is_identity());
+    assert!(convert(Interpretation::auto().with_override(SRGB_NAME), &bytes).is_identity());
+    let light = convert(
+        Interpretation::auto().with_linear_light(LinearLight::On),
+        &bytes,
+    );
+    assert!((light.apply([0.5; 3])[0] - 0.73536).abs() < 0.001);
+    let invalid = std::sync::Arc::from(&b"unreadable"[..]);
+    assert!(convert(Interpretation::auto(), &invalid).is_identity());
+}
