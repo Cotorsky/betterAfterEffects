@@ -537,7 +537,27 @@ impl PendingAlert {
 }
 
 impl Workspace {
+    fn import_error(path: &std::path::Path, reason: &str) -> String {
+        if crate::files::is_ae_project(path) {
+            crate::files::open_error(path, &anyhow::anyhow!("{reason}"))
+        } else {
+            reason.to_owned()
+        }
+    }
+
+    /// Applying a prepared import can still fail after the file was read.
+    pub fn import_failed(&mut self, inv: &Invocation, error: &dyn std::fmt::Display) {
+        use bae_ui::dialog::{Alert, AlertKind};
+        if inv.id == "ae.import"
+            && let Some(file) = inv.params["file"].as_str()
+        {
+            let message = Self::import_error(std::path::Path::new(file), &error.to_string());
+            self.alert(PendingAlert::new(Alert::ok(AlertKind::Error, message)));
+        }
+    }
+
     pub fn new(app: &mut App, state: WorkbenchState) -> Self {
+        app.insert_resource(bae_ui_motion::dialogs::AeImportError(Self::import_error));
         let prefs = app
             .resource::<Arc<bae_prefs::PrefsStore>>()
             .cloned()

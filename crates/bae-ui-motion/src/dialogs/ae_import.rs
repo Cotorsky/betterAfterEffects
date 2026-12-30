@@ -142,11 +142,18 @@ pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
     if batch.reading.is_none() {
         let dir = project_dir(cx).map(|p| p.to_string_lossy().into_owned());
         let work = import.prepare(cx.stage, file.to_string_lossy().into_owned(), dir);
+        // The desktop checks readability when describing a file error.
+        // Keep that work off the UI thread too.
+        let describe = cx.resources.get::<super::AeImportError>().map(|f| f.0);
+        let path = file.clone();
         let (send, receive) = mpsc::channel();
         let start = std::thread::Builder::new()
             .name("bae-ae-import".into())
             .spawn(move || {
-                let _ = send.send(work().map_err(|e| e.to_string()));
+                let _ = send.send(work().map_err(|e| match describe {
+                    Some(explain) => explain(&path, &e.to_string()),
+                    None => e.to_string(),
+                }));
                 bae_gpu::warm_up::request_redraw();
             });
         if let Err(error) = start {

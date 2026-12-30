@@ -1792,6 +1792,7 @@ impl Shell {
                 ),
                 (Outcome::Failed(error), _) => {
                     tracing::warn!("command `{}` failed: {error}", inv.id);
+                    self.workspace.import_failed(&inv, &error);
                     let failure = Some(ui::failure_notice(&error));
                     let text = self.step_notice.after(&inv, failure);
                     self.set_notice(text.unwrap_or_default());

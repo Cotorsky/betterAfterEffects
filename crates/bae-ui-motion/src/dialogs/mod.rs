@@ -224,6 +224,9 @@ impl Dialogs {
     }
 }
 
+/// Describe project read failures the same way as File > Open in the desktop app.
+pub struct AeImportError(pub fn(&std::path::Path, &str) -> String);
+
 /// The dialogs as an app resource (inserted by [`crate::MotionUiModule`]).
 #[derive(Clone, Debug, Default)]
 pub struct SharedDialogs(Arc<Mutex<Dialogs>>);
