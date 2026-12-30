@@ -118,9 +118,14 @@ pub unsafe extern "C" fn EffectMain(
             c if c == ae::PF_Cmd_USER_CHANGED_PARAM as u32 => set(params, red(i) + 1.0),
             c if c == ae::PF_Cmd_EVENT as u32 => {
                 let e = &mut *extra.cast::<ae::PF_EventExtra>();
-                if e.e_type == ae::PF_Event_DO_CLICK as ae::PF_EventType {
-                    set(params, red(i));
-                    e.evt_out_flags |= ae::PF_EO_HANDLED_EVENT as ae::PF_EventOutFlags;
+                match e.e_type {
+                    t if t == ae::PF_Event_DO_CLICK as ae::PF_EventType => {
+                        set(params, red(i));
+                        e.evt_out_flags |= ae::PF_EO_HANDLED_EVENT as ae::PF_EventOutFlags;
+                    }
+                    // As a control does that shows the layer.
+                    t if t == ae::PF_Event_DRAW as ae::PF_EventType => _ = red(i),
+                    _ => {}
                 }
             }
             c if c == ae::PF_Cmd_RENDER as u32 => {
