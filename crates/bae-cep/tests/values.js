@@ -44,6 +44,7 @@ function names(require) {
   own.group("a"); own.log("b %d", 3, { x: 1 }); own.groupEnd(); own.count(); own.count("k"); own.count(); own.assert(false, "no", 4); own.assert(true); own.assert(false);
   own.error("e\nf"); own.dir({ y: [1] }); own.groupCollapsed(); own.warn("in\nside"); own.groupEnd(); own.info(); own.countReset(); own.count();
   said.push(text, zlib.codes, require("perf_hooks").constants, require("dns").NOTFOUND, require("dns").CANCELLED, require("path").win32._makeLong("C:\\a"),
+    crypto.constants.SSL_OP_NO_SSLv3 | crypto.constants.SSL_OP_NO_TLSv1, require("constants").SSL_OP_ALL, require("tls").DEFAULT_CIPHERS.length,
     Object.keys(require("v8").getHeapStatistics()).join(" "), require("worker_threads").getEnvironmentData("none") === undefined);
   return said;
 }
