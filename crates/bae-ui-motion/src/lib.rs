@@ -87,7 +87,10 @@ pub use presets::{
     FindPlugged, PluggedPreset, RecentPresets, WritePreset, presets_changed, register_preset_index,
     register_preset_writer, register_recent_presets,
 };
-pub use quick_apply::{QuickApply, quick_apply_asks_for_a_key, register_quick_apply};
+pub use quick_apply::{
+    QuickApply, close_quick_apply_console, quick_apply_asks_for_a_key, quick_apply_console_is_open,
+    register_quick_apply,
+};
 pub use vision_bake::last_failure as generation_failure;
 pub mod presence;
 mod preview_snapshot;

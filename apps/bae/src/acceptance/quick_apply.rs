@@ -87,16 +87,19 @@ fn its_key_can_be_another_one() {
     assert!(is_open(&h));
 }
 
-/// In its own field the keys that open it are the field's: the letters go on.
+/// The keys that open it close it, with whatever is typed; the next time it is empty again.
 #[test]
-fn its_field_keeps_the_keys_that_open_it() {
+fn the_keys_that_open_it_close_it() {
     let mut h = gui();
     comp_with(&mut h, &["shape:rect"]);
     key(&mut h, CONTROL, Key::Space);
-    type_text(&mut h, "gs");
-    key(&mut h, CONTROL, Key::Space);
+    type_text(&mut h, "gl");
     assert!(is_open(&h));
-    type_text(&mut h, "mh");
+    key(&mut h, CONTROL, Key::Space);
+    assert!(!is_open(&h) && !h.state().is_playing());
+    assert_eq!(effects(&h), [Vec::<String>::new()]);
+    key(&mut h, CONTROL, Key::Space);
+    type_text(&mut h, "gsmh");
     key(&mut h, Modifiers::NONE, Key::Enter);
     assert_eq!(effects(&h), [vec![BLUR.to_owned()]]);
 }

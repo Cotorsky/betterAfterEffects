@@ -5102,12 +5102,14 @@ fn pointer_over(window: &Window) -> Option<egui::Pos2> {
 }
 
 /// Opens Quick Apply with Control+Space also where the system changes the input method with it,
-/// as FX Console does in After Effects. (A text field leaves it to that.)
+/// as FX Console does in After Effects. (A text field leaves it to that, but for the one of what it
+/// opens, `console`, which it closes.)
 #[cfg(target_os = "macos")]
 fn look_for_control_space(
     event: &WindowEvent,
     view: &WindowView,
     workspace: &Workspace,
+    console: bool,
     proxy: &Proxy,
 ) {
     use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
@@ -5122,7 +5124,7 @@ fn look_for_control_space(
             let mut own = bae_ui::Chord::key(egui::Key::Space);
             own.mac_ctrl = true;
             let bound = quick_keys::opens(workspace).any(|c| c == own);
-            if bound && !view.egui_ctx.text_edit_focused() {
+            if bound && (console || !view.egui_ctx.text_edit_focused()) {
                 let proxy = proxy.clone();
                 quick_keys::taken::look(move || {
                     let _ = proxy.send_event(UserEvent::ControlSpace);
@@ -5598,7 +5600,10 @@ impl ApplicationHandler<UserEvent> for Shell {
             }
         }
         #[cfg(target_os = "macos")]
-        look_for_control_space(&event, view, &self.workspace, &self.proxy);
+        {
+            let console = bae_ui_motion::quick_apply_console_is_open(self.app.resources());
+            look_for_control_space(&event, view, &self.workspace, console, &self.proxy);
+        }
         if view.native && view.window.id() != id {
             self.float_event(event_loop, id, event);
             return;
@@ -5725,7 +5730,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 let inv = Invocation::with_params(bae_ui_motion::QUICK_APPLY, params);
                 let main = self.view.as_ref().is_some_and(|v| v.window.has_focus());
                 let front = main || self.floats.borrow().any_focused();
-                if front
+                if front && bae_ui_motion::quick_apply_console_is_open(self.app.resources()) {
+                    bae_ui_motion::close_quick_apply_console(self.app.resources());
+                    self.request_redraw();
+                } else if front
                     && self
                         .workspace
                         .accepts_native_menu(self.app.resources(), &inv)

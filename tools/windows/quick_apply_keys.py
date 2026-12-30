@@ -1,9 +1,9 @@
 """How the keys go that open the console beside the pointer, in BAE's window (Windows).
 
-    python tools/windows/quick_apply_keys.py path/to/bae.exe out_folder project.aep
+    python tools/windows/quick_apply_keys.py path/to/bae.exe out_folder project.aep [part ...]
 
 BAE in Chinese: Ctrl+Space with the focus in each of the panels and in a text field, with no layer
-selected, pressed again and again, held down, and typed on at once; the arrows; and all the same with
+selected, pressed again (which closes it), held down, and typed on at once; the arrows; and all the same with
 Microsoft's Pinyin, where Ctrl+Space is also the input method's: who gets it, and whether Chinese is
 still on afterwards. What the console does with what is typed: quick_apply.py.
 See bae_window.py: only for a computer nobody uses. Prints a RESULT line for each case and ends with 1
@@ -88,12 +88,14 @@ def panels(quick):
     opened = NAME in quick.shown()
     quick.bae.shot("text_field")
     quick.results.add(not opened, f"text field | it keeps Ctrl+Space, the console opens: {opened}")
-    press(ESC)
     if opened:
+        press(ESC)
         quick.closed()
         click(*field)
+    # (While it has the keys: elsewhere these take all layers away.)
     press(CTRL, A)
     press(BACK)
+    time.sleep(1)
     quick.focus()
     quick.results.add(quick.open(*KEYS), "text field | from the timeline it opens again")
     press(ESC)
@@ -137,19 +139,25 @@ def arrows(quick):
 
 def fast(quick):
     """No waiting between the keys: a frame can come after several of them."""
-    # Again and again while it is open: one console, and nothing typed into it.
+    # Once more closes it, and again opens it, with nothing of the keys in the field.
     quick.select(CIRCLES)
     before = quick.layers()
-    for _ in range(4):
-        press(*KEYS)
-    there = until(lambda: NAME in quick.shown(), 40, None)
+    first = quick.open(*KEYS)
+    press(*KEYS)
+    second = quick.closed()
+    third = quick.open(*KEYS)
     letters("gsmh")
     time.sleep(2)
     found = "高斯模糊" in quick.rows()
     quick.bae.shot("again")
     press(ESC)
-    quick.results.add(bool(there) and found, f"pressed four times | open: {bool(there)} | nothing of it is in the field: {found}")
-    quick.nothing_left(before, "pressed four times")
+    quick.results.add(first and second and third and found, f"again and again | opens: {first} | closes: {second} | opens: {third} | nothing of it is in the field: {found}")
+    quick.nothing_left(before, "again and again")
+    for _ in range(6):
+        press(*KEYS)
+    time.sleep(2)
+    press(ESC)
+    quick.nothing_left(before, "six times without a pause")
     # Held down, as Windows repeats it.
     key(CTRL)
     for _ in range(20):
@@ -248,7 +256,10 @@ def pinyin(quick):
 
 def main():
     quick = Keys(sys.argv[1], os.path.abspath(sys.argv[2]))
+    wanted = sys.argv[4:]
     for part in (panels, no_layer, arrows, fast, pinyin):
+        if wanted and part.__name__ not in wanted:
+            continue
         print("--", part.__name__, flush=True)
         try:
             part(quick)

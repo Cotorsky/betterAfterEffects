@@ -60,9 +60,10 @@ pub(super) struct Keys {
     pub done: Option<Done>,
 }
 
-/// `held`: the Enter that opened the window is still down. `numbers`: they are keys, no letters.
-pub(super) fn keys(ui: &Ui, held: &mut bool, numbers: bool) -> Keys {
+/// `numbers`: they are keys, no letters.
+fn keys(ui: &Ui, open: &mut Open, numbers: bool) -> Keys {
     let mut keys = Keys::default();
+    let (held, by, fresh) = (&mut open.held, &open.by, open.fresh);
     ui.input_mut(|i| {
         *held &= i.key_down(Key::Enter);
         i.events.retain(|event| {
@@ -76,14 +77,25 @@ pub(super) fn keys(ui: &Ui, held: &mut bool, numbers: bool) -> Keys {
             }
             let Event::Key {
                 key,
+                physical_key,
                 pressed: true,
                 repeat,
                 modifiers,
-                ..
             } = event
             else {
                 return true;
             };
+            // (What opened the console, pressed once more, closes it. Held down it comes again and
+            // again; and in the first pass it is still the press that opened it.)
+            if by
+                .iter()
+                .any(|c| c.matches(*key, *physical_key, *modifiers))
+            {
+                if !*repeat && !fresh {
+                    keys.done = Some(Done::Closed);
+                }
+                return false;
+            }
             match key {
                 Key::ArrowDown => keys.steps += 1,
                 Key::ArrowUp => keys.steps -= 1,
@@ -93,7 +105,6 @@ pub(super) fn keys(ui: &Ui, held: &mut bool, numbers: bool) -> Keys {
                 Key::Escape => keys.done = Some(Done::Closed),
                 Key::Enter if *repeat || *held => {}
                 Key::Enter => keys.done = Some(Done::Run(target(*modifiers))),
-                // (What opened it, once more.)
                 Key::Space if modifiers.command || modifiers.ctrl => {}
                 _ => return true,
             }
@@ -135,6 +146,7 @@ pub(super) fn show(ctx: &egui::Context, open: &mut Open, kept: &Kept) -> Option<
     let look = Look::of(kept.settings.light);
     let screen = ctx.content_rect();
     let first = open.at.is_none();
+    open.fresh = first;
     let size = size(open);
     // It stands on the pointer.
     let at = *open.at.get_or_insert_with(|| {
@@ -175,7 +187,7 @@ fn contents(ui: &mut Ui, rect: Rect, open: &mut Open, kept: &Kept, look: &Look) 
     let numbers = open.text.is_empty();
     let mut keys = match egui::Popup::is_any_open(ui.ctx()) {
         true => Keys::default(),
-        false => keys(ui, &mut open.held, numbers),
+        false => keys(ui, open, numbers),
     };
     let p = ui.painter().clone();
     p.rect_filled(rect, 0.0, look.bar);

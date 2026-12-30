@@ -1098,6 +1098,36 @@ fn an_open_list_gets_what_is_new() {
     assert_eq!(quick.open.lock().unwrap().as_ref().unwrap().text, "blur");
 }
 
+/// The keys that open it close it again, once they are pressed anew; held down they do not.
+#[test]
+fn its_keys_close_it_again() {
+    let mut fx = Fx::new(&[0]);
+    let press = |repeat| Event::Key {
+        key: Key::Tab,
+        physical_key: Some(Key::Tab),
+        pressed: true,
+        repeat,
+        modifiers: Modifiers::SHIFT,
+    };
+    let own = bae_ui::Binding::new("Shift+Tab", OPEN).params(console().params);
+    fx.keymap.bindings = vec![own];
+    let quick = fx.quick();
+    // (As the window has it: the press that opens it is still there when it is drawn first.)
+    fx.with(|cx| assert!(quick.handle(&console(), cx)));
+    fx.frame(vec![press(false)]);
+    assert!(fx.is_open());
+    fx.frame(vec![press(true)]);
+    fx.write("blur");
+    fx.frame(vec![press(true)]);
+    assert!(fx.is_open());
+    fx.frame(vec![press(false)]);
+    assert!(!fx.is_open());
+    // The whole of Quick Apply has other keys, and keeps to them.
+    fx.open();
+    fx.frame(vec![press(false)]);
+    assert!(fx.is_open());
+}
+
 /// The keys the user chose in FX Console open it, unless the user chose here already.
 #[test]
 fn the_keys_of_fx_console_are_taken_over() {

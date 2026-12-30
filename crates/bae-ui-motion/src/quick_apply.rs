@@ -215,6 +215,10 @@ struct Open {
     only: Option<Kind>,
     /// Enter, held since the key that opened this, does nothing until it is let go.
     held: bool,
+    /// The keys of the console, which close it as well.
+    by: Vec<Chord>,
+    /// It is drawn for the first time.
+    fresh: bool,
     /// Its upper left corner, once it is drawn.
     at: Option<egui::Pos2>,
     /// What `entries` were made of, and when.
@@ -405,6 +409,8 @@ impl Open {
             numbers: kept.settings.shortcuts.iter().any(Option::is_some),
             only: None,
             held: true,
+            by: Vec::new(),
+            fresh: true,
             at: None,
             version: unread::Version::default(),
             looked: std::time::Instant::now(),
@@ -579,6 +585,9 @@ impl QuickApply {
         self.take_over(cx.resources, &entries);
         let mut open = Open::new(way, entries, comp, layers, &self.kept.lock().unwrap());
         open.version = version;
+        if let (Way::Console, Some(keymap)) = (way, cx.keymap) {
+            open.by = keys_of_the_console(keymap).collect();
+        }
         let (count, took) = (open.entries.len(), start.elapsed());
         tracing::debug!("quick apply: {count} things to find, ready in {took:?}");
         *self.open.lock().unwrap() = Some(open);
@@ -887,6 +896,12 @@ fn console() -> Invocation {
     Invocation::with_params(OPEN, json!({"console": true}))
 }
 
+fn keys_of_the_console(keymap: &bae_ui::Keymap) -> impl Iterator<Item = Chord> {
+    let bindings = keymap.bindings.iter();
+    let its = bindings.filter(|b| b.invocation() == console());
+    its.map(|b| b.chord)
+}
+
 /// Gives the console the keys of FX Console, `theirs`; `None` where they are what it has, or where
 /// the user has given it others here, or BAE knows no such keys (the Windows key).
 fn bind_theirs(theirs: &Keys, keymap: &bae_ui::Keymap) -> Option<Invocation> {
@@ -916,6 +931,24 @@ fn bind_theirs(theirs: &Keys, keymap: &bae_ui::Keymap) -> Option<Invocation> {
 pub(crate) fn light(resources: &Resources) -> bool {
     let quick = resources.get::<Arc<QuickApply>>();
     quick.is_some_and(|q| q.kept.lock().unwrap().settings.light)
+}
+
+/// Whether the console is open: the keys that open it close it then.
+pub fn quick_apply_console_is_open(resources: &Resources) -> bool {
+    let quick = resources.get::<Arc<QuickApply>>();
+    quick.is_some_and(|q| {
+        let open = q.open.lock().unwrap();
+        open.as_ref().is_some_and(|open| open.way == Way::Console)
+    })
+}
+
+/// Closes the console: its keys came where the window does not hear of them.
+pub fn close_quick_apply_console(resources: &Resources) {
+    if quick_apply_console_is_open(resources)
+        && let Some(quick) = resources.get::<Arc<QuickApply>>()
+    {
+        *quick.open.lock().unwrap() = None;
+    }
 }
 
 /// Whether its settings wait for a key: every key is for them, the menus' too.
