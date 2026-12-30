@@ -2308,6 +2308,8 @@ struct Builder<'a, 'f> {
     magnified: f64,
     /// How many times as large the pixels planned now are as they would be with more room.
     widened: f64,
+    /// How many times as large nobody would see: more than once in a layer shown smaller.
+    allowed: f64,
     /// Pictures of layers that are coarser than they would be with more room, and show it.
     coarse: FxHashMap<NodeId, PrimPath>,
 }
@@ -2533,6 +2535,7 @@ impl<'a, 'f> Builder<'a, 'f> {
             crowded: false,
             magnified: 1.0,
             widened: 1.0,
+            allowed: 1.0,
             coarse: FxHashMap::default(),
         }
     }

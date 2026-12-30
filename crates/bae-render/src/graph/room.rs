@@ -86,6 +86,18 @@ fn coarser(rect: IRect, times: f64) -> IRect {
     units(&rect.to_rect(), times)
 }
 
+/// How many times as large as its pixels `layer` is drawn, as far as its place says so.
+fn enlarged(layer: &RenderLayer) -> f64 {
+    if layer.matrix_3d.is_some() || comp_space_effects(layer) {
+        return 1.0;
+    }
+    let samples = layer.motion_samples.iter().map(|s| &s.transform);
+    let places = samples.chain([&layer.transform]);
+    places
+        .map(|t| crate::geom::axis_scales(t).max_element())
+        .fold(0.0, f64::max)
+}
+
 /// Where `node` is, in units of `scale`.
 pub(super) fn rect_at(node: &Node, scale: f64) -> IRect {
     match node.pixel_scale == scale {
@@ -142,7 +154,12 @@ impl Builder<'_, '_> {
         pass: LayerPass,
     ) -> Result<Option<LayerOp>, RenderError> {
         let (outer, cut) = (std::mem::take(&mut self.crowded), self.cut);
+        // What is in the layer is seen as large as that is.
+        let allowed = self.allowed;
+        let within = allowed / enlarged(&comp.layers[index]).max(1e-6);
+        self.allowed = within;
         let planned = self.plan_layer_at(comp, index, canvas, scale, depth, visiting, pass);
+        self.allowed = allowed;
         let crowded = std::mem::replace(&mut self.crowded, outer);
         let widened = self.widened;
         let first = match planned {
@@ -162,15 +179,18 @@ impl Builder<'_, '_> {
                 canvas: coarser(cut.canvas, by),
                 ..cut
             });
-            b.widened = times;
+            (b.widened, b.allowed) = (times, within);
             let seen = coarser(canvas, by);
             let planned = b.plan_layer_at(comp, index, seen, scale * by, depth, visiting, pass);
-            (b.widened, b.crowded, b.reach) = (widened, outer, reach);
+            (b.widened, b.allowed) = (widened, allowed);
+            (b.crowded, b.reach) = (outer, reach);
             planned
         };
-        // No coarser than the canvas shows it.
-        let seen = |b: &Self| widened / b.magnified.max(1e-6);
-        let fine = seen(self).floor().clamp(1.0, widened);
+        // No coarser than the canvas shows it; and how much coarser nobody sees.
+        let fine = (widened / self.magnified.max(1e-6))
+            .floor()
+            .clamp(1.0, widened);
+        let seen = |b: &Self| allowed / b.magnified.max(1e-6);
         let (mut times, mut op) = (fine, first.clone());
         if times < widened {
             match again(self, visiting, times)? {
@@ -214,7 +234,7 @@ impl Builder<'_, '_> {
             }
         }
         if let OpInput::Image(picture) = op.input {
-            // More than a pixel of the canvas from each of its pixels.
+            // More than a pixel of the frame from each of its pixels.
             let shows = times > seen(self).max(fine) + 1e-6;
             if shows && pass != LayerPass::Shadow {
                 self.coarse.insert(picture, comp.layers[index].path.clone());
@@ -385,8 +405,10 @@ impl Builder<'_, '_> {
                 None => return Ok(None),
             }
         }
-        if times > 1.0 {
+        if times > self.allowed + 1e-6 {
             self.coarse.insert(node, layer.path.clone());
+        } else {
+            self.coarse.remove(&node);
         }
         Ok(Some(node))
     }

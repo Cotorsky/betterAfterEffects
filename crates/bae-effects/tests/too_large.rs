@@ -189,6 +189,20 @@ fn scenes() -> Vec<(&'static str, Vec<RenderLayer>)> {
             }),
         ),
         (
+            "tiles, all of them for an effect",
+            with(tiled("a"), &|l| {
+                l.effects.push(fx("a", "ADBE OFMotionBlur", Vec::new()));
+            }),
+        ),
+        (
+            "tiles, all of them, then Transform",
+            with(tiled("a"), &|l| {
+                l.transform = DAffine2::IDENTITY;
+                let all = fx("a", "ADBE OFMotionBlur", Vec::new());
+                l.effects.extend([all, scaled("a", 10.0)]);
+            }),
+        ),
+        (
             "tiles, then Transform",
             with(tiled("a"), &|l| {
                 l.transform = DAffine2::IDENTITY;
