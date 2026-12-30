@@ -861,6 +861,7 @@ pub struct QueueOutput {
     /// ([`bae_render::export::ExportSettings::color_space`]); empty: the working space.
     pub color_space: String,
     pub preserve_rgb: bool,
+    pub output_profile: String,
     pub linear_light: Option<bool>,
     /// Resize and Crop.
     pub geometry: OutputGeometry,
@@ -997,6 +998,7 @@ impl QueueOutput {
             start_number: None,
             color_space: String::new(),
             preserve_rgb: false,
+            output_profile: String::new(),
             linear_light: None,
             geometry: OutputGeometry::default(),
             audio: QueueAudio::for_format(format),
@@ -1025,6 +1027,7 @@ impl QueueOutput {
             && self.start_number.is_none()
             && self.color_space.is_empty()
             && !self.preserve_rgb
+            && self.output_profile.is_empty()
             && self.linear_light.is_none()
             && !self.geometry.resize
             && !self.geometry.crop
@@ -1903,6 +1906,7 @@ fn export_settings(
     }
     settings.color_space.clone_from(&job.color_space);
     settings.preserve_rgb = job.preserve_rgb;
+    settings.output_profile.clone_from(&job.output_profile);
     settings.linear_light = job.linear_light;
     let g = &job.geometry;
     if g.resize
@@ -2740,6 +2744,25 @@ pub fn start(
     {
         let mut queue = queue.lock();
         queue.follow(stage);
+        // Check the whole batch before the first item can replace a file.
+        for item in queue
+            .items
+            .iter()
+            .filter(|i| i.status == ItemStatus::Queued && i.render)
+        {
+            for module in &item.outputs {
+                if module.format == ExportFormat::Wav {
+                    continue;
+                }
+                let settings = export_settings(module, PathBuf::new(), None, None);
+                if let Err(name) = settings.validate_output_target(stage) {
+                    return Err(tr(
+                        "Output color space “{name}” is unavailable. Choose another space.",
+                    )
+                    .replace("{name}", name));
+                }
+            }
+        }
         if !queue.begin() {
             return Ok(());
         }
@@ -4306,6 +4329,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "Output modules must use different files.",
         "每个输出模块需要使用不同的文件。",
+    ),
+    (
+        "Output color space “{name}” is unavailable. Choose another space.",
+        "输出色彩空间“{name}”不可用，请重新选择。",
     ),
     ("Video Codec", "视频编解码器"),
     ("Save Frame As File", "帧另存为文件"),

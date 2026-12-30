@@ -889,6 +889,7 @@ pub struct OutputModule {
     /// Color: the Output Color Space (empty: the working space) and Show all.
     color_space: String,
     preserve_rgb: bool,
+    output_profile: String,
     linear_light: Option<bool>,
     working_space: Option<String>,
     all_spaces: bool,
@@ -982,6 +983,7 @@ impl OutputModule {
             },
             color_space: out.color_space.clone(),
             preserve_rgb: out.preserve_rgb,
+            output_profile: out.output_profile.clone(),
             linear_light: out.linear_light,
             working_space: None,
             all_spaces: false,
@@ -1091,6 +1093,7 @@ impl OutputModule {
                         it.straight = self.straight;
                         it.color_space.clone_from(&self.color_space);
                         it.preserve_rgb = self.preserve_rgb;
+                        it.output_profile.clone_from(&self.output_profile);
                         it.linear_light = self.linear_light;
                         it.start_number = self.start.filter(|_| o.format.is_image());
                         it.geometry = self.geo.clone();
@@ -1604,6 +1607,50 @@ impl OutputModule {
                 dialog::line(ui, 24.0, |ui| {
                     dialog::label_to(ui, 118.0, tr("Output Color Space:"));
                     dialog::at_x(ui, 128.0);
+                    if self.ocio.is_none()
+                        && let Some(space) = working
+                    {
+                        let label = format!("{} - {space}", tr("Working Color Space"));
+                        let mut profiles = vec![""];
+                        profiles.extend(
+                            bae_motion::project_settings::WORKING_SPACES
+                                .into_iter()
+                                .filter(|name| {
+                                    bae_color::ae_working_space(name)
+                                        .is_some_and(|s| s.gamut().is_some())
+                                }),
+                        );
+                        let labels: Vec<_> = profiles
+                            .iter()
+                            .map(|&name| {
+                                Some(if name.is_empty() {
+                                    label.as_str()
+                                } else {
+                                    name
+                                })
+                            })
+                            .collect();
+                        let selected = profiles.iter().position(|&n| n == self.output_profile);
+                        let shown = if self.output_profile.is_empty() {
+                            &label
+                        } else {
+                            &self.output_profile
+                        };
+                        let id = ui.id().with("om-profile");
+                        if let Some(i) = bae_ui::widgets::long_dropdown(
+                            ui,
+                            id,
+                            shown,
+                            selected,
+                            &labels,
+                            |_| true,
+                            200.,
+                            tr("Output Color Space:"),
+                        ) {
+                            self.output_profile = profiles[i].into();
+                        }
+                        return;
+                    }
                     let config = self
                         .ocio
                         .as_ref()
@@ -1668,15 +1715,16 @@ impl OutputModule {
             || self.o.format.is_quicktime();
         dialog::group_box(ui, GroupTitle::Text(tr("Description")), |ui| {
             ui.set_min_height(374.0);
+            let target = if self.ocio.is_some() {
+                &self.color_space
+            } else {
+                &self.output_profile
+            };
             let converted = match working {
-                Some(working)
-                    if self.ocio.is_some()
-                        && !self.preserve_rgb
-                        && !self.color_space.is_empty() =>
-                {
+                Some(working) if !self.preserve_rgb && !target.is_empty() => {
                     tr("Color values are converted from {from} to {to}.")
                         .replace("{from}", working)
-                        .replace("{to}", &self.color_space)
+                        .replace("{to}", target)
                 }
                 Some(_) => {
                     tr("Color values are written as the working color space has them.").into()
