@@ -213,28 +213,12 @@ pub(super) fn to_front_of_nobody(window: &Window) {
 /// [`to_front`], from any thread.
 #[cfg(windows)]
 pub(super) fn handle_to_front(ours: windows::Win32::Foundation::HWND) {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, IsIconic, IsWindowVisible, SetForegroundWindow,
-    };
-    // SAFETY: BAE's window, which may be gone.
-    unsafe {
-        if GetForegroundWindow() == ours
-            || !IsWindowVisible(ours).as_bool()
-            || IsIconic(ours).as_bool()
-        {
-            return;
-        }
-        may_be_in_front();
-        let _ = SetForegroundWindow(ours);
-    }
-}
-
-/// Windows lets this program put a window in front now, whoever had the last key ([`to_front`]).
-#[cfg(windows)]
-pub(super) fn may_be_in_front() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
         VIRTUAL_KEY, VK_MENU,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, IsIconic, IsWindowVisible, SetForegroundWindow,
     };
     /// Not the number of any key.
     const NOBODYS: VIRTUAL_KEY = VIRTUAL_KEY(0xe8);
@@ -257,8 +241,17 @@ pub(super) fn may_be_in_front() {
         key(NOBODYS, true),
         key(VK_MENU, true),
     ];
-    // SAFETY: four keys as the system has them.
-    unsafe { SendInput(&keys, size_of::<INPUT>() as i32) };
+    // SAFETY: BAE's window, which may be gone; four keys as the system has them.
+    unsafe {
+        if GetForegroundWindow() == ours
+            || !IsWindowVisible(ours).as_bool()
+            || IsIconic(ours).as_bool()
+        {
+            return;
+        }
+        SendInput(&keys, size_of::<INPUT>() as i32);
+        let _ = SetForegroundWindow(ours);
+    }
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]

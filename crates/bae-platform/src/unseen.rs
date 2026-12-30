@@ -315,6 +315,13 @@ fn says(window: HWND) -> String {
     }
 }
 
+/// Whether `window` is the one in front.
+pub fn is_in_front(window: usize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    // SAFETY: gives a window or null.
+    unsafe { GetForegroundWindow() as usize == window }
+}
+
 /// Puts `window` of the process `pid`, on the user's desktop, before BAE's, which has to be
 /// the one in front: no other may do that.
 pub fn bring_forward(pid: u32, window: usize) {

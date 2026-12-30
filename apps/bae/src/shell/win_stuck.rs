@@ -191,8 +191,6 @@ pub(super) fn say(text: &str) {
 fn ask(question: &str, name: &str) -> bool {
     let text = HSTRING::from(tr(question).replace("{name}", name));
     let how = MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST;
-    // (The plug-in's window has the front, and BAE may have started another program since.)
-    super::dialogs::may_be_in_front();
     // SAFETY: strings that outlive the call, and no window it belongs to.
     unsafe { MessageBoxW(None, &text, &HSTRING::from("BAE"), how) == IDYES }
 }

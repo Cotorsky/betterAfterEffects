@@ -156,7 +156,7 @@ impl Open {
     /// Looks at what the process `pid` of `plugin` has open. Whether the user is to see it
     /// and does not: they said so, or as `shows` has it.
     pub(crate) fn look(&mut self, pid: u32, plugin: &Path, unseen: bool, shows: Shows) -> bool {
-        use bae_platform::unseen::{bring_forward, window_of};
+        use bae_platform::unseen::{bring_forward, is_in_front, window_of};
         let now = Instant::now();
         let lately = |t: Instant| now.duration_since(t) < Self::EVERY;
         if CHANGED.get().is_none() || self.looked.is_some_and(lately) {
@@ -180,7 +180,9 @@ impl Open {
             if clicked {
                 *lock(&self.editor.0) = Some((pid, window.id));
             }
-            if new {
+            // (One that is in front already is not put there: BAE could not take the front back
+            // when the plug-in hangs, to ask about it.)
+            if new && !is_in_front(window.id) {
                 bring_forward(pid, window.id);
             }
             return false;

@@ -240,8 +240,11 @@ impl Shell {
         result: Result<dialog::Changes, String>,
         step: Option<UndoGroup>,
     ) {
+        // (Another plug-in may have a window open that BAE's waits for.)
         #[cfg(windows)]
-        if let Some(view) = &self.view {
+        if let Some(view) = &self.view
+            && (result.is_err() || !dialog::waits_for_user())
+        {
             dialogs::take_input_again(&view.window);
         }
         let mut control = None;

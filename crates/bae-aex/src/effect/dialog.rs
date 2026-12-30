@@ -367,6 +367,14 @@ impl QuietRunner {
     }
 }
 
+/// Whether the user is at a window that a plug-in opened for something quiet, or may be: BAE's
+/// own may wait for that one.
+pub fn waits_for_user() -> bool {
+    let all = QUIET.lock();
+    all.iter()
+        .any(|q| q.number == SEEN && Arc::strong_count(&q.runner) > 1)
+}
+
 /// A control that a plug-in draws itself: the plug-in's file, which effect in it, and which
 /// parameter.
 type Place = (std::path::PathBuf, u32, u32);
