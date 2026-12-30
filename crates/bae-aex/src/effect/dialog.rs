@@ -219,6 +219,29 @@ pub fn answer_script(
     Ok(changes.prepare(stage).map_or_else(Vec::new, |w| w.edits))
 }
 
+/// The files the plug-in of `effect` says it needs besides the project's, one to a line, for
+/// who packs the project. `None`: none, or it has none to say. Waits for the plug-in.
+pub fn files_needed(stage: &Stage, effect: &PrimPath) -> Option<String> {
+    let fx = plugin_of(stage, effect)?;
+    if !fx.caps.has_external_dependencies {
+        return None;
+    }
+    let request = Request {
+        effect: effect.clone(),
+        time: Time::ZERO,
+        action: DialogAction::Files,
+        step: None,
+    };
+    let no_window = || unreachable!("a quiet question draws nothing");
+    match run(stage, request, 0, |_| {}, no_window, None) {
+        Ok(changes) => Some(changes.message).filter(|said| !said.is_empty()),
+        Err(e) => {
+            tracing::warn!("{}: which files it needs is not known: {e}", fx.def.name);
+            None
+        }
+    }
+}
+
 /// Whether the plug-in of `effect` says which of its controls to show.
 fn shows_controls(stage: &Stage, effect: &PrimPath) -> bool {
     plugin_of(stage, effect).is_some_and(|fx| fx.caps.send_update_params_ui)

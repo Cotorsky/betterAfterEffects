@@ -308,6 +308,19 @@ impl Module {
                 ..Default::default()
             });
         }
+        if dialog.action == DialogAction::Files {
+            let said = self
+                .interactive_call(&instance, when, size, &dialog, asks)
+                .and_then(|mut call| {
+                    let said = self.files_needed(&mut call, when);
+                    self.end_frame(&mut call, said)
+                });
+            self.forget(instance);
+            return Ok(DialogResult {
+                message: said?,
+                ..Default::default()
+            });
+        }
         let first = dialog.action == DialogAction::First;
         if first && !instance.asks_dialog.get() {
             self.forget(instance);
@@ -518,6 +531,42 @@ impl Module {
         self.update_params_ui(&mut data, &mut list)?;
         result.controls = Self::changed_controls(call, &before);
         Ok(result)
+    }
+
+    /// The files it needs besides the project's, as it says them (one to a line).
+    fn files_needed(&self, call: &mut Call, when: When) -> Result<String, Error> {
+        let mut data = self.frame_in_data(call, when);
+        let defs = &mut call.frame.as_mut().unwrap().defs;
+        let mut list: Vec<_> = defs
+            .iter_mut()
+            .map(|d| d as *mut _)
+            .chain([std::ptr::null_mut()])
+            .collect();
+        let mut extra = ae::PF_ExtDependenciesExtra {
+            check_type: ae::PF_DepCheckType_ALL_DEPENDENCIES as _,
+            dependencies_strH: std::ptr::null_mut(),
+        };
+        self.run(
+            ae::PF_Cmd_GET_EXTERNAL_DEPENDENCIES as u32,
+            "GET_EXTERNAL_DEPENDENCIES",
+            &mut data,
+            list.as_mut_ptr(),
+            std::ptr::null_mut(),
+            (&raw mut extra).cast(),
+        )?;
+        let handle = extra.dependencies_strH;
+        // SAFETY: none, or a handle of the runner's.
+        let Some(block) = (unsafe { block(handle) }) else {
+            return Ok(String::new());
+        };
+        // (Its end may be missing.)
+        let mut text = block.bytes().to_vec();
+        text.push(0);
+        // SAFETY: it ends with a 0.
+        let said = unsafe { c_str(text.as_ptr().cast()) };
+        // SAFETY: made for the host, which has it now.
+        unsafe { host_dispose_handle(handle) };
+        Ok(said)
     }
 
     /// The values the plug-in changed.
@@ -767,7 +816,7 @@ pub(super) mod tests {
         out_data: *mut ae::PF_OutData,
         params: ae::PF_ParamList,
         _: *mut ae::PF_LayerDef,
-        _: *mut c_void,
+        extra: *mut c_void,
     ) -> ae::PF_Err {
         // SAFETY: the host's structs of each command.
         unsafe {
@@ -789,6 +838,12 @@ pub(super) mod tests {
                 c if c == ae::PF_Cmd_SEQUENCE_RESETUP as u32 => {
                     // (Nobody looks at it here.)
                     o.out_flags = ae::PF_OutFlag_SEND_DO_DIALOG as _;
+                }
+                c if c == ae::PF_Cmd_GET_EXTERNAL_DEPENDENCIES as u32 => {
+                    let extra = &mut *extra.cast::<ae::PF_ExtDependenciesExtra>();
+                    let all = ae::PF_DepCheckType_ALL_DEPENDENCIES as ae::PF_DepCheckType;
+                    assert_eq!(extra.check_type, all);
+                    extra.dependencies_strH = packed(b"/tables/a.lut\r/b.obj\0");
                 }
                 c if c == ae::PF_Cmd_DO_DIALOG as u32 => {
                     let slider = &mut **params.add(1);
@@ -831,6 +886,9 @@ pub(super) mod tests {
         assert!(cancelled.refused && cancelled.message.is_empty() && cancelled.kept.is_none());
         let failed = ask(DialogAction::First, 2.0).unwrap();
         assert!(failed.refused && failed.message.contains("no licence"));
+        // Before a project is packed it says which files it needs.
+        let files = ask(DialogAction::Files, 0.0).unwrap();
+        assert_eq!(files.message, "/tables/a.lut\r/b.obj");
         // One of a project is only unpacked.
         let mut old = dialog(DialogAction::Added, vec![ParamValue::Float(0.0)]);
         old.context.kept = Kept::new(vec![7]);

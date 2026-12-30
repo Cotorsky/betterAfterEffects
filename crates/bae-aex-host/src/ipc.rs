@@ -1434,6 +1434,8 @@ pub enum DialogAction {
     /// Nothing but its sequence setup: what the plug-in keeps of a new one is in
     /// [`DialogResult::kept`].
     New,
+    /// PF_Cmd_GET_EXTERNAL_DEPENDENCIES: the files it needs, in [`DialogResult::message`].
+    Files,
     /// PF_Cmd_EVENT on a control the plug-in draws itself.
     Event(UiEvent),
     /// PF_Cmd_AUDIO_SETUP, PF_Cmd_AUDIO_RENDER and PF_Cmd_AUDIO_SETDOWN of a stretch of the
@@ -1460,6 +1462,7 @@ impl DialogAction {
                 | DialogAction::Added
                 | DialogAction::New
                 | DialogAction::Event(_)
+                | DialogAction::Files
                 | DialogAction::Sound(_)
         )
     }
@@ -1472,6 +1475,7 @@ impl DialogAction {
             DialogAction::Update
             | DialogAction::Added
             | DialogAction::New
+            | DialogAction::Files
             | DialogAction::Sound(_) => false,
             DialogAction::Event(event) => {
                 matches!(event.kind, UiEventKind::Click | UiEventKind::Key(_))
