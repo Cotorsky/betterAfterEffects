@@ -5,7 +5,7 @@ mod reach;
 pub(crate) mod warps;
 mod wave_noise;
 
-use crate::effects::image_grid::{Extent, extent, layer_rect};
+use crate::effects::image_grid::{Extent, drawn_over, extent, layer_rect};
 use crate::{
     Builtin, EffectTarget, TargetEffect, common, drawn, gpu, params::Params, rust_builtin,
 };
@@ -277,6 +277,7 @@ impl Effect for Distortion {
         if input.is_empty() {
             return input;
         }
+        let input = drawn_over(params, self.kind.goes_by(), input);
         let p = Params::new(&self.def, params);
         let (origin, size) = layer(p, input);
         match self.kind {

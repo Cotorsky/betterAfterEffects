@@ -216,6 +216,7 @@ impl Effect for Sampled {
         }
     }
     fn output_bounds(&self, p: &EffectParams<'_>, input: IRect) -> IRect {
+        let input = image_grid::drawn_over(p, goes_by(&self.def), input);
         (self.bounds)(Params::new(&self.def, p), input)
     }
     fn layer_dependencies(&self, p: &EffectParams<'_>) -> Vec<LayerDependency> {

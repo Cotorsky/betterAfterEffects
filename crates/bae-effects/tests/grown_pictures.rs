@@ -107,3 +107,35 @@ fn an_effect_after_tiles_goes_by_all_of_them() {
         assert!(off < 130, "{name}: {off} pixels are others");
     }
 }
+
+/// A picture that was moved leaves a part of its layer empty: what waves then comes into that,
+/// as from a picture as large as the two.
+#[test]
+fn an_effect_after_a_move_draws_where_the_layer_was() {
+    let Some(gpu) = context() else { return };
+    let mut renderer = bae_render::Renderer::new(gpu.clone());
+    let mut definitions = bae_model::EffectRegistry::new();
+    bae_effects::register(&mut definitions, renderer.effects_mut());
+    let one = || {
+        let ground = solid("picture", "ground", [0.9, 0.6, 0.2], SIZE, [0.0; 2]);
+        comp("picture", SIZE, vec![ground])
+    };
+    let to = Value::Vec2([240.0, 90.0]);
+    let moved = instance("ADBE Geometry2", vec![(2, to)]);
+    let waves = vec![
+        (2, Value::Float(20.0)),
+        (3, Value::Float(40.0)),
+        (4, Value::Float(0.0)),
+    ];
+    let effects = vec![moved, instance("ADBE Wave Warp", waves)];
+    let layer = nested("main", one(), [0.0; 2], effects);
+    let request = RenderRequest::full();
+    let frame = renderer.render_frame(&comp("main", GROWN, vec![layer]), &request);
+    let drawn = Pixels::download(&gpu, &frame.unwrap().image);
+    // Its left edge is at 80 and waves by 20 to each side.
+    let there = (0..180).filter(|y| drawn.get(68, *y)[3] > 0.5).count();
+    assert!(
+        (20..90).contains(&there),
+        "{there} of 180 rows reach that far"
+    );
+}

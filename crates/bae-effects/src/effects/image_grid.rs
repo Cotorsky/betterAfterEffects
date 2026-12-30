@@ -57,6 +57,17 @@ pub(crate) fn extent(params: &EffectParams<'_>, of: Extent) -> IRect {
     }
 }
 
+/// Where an effect that goes by `of` draws at most, of a picture that covers `input`: one that
+/// goes by the layer and what was drawn around it draws all over that, also where a picture
+/// that was moved left the layer empty (AE 26.2.1).
+pub(crate) fn drawn_over(params: &EffectParams<'_>, of: Extent, input: IRect) -> IRect {
+    let all = extent(params, of);
+    match of == Extent::Grown && !all.is_empty() && all != layer_rect(params) {
+        true => input.union(&all),
+        false => input,
+    }
+}
+
 pub(crate) fn pixel_rect(rect: IRect, scale: f64) -> IRect {
     let [x0, y0, x1, y1] = rect4(rect).map(|p| (f64::from(p) * scale).round() as i32);
     IRect::new(x0, y0, x1, y1)
