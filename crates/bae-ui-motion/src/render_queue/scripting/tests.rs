@@ -170,7 +170,7 @@ fn render_settings_by_name() {
         &mut app,
         r#"function S(o) { return no(function () { q.setSettings(o); }); }
            [S({nosuch: 1}), S({Quality: "x"}), S({Quality: 9}), S({"Use comp's frame rate": 5}), S({Resolution: "Half", "Field Render": "Upper Field First"}),
-            S({Resolution: "2,3"}), q.getSettings().Resolution, no(function () { q.getSetting("nosuch"); })]"#,
+            S({Resolution: "0,3"}), q.getSettings().Resolution, no(function () { q.getSetting("nosuch"); })]"#,
     );
     check(
         &got,
@@ -180,7 +180,7 @@ fn render_settings_by_name() {
             "Invalid Value: <9> for key: <Quality>",
             "Invalid Value for key: <Use comp's frame rate>.  Property is read-only",
             "Setting “Field Render” to 1 is not supported by BAE scripting yet",
-            "Setting “Resolution” to {\"x\":2,\"y\":3} is not supported by BAE scripting yet",
+            "Setting “Resolution” to {\"x\":0,\"y\":3} is not supported by BAE scripting yet",
             "Full",
             "Invalid Key: <nosuch>"
         ]),

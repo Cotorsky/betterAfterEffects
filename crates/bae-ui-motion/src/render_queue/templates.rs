@@ -50,6 +50,8 @@ impl Span {
 pub(crate) struct Render {
     pub span: Span,
     pub resolution: QueueResolution,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u8>,
     /// Proxy Use; templates saved before it was stored use none.
     #[serde(default, with = "proxy_use")]
     pub proxy_use: ProxyUse,
@@ -183,6 +185,7 @@ impl Render {
         Self {
             span: item.time_span(),
             resolution: item.resolution,
+            depth: item.depth,
             proxy_use: item.proxy_use,
             motion_blur: item.motion_blur,
             frame_blending: item.frame_blending,
@@ -195,6 +198,7 @@ impl Render {
     pub fn apply(&self, item: &mut QueueItem, comp: &CompInfo) {
         item.set_time_span(self.span.clone(), comp);
         item.resolution = self.resolution;
+        item.depth = self.depth;
         item.proxy_use = self.proxy_use;
         item.motion_blur = self.motion_blur;
         item.frame_blending = self.frame_blending;
@@ -629,6 +633,7 @@ pub(super) fn render_name<'a>(
                     && settings.frame_rate.is_none()
                     && !settings.skip_existing
                     && *resolution == Some(settings.resolution)
+                    && settings.depth.is_none()
                     && *proxies == settings.proxy_use
                     && [settings.motion_blur, settings.frame_blending] == [*switches; 2]
                     && settings.layers == layers_of(*switches))
@@ -682,6 +687,7 @@ pub(crate) fn apply_render(
     Render {
         span: Span::WorkArea,
         resolution,
+        depth: None,
         proxy_use,
         motion_blur: switches,
         frame_blending: switches,
