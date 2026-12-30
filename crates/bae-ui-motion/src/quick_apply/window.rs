@@ -3,7 +3,7 @@
 
 use bae_ui::native_menu::{self, Item};
 use bae_ui::theme::Face;
-use bae_ui::{Accessible as _, Invocation, dialog, tr};
+use bae_ui::{Accessible as _, Chord, Invocation, dialog, tr};
 use egui::{Event, Id, Key, Modifiers, Order, Rect, Sense, Ui, Vec2, pos2, vec2};
 use serde_json::json;
 
@@ -60,10 +60,10 @@ pub(super) struct Keys {
     pub done: Option<Done>,
 }
 
+/// `held`: the Enter that opened the window is still down. `by`: the keys that close it as well.
 /// `numbers`: they are keys, no letters.
-fn keys(ui: &Ui, open: &mut Open, numbers: bool) -> Keys {
+pub(super) fn keys(ui: &Ui, held: &mut bool, by: &[Chord], numbers: bool) -> Keys {
     let mut keys = Keys::default();
-    let (held, by, fresh) = (&mut open.held, &open.by, open.fresh);
     ui.input_mut(|i| {
         *held &= i.key_down(Key::Enter);
         i.events.retain(|event| {
@@ -85,13 +85,12 @@ fn keys(ui: &Ui, open: &mut Open, numbers: bool) -> Keys {
             else {
                 return true;
             };
-            // (What opened the console, pressed once more, closes it. Held down it comes again and
-            // again; and in the first pass it is still the press that opened it.)
+            // (Held down they come again and again.)
             if by
                 .iter()
                 .any(|c| c.matches(*key, *physical_key, *modifiers))
             {
-                if !*repeat && !fresh {
+                if !*repeat {
                     keys.done = Some(Done::Closed);
                 }
                 return false;
@@ -187,7 +186,9 @@ fn contents(ui: &mut Ui, rect: Rect, open: &mut Open, kept: &Kept, look: &Look) 
     let numbers = open.text.is_empty();
     let mut keys = match egui::Popup::is_any_open(ui.ctx()) {
         true => Keys::default(),
-        false => keys(ui, open, numbers),
+        // (In the first pass it can still be the press that opened it.)
+        false if open.fresh => keys(ui, &mut open.held, &[], numbers),
+        false => keys(ui, &mut open.held, &open.by, numbers),
     };
     let p = ui.painter().clone();
     p.rect_filled(rect, 0.0, look.bar);

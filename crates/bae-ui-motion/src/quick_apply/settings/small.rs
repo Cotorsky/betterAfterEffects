@@ -283,7 +283,7 @@ fn typed(ui: &mut Ui, page: &Page<'_>, hint: &str, text: &mut String, y: f32, fi
 /// The field of the console and the list below it, `height` high.
 fn found(ui: &mut Ui, page: &Page<'_>, open: &mut Open, height: f32) -> End {
     let look = page.look;
-    let keys = window::keys(ui, &mut false, false);
+    let keys = window::keys(ui, &mut false, &[], false);
     let field = page.rect([9.0, 41.0, 282.0, 27.0]);
     let line = Stroke::new(1.0, look.value);
     page.p
