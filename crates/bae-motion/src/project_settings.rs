@@ -426,6 +426,34 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn project_audio_rate_uses_the_ae_field_and_undo() {
+        let mut stage = Stage::new();
+        let mut reg = CommandRegistry::with_builtins();
+        crate::register_commands(&mut reg);
+        let author = AuthorId::new("user:test").unwrap();
+        let path = PrimPath::new(PROJECT).unwrap();
+        let set = |stage: &mut Stage, rate: u32| {
+            reg.execute(
+                stage,
+                &author,
+                "project.set_settings",
+                json!({"audio_sample_rate":rate}),
+            )
+        };
+        assert!(set(&mut stage, 12345).is_err());
+        assert!(!stage.has_prim(&path));
+        for rate in [22050, 32000, 44100, 48000, 96000] {
+            set(&mut stage, rate).unwrap();
+            assert_eq!(
+                stage.prim(&path).unwrap().value("ae:audioSampleRate"),
+                Some(&Value::Float(f64::from(rate)))
+            );
+            stage.undo(&author).unwrap();
+            assert!(!stage.has_prim(&path));
+        }
+    }
+
+    #[test]
     fn settings_go_to_the_project_prim_in_one_step() {
         let mut stage = Stage::new();
         let mut reg = CommandRegistry::with_builtins();

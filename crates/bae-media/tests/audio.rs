@@ -349,6 +349,56 @@ fn footage_comp(
     (stage, PrimPath::new("/comp").unwrap())
 }
 
+#[test]
+fn project_mix_rate_limits_bandwidth_without_changing_the_output_clock() {
+    use bae_media::mix::AudioMix;
+    use bae_model::{AuthorId, CommandRegistry, Value};
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("two-tones.wav");
+    let samples: Vec<_> = (0..RATE)
+        .flat_map(|i| {
+            let angle = std::f64::consts::TAU * f64::from(i) / f64::from(RATE);
+            [1000., 16000.].map(|hz| (0.25 * (angle * hz).sin()) as f32)
+        })
+        .collect();
+    write_wav(&path, 2, &samples);
+    let (mut stage, comp) = footage_comp(&path, &[], &[]);
+    let mut original = AudioMix::from_stage(&stage, &comp);
+    let reg = CommandRegistry::with_builtins();
+    let user = AuthorId::new("user:test").unwrap();
+    reg.execute(
+        &mut stage,
+        &user,
+        "prim.create",
+        json!({"path":"/project","prim_type":"Project"}),
+    )
+    .unwrap();
+    reg.execute(
+        &mut stage,
+        &user,
+        "attr.set",
+        json!({"path":"/project","attr":"ae:audioSampleRate","value":Value::Float(22050.)}),
+    )
+    .unwrap();
+    let mut mix = AudioMix::from_stage(&stage, &comp);
+    let mut source = vec![[0.; 2]; 4096];
+    original.render(547, RATE, &mut source).unwrap();
+    let mut heard = source.clone();
+    for (i, part) in heard.chunks_mut(137).enumerate() {
+        mix.render(547 + i as i64 * 137, RATE, part).unwrap();
+    }
+    assert!(source.iter().any(|s| s[1].abs() > 0.2));
+    assert!(heard.iter().all(|s| s[1].abs() < 0.001));
+    for (a, b) in heard.iter().zip(&source) {
+        assert!((a[0] - b[0]).abs() < 0.001);
+    }
+    assert_ne!(original.content(), mix.content());
+    let mut seek = [[0.; 2]; 128];
+    mix.render(1011, RATE, &mut seek).unwrap();
+    assert_eq!(seek, heard[464..592]);
+}
+
 /// Footage that loops is heard without a gap, a click or a sample too many: the
 /// samples AE 26.2.1 renders at 48 kHz around each seam (each says where in the
 /// file it is from).
