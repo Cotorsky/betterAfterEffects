@@ -49,6 +49,7 @@ impl Span {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Render {
     pub span: Span,
+    #[serde(flatten, with = "resolution")]
     pub resolution: QueueResolution,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth: Option<u8>,
@@ -71,6 +72,40 @@ pub(crate) struct Render {
     pub frame_rate: Option<FrameRate>,
     #[serde(default)]
     pub skip_existing: bool,
+}
+
+// Older releases deserialize the entire library at once. Keep their enum
+// intact and store the independent steps in an optional sibling field.
+mod resolution {
+    use super::QueueResolution;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Saved {
+        resolution: QueueResolution,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        custom_steps: Option<[u32; 2]>,
+    }
+
+    pub fn serialize<S: Serializer>(value: &QueueResolution, s: S) -> Result<S::Ok, S::Error> {
+        let (resolution, custom_steps) = match *value {
+            QueueResolution::Custom(steps) => (QueueResolution::Full, Some(steps)),
+            other => (other, None),
+        };
+        Saved {
+            resolution,
+            custom_steps,
+        }
+        .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<QueueResolution, D::Error> {
+        let saved = Saved::deserialize(d)?;
+        Ok(saved
+            .custom_steps
+            .and_then(QueueResolution::from_steps)
+            .unwrap_or(saved.resolution))
+    }
 }
 
 fn checked() -> SwitchUse {
