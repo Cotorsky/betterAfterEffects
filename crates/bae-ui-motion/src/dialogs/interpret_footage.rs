@@ -513,6 +513,39 @@ mod tests {
         assert_eq!(dialog.settings()["invert_alpha"], json!(false));
     }
 
+    #[test]
+    fn preserve_rgb_overrides_linear_light_until_undone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut stage, reg, author, item) = imported(dir.path());
+        let of = |stage: &Stage| bae_render::input::FootageColor::of(stage, &item);
+        let dialog =
+            |stage: &Stage| InterpretFootage::new(stage, std::slice::from_ref(&item)).unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "footage.interpret",
+            json!({"items":[item],"linear_light":"on"}),
+        )
+        .unwrap();
+        assert!(!of(&stage).interpretation.preserve_rgb);
+        reg.execute(
+            &mut stage,
+            &author,
+            "footage.interpret",
+            json!({"items":[item],"preserve_rgb":true}),
+        )
+        .unwrap();
+        let settings = dialog(&stage).settings();
+        assert_eq!(settings["preserve_rgb"], true);
+        assert_eq!(settings["linear_light"], "on");
+        assert!(of(&stage).interpretation.preserve_rgb);
+        assert!(of(&stage).of_drawing().is_none());
+        stage.undo(&author).unwrap();
+        assert_eq!(dialog(&stage).settings()["preserve_rgb"], false);
+        assert_eq!(dialog(&stage).linear, "on");
+        assert!(!of(&stage).interpretation.preserve_rgb);
+    }
+
     /// Interpret As Linear Light: "On for 32 bpc" unless the item says so.
     #[test]
     fn linear_light_round_trips() {
