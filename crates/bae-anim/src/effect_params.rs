@@ -15,6 +15,12 @@ pub trait EffectParams: Send + Sync {
     /// The id of the parameter of effect `match_name` that `name` names: its
     /// English or localized name, or its own match name.
     fn id(&self, match_name: &str, name: &str) -> Option<u32>;
+    /// The names effect `match_name` has where nobody renamed it: English, then
+    /// Chinese where that is another. Empty for an effect the app does not know.
+    fn default_names(&self, match_name: &str) -> Vec<String> {
+        let _ = match_name;
+        Vec::new()
+    }
     /// The parameter's AE name (English).
     fn name(&self, match_name: &str, id: u32) -> Option<String>;
     /// How many parameters AE lists for the effect (`None`: an effect the
@@ -28,11 +34,6 @@ pub trait EffectParams: Send + Sync {
     /// The position AE gives parameter `id` ([`Self::id_at`]'s inverse):
     /// `thisProperty.propertyIndex`, and what the pick whip writes.
     fn position(&self, match_name: &str, id: u32) -> Option<usize>;
-    /// The name the project has for a new effect `match_name` (English) when the app shows it as
-    /// `shown` in another language. (An expression may call it as it is shown.)
-    fn default_name(&self, _match_name: &str, _shown: &str) -> Option<String> {
-        None
-    }
     /// The defaults of effect `match_name`'s parameters that are the same on
     /// any layer, by id: what a parameter an instance does not store reads
     /// as (the model leaves defaults out; AE has a value for every
@@ -91,6 +92,12 @@ pub fn set_effect_params(params: Arc<dyn EffectParams>) {
 
 pub(crate) fn effect_params() -> Option<Arc<dyn EffectParams>> {
     PARAMS.read().unwrap().clone()
+}
+
+/// The names effect `match_name` has where nobody renamed it, one a language
+/// ([`EffectParams::default_names`]).
+pub fn default_effect_names(match_name: &str) -> Vec<String> {
+    effect_params().map_or_else(Vec::new, |p| p.default_names(match_name))
 }
 
 /// Makes the pseudo effect `effect` known to the app, if it is one and new: a project or a preset

@@ -115,10 +115,17 @@ impl<'a> Definitions<'a> {
         self.app.default_names(mn)
     }
 
-    /// Whether an expression may find an effect by this name: any that has it
-    /// between quotes, whichever effect it means.
-    pub(super) fn is_quoted(&self, name: &str) -> bool {
-        self.quoted.contains(name)
+    /// The name an expression may find effect `mn` by that is called `name`:
+    /// this, else what it is called in another language while nobody renamed
+    /// it. Any expression that has it between quotes counts, whichever effect it
+    /// means.
+    pub(super) fn quoted_name(&self, mn: &str, name: &str) -> Option<String> {
+        if self.quoted.contains(name) {
+            return Some(name.to_owned());
+        }
+        let shown = self.app.shown_names(mn);
+        let mut others = bae_model::effect::names_elsewhere(&shown, name).into_iter();
+        others.find(|n| self.quoted.contains(n.as_str()))
     }
 }
 
@@ -137,7 +144,7 @@ fn psd(tree: &PrimTree, folder: &str, out: &mut HashSet<String>) {
 
 /// What the expressions of `tree` and its children have between two quotes
 /// of a kind, and what is between those (a quote in a comment shifts them).
-fn quotes<'a>(tree: &'a PrimTree, out: &mut HashSet<&'a str>) {
+pub(super) fn quotes<'a>(tree: &'a PrimTree, out: &mut HashSet<&'a str>) {
     for x in tree
         .spec
         .attrs

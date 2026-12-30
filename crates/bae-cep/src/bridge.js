@@ -7,7 +7,7 @@
   if (window.__adobe_cep__) {
     return;
   }
-  // (wry's window.ipc takes nothing from file: pages. In the order they were posted: BAE
+  // (Not wry's window.ipc, a name a page may want. In the order they were posted: BAE
   // takes them as they come in. What a page makes of XMLHttpRequest later changes nothing.)
   var Request = window.XMLHttpRequest;
   var open = Request.prototype.open;
@@ -78,7 +78,10 @@
     dispatch: function (event) {
       // Keep the complete suite message (including appVersion) across the
       // CEP event transport. Delivery is local to BAE's open panels.
-      deliver(event.type === vulcanEvent ? JSON.parse(event.data) : event);
+      if (event.type === vulcanEvent) return deliver(JSON.parse(event.data));
+      // Whatever reads as JSON arrives as what it says, other text as it is (AE 26.2).
+      try { event.data = JSON.parse(event.data); } catch (error) {}
+      deliver(event);
     },
     environment: function (json) {
       environment = json;
