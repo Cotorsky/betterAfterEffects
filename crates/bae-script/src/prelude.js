@@ -1304,15 +1304,26 @@
     if (!k) throw new RangeError("invalid keyframe index");
     return k;
   }
+  // How long the way from `a` to `b` is with those tangents. A curve is measured in 127 steps, as
+  // AE does it (26.2.1: four curves to the last of six digits).
+  function wayBetween(a, out, into, b) {
+    var curved = out.concat(into).some(function (v) { return v; }), steps = curved ? 127 : 1, way = 0, last = a;
+    for (var i = 1; i <= steps; i++) {
+      var t = i / steps, u = 1 - t, sum = 0;
+      var here = i === steps ? b : a.map(function (v, d) {
+        return u * u * u * v + 3 * u * u * t * (v + (out[d] || 0)) + 3 * u * t * t * (b[d] + (into[d] || 0)) + t * t * t * b[d];
+      });
+      for (var d = 0; d < here.length; d++) sum += (here[d] - last[d]) * (here[d] - last[d]);
+      way += Math.sqrt(sum);
+      last = here;
+    }
+    return way;
+  }
   // A linear segment's speed per ease dimension (one, along the path, for
   // spatial values).
   function segmentSpeeds(a, b, dims) {
     var dt = b.time - a.time, va = [].concat(a.value), vb = [].concat(b.value);
-    if (dims === 1 && va.length > 1) {
-      var sum = 0;
-      for (var d = 0; d < va.length; d++) sum += (vb[d] - va[d]) * (vb[d] - va[d]);
-      return [Math.sqrt(sum) / dt];
-    }
+    if (dims === 1 && va.length > 1) return [wayBetween(va, a.spatial_out || [], b.spatial_in || [], vb) / dt];
     return va.slice(0, dims).map(function (v, d) { return (vb[d] - v) / dt; });
   }
   function editKey(p, i, fields) {

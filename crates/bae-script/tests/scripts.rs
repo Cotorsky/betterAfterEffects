@@ -3350,7 +3350,13 @@ fn temporal_ease_of_keys_without_their_own() {
         anchor.setInterpolationTypeAtKey(2, KeyframeInterpolationType.HOLD, KeyframeInterpolationType.LINEAR);
         var straight = [];
         for (var s = 0; s <= 8; s++) straight.push(r4(rot.valueAtTime(s / 8, true)));
-        [ease(op), ease(pos), ease(rot), ease(anchor), straight]
+        // On a curved path the way is as long as the curve.
+        var curved = c.layers.addSolid([1, 0, 0], 'P', 10, 10, 1).property('ADBE Transform Group').property('ADBE Position');
+        curved.setValueAtTime(0, [10, 10]); curved.setValueAtTime(1, [100, 50]); curved.setValueAtTime(1.6, [20, 90]); curved.setValueAtTime(3, [20, 90]);
+        curved.setSpatialTangentsAtKey(2, [-20, 5, 0], [20, -5, 0]); curved.setSpatialTangentsAtKey(3, [40, 60, 0], [-40, -60, 0]);
+        var ways = [];
+        for (var k = 1; k < 4; k++) ways.push(curved.keyOutTemporalEase(k)[0].speed.toFixed(4) + " " + curved.keyInTemporalEase(k + 1)[0].speed.toFixed(4));
+        [ease(op), ease(pos), ease(rot), ease(anchor), straight, ways.join()]
     "#,
     );
     let e = |speed: f64, influence: f64| json!([[speed, influence]]);
@@ -3384,7 +3390,8 @@ fn temporal_ease_of_keys_without_their_own() {
                 [json!([[0., lin]]), json!([[50., lin]])],
                 [json!([[50., lin]]), json!([[0., lin]])]
             ],
-            [0, 11.25, 22.5, 33.75, 45, 56.25, 67.5, 78.75, 90]
+            [0, 11.25, 22.5, 33.75, 45, 56.25, 67.5, 78.75, 90],
+            "99.7004 99.7004,208.2751 208.2751,45.7826 45.7826"
         ]))
     );
 }
