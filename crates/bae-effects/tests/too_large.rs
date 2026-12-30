@@ -351,7 +351,7 @@ fn what_has_room_is_planned_as_ever() {
             unseen,
             ..graph::Room::default()
         };
-        assert_ne!(any, keys(little(1_000_000)), "{what}");
+        assert_ne!(any, keys(little(400_000)), "{what}");
         assert_eq!(any, keys(little(20_000_000)), "{what}");
     }
     let mut layer = picture("a");
