@@ -31,6 +31,7 @@ struct Picker {
     hovered: Option<(usize, f64)>,
     preview: Option<String>,
     composing: bool,
+    opening: bool,
 }
 
 impl Picker {
@@ -361,18 +362,19 @@ fn field(
     if !Popup::is_id_open(ui.ctx(), id) {
         if let Some(previous) = &mut state {
             previous.preview(ui, cx, None);
+            ui.memory_mut(|m| m.surrender_focus(edit));
         }
         let response = character::combo(ui, shown, width, label);
         bae_ui::a11y::value_source(&response, bae_ui::a11y::VERBATIM_VALUE);
         if response.clicked() {
             let picker = Picker {
                 text: shown.to_owned(),
+                opening: true,
                 favorites: project_fonts::favorites(cx.resources),
                 ..Picker::default()
             };
             ui.data_mut(|d| d.insert_temp(id, picker));
             Popup::open_id(ui.ctx(), id);
-            ui.memory_mut(|m| m.request_focus(edit));
             let mut text = egui::text_edit::TextEditState::default();
             use egui::text::{CCursor, CCursorRange};
             text.cursor.set_char_range(Some(CCursorRange::two(
@@ -385,6 +387,11 @@ fn field(
         return;
     }
     let mut state = state.unwrap_or_default();
+    // AccessKit needs the focused node in this frame's tree. The click
+    // frame still contains the closed combo, not the editor.
+    if std::mem::take(&mut state.opening) {
+        ui.memory_mut(|m| m.request_focus(edit));
+    }
     let (anchor, mut close, enter, step) = state.edit(ui, id, width);
     let mut pick = None;
     let mut preview = None;
@@ -601,6 +608,8 @@ mod tests {
     fn font_picker_one_keystroke_across_1500_families() {
         let fonts = fixture(1500);
         let ctx = bae_ui::testing::ctx_with_fonts();
+        ctx.enable_accesskit();
+        bae_ui::a11y::install(&ctx);
         let id = Id::new("picker");
         let panel = bae_ui::PanelId::new("character");
         let author = bae_model::AuthorId::new("user:test").unwrap();
@@ -627,11 +636,23 @@ mod tests {
                 field(ui, id, &mut cx, "", 122.0, Some(&fonts));
             });
             output.textures_delta.clear();
+            let update = output.platform_output.accesskit_update.unwrap();
+            assert!(update.nodes.iter().any(|(node, _)| *node == update.focus));
         };
-        Popup::open_id(&ctx, id);
-        ctx.memory_mut(|m| m.request_focus(id.with("edit")));
+        let pos = pos2(45.0, 15.0);
+        frame(vec![]);
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
         frame(vec![]);
         frame(vec![]);
+        assert!(ctx.text_edit_focused());
         let start = std::time::Instant::now();
         frame(vec![egui::Event::Text("黑".into())]);
         let elapsed = start.elapsed();
