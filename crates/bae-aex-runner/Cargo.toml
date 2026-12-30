@@ -14,10 +14,13 @@ publish.workspace = true
 # this crate: it starts the runner executable.
 
 [features]
+default = ["temporal-workers"]
+temporal-workers = ["dep:blake3", "dep:rayon"]
 cuda-bokeh = ["dep:blake3"]
 
 [dependencies]
 blake3 = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
 after-effects-sys.workspace = true
 bae-aex-host.workspace = true
 bae-anim.workspace = true

@@ -10,25 +10,46 @@ const BUILD: &str = "9e496f10285c67cecc955d35f4c1933c11d3272d95cefce5d140e9f5921
 // The coordinator preserves all image and parameter callbacks. Both its
 // full file and the original companion must match a validated build.
 const COORDINATED: &str = "5d0167af1373f3caca8ca5370db562e592734f36a6d689c9e3e0eec8f933dea4";
-fn file_matches(path: &std::path::Path, digest: &str) -> bool {
-    !path.is_symlink()
-        && std::fs::File::open(path)
-            .ok()
-            .and_then(|f| {
-                let mut h = blake3::Hasher::new();
-                h.update_reader(f).ok()?;
-                Some(h.finalize())
-            })
-            .is_some_and(|v| v.to_hex().as_str() == digest)
+// A pair is a unit. Never accept a mixed coordinator and companion, or
+// infer compatibility from the effect name or version string alone.
+const CURRENT: (&str, &str) = (
+    "3f4172167ea522b69db9b0432c7fb286b3ad5b0d7b246f4da1048de4ad814967",
+    "569c636c3a1435b81239d3cbaa27eea688e1d5e36ddca31a74350a0517670fdd",
+);
+fn digest(path: &std::path::Path) -> Option<blake3::Hash> {
+    if path.is_symlink() || !path.is_file() {
+        return None;
+    }
+    let mut hasher = blake3::Hasher::new();
+    hasher.update_reader(std::fs::File::open(path).ok()?).ok()?;
+    Some(hasher.finalize())
 }
+
+fn compatible(host: &str, companion: Option<&str>) -> bool {
+    matches!(
+        (host, companion),
+        (BUILD, None) | (COORDINATED, Some(BUILD))
+    ) || (host, companion) == (CURRENT.0, Some(CURRENT.1))
+}
+
 fn verified_effect(path: &std::path::Path) -> bool {
     if path.file_name().is_none_or(|v| v != "TwixtorPro_64.aex") {
         return false;
     }
-    file_matches(path, BUILD)
-        || (file_matches(path, COORDINATED)
-            && file_matches(&path.with_extension("aex.vendor"), BUILD))
+    let Some(hash) = digest(path) else {
+        return false;
+    };
+    let host = hash.to_hex();
+    if host.as_str() == BUILD {
+        return compatible(host.as_str(), None);
+    }
+    if host.as_str() != COORDINATED && host.as_str() != CURRENT.0 {
+        return false;
+    }
+    let other = digest(&path.with_extension("aex.vendor")).map(|h| h.to_hex());
+    compatible(host.as_str(), other.as_ref().map(|h| h.as_str()))
 }
+
 const WINDOW: usize = 4;
 const BYTES: usize = 256 << 20;
 const RESERVE: u64 = 4 << 30;
@@ -200,6 +221,7 @@ impl AexEffect {
                 let path = &self.plugin.path;
                 std::env::var_os("BAE_DISABLE_TWIXTOR_CACHE").is_none() && verified_effect(path)
             })
+            && !self.caps.output_is_watermarked
             && !self.caps.writes_input_buffer
             && !self.plugin.writes_input.load(Relaxed)
             && !self.caps.has_external_dependencies
@@ -486,5 +508,22 @@ mod tests {
         assert!(unsafe { snapshot(memory, 4..n + 1) }.is_none());
         // SAFETY: same live mapping as above.
         assert!(unsafe { snapshot(memory, 4..4) }.is_none());
+    }
+
+    #[test]
+    fn pairs_need_both_matching_files() {
+        assert!(compatible(BUILD, None));
+        assert!(compatible(COORDINATED, Some(BUILD)));
+        assert!(compatible(CURRENT.0, Some(CURRENT.1)));
+        for pair in [
+            (CURRENT.0, Some(BUILD)),
+            (COORDINATED, Some(CURRENT.1)),
+            (CURRENT.0, None),
+            (CURRENT.1, None),
+            ("", Some(CURRENT.1)),
+            (CURRENT.0, Some("")),
+        ] {
+            assert!(!compatible(pair.0, pair.1));
+        }
     }
 }

@@ -46,6 +46,7 @@ mod own_blur;
 mod parallel;
 pub mod scripts;
 mod temporal_cache;
+mod temporal_inputs;
 
 pub use idle::idle;
 
@@ -3641,6 +3642,12 @@ impl AexEffect {
             }
         }
         let mut saved = None;
+        // Checkouts retain their individual timestamps. Only the conversion
+        // and transfer of an identical resident image may be skipped.
+        let reuse = !ctx.late()
+            && !writes_input
+            && self.exact_build(params)
+            && std::env::var_os("BAE_DISABLE_TEMPORAL_INPUT").is_none();
         let (frames, frame_memory, asked) = plugin.with_served_input(|runner, memory, last| {
             steps[0] = Instant::now();
             let (frames, frame_memory) = memory_buffer(ctx, runner, memory, layout.len)?;
@@ -3657,9 +3664,20 @@ impl AexEffect {
                     depth,
                     size: [w, h],
                     alpha: input.alpha,
+                    hidden: params.hidden_colors,
+                    texels,
                     from: from_texel(origin, input),
                 });
             let kept = key.as_ref().is_some_and(|k| last.holds(k));
+            // Take the old slot list before writing: errors and abandoned
+            // requests cannot publish a partially updated frame.
+            let mut transfers = temporal_inputs::Transfers::new(last, reuse, &layout, kept);
+            let staged = reuse
+                && matches!(&frames, FrameBuffers::Staged { .. })
+                && std::env::var_os("BAE_DISABLE_TEMPORAL_SLIDE").is_none();
+            if staged {
+                transfers.enable_slide();
+            }
             if !kept {
                 last.forget();
                 // The frame's pixels into the frame memory, on the GPU; the
@@ -3680,6 +3698,16 @@ impl AexEffect {
                 let Some(image) = image else { continue };
                 // (Its own layer at other times.)
                 let hidden = params.hidden_colors && o.param == 0 && o.render.is_none();
+                if transfers.skip(
+                    frame_memory,
+                    runner.pid(),
+                    depth,
+                    r,
+                    image,
+                    ([o.width, o.height], hidden),
+                ) {
+                    continue;
+                }
                 passes.to_ae(
                     ctx.gpu,
                     ctx.encoder(),
@@ -3692,15 +3720,34 @@ impl AexEffect {
                     r.start as u64,
                 );
             }
-            let written = match kept {
-                true => layout.input.end..layout.output.start,
-                false => 0..layout.output.start,
-            };
-            frames.record_written(ctx.encoder(), written.clone());
-            flush(ctx).map_err(RunnerError::Failed)?;
-            frames
-                .deliver(ctx.gpu, frame_memory, written)
-                .map_err(RunnerError::Failed)?;
+            for r in transfers.writes() {
+                frames.record_written(ctx.encoder(), r.clone());
+            }
+            if staged {
+                // The GPU writes a separate readback buffer. While it works,
+                // shift retained worlds in host memory. deliver maps and waits
+                // before the runner sees any new pixels. With no writes the
+                // runner can start immediately, overlapping unrelated GPU work.
+                submit_frame(ctx);
+                transfers.slide_inputs(frame_memory);
+                timing!("Twixtor staged: {} bytes shifted", transfers.moved_bytes());
+            } else {
+                flush(ctx).map_err(RunnerError::Failed)?;
+            }
+            for r in transfers.writes() {
+                frames
+                    .deliver(ctx.gpu, frame_memory, r.clone())
+                    .map_err(RunnerError::Failed)?;
+            }
+            if reuse {
+                timing!(
+                    "Twixtor transfer: {} of {} bytes, {} retained",
+                    transfers.bytes(),
+                    layout.output.start,
+                    transfers.hits()
+                );
+            }
+            transfers.sample_inputs(frame_memory);
             // What its rows held as the plug-in got it, to see after whether
             // it wrote into it.
             let row_bytes = depth.row_bytes(w);
@@ -3735,7 +3782,9 @@ impl AexEffect {
                 self.listening.lock().note(&params.effect.path, asks, now);
                 context.sounds.extend(self.listen(params, asks)?);
             }
-            if key.is_some() && !last.unchanged(sample()) {
+            let intact = transfers.finish(frame_memory, last);
+            if (key.is_some() && !last.unchanged(sample())) || !intact {
+                last.forget();
                 self.plugin
                     .writes_input
                     .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3847,9 +3896,7 @@ fn ms_between(a: Instant, b: Instant) -> String {
     )
 }
 
-/// Submits what `ctx` recorded so far and waits for the GPU to finish it
-/// (before the plug-in reads what the GPU wrote).
-fn flush(ctx: &mut EncodeContext<'_>) -> Result<(), String> {
+fn submit_frame(ctx: &mut EncodeContext<'_>) -> wgpu::SubmissionIndex {
     let fresh = ctx
         .gpu
         .device()
@@ -3857,7 +3904,13 @@ fn flush(ctx: &mut EncodeContext<'_>) -> Result<(), String> {
             label: Some("bae.aex-effect"),
         });
     let recorded = ctx.replace_encoder(fresh);
-    let index = ctx.gpu.queue().submit([recorded.finish()]);
+    ctx.gpu.queue().submit([recorded.finish()])
+}
+
+/// Submits what `ctx` recorded so far and waits for the GPU to finish it
+/// (before the plug-in reads what the GPU wrote).
+fn flush(ctx: &mut EncodeContext<'_>) -> Result<(), String> {
+    let index = submit_frame(ctx);
     ctx.gpu
         .device()
         .poll(wgpu::PollType::Wait {

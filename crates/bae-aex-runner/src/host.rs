@@ -38,6 +38,8 @@ use crate::trace::{self, trace};
 
 pub(crate) mod beside;
 mod blur;
+#[cfg(all(windows, feature = "temporal-workers"))]
+mod temporal_workers;
 pub(crate) use blur::blur_all;
 #[cfg(test)]
 mod copy_test;
@@ -4598,6 +4600,15 @@ pub(crate) unsafe extern "C" fn iterate_generic(
     };
     let used = threads.min(n.max(1));
     let share = (n + used - 1) / used.max(1);
+    #[cfg(all(windows, feature = "temporal-workers"))]
+    if temporal_workers::dispatch(threads, used, |t| {
+        let (first, last) = (t * share, ((t + 1) * share).min(n));
+        if first < last {
+            each(t, first, last);
+        }
+    }) {
+        return error.load(Ordering::Relaxed);
+    }
     std::thread::scope(|scope| {
         for t in 0..used {
             let (first, last) = (t * share, ((t + 1) * share).min(n));
@@ -5536,6 +5547,8 @@ type EntryPoint = unsafe extern "C" fn(
 
 /// One effect of a loaded plug-in, after global and parameter setup.
 pub struct Module {
+    #[cfg(all(windows, feature = "temporal-workers"))]
+    reuse_workers: bool,
     entry: EntryPoint,
     pub descriptor: PluginDescriptor,
     utils: Box<ae::_PF_UtilCallbacks>,
@@ -5597,7 +5610,14 @@ impl Module {
         // SAFETY: the PiPL names this symbol as the effect's entry point.
         let entry: EntryPoint =
             *unsafe { library.get::<EntryPoint>(symbol.as_bytes()) }.map_err(load_error)?;
-        Self::set_up(entry, descriptor, library)
+        let module = Self::set_up(entry, descriptor, library)?;
+        #[cfg(all(windows, feature = "temporal-workers"))]
+        let module = {
+            let mut module = module;
+            module.reuse_workers = temporal_workers::eligible(path, &module);
+            module
+        };
+        Ok(module)
     }
 
     /// The effect `entry` of a loaded library after its global and parameter
@@ -5609,6 +5629,8 @@ impl Module {
     ) -> Result<Module, Error> {
         crate::gaps::take_missed();
         let mut module = Module {
+            #[cfg(all(windows, feature = "temporal-workers"))]
+            reuse_workers: false,
             entry,
             descriptor,
             utils: Box::new(util_callbacks()),
@@ -6616,6 +6638,8 @@ impl Module {
         let mut in_data = self.frame_in_data(call, *when);
         // SAFETY: the frame was set above; `call` outlives every command.
         let frame = unsafe { (*call).frame.as_mut().unwrap() as *mut FrameCall };
+        #[cfg(all(windows, feature = "temporal-workers"))]
+        let _scope = temporal_workers::enter(self.reuse_workers);
         let rendered = if self.smart() {
             // AE's GPU worlds are 32-bit float: only float frames.
             let gpu = (input.depth == Depth::Float).then(|| self.gpu()).flatten();

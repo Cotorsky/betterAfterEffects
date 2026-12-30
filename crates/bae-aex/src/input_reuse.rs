@@ -31,6 +31,8 @@ pub(crate) struct InputKey {
     pub depth: Depth,
     pub size: [u32; 2],
     pub alpha: ImageAlpha,
+    pub hidden: bool,
+    pub texels: [u32; 2],
     /// The texel of it that comes first.
     pub from: [i32; 2],
 }
@@ -40,6 +42,8 @@ pub(crate) struct InputKey {
 #[derive(Default)]
 pub(crate) struct LastInput {
     held: Option<(InputKey, u64)>,
+    // Only the previous successful request. These are identities, not images.
+    pub(crate) history: Vec<(InputKey, u64)>,
 }
 
 impl LastInput {
@@ -50,6 +54,7 @@ impl LastInput {
 
     /// Something else used the frame memory, or the runner changed.
     pub fn forget(&mut self) {
+        self.history.clear();
         self.held = None;
     }
 
@@ -112,6 +117,8 @@ mod tests {
             depth: Depth::Eight,
             size: [16, 4],
             alpha: ImageAlpha::Premultiplied,
+            hidden: false,
+            texels: [16, 4],
             from: [0, 0],
         }
     }
@@ -164,6 +171,14 @@ mod tests {
                 ..key()
             },
             InputKey { memory: 2, ..key() },
+            InputKey {
+                hidden: true,
+                ..key()
+            },
+            InputKey {
+                texels: [8, 4],
+                ..key()
+            },
             InputKey {
                 at: (64, 64 * 5),
                 ..key()
