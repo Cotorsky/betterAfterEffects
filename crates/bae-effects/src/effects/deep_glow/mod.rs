@@ -352,7 +352,11 @@ fn blurs(sigma: f64, levels: usize, look: &Look) -> Blurs {
     let mut blurs = Vec::with_capacity(levels);
     for l in 1..=levels as u32 {
         let whole = sigma * sigma * four(l) + filters(l);
-        let fixed = whole / (1.0 + whole / FIXED);
+        // (All of the first one's gets narrower.)
+        let fixed = match look.first {
+            true => 0.0,
+            false => whole / (1.0 + whole / FIXED),
+        };
         let variances = sizes.map(|s| s.map(|s| fixed + (whole - fixed) * s));
         let least = variances.map(|v| v.into_iter().fold(f64::MAX, f64::min));
         let most = variances.map(|v| v.into_iter().fold(0.0, f64::max));
