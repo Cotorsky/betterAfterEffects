@@ -343,11 +343,23 @@ fn project_label_swatch_edits_the_selection_once_and_selects_its_group() {
     let choose = |h: &mut Harness, panel: &mut ProjectPanel, name: &str| {
         drawn(h, panel, Vec::new());
         let shapes = drawn(h, panel, Vec::new());
-        // Label is immediately left of Type.
-        let swatch = pos2(
-            place(&shapes, "Type").center().x - 35.0,
-            place(&shapes, "First").center().y,
-        );
+        // The info area also shows the first selected item's name. Click the
+        // actual painted swatch below the column headings, not that preview.
+        let header = place(&shapes, "Type").bottom();
+        let fill = bae_ui::theme::label_color(labels(h)[0] as usize);
+        let swatch = shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == fill
+                        && r.rect.top() > header
+                        && r.rect.size() == vec2(10.0, 10.0) =>
+                {
+                    Some(r.rect.center())
+                }
+                _ => None,
+            })
+            .expect("first row label swatch");
         click(h, panel, swatch);
         let shapes = drawn(h, panel, Vec::new());
         let line = place(&shapes, name).center();
