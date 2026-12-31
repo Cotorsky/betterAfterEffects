@@ -601,3 +601,30 @@ fn the_key_table_follows_the_french_and_german_letters() {
         assert_eq!(s.bindings_on(&row)[0].action, action);
     }
 }
+
+#[test]
+fn shortcuts_buttons_fit_narrow_work_areas() {
+    use egui_kittest::kittest::Queryable as _;
+    for (w, ht, s) in [(1024., 670., 1.), (1366., 670., 1.), (1280., 620., 1.5)] {
+        let work = Rect::from_min_size(egui::Pos2::ZERO, vec2(w, ht));
+        let mut wb = workbench();
+        wb.open_shortcut_editor();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(w, ht))
+            .with_pixels_per_point(s)
+            .build_ui_state(
+                move |ui, wb: &mut Workbench| {
+                    if crate::testing::first_pass_installs_fonts(ui.ctx()) {
+                        return;
+                    }
+                    wb.shortcut_window(ui.ctx());
+                },
+                wb,
+            );
+        h.run_steps(7);
+        for b in ["OK", "Cancel"] {
+            let r = h.get_by_label(b).rect();
+            assert!(work.contains_rect(r), "{b} {r:?} outside {work:?}");
+        }
+    }
+}
