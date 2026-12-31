@@ -2996,7 +2996,9 @@ fn legacy_puppet(e: &crate::eval::CompiledEffect) -> bool {
     )
 }
 
-/// An effect by its name (else its match name) or 1-based index (AE).
+/// An effect by its name (else its match name) or 1-based index (AE). One
+/// nobody renamed has its name in the user's language in AE, and here in both:
+/// `effect("滑块控制")` finds a Slider Control added in BAE, which shows it so.
 fn find_effect<'a>(
     effects: &'a [crate::eval::CompiledEffect],
     which: fast::Which<'_>,
@@ -3006,6 +3008,7 @@ fn find_effect<'a>(
         fast::Which::Name(name) => effects
             .iter()
             .find(|e| e.name == name)
+            .or_else(|| (effects.iter()).find(|e| e.elsewhere.iter().any(|n| n == name)))
             .or_else(|| effects.iter().find(|e| e.match_name == name)),
     }
 }
@@ -3518,6 +3521,17 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                 // The properties added to it (AE: no others).
                 let attrs: Vec<&str> = a.attrs.iter().map(|(n, _)| &**n).collect();
                 o.set("attrs", attrs)?;
+                // Its font axes: the attribute, After Effects' place, the names.
+                let axes: Vec<Vec<String>> = (a.attrs.iter())
+                    .filter_map(|(name, _)| {
+                        let tag = name.strip_prefix(bae_model::font_axis::PREFIX)?;
+                        let of = format!("{}{tag}", bae_model::font_axis::OF_PREFIX);
+                        let axis = bae_model::font_axis::Axis::said(a.static_str(&of)?)?;
+                        let place = axis.slot.to_string();
+                        Some(vec![name.to_string(), place, axis.name, axis.title])
+                    })
+                    .collect();
+                o.set("axes", axes)?;
                 Ok(Some(o))
             },
         )?,

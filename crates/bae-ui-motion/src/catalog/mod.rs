@@ -7,7 +7,7 @@ pub mod shortcuts;
 
 /// Menu titles that read the same in Chinese (AE keeps them in English).
 pub const SAME_IN_CHINESE: &[&str] = &[
-    // AE's bundled script panels (file names; Windows only).
+    // AE's bundled script panels (file names).
     "Create Nulls From Paths.jsx",
     "VR Comp Editor.jsx",
     // Their panel tabs: the script names without the extension.
@@ -78,6 +78,8 @@ const READS: &[&str] = &[
     "motion.comp.save_frame_as_file",
     "motion.comp.save_frame_as_photoshop_layers",
     "motion.comp.save_frame_as_proexr",
+    "motion.comp.keep_frame",
+    "motion.comp.frame_gallery",
     "motion.comp.save_current_preview",
     "motion.comp.open_in_essential_graphics",
     "motion.comp.composition_flowchart",
@@ -233,6 +235,14 @@ pub fn ae_bindings(keys: &[Key], live: &dyn Fn(&Key) -> bool) -> Vec<bae_ui::Bin
                     && o.action == b.action
                     && o.params == b.params
             }) {
+                // AE routes the three quote keys to the Composition viewer from
+                // either editing panel. Effect Controls already declares slash.
+                if k.context == "CItem" && k.command.starts_with("TitleAction") {
+                    out.push(b.clone().when("timeline"));
+                    out.push(b.clone().when("effect_controls"));
+                } else if k.context == "CPanoProjItem" && k.action == crate::viewer::ZOOM_100 {
+                    out.push(b.clone().when("timeline"));
+                }
                 out.push(b);
             }
         }

@@ -129,7 +129,10 @@ fn places(s: &Scene) -> Vec<(&'static str, &'static str, f32)> {
     let label = s.x(Column::Label, 8.0);
     let number = s.x(Column::Index, 12.0);
     let switches = s.end(Column::Switches, 5.0);
-    let modes = s.x(Column::Modes, 100.0);
+    let modes = s.x(
+        Column::Modes,
+        s.tl.last_cols.as_ref().unwrap().0.mode_end() + 2.0,
+    );
     let whip = s.x(Column::Parent, 13.0);
     let parent = s.x(Column::Parent, 60.0);
     let last = s.end(Column::Parent, -8.0);
@@ -173,11 +176,14 @@ fn places(s: &Scene) -> Vec<(&'static str, &'static str, f32)> {
             ("the parent's column", parent),
             ("the end of the outline", last),
         ];
+        // (A property has its own pick whip there: AE 26.2.1.)
+        let linked = ["Anchor Point", "Position", "Scale", "Rotation"].contains(&row);
         // (The mask's Mode and Inverted are wider than the switches.)
         out.extend(
             after_name
                 .into_iter()
                 .skip(usize::from(row == "Mask 1"))
+                .filter(|(_, x)| !linked || *x != whip)
                 .map(|(what, x)| (row, what, x)),
         );
         if row != "Expression" {

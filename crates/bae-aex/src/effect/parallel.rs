@@ -124,7 +124,7 @@ impl AexEffect {
         );
         frames.record_written(ctx.encoder(), 0..layout.output.start);
         flush(ctx)?;
-        frames.deliver(ctx.gpu, mem, 0..layout.output.start)?;
+        frames.deliver(ctx.gpu, mem, std::iter::once(0..layout.output.start))?;
         let values = self.values(params, s);
         let at = Self::at(params);
         let seed = params.seed;

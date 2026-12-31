@@ -136,6 +136,8 @@ fn time(view: &PrimView<'_>, attr: &str) -> Option<Time> {
     static_value(view, attr).and_then(|v| v.as_time())
 }
 
+pub use crate::source_size::users as source_users;
+
 /// Display name: the `name` attribute, else the prim name.
 pub fn display_name(view: &PrimView<'_>) -> String {
     match view.value("name") {
@@ -241,7 +243,7 @@ pub fn has_sound(stage: &Stage, layer: &PrimPath) -> bool {
             let name = stage
                 .prim(e)
                 .and_then(|e| e.value("match_name")?.as_str().map(str::to_owned));
-            name.as_deref() == Some("ADBE Aud Tone")
+            name.is_some_and(|name| bae_model::effect::makes_sound(&name))
         })),
     };
     // (A comp may be in another many times.)
@@ -619,8 +621,11 @@ pub(crate) fn name_number(name: &str, base: &str) -> Option<u32> {
 }
 
 /// Number of interpolated dimensions of an attribute's values (used for per-dimension
-/// ease arrays). Spatial properties (position, anchor point) and Orientation have one.
+/// ease arrays). Spatial properties (position, anchor point), Orientation and colors have one.
 pub fn ease_dimensions(attr: &str, spec: &AttrSpec, value: &Value) -> usize {
+    if matches!(value, Value::Color(_)) {
+        return 1;
+    }
     match bae_anim::schema::curve_kind(attr, spec) {
         bae_anim::CurveKind::Spatial | bae_anim::CurveKind::Turn => 1,
         bae_anim::CurveKind::PerDimension => value.dimensions().max(1),

@@ -26,6 +26,7 @@ use crate::session::SharedSession;
 #[derive(Default)]
 pub(crate) struct ControlsState {
     rename: Option<(PrimPath, String)>,
+    auto_tone: Option<(crate::live_preview::HistogramOf, std::time::Instant)>,
     /// Collapsed effects (AE shows new effects expanded).
     collapsed: HashSet<String>,
     pub(crate) show_presets: bool,
@@ -48,6 +49,56 @@ pub(crate) struct ControlsState {
 }
 
 impl ControlsState {
+    // A one-shot analysis takes priority over continuously visible Levels rows.
+    fn finish_auto_tone(
+        &mut self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        session: &SharedSession,
+        effects: &[PrimPath],
+        now: Time,
+    ) {
+        let Some((stamp, started)) = self.auto_tone.take() else {
+            return;
+        };
+        let effect = &stamp.0;
+        if stamp.1 != now || stamp.2 != cx.stage.revision() || !effects.contains(effect) {
+            return;
+        }
+        let input = {
+            let mut s = session.lock();
+            if s.histogram_stamp.as_ref() == Some(&stamp) {
+                s.histogram
+                    .clone()
+                    .filter(|h| h.effect == *effect && h.time == now)
+            } else if started.elapsed() < std::time::Duration::from_secs(10) {
+                s.histogram_wanted = Some((effect.clone(), ui.ctx().cumulative_frame_nr()));
+                self.auto_tone = Some((stamp, started));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(40));
+                return;
+            } else {
+                None
+            }
+        };
+        let Some(input) = input else {
+            crate::dialogs::alert(
+                cx,
+                "Lumetri",
+                tr("Could not analyze the current frame.").to_owned(),
+            );
+            return;
+        };
+        let Some(values) = bae_effects::lumetri_auto_tone(&input.bins) else {
+            return;
+        };
+        let time = query::to_key_time(cx.stage, effect, now);
+        let edits: Vec<_> = (11..=16).zip(values).map(|(id, v)|
+            json!({"path": effect, "attr": param_attr(id), "time": time, "value": Value::Float(v)})
+        ).collect();
+        cx.invoke_with("attr.set_many", json!({"edits": edits}));
+    }
+
     pub(crate) fn take_drag_scroll(&mut self) -> Option<f32> {
         self.drag_scroll_y.take()
     }
@@ -346,78 +397,6 @@ pub(crate) fn stored_edit(def: &EffectDef, stored: Stored, edit: &Edit) -> Optio
     Some((param_attr(data_id), edit))
 }
 
-/// What an edit of a parameter is where sliders show a group's in Details
-/// ([`bae_effects::GroupSliders`]).
-#[derive(Debug, PartialEq)]
-pub(crate) enum GroupEdit {
-    /// An edit of this parameter.
-    Of(u32),
-    /// These values, in one step.
-    All(Vec<(u32, Value)>),
-}
-
-/// As in AE: the sliders on top edit the selected group in Details, and what
-/// they hold themselves goes there first, so that choosing another group or
-/// setting one of them to 0 loses nothing. `value`: a parameter's; `varies`:
-/// whether it has keyframes or an expression. A group's stay as they are; with
-/// some on a slider itself (AE has none there) so does everything: `None`, the
-/// edit as it is.
-pub(crate) fn group_edit(
-    match_name: &str,
-    id: u32,
-    edit: &Edit,
-    value: &mut dyn FnMut(u32) -> f64,
-    varies: &dyn Fn(u32) -> bool,
-) -> Option<GroupEdit> {
-    use bae_effects::GroupSliders;
-    let sliders = GroupSliders::of(match_name)?;
-    if GroupSliders::SLIDERS.into_iter().any(varies) {
-        return None;
-    }
-    let details = sliders.details(value(GroupSliders::MENU));
-    let held = GroupSliders::SLIDERS.map(&mut *value);
-    let slider = GroupSliders::SLIDERS.iter().position(|s| *s == id);
-    let place = slider.or_else(|| details.iter().position(|d| *d == id));
-    if held == [0.0; 4] {
-        return slider.map(|k| GroupEdit::Of(details[k]));
-    }
-    let Edit::Commit(to) = edit else {
-        return None;
-    };
-    if place.is_none() && id != GroupSliders::MENU {
-        return None;
-    }
-    let mut all: Vec<_> = (details.into_iter().zip(held).enumerate())
-        .filter(|(k, (id, _))| place != Some(*k) && !varies(*id))
-        .map(|(_, (id, v))| (id, Value::Float(v)))
-        .collect();
-    all.extend(GroupSliders::SLIDERS.map(|id| (id, Value::Float(0.0))));
-    all.push((place.map_or(id, |k| details[k]), to.clone()));
-    Some(GroupEdit::All(all))
-}
-
-/// [`group_edit`] of parameter `id` as it is at `now`.
-fn group_edit_at(
-    eval: &mut EvalCache,
-    stage: &bae_model::Stage,
-    effect: &PrimPath,
-    def: &EffectDef,
-    id: u32,
-    edit: &Edit,
-    now: Time,
-) -> Option<GroupEdit> {
-    let mut value = |id| {
-        let v = common::current_value(eval.get(stage), stage, effect, &param_attr(id), now);
-        let v = v.or_else(|| def.param(id)?.default.clone());
-        v.and_then(|v| v.as_f64()).unwrap_or(0.0)
-    };
-    let varies = |id| {
-        let spec = query::attr_spec(stage, effect, &param_attr(id));
-        spec.is_some_and(|s| s.is_animated() || s.expression.is_some())
-    };
-    group_edit(&def.match_name, id, edit, &mut value, &varies)
-}
-
 /// The parameter whose value the row of parameter `id` shows, edits and has its
 /// menu and marks for: its own, or the selected group's in Details.
 pub(crate) fn row_param(
@@ -428,10 +407,20 @@ pub(crate) fn row_param(
     id: u32,
     now: Time,
 ) -> u32 {
-    match group_edit_at(eval, stage, effect, def, id, &Edit::None, now) {
-        Some(GroupEdit::Of(detail)) => detail,
-        _ => id,
+    if bae_effects::GroupSliders::of(&def.match_name).is_none() {
+        return id;
     }
+    let eval = std::cell::RefCell::new(eval);
+    let value = |id| {
+        let mut eval = eval.borrow_mut();
+        let v = common::current_value(eval.get(stage), stage, effect, &param_attr(id), now);
+        v.or_else(|| def.param(id)?.default.clone())?.as_f64()
+    };
+    let varies = |id| {
+        let spec = query::attr_spec(stage, effect, &param_attr(id));
+        spec.is_some_and(|s| s.is_animated() || s.expression.is_some())
+    };
+    bae_effects::shown_by(&def.match_name, id, &value, &varies)
 }
 
 /// Hue/Saturation's Hue, Saturation and Lightness rows are named after the
@@ -778,6 +767,7 @@ pub(crate) fn show(
             }
         }
     }
+    state.finish_auto_tone(ui, cx, session, &effects, now);
     // Below the last effect: empty space deselects effects on click.
     let rest = ui.available_rect_before_wrap();
     let end = ui.allocate_rect(
@@ -847,7 +837,7 @@ fn empty_place(
     if place.clicked() && !ui.input(|i| i.modifiers.shift || i.modifiers.command) {
         session.lock().select_effects(Vec::new());
     }
-    place.context_menu(|ui| {
+    bae_ui::native_menu::context_menu(place, &mut |ui| {
         use bae_ui::native_menu::{Outcome, instead_of_popup};
         let at = crate::timeline::menus::menu_at(ui);
         let lines = || super::native_layer_menu(cx, true);
@@ -1067,7 +1057,9 @@ fn header(
                 || crate::drag_feedback::Ghost::of(&title, count),
                 || drag,
             );
-            title.context_menu(|ui| effect_menu(ui, cx, effect, def, match_name, now));
+            bae_ui::native_menu::context_menu(&title, &mut |ui| {
+                effect_menu(ui, cx, effect, def, match_name, now)
+            });
         }
         // About... is in the effect's context menu.
         if def.is_some() {
@@ -1505,7 +1497,7 @@ fn param_row(
             if bae_ui::clicks::double_clicked(&name) {
                 crate::essential_graphics::reveal(cx, session, effect, &attr);
             }
-            name.context_menu(|ui| {
+            bae_ui::native_menu::context_menu(&name, &mut |ui| {
                 crate::timeline::menus::property_menu(
                     ui,
                     cx,
@@ -1551,12 +1543,36 @@ fn param_row(
         if lumetri && let Some(caption) = super::lumetri_ui::button_caption(param.id) {
             let width =
                 (ui.max_rect().right() - GUTTER - 5.0 - ui.cursor().left()).clamp(60.0, 200.0);
-            // AE's gray pill buttons. Auto Tone is not in BAE yet.
+            // AE's gray pill buttons.
             let button = egui::Button::new(tr(caption))
                 .min_size(vec2(width, ROW_H - 2.0))
                 .fill(egui::Color32::from_gray(88))
                 .corner_radius(ROW_H / 2.0);
-            if ui.add_enabled(param.id != 18, button).clicked() {
+            let busy = state
+                .auto_tone
+                .as_ref()
+                .is_some_and(|(stamp, _)| stamp.0 == *effect);
+            let response = ui.add_enabled(!(disabled || param.id == 18 && busy), button);
+            let clicked = response.clicked();
+            if param.id == 18 {
+                response.on_hover_text(tr(
+                    "Estimated from the current frame. Results may differ from After Effects.",
+                ));
+            }
+            if clicked {
+                if param.id == 18 {
+                    let mut s = session.lock();
+                    s.histogram = None;
+                    s.histogram_stamp = None;
+                    state.auto_tone = Some((
+                        (effect.clone(), now, stage.revision()),
+                        std::time::Instant::now(),
+                    ));
+                    return;
+                }
+                if busy {
+                    state.auto_tone = None;
+                }
                 let time = query::to_key_time(stage, effect, now);
                 let edits: Vec<_> = super::lumetri_ui::reset_targets(param.id)
                     .iter()
@@ -2049,18 +2065,6 @@ fn param_row(
             return;
         }
     }
-    if let Some(GroupEdit::All(values)) =
-        group_edit_at(eval, stage, effect, def, param.id, &edit, now)
-    {
-        session.lock().scrub = None;
-        let time = query::to_key_time(stage, effect, now);
-        let edits: Vec<_> = values
-            .into_iter()
-            .map(|(id, value)| json!({"path": effect, "attr": param_attr(id), "time": time, "value": value}))
-            .collect();
-        cx.invoke_with("attr.set_many", json!({"edits": edits}));
-        return;
-    }
     if let Some((data, edit)) = stored_shown(session, eval, stage, effect, def, param.id, now)
         .and_then(|stored| stored_edit(def, stored, &edit))
     {
@@ -2298,7 +2302,8 @@ fn value_control(
             };
             let chosen = popup_field(ui, id, label, text, &options, current);
             if let Some(slot) = lut {
-                let needs_file = current > 4 || current == 2 && filename.is_none();
+                let needs_file = current > 4 && slot.missing_preset(current)
+                    || current == 2 && filename.is_none();
                 if needs_file {
                     ui.label(tr("Load your own LUT"));
                 }

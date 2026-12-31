@@ -32,6 +32,10 @@ impl Asks {
 /// its pixels until check-in, even when multiple images are held at once.
 pub(crate) struct Session {
     controls: bae_aex_host::ipc::ParamControls,
+    /// Actual, possibly interpolated data before an editor takes control.
+    original: std::collections::BTreeMap<usize, Vec<u8>>,
+    /// The parameters it set through their streams, not in the list it was given.
+    streamed: std::collections::BTreeSet<u32>,
     frames: std::sync::Mutex<Frames>,
     pick: std::sync::Mutex<Pick>,
     /// Where the pointer is.
@@ -43,6 +47,8 @@ impl Session {
     pub(crate) fn new(asks: Asks) -> Self {
         Self {
             controls: Default::default(),
+            original: Default::default(),
+            streamed: Default::default(),
             frames: std::sync::Mutex::new(asks.frames),
             pick: std::sync::Mutex::new(asks.pick),
             pointer: ae::PF_Point { h: 0, v: 0 },
@@ -194,7 +200,24 @@ pub(crate) fn control(call: &mut Call, i: usize) -> Option<&mut ParamUi> {
 /// AEGP writes target the same parameter list as USER_CHANGED_PARAM.
 pub(crate) fn set_stream(call: &mut Call, i: usize, v: &ae::AEGP_StreamVal2) -> Option<()> {
     call.dialog.as_ref()?;
-    let def = call.frame.as_mut()?.defs.get_mut(i)?;
+    let frame = call.frame.as_mut()?;
+    if frame.defs.get(i)?.param_type == ae::PF_Param_ARBITRARY_DATA {
+        // SAFETY: such a parameter's value.
+        if unsafe { v.arbH }.is_null() {
+            return None;
+        }
+        // (A copy: the plug-in may use its own again, or dispose of it.)
+        // SAFETY: such a parameter has a handle, and the module that made the frame outlives it.
+        let copy = unsafe { frame.module.as_ref()?.copy(i, v.arbH.cast())? };
+        frame.arbitrary.push((i, copy));
+        let def = &mut frame.defs[i];
+        def.u.arb_d.value = copy;
+        // SAFETY: after setup the union stores change flags.
+        unsafe { def.uu.change_flags |= ae::PF_ChangeFlag_CHANGED_VALUE as i32 };
+        call.dialog.as_mut()?.streamed.insert(i as u32);
+        return Some(());
+    }
+    let def = frame.defs.get_mut(i)?;
     // SAFETY: the stream's type selects the union member. Interactive
     // selectors use full resolution, as do AEGP points.
     let value = unsafe {
@@ -217,6 +240,9 @@ pub(crate) fn set_stream(call: &mut Call, i: usize, v: &ae::AEGP_StreamVal2) -> 
     set_value(def, &value);
     // SAFETY: after setup the union stores change flags.
     unsafe { def.uu.change_flags |= ae::PF_ChangeFlag_CHANGED_VALUE as i32 };
+    if let Some(session) = &mut call.dialog {
+        session.streamed.insert(i as u32);
+    }
     Some(())
 }
 
@@ -302,9 +328,27 @@ impl Module {
                 ..Default::default()
             });
         }
+        if dialog.action == DialogAction::Files {
+            let said = self
+                .interactive_call(&instance, when, size, &dialog, asks)
+                .and_then(|mut call| {
+                    let said = self.files_needed(&mut call, when);
+                    self.end_frame(&mut call, said)
+                });
+            self.forget(instance);
+            return Ok(DialogResult {
+                message: said?,
+                ..Default::default()
+            });
+        }
+        let first = dialog.action == DialogAction::First;
+        if first && !instance.asks_dialog.get() {
+            self.forget(instance);
+            return Ok(DialogResult::default());
+        }
         // Which controls to show is no change.
-        let watched = dialog.action != DialogAction::Update;
-        let before = watched.then(|| self.flattened(&mut instance));
+        let watched = !matches!(dialog.action, DialogAction::Update | DialogAction::Added);
+        let before = (watched && !first).then(|| self.flattened(&mut instance));
         let mut result = self
             .interactive_call(&instance, when, size, &dialog, asks)
             .and_then(|mut call| {
@@ -315,6 +359,16 @@ impl Module {
         if let (Some(Ok(before)), Ok(result)) = (before, &mut result) {
             let edited = !result.values.is_empty();
             result.kept = self.changed(&mut instance, &before, edited);
+        }
+        match &mut result {
+            Ok(result) if dialog.action == DialogAction::Added => {
+                result.asks_dialog = instance.asks_dialog.get();
+            }
+            Ok(result) if first && !result.refused => {
+                let kept = self.flattened(&mut instance).ok().flatten();
+                result.kept = kept.map(bae_aex_host::ipc::KeptData);
+            }
+            _ => {}
         }
         self.forget(instance);
         result
@@ -366,6 +420,7 @@ impl Module {
         // Interactive selectors carry geometry, not a render buffer.
         frame.input.data = std::ptr::null_mut();
         frame.output.data = std::ptr::null_mut();
+        let mut session = Session::new(asks);
         for (i, def) in frame.defs.iter_mut().enumerate() {
             // The same union holds the disk id during PARAMS_SETUP only.
             def.uu.change_flags = 0;
@@ -375,8 +430,19 @@ impl Module {
             if let Some(u) = dialog.controls.get(&(i as u32)) {
                 restore(def, u, &mut call.strings);
             }
+            if def.param_type == ae::PF_Param_ARBITRARY_DATA
+                && dialog.action.may_take_long()
+                && dialog.action != DialogAction::First
+            {
+                // SAFETY: the plugin owns this arbitrary handle until end_frame.
+                let handle = unsafe { def.u.arb_d.value };
+                if !handle.is_null()
+                    && let Ok(bytes) = self.flatten(i, handle)
+                {
+                    session.original.insert(i, bytes);
+                }
+            }
         }
-        let mut session = Session::new(asks);
         if let DialogAction::Event(event) = dialog.action {
             session.pointer = events::point(event.point);
         }
@@ -419,7 +485,12 @@ impl Module {
             {
                 Some(changed(i))
             }
-            DialogAction::Update | DialogAction::New => None,
+            DialogAction::Update | DialogAction::Added | DialogAction::New => None,
+            DialogAction::First => Some((
+                ae::PF_Cmd_DO_DIALOG,
+                "DO_DIALOG",
+                ae::PF_UserChangedParamExtra { param_index: 0 },
+            )),
             DialogAction::Options if self.caps().has_dialog => Some((
                 ae::PF_Cmd_DO_DIALOG,
                 "DO_DIALOG",
@@ -435,6 +506,7 @@ impl Module {
             .chain([std::ptr::null_mut()])
             .collect();
         let mut result = DialogResult::default();
+        let mut rerender = false;
         if let Some((cmd, name, mut extra)) = command {
             let extra = match cmd {
                 ae::PF_Cmd_DO_DIALOG => std::ptr::null_mut(),
@@ -451,25 +523,87 @@ impl Module {
                 Err(Error::Plugin { code, message, .. })
                     if code == ae::PF_Interrupt_CANCEL as i32 && message.is_empty() =>
                 {
-                    return Ok(DialogResult::default());
+                    return Ok(DialogResult {
+                        refused: action == DialogAction::First,
+                        ..Default::default()
+                    });
+                }
+                Err(Error::Plugin { message, .. }) if action == DialogAction::First => {
+                    return Ok(DialogResult {
+                        refused: true,
+                        message,
+                        is_error: true,
+                        ..Default::default()
+                    });
+                }
+                // (AE shows it, and what the plug-in was at is not done.)
+                Err(Error::Plugin { message, .. }) if !message.is_empty() => {
+                    return Ok(DialogResult {
+                        message,
+                        is_error: true,
+                        ..Default::default()
+                    });
                 }
                 result => result?,
             };
+            rerender = out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0;
             result.message = c_text(&out.return_msg);
+            result.is_error = out.out_flags as u32 & ae::PF_OutFlag_DISPLAY_ERROR_MESSAGE as u32
+                != 0
+                && !result.message.is_empty();
             if !out.sequence_data.is_null() {
                 call.sequence = out.sequence_data;
                 data.sequence_data = out.sequence_data;
             }
         }
         // UPDATE_PARAMS_UI may only update cosmetics. Capture authored data first.
-        result.values = self.edited(call)?;
+        result.values = self.edited(call, rerender)?;
+        if action == DialogAction::First {
+            let streamed = &call.dialog.as_ref().unwrap().streamed;
+            result.values.retain(|(i, _)| streamed.contains(i));
+        }
         self.update_params_ui(&mut data, &mut list)?;
         result.controls = Self::changed_controls(call, &before);
         Ok(result)
     }
 
+    /// The files it needs besides the project's, as it says them (one to a line).
+    fn files_needed(&self, call: &mut Call, when: When) -> Result<String, Error> {
+        let mut data = self.frame_in_data(call, when);
+        let defs = &mut call.frame.as_mut().unwrap().defs;
+        let mut list: Vec<_> = defs
+            .iter_mut()
+            .map(|d| d as *mut _)
+            .chain([std::ptr::null_mut()])
+            .collect();
+        let mut extra = ae::PF_ExtDependenciesExtra {
+            check_type: ae::PF_DepCheckType_ALL_DEPENDENCIES as _,
+            dependencies_strH: std::ptr::null_mut(),
+        };
+        self.run(
+            ae::PF_Cmd_GET_EXTERNAL_DEPENDENCIES as u32,
+            "GET_EXTERNAL_DEPENDENCIES",
+            &mut data,
+            list.as_mut_ptr(),
+            std::ptr::null_mut(),
+            (&raw mut extra).cast(),
+        )?;
+        let handle = extra.dependencies_strH;
+        // SAFETY: none, or a handle of the runner's.
+        let Some(block) = (unsafe { block(handle) }) else {
+            return Ok(String::new());
+        };
+        // (Its end may be missing.)
+        let mut text = block.bytes().to_vec();
+        text.push(0);
+        let said = c_str(text.as_ptr().cast());
+        // SAFETY: made for the host, which has it now.
+        unsafe { host_dispose_handle(handle) };
+        Ok(said)
+    }
+
     /// The values the plug-in changed.
-    pub(super) fn edited(&self, call: &Call) -> Result<Vec<(u32, Value)>, Error> {
+    pub(super) fn edited(&self, call: &Call, rerender: bool) -> Result<Vec<(u32, Value)>, Error> {
         let mut values = Vec::new();
         for (i, def) in call.frame.as_ref().unwrap().defs.iter().enumerate().skip(1) {
             // SAFETY: after setup this union holds the change flags.
@@ -477,6 +611,19 @@ impl Module {
                 && let Some(value) = self.edited_value(i, def)?
             {
                 values.push((i as u32, value));
+            } else if rerender
+                && def.param_type == ae::PF_Param_ARBITRARY_DATA
+                && let Some(old) = call.dialog.as_ref().unwrap().original.get(&i)
+            {
+                // Some editors mutate the handle and only ask for a rerender.
+                // SAFETY: the type selects this member, still live here.
+                let handle = unsafe { def.u.arb_d.value };
+                if !handle.is_null()
+                    && let Ok(bytes) = self.flatten(i, handle)
+                    && bytes != *old
+                {
+                    values.push((i as u32, Value::Bytes(bytes.into())));
+                }
             }
         }
         Ok(values)
@@ -553,7 +700,9 @@ impl Module {
 }
 #[cfg(test)]
 pub(super) mod tests {
+    use super::super::kept::packed;
     use super::*;
+    use bae_aex_host::ipc::Kept;
     use std::sync::atomic::AtomicUsize;
 
     /// The effect `entry` as if it were a plug-in's.
@@ -704,6 +853,92 @@ pub(super) mod tests {
         assert!(only.values.is_empty());
         assert_eq!(hidden(&only), [(3, true)]);
         assert!(ask(DialogAction::Changed(2), 1, Default::default()).is_err());
+    }
+
+    /// An effect that needs its options dialog. What it does there: a slider's worth.
+    unsafe extern "C" fn needs_its_dialog(
+        cmd: ae::PF_Cmd,
+        in_data: *mut ae::PF_InData,
+        out_data: *mut ae::PF_OutData,
+        params: ae::PF_ParamList,
+        _: *mut ae::PF_LayerDef,
+        extra: *mut c_void,
+    ) -> ae::PF_Err {
+        // SAFETY: the host's structs of each command.
+        unsafe {
+            let (i, o) = (&mut *in_data, &mut *out_data);
+            match cmd as u32 {
+                c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                    o.out_flags = ae::PF_OutFlag_I_DO_DIALOG as _;
+                }
+                c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
+                    let mut slider: ae::PF_ParamDef = std::mem::zeroed();
+                    slider.param_type = ae::PF_Param_FLOAT_SLIDER;
+                    i.inter.add_param.unwrap()(i.effect_ref, -1, &mut slider);
+                    o.num_params = 2;
+                }
+                c if c == ae::PF_Cmd_SEQUENCE_SETUP as u32 => {
+                    o.sequence_data = packed(&[1]);
+                    o.out_flags = ae::PF_OutFlag_SEND_DO_DIALOG as _;
+                }
+                c if c == ae::PF_Cmd_SEQUENCE_RESETUP as u32 => {
+                    // (Nobody looks at it here.)
+                    o.out_flags = ae::PF_OutFlag_SEND_DO_DIALOG as _;
+                }
+                c if c == ae::PF_Cmd_GET_EXTERNAL_DEPENDENCIES as u32 => {
+                    let extra = &mut *extra.cast::<ae::PF_ExtDependenciesExtra>();
+                    let all = ae::PF_DepCheckType_ALL_DEPENDENCIES as ae::PF_DepCheckType;
+                    assert_eq!(extra.check_type, all);
+                    extra.dependencies_strH = packed(b"/tables/a.lut\r/b.obj\0");
+                }
+                c if c == ae::PF_Cmd_DO_DIALOG as u32 => {
+                    let slider = &mut **params.add(1);
+                    match slider.u.fs_d.value as i32 {
+                        1 => return ae::PF_Interrupt_CANCEL as _,
+                        2 => {
+                            for (to, from) in o.return_msg.iter_mut().zip(b"no licence") {
+                                *to = *from as _;
+                            }
+                            return ae::PF_Err_INTERNAL_STRUCT_DAMAGED as _;
+                        }
+                        _ => {}
+                    }
+                    block(i.sequence_data).unwrap().bytes_mut()[0] = 2;
+                    slider.u.fs_d.value = 33.0;
+                    slider.uu.change_flags |= ae::PF_ChangeFlag_CHANGED_VALUE as i32;
+                }
+                _ => {}
+            }
+        }
+        0
+    }
+
+    /// Asked in SEQUENCE_SETUP, the dialog comes once, when the effect is added. What it keeps
+    /// is kept, what it sets in the list it got is not, and without it there is no effect
+    /// (AE 26.2.1).
+    #[test]
+    fn a_new_effect_gets_the_dialog_it_asks_for() {
+        let module = set_up("Needs", needs_its_dialog);
+        let ask = |action, value| {
+            module.answer(dialog(action, vec![ParamValue::Float(value)]), Asks::none())
+        };
+        let added = ask(DialogAction::Added, 0.0).unwrap();
+        assert!(added.asks_dialog && !added.refused && added.kept.is_none());
+        assert!(!ask(DialogAction::Update, 0.0).unwrap().asks_dialog);
+        let done = ask(DialogAction::First, 0.0).unwrap();
+        assert!(!done.refused && done.values.is_empty());
+        assert_eq!(done.kept.unwrap().0, [2]);
+        let cancelled = ask(DialogAction::First, 1.0).unwrap();
+        assert!(cancelled.refused && cancelled.message.is_empty() && cancelled.kept.is_none());
+        let failed = ask(DialogAction::First, 2.0).unwrap();
+        assert!(failed.refused && failed.message.contains("no licence"));
+        // Before a project is packed it says which files it needs.
+        let files = ask(DialogAction::Files, 0.0).unwrap();
+        assert_eq!(files.message, "/tables/a.lut\r/b.obj");
+        // One of a project is only unpacked.
+        let mut old = dialog(DialogAction::Added, vec![ParamValue::Float(0.0)]);
+        old.context.kept = Kept::new(vec![7]);
+        assert!(!module.answer(old, Asks::none()).unwrap().asks_dialog);
     }
 
     #[test]

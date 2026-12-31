@@ -1329,6 +1329,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
             ),
             color("premultiply_color", BLACK).fixed(),
             boolean("invert_alpha", false).doc("Interpret Footage: Invert Alpha."),
+            boolean("preserve_rgb", false).doc("Interpret Footage: skip input color conversions."),
             choice("linear_light", "on_32bpc", &["on_32bpc", "off", "on"]).doc(
                 "Interpret Footage: Interpret As Linear Light. On for 32 bpc: files of float pixels (EXR, float TIFF).",
             ),
@@ -1435,9 +1436,9 @@ pub static SCHEMAS: &[PrimSchema] = &[
     },
 ];
 
-/// Text animator attributes of variable font axes: `animator:axis:<tag>`
-/// (`animator:axis:wght`), each an offset in the axis's units (AE's Font
-/// Axis properties, at most 8 axes per layer).
+/// Text animator attributes of variable font axes of BAE up to 0.2.11: `animator:axis:<tag>`
+/// (`animator:axis:wght`), each an offset from where the font is, in the axis's units. After
+/// Effects' are not offsets: what is new is [`crate::font_axis::PREFIX`].
 pub const TEXT_AXIS_PREFIX: &str = "animator:axis:";
 
 /// How a layer turns by itself: what its `auto_orient` says or, without one,

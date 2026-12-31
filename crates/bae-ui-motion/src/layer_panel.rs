@@ -300,6 +300,17 @@ fn with_masks(one: &EvaluatedComp, layer: &bae_anim::EvaluatedLayer) -> Evaluate
     one
 }
 
+/// `layer` as its effects see it, with its masks and its first `effects` effects, alone in a
+/// comp of its size; and where that begins.
+pub(crate) fn whole(
+    comp: &EvaluatedComp,
+    layer: &PrimPath,
+    effects: usize,
+) -> Option<(EvaluatedComp, DVec2)> {
+    let (one, min) = isolated(comp, layer, effects, true)?;
+    Some((with_masks(&one, comp.layer(layer)?), min))
+}
+
 /// Source analysis and mask editing use local bounds. Effect tools see
 /// exactly the canvas their effect reads, even before its first stroke.
 pub(crate) fn isolated(
@@ -393,6 +404,15 @@ impl Panel for LayerPanel {
                 let at = s.time(&info.path) + Time(info.frame_duration().0 * sign);
                 s.stop();
                 s.set_time(&info, at);
+            }
+            return true;
+        }
+        if action.id == crate::masks::ids::CLEAR_MASK {
+            if !bae_ui::read_only::ProjectReadOnly::of(cx.resources) && !self.on_masks(action, cx) {
+                let session = common::session(cx.resources);
+                if let Some(layer) = self.layer(&session) {
+                    crate::masks::clear_whole(cx, &session, &layer);
+                }
             }
             return true;
         }
@@ -761,7 +781,7 @@ impl LayerPanel {
                 let d = DVec2::new(x, y) / f64::from(mag.max(1e-6));
                 self.masks.nudge(cx, &session, comp, view, d)
             }
-            crate::actions::ids::DELETE => {
+            crate::actions::ids::DELETE | crate::masks::ids::CLEAR_MASK => {
                 let info = self.comp(cx.stage, &session);
                 info.is_some_and(|info| self.masks.delete(cx, &session, &info, comp, view))
             }

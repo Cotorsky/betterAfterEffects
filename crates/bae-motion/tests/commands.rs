@@ -84,6 +84,10 @@ impl Fx {
         query::static_value(&self.stage.prim(path).unwrap(), attr)
     }
 
+    fn put(&mut self, path: &PrimPath, attr: &str, value: Value) {
+        self.run("attr.set", json!({"path":path,"attr":attr,"value":value}));
+    }
+
     fn keys(&self, path: &PrimPath, attr: &str) -> Vec<i64> {
         query::attr_spec(&self.stage, path, attr)
             .map(|s| s.keyframes.keys().map(|t| t.0).collect())
@@ -1234,7 +1238,8 @@ fn comp_settings_resize_keeps_layers_in_place_and_undo_restores() {
 }
 
 /// A comp's default camera keeps its zoom when the comp is resized (AE 26.2.1: 1080 across made
-/// 2160 is still seen with 1500), and one with a place of its own its place around the middle.
+/// 2160 is still seen with 1500) and goes as far as the layers do, turned or not: by half the
+/// change from the middle, not at all from the top left, as a script resizes it.
 #[test]
 fn a_resized_comp_keeps_its_default_camera() {
     let mut fx = Fx::new();
@@ -1253,16 +1258,35 @@ fn a_resized_comp_keeps_its_default_camera() {
     assert_eq!(kept(&fx, "position"), None);
     resize(&mut fx, json!({"width": 1000, "pixel_aspect": 2.0}));
     assert_eq!(kept(&fx, "zoom"), of_1920);
+    // (In the middle, where it is by itself.)
+    assert_eq!(kept(&fx, "position"), None);
     let at = |v: [f64; 3]| Some(Value::Vec3(v));
+    let zoom = 1920.0 * 50.0 / 36.0;
+    resize(&mut fx, json!({"width": 1200, "anchor": "top_left"}));
+    assert_eq!(kept(&fx, "position"), at([500.0, 1080.0, -zoom]));
+    assert_eq!(kept(&fx, "point_of_interest"), at([500.0, 1080.0, 0.0]));
     fx.run(
         "attr.set",
-        json!({"path": comp, "attr": "default_camera:position", "value": {"type": "vec3", "value": [500, 1080, -900]}}),
+        json!({"path": comp, "attr": "default_camera:position", "value": {"type": "vec3", "value": [300, 1000, -900]}}),
     );
-    resize(
-        &mut fx,
-        json!({"width": 1200, "height": 2000, "anchor": "top_left"}),
+    resize(&mut fx, json!({"width": 1000, "height": 2000}));
+    assert_eq!(kept(&fx, "position"), at([200.0, 920.0, -900.0]));
+    assert_eq!(
+        kept(&fx, "point_of_interest"),
+        at([400.0, 1000.0, 0.0]),
+        "by half"
     );
-    assert_eq!(kept(&fx, "position"), at([600.0, 1000.0, -900.0]));
+    resize(&mut fx, json!({"width": 700, "anchor": "bottom_right"}));
+    assert_eq!(kept(&fx, "position"), at([-100.0, 920.0, -900.0]));
+    resize(&mut fx, json!({"pixel_aspect": 1.0}));
+    assert_eq!(kept(&fx, "position"), at([-100.0, 920.0, -900.0]));
+    // Cropped, as the layers, too.
+    fx.run(
+        "comp.crop",
+        json!({"comp": comp, "rect": [150, 25, 350, 175]}),
+    );
+    assert_eq!(kept(&fx, "position"), at([-250.0, 895.0, -900.0]));
+    assert_eq!(kept(&fx, "zoom"), of_1920);
 }
 
 #[test]
@@ -2709,6 +2733,44 @@ fn set_expressions_edits_several_properties_in_one_step() {
     );
 }
 
+/// AE 26.2.1: the next number is the one after the highest, whatever was removed or renamed.
+#[test]
+fn text_animators_are_numbered() {
+    use bae_motion::text_animators::{animators_of, shown_name};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let text = fx.layer(&comp, "text", json!({"text": "Hello"}));
+    let add = |fx: &mut Fx| {
+        let params = json!({"layers": [text], "property": "opacity"});
+        fx.run("text.animate", params);
+    };
+    let names = |fx: &Fx| -> Vec<String> {
+        let all = animators_of(&fx.stage, &text);
+        all.iter().map(|a| shown_name(&fx.stage, a)).collect()
+    };
+    let name = |fx: &mut Fx, at: usize, name: &str| {
+        let path = &animators_of(&fx.stage, &text)[at];
+        let value = json!({"type": "string", "value": name});
+        let params = json!({"path": path, "attr": "name", "value": value});
+        fx.run("attr.set", params);
+    };
+    for _ in 0..3 {
+        add(&mut fx);
+    }
+    assert_eq!(names(&fx), ["Animator 1", "Animator 2", "Animator 3"]);
+    let first = animators_of(&fx.stage, &text).remove(0);
+    fx.run("prim.delete", json!({"path": first}));
+    add(&mut fx);
+    assert_eq!(names(&fx), ["Animator 2", "Animator 3", "Animator 4"]);
+    name(&mut fx, 2, "Mine");
+    // As the window made them before: they go by their place.
+    name(&mut fx, 0, "");
+    name(&mut fx, 1, "");
+    assert_eq!(names(&fx), ["Animator 1", "Animator 2", "Mine"]);
+    add(&mut fx);
+    assert_eq!(names(&fx)[3], "Animator 3");
+}
+
 #[test]
 fn text_animators_animate_add_selector_and_remove() {
     use bae_motion::text_animators::{animators_of, selectors_of};
@@ -2778,19 +2840,71 @@ fn text_animators_animate_add_selector_and_remove() {
     );
 }
 
+/// The tests' variable font: Weight 400 to 700 (`-Regular`, `-Bold`) and eight other axes.
+fn with_variable_font() {
+    let data = include_bytes!("../../bae-text/tests/fonts/axes.ttf").to_vec();
+    let fonts = bae_text::system_fonts();
+    let mut fonts = fonts.lock();
+    let fonts = fonts.get_or_insert_with(bae_text::FontSystem::new);
+    fonts.register_font_data(data);
+}
+
+/// Text in `font`.
+fn text_in(fx: &mut Fx, layer: &PrimPath, font: &str) {
+    let doc = bae_model::TextDocument::new("Hello", font, 60.0);
+    let value = serde_json::to_value(Value::TextDocument(Box::new(doc))).unwrap();
+    fx.run(
+        "attr.set",
+        json!({"path": layer, "attr": "text:source", "value": value}),
+    );
+}
+
+/// Animate Text > Variable Font Axes, as After Effects 26.2.1 has them: a new one is where the font is,
+/// and its number stops at the ends the font had then, however it is set.
 #[test]
 fn text_animators_animate_font_axes_up_to_eight_per_layer() {
     use bae_motion::text_animators::animators_of;
+    with_variable_font();
     let mut fx = Fx::new();
     let comp = fx.comp();
     let text = fx.layer(&comp, "text", json!({"text": "Hello"}));
-    // Animate Text > Variable Font Axes > Weight: Font Axis wght at 0.
-    let out = fx.run(
-        "text.animate",
-        json!({"layers": [text], "property": "font_axes", "axes": ["wght"]}),
-    );
+    // Its font has none, or no such: nothing is made.
+    text_in(&mut fx, &text, "BAEFixtureNone-Regular");
+    let weight = json!({"layers": [text], "property": "font_axes", "axes": ["wght"]});
+    assert!(fx.try_run("text.animate", weight.clone()).is_err());
+    text_in(&mut fx, &text, "BAEFixtureAxes-Bold");
+    let slab = json!({"layers": [text], "property": "font_axes", "axes": ["wght", "SRIF"]});
+    assert!(fx.try_run("text.animate", slab).is_err());
+    assert!(animators_of(&fx.stage, &text).is_empty());
+
+    let out = fx.run("text.animate", weight);
     let a = p(out["animators"][0].as_str().unwrap());
-    assert_eq!(fx.value(&a, "animator:axis:wght"), Some(Value::Float(0.0)));
+    const WEIGHT: &str = "animator:font_axis:wght";
+    assert_eq!(fx.value(&a, WEIGHT), Some(Value::Float(700.0)));
+    let axis = |fx: &Fx, a: &PrimPath, tag: &str| {
+        let said = fx.value(a, &format!("font_axis_of:{tag}"));
+        bae_model::font_axis::Axis::read(&said.unwrap()).unwrap()
+    };
+    let said = axis(&fx, &a, "wght");
+    assert_eq!((said.min, said.max, said.slot), (400.0, 700.0, 1));
+    assert_eq!(said.name, "Weight");
+    // The numbers stop there, also with keyframes and expressions, and with another font.
+    let set = |fx: &mut Fx, value: f64| {
+        fx.run(
+            "attr.set",
+            json!({"path": a, "attr": WEIGHT, "value": {"type": "float", "value": value}}),
+        );
+        fx.value(&a, WEIGHT)
+    };
+    assert_eq!(set(&mut fx, 1200.0), Some(Value::Float(700.0)));
+    text_in(&mut fx, &text, "BAEFixtureNone-Regular");
+    assert_eq!(set(&mut fx, -50.0), Some(Value::Float(400.0)));
+    assert_eq!(
+        bae_anim::value_range(&fx.stage.prim(&a).unwrap(), WEIGHT),
+        Some((400.0, 700.0))
+    );
+    text_in(&mut fx, &text, "BAEFixtureAxes-Regular");
+
     // Line Anchor comes in at 50 % (AE).
     fx.run(
         "text.animate",
@@ -2819,7 +2933,11 @@ fn text_animators_animate_font_axes_up_to_eight_per_layer() {
         "text.animate",
         json!({"layers": [text], "property": "font_axes", "axes": seven}),
     );
-    assert_eq!(animators_of(&fx.stage, &text).len(), 2);
+    let all = animators_of(&fx.stage, &text);
+    assert_eq!(all.len(), 2);
+    assert_eq!(axis(&fx, &all[1], "GRAD").name, "Grade");
+    let places: Vec<u8> = seven.map(|tag| axis(&fx, &all[1], tag).slot).into();
+    assert_eq!(places, [1, 2, 3, 4, 5, 6, 7, 8]);
     for target in [json!({"layers": [text]}), json!({"animator": a})] {
         let mut params = target.clone();
         params["property"] = json!("font_axes");
@@ -2997,6 +3115,50 @@ fn interpret_footage_sets_alpha_rate_aspect_and_loop() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Add Text Selector on a layer (AE 26.2.1): an animator of its own with only that selector,
+/// whatever other animators the text has.
+#[test]
+fn a_selector_comes_in_an_animator_of_its_own() {
+    use bae_motion::text_animators::{animators_of, selector_kind, selectors_of};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let text = fx.layer(&comp, "text", json!({}));
+    fx.run(
+        "text.animate",
+        json!({"layers": [text], "property": "position"}),
+    );
+    for (n, kind) in ["wiggly", "expression", "range"].into_iter().enumerate() {
+        fx.run(
+            "text.add_selector",
+            json!({"layers": [text], "selector": kind}),
+        );
+        let all = animators_of(&fx.stage, &text);
+        assert_eq!(all.len(), n + 2);
+        let selectors = selectors_of(&fx.stage, all.last().unwrap());
+        let kinds: Vec<String> = (selectors.iter())
+            .map(|s| selector_kind(&fx.stage, s))
+            .collect();
+        assert_eq!(kinds, [kind]);
+    }
+    assert!(
+        fx.try_run("text.add_selector", json!({"selector": "range"}))
+            .is_err()
+    );
+}
+
+/// Between two keyframes that are on no frame, Exponential Scale goes in half frames from the
+/// first one on (AE 26.2.1).
+#[test]
+fn exponential_scale_goes_in_half_frames() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let layer = fx.layer(&comp, "solid", json!({}));
+    let half = SEC / 60;
+    let (from, to) = (Time(half / 2), Time(half / 2 + 3 * half + 1));
+    let times = bae_motion::keys::exponential_times(&fx.stage, &layer, from, to);
+    assert_eq!(times, [1, 2, 3].map(|n| Time(half / 2 + n * half)));
+}
+
 #[test]
 fn exponential_scale_and_sequence_layers() {
     let mut fx = Fx::new();
@@ -3016,13 +3178,13 @@ fn exponential_scale_and_sequence_layers() {
         "attr.set_at",
         json!({"path": a, "attr": scale, "time": SEC, "value": vec3(400.0)}),
     );
-    // Exponential Scale: a key per frame, 100 → 400 doubling each half.
+    // Exponential Scale: a key every half frame (AE), 100 → 400 doubling each half.
     let out = fx.run(
         "key.exponential_scale",
         json!({"keys": [key(&a, scale, SEC), key(&a, scale, 0)]}),
     );
-    assert_eq!(out["keys"].as_array().unwrap().len(), 31);
-    assert_eq!(fx.keys(&a, scale).len(), 31);
+    assert_eq!(out["keys"].as_array().unwrap().len(), 61);
+    assert_eq!(fx.keys(&a, scale).len(), 61);
     let spec = query::attr_spec(&fx.stage, &a, scale).unwrap();
     let Value::Vec3(mid) = spec.keyframes[&Time(SEC / 2)].value else {
         panic!("vec3 scale");
@@ -3991,6 +4153,51 @@ fn import_replace_usage_swaps_every_user_in_one_step() {
     );
 }
 
+/// Alt/Option-drag of a project item onto another one (AE 26.2.1): every layer of that shows the
+/// dragged one, in every comp and locked ones too; a layer named after its source takes the new
+/// name; both items stay. One undo step.
+#[test]
+fn replace_usage_shows_the_other_item_in_every_layer() {
+    let mut fx = Fx::new();
+    let (b, c) = (fx.comp(), fx.comp());
+    let plate = |fx: &mut Fx, name: &str| {
+        let solid = json!({"kind": "solid", "name": name, "width": 8, "height": 8});
+        p(fx.run("item.new", solid)["item"].as_str().unwrap())
+    };
+    let (old, new) = (plate(&mut fx, "Old"), plate(&mut fx, "New"));
+    let named = fx.layer(&b, "solid", json!({"source": old, "name": "Mine"}));
+    let plain = fx.layer(&c, "solid", json!({"source": old}));
+    let lock = json!({"path": plain, "attr": "locked", "value": {"type": "bool", "value": true}});
+    fx.run("attr.set", lock);
+    let source = |fx: &Fx, l: &PrimPath| {
+        let value = fx.value(l, "source");
+        value.as_ref().and_then(Value::as_prim_ref).cloned()
+    };
+    let out = fx.run("item.replace_usage", json!({"item": old, "source": new}));
+    assert_eq!(out["paths"].as_array().unwrap().len(), 2);
+    for l in [&named, &plain] {
+        assert_eq!(source(&fx, l), Some(new.clone()));
+    }
+    let name = |fx: &Fx, l: &PrimPath| query::display_name_of(&fx.stage, l);
+    assert_eq!([name(&fx, &named), name(&fx, &plain)], ["Mine", "New"]);
+    assert!(fx.stage.has_prim(&old) && fx.stage.has_prim(&new));
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(source(&fx, &named), Some(old.clone()));
+    assert_eq!([name(&fx, &named), name(&fx, &plain)], ["Mine", "Old"]);
+    // A comp takes the place of footage, footage not that of a comp.
+    let a = fx.comp();
+    fx.run("item.replace_usage", json!({"item": old, "source": a}));
+    assert_eq!(source(&fx, &named), Some(a.clone()));
+    assert_eq!(
+        query::layer_kind(&fx.stage, &named).as_deref(),
+        Some("pre_comp")
+    );
+    assert!(
+        fx.try_run("item.replace_usage", json!({"item": a, "source": old}))
+            .is_err()
+    );
+}
+
 /// Enter in the Timeline: the expressions that name the layer get its new name in the same step,
 /// so one undo takes both back (AE 26.2.1). So they do when a text layer's text is another.
 #[test]
@@ -4135,6 +4342,48 @@ fn a_path_parameter_starts_on_the_layers_mask() {
     let value = |id| fx.value(&effect, &bae_model::effect::param_attr(id));
     assert_eq!(value(1), Some(Value::PrimRef(mask)));
     assert_eq!((value(2), value(3), value(4)), (None, None, None));
+}
+
+/// AE 26.2's Quick Apply with no layer to go on: the effect is on a new comp-size solid, or on an
+/// adjustment layer at the given place, in one step.
+#[test]
+fn an_effect_with_no_layer_goes_on_a_new_one() {
+    let mut fx = Fx::new();
+    let defs = std::sync::Arc::new(bae_app::Registry::<bae_model::EffectDef>::new());
+    let def = bae_model::EffectDef {
+        match_name: "Glow".into(),
+        name: "Glow".into(),
+        category: String::new(),
+        plugin: None,
+        params: Vec::new(),
+        thread_safe: true,
+        gpu: false,
+    };
+    let owner = bae_app::Owner::plugin("test");
+    defs.register(owner, "glow".to_owned(), def).unwrap();
+    bae_motion::effect::register_effect_commands(&mut fx.reg, defs);
+    let comp = fx.comp();
+    let old = fx.layer(&comp, "solid", json!({}));
+    let layers = |fx: &Fx| bae_motion::query::comp_layers(&fx.stage, &comp);
+    let kind = |fx: &Fx, l: &PrimPath| bae_motion::query::layer_kind(&fx.stage, l).unwrap();
+    let new = json!({"comp": comp, "name": "Glow"});
+    fx.run(
+        "effect.apply",
+        json!({"match_name": "Glow", "new_layer": new}),
+    );
+    let now = layers(&fx);
+    assert_eq!((now.len(), &now[1]), (2, &old));
+    assert_eq!(kind(&fx, &now[0]), "solid");
+    assert_eq!(bae_motion::effect::effects_of(&fx.stage, &now[0]).len(), 1);
+    let new = json!({"comp": comp, "name": "Glow", "adjustment": true, "index": 1});
+    fx.run(
+        "effect.apply",
+        json!({"match_name": "Glow", "new_layer": new}),
+    );
+    let now = layers(&fx);
+    assert_eq!((now.len(), &now[2]), (3, &old));
+    assert_eq!(kind(&fx, &now[1]), "adjustment");
+    assert_eq!(bae_motion::effect::effects_of(&fx.stage, &now[1]).len(), 1);
 }
 
 /// An AE preset's effect the app does not define (a pseudo effect carrying
@@ -5210,6 +5459,57 @@ fn keylights_balance_follows_its_screen_colour() {
     assert_eq!(balance(&fx, &keylight), Some(Value::Float(50.)));
 }
 
+/// The channels of Levels when a command sets the menu, by whomever (AE 26.2.1): each keeps its
+/// own numbers, and one undo takes back all that came along.
+#[test]
+fn a_channel_of_levels_keeps_its_numbers() {
+    let mut fx = Fx::new();
+    let defs = std::sync::Arc::new(bae_app::Registry::<bae_model::EffectDef>::new());
+    let def = bae_model::EffectDef {
+        match_name: "ADBE Easy Levels2".into(),
+        name: "Levels".into(),
+        category: String::new(),
+        plugin: None,
+        params: Vec::new(),
+        thread_safe: true,
+        gpu: false,
+    };
+    let owner = bae_app::Owner::plugin("test");
+    defs.register(owner, "levels", def).unwrap();
+    bae_motion::effect::register_effect_commands(&mut fx.reg, defs);
+    let comp = fx.comp();
+    let layer = fx.layer(&comp, "solid", json!({}));
+    let start = json!({"param:0001": Value::Float(1.), "param:0003": Value::Float(0.)});
+    let preset = json!([{"match_name": "ADBE Easy Levels2", "values": start}]);
+    let out = fx.run(
+        "effect.apply_preset",
+        json!({"layers": [layer], "time": 0, "effects": preset}),
+    );
+    let levels = p(out["effects"][0].as_str().unwrap());
+    for command in ["attr.set_at", "attr.set"] {
+        let set = |fx: &mut Fx, id: u32, v: f64| {
+            let mut edit =
+                json!({"path": levels, "attr": format!("param:{id:04}"), "value": Value::Float(v)});
+            if command == "attr.set_at" {
+                edit["time"] = json!(0);
+            }
+            fx.run(command, edit);
+        };
+        let black = |fx: &Fx| fx.value(&levels, "param:0003").and_then(|v| v.as_f64());
+        set(&mut fx, 3, 0.2);
+        set(&mut fx, 1, 2.);
+        assert_eq!(black(&fx), Some(0.), "{command}");
+        set(&mut fx, 3, 0.1);
+        set(&mut fx, 1, 1.);
+        assert_eq!(black(&fx), Some(0.2), "{command}");
+        fx.stage.undo(&fx.author).unwrap();
+        assert_eq!(black(&fx), Some(0.1), "{command}");
+        // (As it was, for the other command.)
+        set(&mut fx, 3, 0.);
+        set(&mut fx, 1, 1.);
+    }
+}
+
 /// What a plug-in keeps besides its parameters (`state`) goes wherever its
 /// effect goes: a copy, another layer, both halves of a split layer, a preset,
 /// a saved project. Undo brings it back.
@@ -5685,4 +5985,514 @@ fn a_keyframe_beside_the_frame_is_the_one_a_value_edit_changes() {
             }
         }
     }
+}
+
+#[test]
+fn unprecompose_only_replaces_the_selected_instance() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    let inner = fx.layer(&source, "solid", json!({"name":"Blue"}));
+    let other = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    let params = json!({"layers":[instance],"cleanup":[source]});
+    fx.run("layer.unprecompose", params);
+    let after = query::comp_layers(&fx.stage, &parent);
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[1], other);
+    assert_eq!(query::display_name_of(&fx.stage, &after[0]), "Blue");
+    assert_eq!(query::comp_layers(&fx.stage, &source), [inner]);
+    assert_eq!(query::precomp_source(&fx.stage, &other), Some(source));
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(query::comp_layers(&fx.stage, &parent), [instance, other]);
+}
+
+#[test]
+fn unprecompose_carries_animated_transforms_and_reconnects_parent_links() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    let base = fx.layer(&source, "null", json!({"position":[0.,0.]}));
+    let inner = fx.layer(&source, "solid", json!({}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    let other = fx.layer(&parent, "solid", json!({}));
+    for (layer, target) in [(&inner, &base), (&other, &instance)] {
+        fx.run(
+            "attr.set",
+            json!({"path":layer,"attr":"parent","value":Value::PrimRef(target.clone())}),
+        );
+    }
+    for (attr, value) in [
+        ("transform:scale", Value::Vec3([70., 80., 100.])),
+        ("transform:rotation", Value::Float(45.)),
+    ] {
+        fx.run(
+            "attr.set",
+            json!({"path":instance,"attr":attr,"value":value}),
+        );
+    }
+    let position = "transform:position";
+    fx.run(
+        "attr.set_animated",
+        json!({"path":instance,"attr":position,"animated":true,"time":0}),
+    );
+    fx.run(
+        "attr.set_at",
+        json!({"path":instance,"attr":position,"value":Value::Vec3([430.,600.,0.]),"time":SEC}),
+    );
+    let sample = |stage: &Stage| {
+        (0..=30)
+            .map(|i| {
+                let comp = bae_anim::evaluate_comp(stage, &parent, Time(i * SEC / 30)).unwrap();
+                comp.layer(&other).unwrap().world_matrix
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = sample(&fx.stage);
+    let out = fx.run("layer.unprecompose", json!({"layers":[instance]}));
+    let carrier = fx
+        .value(&other, "parent")
+        .unwrap()
+        .as_prim_ref()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        query::layer_kind(&fx.stage, &carrier).as_deref(),
+        Some("null")
+    );
+    assert_eq!(fx.keys(&carrier, position), [0, SEC]);
+    let first = p(out["paths"][0].as_str().unwrap());
+    let second = p(out["paths"][1].as_str().unwrap());
+    assert_eq!(
+        fx.value(&first, "parent"),
+        Some(Value::PrimRef(second.clone()))
+    );
+    assert_eq!(fx.value(&second, "parent"), Some(Value::PrimRef(carrier)));
+    assert_eq!(sample(&fx.stage), before);
+}
+
+#[test]
+fn unprecompose_clips_and_retimes_without_moving_local_keys() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    let inner = fx.layer(&source, "solid", json!({"size":[120,80]}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    for (path, attr, value) in [
+        (&inner, "start_time", Value::Time(Time(SEC))),
+        (&inner, "in_point", Value::Time(Time(SEC))),
+        (&inner, "out_point", Value::Time(Time(5 * SEC))),
+        (&inner, "stretch", Value::Float(50.)),
+        (&instance, "start_time", Value::Time(Time(2 * SEC))),
+        (&instance, "in_point", Value::Time(Time(5 * SEC))),
+        (&instance, "out_point", Value::Time(Time(9 * SEC))),
+        (&instance, "stretch", Value::Float(200.)),
+    ] {
+        fx.run("attr.set", json!({"path":path,"attr":attr,"value":value}));
+    }
+    let attr = "transform:rotation";
+    fx.run(
+        "attr.set_animated",
+        json!({"path":inner,"attr":attr,"animated":true,"time":0}),
+    );
+    fx.run(
+        "attr.set_at",
+        json!({"path":inner,"attr":attr,"value":Value::Float(33.),"time":SEC}),
+    );
+    let out = fx.run("layer.unprecompose", json!({"layers":[instance]}));
+    let copy = p(out["paths"][0].as_str().unwrap());
+    let t = query::layer_timing(&fx.stage, &copy);
+    assert_eq!(
+        (t.start_time, t.in_point, t.out_point),
+        (Time(4 * SEC), Time(5 * SEC), Time(9 * SEC))
+    );
+    assert_eq!(t.stretch_percent(), 100.);
+    assert_eq!(fx.keys(&copy, attr), fx.keys(&inner, attr));
+}
+
+#[test]
+fn unprecompose_diagnoses_the_entire_selection_before_any_edit() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    let card = fx.layer(&source, "solid", json!({}));
+    fx.layer(&source, "solid", json!({}));
+    let clean = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    let bad = fx.layer(
+        &parent,
+        "pre_comp",
+        json!({"source":source,"name":"Problem"}),
+    );
+    let stack = query::comp_layers(&fx.stage, &parent);
+    fx.run(
+        "essential.add",
+        json!({"path":card,"attr":"transform:opacity"}),
+    );
+    let attr = bae_model::essential::properties(&fx.stage, &source)[0].override_attr();
+    fx.run(
+        "attr.set_at",
+        json!({"path":bad,"attr":attr,"time":0,"value":Value::Float(25.)}),
+    );
+    for (attr, value) in [
+        ("audio:levels", Value::Vec2([-2., -2.])),
+        ("time_remap_enabled", Value::Bool(true)),
+        ("three_d", Value::Bool(true)),
+        ("motion_blur", Value::Bool(true)),
+        ("transform:opacity", Value::Float(75.)),
+        ("track_matte", Value::Enum("alpha".into())),
+        ("blend_mode", Value::Enum("multiply".into())),
+    ] {
+        fx.run("attr.set", json!({"path":bad,"attr":attr,"value":value}));
+    }
+    fx.run(
+        "mask.create",
+        json!({"layer":bad,"kind":"rect","position":[60.,60.],"size":[70.,80.]}),
+    );
+    fx.run(
+        "layer.styles",
+        json!({"layers":[bad],"operation":"add","style":"frameFX"}),
+    );
+    let effects = bad.child("effects").unwrap();
+    if !fx.stage.has_prim(&effects) {
+        fx.run("prim.create", json!({"path":effects,"prim_type":"Folder"}));
+    }
+    fx.run(
+        "prim.create",
+        json!({"path":effects.child("fx").unwrap(),"prim_type":"Effect"}),
+    );
+    let before = fx.stage.revision();
+    let error = fx
+        .try_run("layer.unprecompose", json!({"layers":[clean,bad]}))
+        .unwrap_err();
+    for reason in [
+        "Problem",
+        "Audio levels",
+        "Essential Properties",
+        "Time remapping",
+        "3D",
+        "opacity",
+        "track matte",
+        "Blending",
+        "Masks",
+        "Effects",
+        "styles",
+    ] {
+        assert!(error.contains(reason), "missing {reason} in {error}");
+    }
+    assert_eq!(query::comp_layers(&fx.stage, &parent), stack);
+    assert_eq!(fx.stage.revision(), before);
+}
+
+#[test]
+fn unprecompose_keeps_stack_order_and_is_one_undo_for_several_instances() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    fx.layer(&source, "solid", json!({"name":"Bottom"}));
+    fx.layer(&source, "solid", json!({"name":"Top"}));
+    let lower = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    let spacer = fx.layer(&parent, "shape", json!({}));
+    let upper = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    fx.run("layer.unprecompose", json!({"layers":[lower,upper]}));
+    let after = query::comp_layers(&fx.stage, &parent);
+    assert_eq!(after.len(), 5);
+    assert_eq!(after[2], spacer);
+    for (i, prefix) in [(0, "Top"), (1, "Bottom"), (3, "Top"), (4, "Bottom")] {
+        assert!(query::display_name_of(&fx.stage, &after[i]).starts_with(prefix));
+    }
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(
+        query::comp_layers(&fx.stage, &parent),
+        [upper, spacer, lower]
+    );
+    fx.stage.redo(&fx.author).unwrap();
+    assert_eq!(query::comp_layers(&fx.stage, &parent), after);
+}
+
+#[test]
+fn unprecompose_does_not_reverse_half_open_visibility_ranges() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    let card = fx.layer(&source, "solid", json!({}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    for (path, attr, value) in [
+        (&card, "out_point", Value::Time(Time(SEC))),
+        (&instance, "start_time", Value::Time(Time(2 * SEC))),
+        (&instance, "stretch", Value::Float(-100.)),
+    ] {
+        fx.run("attr.set", json!({"path":path,"attr":attr,"value":value}));
+    }
+    let before = fx.stage.revision();
+    let error = fx
+        .try_run("layer.unprecompose", json!({"layers":[instance]}))
+        .unwrap_err();
+    assert!(error.contains("Reversed"), "{error}");
+    assert_eq!(fx.stage.revision(), before);
+}
+
+#[test]
+#[ignore = "timing expansion and undo on generated layer stacks"]
+fn unprecompose_sample() {
+    use std::time::Instant;
+
+    for count in [1, 100, 500] {
+        let mut fx = Fx::new();
+        let (parent, source) = (fx.comp(), fx.comp());
+        for i in 0..count {
+            fx.layer(&source, "shape", json!({"name":format!("Shape {i}")}));
+        }
+        let other = fx.layer(&parent, "pre_comp", json!({"source":source}));
+        let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+        let start = Instant::now();
+        let problems =
+            bae_motion::unprecompose::problems(&fx.stage, std::slice::from_ref(&instance));
+        let check = start.elapsed();
+        assert!(problems.is_empty(), "{problems:?}");
+        let start = Instant::now();
+        let out = fx.run("layer.unprecompose", json!({"layers":[instance]}));
+        let expand = start.elapsed();
+        assert_eq!(out["paths"].as_array().unwrap().len(), count);
+        assert_eq!(query::comp_layers(&fx.stage, &parent).len(), count + 1);
+        let start = Instant::now();
+        fx.stage.undo(&fx.author).unwrap();
+        let undo = start.elapsed();
+        assert_eq!(query::comp_layers(&fx.stage, &parent), [instance, other]);
+        println!(
+            "unprecompose {count} layers: preflight {check:?}, command {expand:?}, undo {undo:?}"
+        );
+    }
+}
+
+#[test]
+fn unprecompose_reports_external_mattes_and_expressions_without_dangling_links() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    fx.layer(&source, "shape", json!({}));
+    let consumer = fx.layer(&parent, "shape", json!({"name":"Consumer"}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"name":"Shot","source":source}));
+    fx.run(
+        "layer.set_track_matte",
+        json!({"layers":[consumer],"matte":"alpha","source":instance}),
+    );
+    fx.run(
+        "attr.set_expression",
+        json!({"path":consumer,"attr":"transform:opacity","source":r#"thisComp.layer ("Shot").transform.opacity"#}),
+    );
+    let before = fx.stage.revision();
+    let error = fx
+        .try_run(
+            "layer.unprecompose",
+            json!({"layers":[instance],"allow_changes":true}),
+        )
+        .unwrap_err();
+    for reason in ["Consumer", "as a track matte", "expression"] {
+        assert!(error.contains(reason), "{error}");
+    }
+    assert_eq!(fx.stage.revision(), before);
+    assert_eq!(
+        fx.value(&consumer, "track_matte_layer"),
+        Some(Value::PrimRef(instance))
+    );
+}
+
+#[test]
+fn expand_change_local_wiggle_is_copied_without_confirmation() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    let card = fx.layer(&source, "shape", json!({}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    let attr = "transform:opacity";
+    let expr = "wiggle(2, 5) + value * 0 // thisComp.layer(1), time, index";
+    fx.run(
+        "attr.set_expression",
+        json!({"path":card,"attr":attr,"source":expr}),
+    );
+    let out = fx.run("layer.unprecompose", json!({"layers":[instance]}));
+    let copy = p(out["paths"][0].as_str().unwrap());
+    let spec = query::attr_spec(&fx.stage, &copy, attr).unwrap();
+    assert_eq!(spec.expression.as_ref().unwrap().source, expr);
+}
+
+#[test]
+fn expand_change_reports_clipped_backdrop_and_different_comps() {
+    let mut fx = Fx::new();
+    let parent = fx.comp();
+    let made = fx.run(
+        "comp.create",
+        json!({"width":640,"height":360,"pixel_aspect":1.5,"fps":24}),
+    );
+    let source = p(made["path"].as_str().unwrap());
+    fx.layer(
+        &source,
+        "solid",
+        json!({"name":"Backdrop","size":[800,400]}),
+    );
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    let err = fx
+        .try_run("layer.unprecompose", json!({"layers":[instance]}))
+        .unwrap_err();
+    for label in [
+        "Backdrop",
+        "outside",
+        "dimensions",
+        "pixel aspect",
+        "frame rates",
+    ] {
+        assert!(err.contains(label), "{err}");
+    }
+    fx.run(
+        "attr.set",
+        json!({"path":instance,"attr":"collapse_transformation","value":Value::Bool(true)}),
+    );
+    let err = fx
+        .try_run("layer.unprecompose", json!({"layers":[instance]}))
+        .unwrap_err();
+    assert!(!err.contains("outside"), "{err}");
+}
+
+#[test]
+fn expand_change_identifies_expression_properties_and_retiming() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    let card = fx.layer(&source, "shape", json!({"name":"Clock"}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    let attr = "transform:opacity";
+    fx.run(
+        "attr.set_expression",
+        json!({"path":card,"attr":attr,"source":"time * 5 + value"}),
+    );
+    assert!(
+        bae_motion::unprecompose::problems(&fx.stage, std::slice::from_ref(&instance)).is_empty()
+    );
+    fx.run(
+        "attr.set",
+        json!({"path":instance,"attr":"start_time","value":Value::Time(Time(SEC))}),
+    );
+    let err = fx
+        .try_run("layer.unprecompose", json!({"layers":[instance]}))
+        .unwrap_err();
+    assert!(err.contains("Clock") && err.contains(attr), "{err}");
+    fx.run(
+        "attr.set_expression",
+        json!({"path":card,"attr":attr,"source":"index * 5"}),
+    );
+    fx.run(
+        "layer.unprecompose",
+        json!({"layers":[instance],"allow_changes":true}),
+    );
+}
+
+fn expansion_lookup(expression: &str) -> Vec<bae_motion::unprecompose::Problem> {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    fx.layer(&source, "shape", json!({}));
+    let control = fx.layer(&parent, "shape", json!({"name":"Control"}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source,"name":"Shot"}));
+    fx.run(
+        "attr.set_expression",
+        json!({"path":control,"attr":"transform:opacity","source":expression}),
+    );
+    bae_motion::unprecompose::problems(&fx.stage, &[instance])
+}
+
+#[test]
+fn expansion_lookup_unrelated_literal_name() {
+    assert!(expansion_lookup(r#"thisComp.layer("Control").effect("Shot")(1)"#).is_empty());
+}
+
+#[test]
+fn expansion_lookup_selected_name() {
+    let p = expansion_lookup("thisComp.layer /* comment */ ('Shot').opacity");
+    assert!(p[0].blocking && p[0].reason.contains("expression references"));
+}
+
+#[test]
+fn expansion_lookup_selected_index() {
+    let p = expansion_lookup("thisComp.layer(1).opacity");
+    assert!(p[0].blocking && p[0].reason.contains("expression references"));
+}
+
+#[test]
+fn expansion_lookup_other_index() {
+    let p = expansion_lookup("thisComp.layer(2).opacity");
+    assert!(!p[0].blocking && p[0].reason.contains("number"));
+}
+
+#[test]
+fn expansion_lookup_computed_index() {
+    let p = expansion_lookup("thisComp.layer(1 + index).opacity");
+    assert!(!p[0].blocking && p[0].reason.contains("number"));
+}
+
+fn simple_shot() -> (Fx, PrimPath, PrimPath, PrimPath, PrimPath) {
+    let mut f = Fx::new();
+    let (parent, source) = (f.comp(), f.comp());
+    let card = f.layer(&source, "shape", json!({}));
+    let shot = f.layer(&parent, "pre_comp", json!({"source":source,"name":"Shot"}));
+    (f, parent, source, card, shot)
+}
+
+#[test]
+fn unprecompose_inherits_switches_without_a_carrier() {
+    let (mut f, comp, _, _, shot) = simple_shot();
+    let flags = "solo motion_blur guide shy enabled audio_enabled".split_whitespace();
+    let expected = |attr: &str| Value::Bool(!attr.ends_with("enabled"));
+    for attr in flags.clone() {
+        f.put(&shot, attr, expected(attr));
+    }
+    f.run("layer.unprecompose", json!({"layers":[shot]}));
+    let layers = query::comp_layers(&f.stage, &comp);
+    assert_eq!(layers.len(), 1);
+    for attr in flags {
+        assert_eq!(f.value(&layers[0], attr), Some(expected(attr)));
+    }
+}
+
+#[test]
+fn unprecompose_green_carrier_holds_markers_and_orientation() {
+    let (mut f, comp, _, _, shot) = simple_shot();
+    let orient = Value::Enum("along_path".into());
+    f.run("marker.add", json!({"owner":shot,"time":SEC}));
+    f.put(&shot, "auto_orient", orient.clone());
+    f.run("layer.unprecompose", json!({"layers":[shot]}));
+    let null = &query::comp_layers(&f.stage, &comp)[0];
+    let name = query::display_name_of(&f.stage, null);
+    assert_eq!(name, "Shot · Pre-comp Transform");
+    assert_eq!(f.value(null, "label"), Some(Value::Int(9)));
+    assert_eq!(f.value(null, "auto_orient"), Some(orient));
+    let markers = bae_motion::markers::markers_of(&f.stage, null);
+    assert_eq!(markers[0].1, Time(SEC));
+}
+
+#[test]
+fn unprecompose_outside_layers_stay_locked_and_hidden() {
+    let (mut f, comp, _, card, shot) = simple_shot();
+    f.put(&shot, "in_point", Value::Time(Time(2 * SEC)));
+    f.put(&card, "out_point", Value::Time(Time(SEC)));
+    f.put(&card, "locked", Value::Bool(true));
+    let out = f.run("layer.unprecompose", json!({"layers":[shot]}));
+    let copy = &query::comp_layers(&f.stage, &comp)[0];
+    assert!(query::is_locked(&f.stage, copy));
+    assert_eq!(f.value(copy, "enabled"), Some(Value::Bool(false)));
+    assert_eq!(out["outside"], 1);
+}
+
+#[test]
+fn unprecompose_parent_and_child_carriers_follow_each_other() {
+    let (mut f, comp, source, _, shot) = simple_shot();
+    let child = f.layer(&comp, "pre_comp", json!({"source":source}));
+    f.put(&child, "parent", Value::PrimRef(shot.clone()));
+    f.run("layer.unprecompose", json!({"layers":[shot,child]}));
+    let stack = query::comp_layers(&f.stage, &comp);
+    let parent = Value::PrimRef(stack[2].clone());
+    assert_eq!(f.value(&stack[0], "parent"), Some(parent));
+}
+
+#[test]
+fn unprecompose_rechecks_source_references_before_cleanup() {
+    let (mut f, comp, source, _, shot) = simple_shot();
+    let request = json!({"layers":[shot],"cleanup":[source]});
+    let path = f.layer(&comp, "shape", json!({}));
+    let name = query::display_name_of(&f.stage, &source);
+    let expr = format!("comp({name:?}).width");
+    let prop = json!({"path":path,"attr":"transform:opacity","source":expr});
+    f.run("attr.set_expression", prop);
+    let out = f.run("layer.unprecompose", request);
+    assert!(f.stage.has_prim(&source));
+    assert_eq!(out["removed"], 0);
 }

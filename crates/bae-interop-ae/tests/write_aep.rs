@@ -5,6 +5,9 @@ use bae_model::{
     Time, Value,
 };
 
+#[path = "aep/render_queue.rs"]
+mod render_queue;
+
 /// The definitions of the effects these projects use (expression controls),
 /// as the app's registry gives them.
 fn controls(m: &str) -> Option<bae_model::EffectDef> {
@@ -252,6 +255,44 @@ fn a_layer_without_its_source_shows_a_placeholder() {
     }
 }
 
+#[test]
+fn marker_parameter_names_cannot_break_the_project() {
+    let mut doc = example();
+    let long = format!("ae:param:{}", "x".repeat(256));
+    // The writer accepts raw interchange names, even ones the stage cannot store.
+    let marker = node(
+        "marker_1",
+        PrimType::MARKER,
+        vec![
+            ("time", Value::Time(Time::ZERO)),
+            ("ae:param:", Value::String("unnamed".into())),
+            ("ae:param:--n2", Value::String("literal".into())),
+            (&long, Value::String("too long".into())),
+        ],
+    );
+    doc.prims[1].children[0]
+        .children
+        .push(group("markers", marker));
+    let read = |doc| aep::read_aep(&aep::encode(doc, &CONTROLS).unwrap(), "markers.aep").unwrap();
+    let decoded = read(&doc);
+    let mut stage = bae_model::Stage::new();
+    let path = std::path::Path::new("markers.aep");
+    let report = bae_interop_ae::open_document_into(&decoded, path, &mut stage, &CONTROLS).unwrap();
+    assert!(report.entries.iter().any(|e| e.what == "ADBE Marker"));
+    let saved = read(&bae_interop_ae::export::export(&stage, &Default::default()));
+    let lists = &saved.root("comps").unwrap().children[0].children;
+    let markers = lists.iter().find(|t| t.name == "markers").unwrap();
+    let attrs = &markers.children[0].spec.attrs;
+    for (name, value) in [("", "unnamed"), ("-n2", "literal")] {
+        assert!(attrs.iter().any(|(key, attr)| {
+            key.strip_prefix("ae:param:")
+                .and_then(names::decode_segment)
+                .is_some_and(|s| s.match_name == name)
+                && attr.value.as_ref().and_then(Value::as_str) == Some(value)
+        }));
+    }
+}
+
 /// A comp's markers count from where their own layer begins: before the comp, where AE trimmed it
 /// (AE 26.2.1: with the layer 1.5 s before the comp, a key at 2 s is a marker at 0.5 s). They
 /// stay where they are when something else changes, and go where they are put.
@@ -339,6 +380,55 @@ fn markers_of_a_trimmed_comp_stay_where_they_are() {
         list.push(new);
     });
     assert_eq!(more, [0.25, 1.25]);
+}
+
+/// An expression may call an effect as BAE shows it in Chinese, where the project has the English
+/// name: After Effects then gets that name, or it would not find the effect.
+#[test]
+fn an_effect_called_by_its_chinese_name_has_it_in_the_ae_project() {
+    struct Chinese;
+    impl aep::EffectDefs for Chinese {
+        fn def(&self, match_name: &str) -> Option<bae_model::EffectDef> {
+            controls(match_name)
+        }
+        fn default_names(&self, _match_name: &str) -> Vec<String> {
+            vec!["Slider Control".into(), "滑块控制".into()]
+        }
+    }
+    let mut doc = example();
+    let l = &mut doc.prims[1].children[0].children[0].children[0];
+    let mut rotation = AttrSpec::with_value(Value::Float(0.));
+    rotation.expression = Some(bae_model::Expression::new(
+        r#"effect("滑块控制")("滑块") + effect("滑块控制 2")(1)"#,
+    ));
+    let at = "ae:ADBE_Transform_Group:ADBE_Rotate_Z";
+    l.spec.attrs.insert(at.into(), rotation);
+    let slider = |id: &str, name: &str| {
+        node(
+            id,
+            PrimType::EFFECT,
+            vec![
+                ("match_name", Value::String("ADBE Slider Control".into())),
+                ("name", Value::String(name.into())),
+                ("param:0001", Value::Float(1.)),
+            ],
+        )
+    };
+    let mut effects = group("effects", slider("a", "Slider Control"));
+    effects.children.push(slider("b", "Slider Control 2"));
+    effects.children.push(slider("c", "Slider Control 3"));
+    l.children.push(effects);
+    let back = aep::read_aep(&aep::encode(&doc, &Chinese).unwrap(), "zh.aep").unwrap();
+    let comps = back.prims.iter().find(|g| g.name == "comps").unwrap();
+    let layer = &comps.children[0].children[0].children[0];
+    let effects = layer.children.iter().find(|g| g.name == "effects").unwrap();
+    let names = effects.children.iter().map(|e| {
+        let name = e.spec.attrs.get("name").and_then(|a| a.value.clone());
+        name.and_then(|n| n.as_str().map(str::to_owned))
+    });
+    let names: Vec<Option<String>> = names.collect();
+    let want = ["滑块控制", "滑块控制 2", "Slider Control 3"];
+    assert_eq!(names, want.map(|n| Some(n.to_owned())));
 }
 
 #[test]

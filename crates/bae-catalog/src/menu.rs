@@ -348,6 +348,9 @@ const EDIT: &[Node] = &[
         ],
     ),
     SEP,
+    // AE 26.2 has it here (10809); the list the numbers are of is 26.0's.
+    it(super::BAE_ONLY, "Quick Apply...", "motion.edit.quick_apply", "", B, Done),
+    SEP,
     it(196613, "Cut", "edit.cut", "", B, Done),
     it(196614, "Copy", "edit.copy", "", B, Done),
     it(196615, "Copy with Property Links", "motion.edit.copy_with_property_links", "", B, Done),
@@ -399,8 +402,8 @@ const EDIT: &[Node] = &[
             it(23592961, "On Selected Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"selected_layers"}"#, C, Done),
             it(23592962, "On All Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"all_layers"}"#, C, Done),
             SEP,
-            it(23592964, "Visible Keyframes on Selected Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"visible_selected_layers"}"#, C, Partial),
-            it(23592965, "Visible Keyframes on All Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"visible_all_layers"}"#, C, Partial),
+            it(23592964, "Visible Keyframes on Selected Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"visible_selected_layers"}"#, C, Done),
+            it(23592965, "Visible Keyframes on All Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"visible_all_layers"}"#, C, Done),
         ],
     ),
     SEP,
@@ -497,6 +500,8 @@ const COMPOSITION: &[Node] = &[
             it(15335428, "ProEXR...", "motion.comp.save_frame_as_proexr", "", B, Adobe),
         ],
     ),
+    it(super::BAE_ONLY, "Keep Frame in Gallery", "motion.comp.keep_frame", "", B, Done),
+    it(super::BAE_ONLY, "Frame Gallery...", "motion.comp.frame_gallery", "", B, Done),
     it(327695, "Pre-render...", "motion.comp.pre_render", "", B, Done),
     it(327696, "Save Current Preview...", "motion.comp.save_current_preview", "", B, Done),
     SEP,
@@ -858,6 +863,7 @@ const LAYER: &[Node] = &[
     ),
     it(393250, "Auto-trace...", "motion.layer.auto_trace", "", B, Done),
     it(393251, "Pre-compose...", "motion.layer.pre_compose", "", E, Done),
+    it(super::BAE_ONLY, "Un-precompose", "motion.layer.unprecompose", "", E, Done),
     it(393252, "Scene Edit Detection...", "motion.layer.scene_edit_detection", "", B, Done),
 ];
 
@@ -1194,8 +1200,9 @@ const WINDOW: &[Node] = &[
     s(it(524328, "Footage", "window.panel", r#"{"id":"footage","toggle":true}"#, E, Done)),
     s(it(524329, "Project", "window.panel", r#"{"id":"project","toggle":true}"#, B, Done)),
     SEP,
-    win(it(524331, "Create Nulls From Paths.jsx", "window.panel", r#"{"id":"create_nulls_from_paths","toggle":true}"#, B, Done)),
-    win(it(524338, "VR Comp Editor.jsx", "window.panel", r#"{"id":"vr_comp_editor","toggle":true}"#, B, Done)),
+    // (Among them, by their names, the scripts' panels: `bae-ui-motion`, `scriptui.rs`.)
+    s(it(524331, "Create Nulls From Paths.jsx", "window.panel", r#"{"id":"create_nulls_from_paths","toggle":true}"#, B, Done)),
+    s(it(524338, "VR Comp Editor.jsx", "window.panel", r#"{"id":"vr_comp_editor","toggle":true}"#, B, Done)),
 ];
 
 /// Help.

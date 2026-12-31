@@ -61,7 +61,7 @@ pub fn ae_folders() -> Vec<PathBuf> {
         let disks = bae_platform::disk::fixed().into_iter();
         let usual = disks.flat_map(|disk| USUAL.map(|folder| disk.join(folder)));
         found.extend(usual.flat_map(|folder| ae_in(&folder)));
-        found.sort();
+        found.cold_sort();
         found.dedup();
     }
     let own = found.into_iter().rev().map(|ae| ae.plug_ins());
@@ -201,6 +201,27 @@ pub fn ae_is_open() -> bool {
         let mut open = bae_platform::process::run_from(&app).into_iter();
         open.any(|(_, file)| program(&file))
     })
+}
+
+/// Installed camera LUTs, newest first, then any additional AE folders
+/// configured by the user. Match the application's own bundle on macOS.
+pub fn camera_lut_folders(added: Vec<PathBuf>) -> impl Iterator<Item = PathBuf> {
+    installed_ae()
+        .into_iter()
+        .rev()
+        .chain(added.into_iter().map(AfterEffects::at))
+        .filter_map(camera_folder)
+}
+
+fn camera_folder(ae: AfterEffects) -> Option<PathBuf> {
+    let inside = if cfg!(windows) {
+        ae.program()
+    } else {
+        let mut name = ae.app.file_name()?.to_owned();
+        name.push(".app");
+        ae.app.join(name).join("Contents")
+    };
+    Some(inside.join("Lumetri/LUTs/Technical"))
 }
 
 /// The newest After Effects' application folder.
@@ -390,7 +411,7 @@ pub struct PresetFolder {
 pub fn ae_preset_folders() -> Vec<PresetFolder> {
     let own = documents().into_iter().map(|d| d.join("Adobe"));
     let mut own: Vec<_> = own.flat_map(|d| user_presets_in(&d)).collect();
-    own.sort();
+    own.cold_sort();
     let own = own.into_iter().rev().map(|(_, folder)| folder);
     own.chain(presets_of(installed_ae())).collect()
 }
@@ -674,6 +695,18 @@ pub struct Found {
     /// Files with a general plug-in (AEGP): what may offer effects a suite
     /// ([`crate::general`]).
     pub general: Vec<PathBuf>,
+    /// Video Copilot's FX Console, if it is among the files: BAE has all it does itself and takes
+    /// over what is set in it. It is started when the user wants it all the same, and never for a
+    /// suite.
+    pub fx_console: Option<PathBuf>,
+}
+
+/// Whether a plug-in is FX Console, by the name it gives itself. (What its file is called, and the
+/// version, say nothing.)
+fn is_fx_console(plugin: &PluginDescriptor) -> bool {
+    let letters = plugin.name.chars().filter(|c| !c.is_whitespace());
+    let name: String = letters.collect();
+    plugin.kind == PluginKind::Aegp && name.eq_ignore_ascii_case("FXConsole")
 }
 
 impl From<Vec<Installed>> for Found {
@@ -721,6 +754,7 @@ pub fn scan(folders: &[PathBuf]) -> Found {
             })
     };
     let (mut skipped, mut unread, mut general) = (shut, Vec::new(), Vec::new());
+    let mut fx_console = None;
     let mut by_name: BTreeMap<String, Vec<Installed>> = BTreeMap::new();
     for path in files {
         if is_cineware(&path) {
@@ -759,6 +793,10 @@ pub fn scan(folders: &[PathBuf]) -> Found {
         let adobes = file.by_adobe && with_adobes_own(&path);
         for (i, d) in file.effects.into_iter().enumerate() {
             let name = d.match_name.as_str().to_owned();
+            if is_fx_console(&d) {
+                fx_console = Some(path.clone());
+                continue;
+            }
             if d.kind == PluginKind::Aegp
                 && d.entry_points.iter().any(|e| e.arch == ARCH)
                 && general.last() != Some(&path)
@@ -790,7 +828,9 @@ pub fn scan(folders: &[PathBuf]) -> Found {
     let (mut effects, mut others) = (Vec::new(), Vec::new());
     for mut copies in by_name.into_values() {
         // (Of the same version they stay as they were found.)
-        copies.sort_by_key(|copy| std::cmp::Reverse(copy.descriptor.version));
+        if copies.len() > 1 {
+            copies.cold_sort_by_key(|copy| std::cmp::Reverse(copy.descriptor.version));
+        }
         let mut copies = copies.into_iter();
         effects.extend(copies.next());
         others.extend(copies);
@@ -801,12 +841,27 @@ pub fn scan(folders: &[PathBuf]) -> Found {
         skipped,
         unread,
         general,
+        fx_console,
     }
 }
 
 #[cfg(test)]
 mod preset_tests {
     use super::*;
+
+    #[test]
+    fn camera_input_directory_is_inside_the_installed_application() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("Adobe After Effects 2026");
+        let inner = if cfg!(windows) {
+            "Support Files"
+        } else {
+            "Adobe After Effects 2026.app/Contents"
+        };
+        let dir = app.join(inner).join("Lumetri/LUTs/Technical");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(camera_folder(AfterEffects::at(app)), Some(dir));
+    }
 
     /// Every After Effects with a Presets folder, the newest first; one that
     /// was removed but left its folder is passed over.
@@ -893,7 +948,7 @@ mod preset_tests {
             ae(year_of(26), "/d/ae"),
             ae(2025, "/z/Adobe After Effects 2025"),
         ];
-        all.sort();
+        all.cold_sort();
         assert_eq!(all[1].app, Path::new("/d/ae"));
         assert_eq!([17, 18, 22, 25].map(year_of), [2020, 2021, 2022, 2025]);
     }
@@ -1174,6 +1229,26 @@ mod folder_tests {
 #[cfg(test)]
 mod cineware_tests {
     use super::*;
+
+    /// It is known by the name the plug-in has itself, in every version and whatever its file is
+    /// called; an effect of that name is another one.
+    #[test]
+    fn fx_console_is_known_by_its_own_name() {
+        use crate::testing::{pascal_bytes, pipl_props};
+        let is_it = |kind: &[u8; 4], name: &str| {
+            let pipl = pipl_props(&[
+                (b"kind", kind.to_vec()),
+                (b"name", pascal_bytes(name)),
+                (b"ma64", pascal_bytes("PluginMain")),
+                (b"eMNA", pascal_bytes("Another Name")),
+            ]);
+            let read = crate::binary::read_pipl(&pipl, crate::binary::Order::Big);
+            is_fx_console(&read.unwrap())
+        };
+        assert!(is_it(b"AEgx", "FX Console") && is_it(b"AEgx", "FXConsole"));
+        assert!(!is_it(b"AEgx", "FX Console Helper") && !is_it(b"AEgx", "Motion Tools"));
+        assert!(!is_it(b"eFKT", "FX Console"));
+    }
 
     #[test]
     fn cinewares_files_are_known_by_their_name() {

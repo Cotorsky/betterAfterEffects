@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::others::Others;
 use crate::patience::patiently;
 use crate::place::{Kind, Place, program_in};
 use crate::state::{Phase, State};
@@ -36,6 +37,10 @@ pub enum Then {
 const ENDS_WITHIN: Duration = Duration::from_secs(20 * 60);
 /// Others from the same folder, to end after it (plug-ins' processes).
 const OTHERS_END_WITHIN: Duration = Duration::from_secs(30);
+/// The connections of AI tools, to see that BAE has ended; and how long they are ended again and
+/// again when the tool starts them anew, before the program is put aside under them.
+const RELAYS_SEE_IT_WITHIN: Duration = Duration::from_millis(500);
+const RELAYS_COME_BACK_FOR: Duration = Duration::from_secs(2);
 /// Another step that is at work already, to end.
 const OTHER_STEP_ENDS_WITHIN: Duration = Duration::from_secs(60);
 /// How long the new version is watched. One that is only slow is left alone.
@@ -103,11 +108,11 @@ pub(crate) fn keep(place: &Place, files: &[String]) -> io::Result<()> {
     let old = place.kept();
     for file in files {
         let (from, to) = (place.root.join(file), old.join(file));
-        if !from.exists() || crate::stage::same(&from, &to)? {
+        if !from.exists() || crate::stage::same(&from, &to).map_err(|e| file_error(&from, e))? {
             continue;
         }
         fs::create_dir_all(to.parent().unwrap_or(&old))?;
-        patiently(|| fs::copy(&from, &to))?;
+        patiently(|| fs::copy(&from, &to)).map_err(|e| file_error(&from, e))?;
         // (Windows flushes only what is open for writing.)
         patiently(|| fs::OpenOptions::new().write(true).open(&to))?.sync_all()?;
     }
@@ -221,12 +226,19 @@ impl Step<'_> {
                 Ok(_) => Problem::Other("no version waits".into()),
             });
         };
-        let until = Instant::now() + OTHERS_END_WITHIN;
-        while others_run(place) {
-            if Instant::now() > until {
+        let began = Instant::now();
+        loop {
+            let others = Others::of(self.product, place);
+            let Some(problem) = others.still_there() else {
+                break;
+            };
+            // Give the plug-ins a chance to finish on their own first.
+            #[cfg(windows)]
+            if began.elapsed() >= Duration::from_millis(500) {
+                others.finish_runners(place);
+            }
+            if began.elapsed() > OTHERS_END_WITHIN {
                 // (It goes on waiting for the next time.)
-                let running = bae_platform::process::run_from(&place.root);
-                let problem = Problem::in_use(&running, place);
                 state.why = Some(problem.clone());
                 let _ = place.set_state(&state);
                 self.start(then);
@@ -234,10 +246,31 @@ impl Step<'_> {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        if let Some(name) = &state.keep {
+            match place.keep_own(name) {
+                Ok(to) => {
+                    (self.log)(&format!("the changed one is kept: {}", to.display()));
+                    state.kept = Some(to);
+                }
+                // (Nothing is exchanged then. It goes on waiting for the next time.)
+                Err(error) => {
+                    let problem = Problem::of(&error, &place.root);
+                    state.why = Some(problem.clone());
+                    let _ = place.set_state(&state);
+                    self.start(then);
+                    return Err(problem);
+                }
+            }
+        }
+        // BAE has ended, and AI tools' connections to it have nothing left to say: a moment for
+        // those that see it themselves.
+        if Others::of(self.product, place).has_relays() {
+            std::thread::sleep(RELAYS_SEE_IT_WITHIN);
+        }
         (self.log)(&format!("{} becomes {}", state.from, state.to));
         state.why = None;
         let began = Instant::now();
-        if let Err(error) = exchange(place, &mut state) {
+        if let Err(error) = exchange(self.product, place, &mut state) {
             let problem = Problem::of(&error, &place.root);
             self.back(Some(problem.clone()), then)?;
             return Err(problem);
@@ -254,6 +287,7 @@ impl Step<'_> {
                     Ok(()) => {
                         state.phase = Phase::Good;
                         let _ = place.set_state(&state);
+                        sweep(place, &state);
                         Ok(())
                     }
                     Err(problem) => {
@@ -313,7 +347,7 @@ impl Step<'_> {
         state.phase = Phase::Returning;
         let of = |error: io::Error| Problem::of(&error, &place.root);
         place.set_state(&state).map_err(of)?;
-        restore(place, &state).map_err(of)?;
+        restore(self.product, place, &state).map_err(of)?;
         state.phase = Phase::Back;
         place.set_state(&state).map_err(of)
     }
@@ -333,7 +367,7 @@ impl Step<'_> {
 }
 
 /// Puts the files of the waiting version in place of the old ones.
-fn exchange(place: &Place, state: &mut State) -> io::Result<()> {
+fn exchange(product: &Product, place: &Place, state: &mut State) -> io::Result<()> {
     if place.kind == Kind::Bundle {
         state.phase = Phase::Swapping;
         place.set_state(state)?;
@@ -344,6 +378,8 @@ fn exchange(place: &Place, state: &mut State) -> io::Result<()> {
     keep(place, &state.files)?;
     let gone = |file: &&String| !place.root.join(file).exists();
     state.added = state.files.iter().filter(gone).cloned().collect();
+    // (Now the new version is still complete beside the old one: what stays as it is, too.)
+    state.gone = obsolete(place);
     state.phase = Phase::Swapping;
     place.set_state(state)?;
     for file in &state.files {
@@ -351,13 +387,48 @@ fn exchange(place: &Place, state: &mut State) -> io::Result<()> {
         if std::env::var("BAE_UPDATE_TEST_CUT").is_ok_and(|at| at == *file) {
             std::process::abort(); // (A power cut, for the tests.)
         }
-        move_over(&place.fresh().join(file), &place.root.join(file))?;
+        move_over(product, place, &place.fresh().join(file), file)?;
     }
     Ok(())
 }
 
+/// The folders of a package that hold only what came with it. (Plug-ins and scripts the user puts
+/// beside the program are elsewhere, and what is installed from the market is with the settings.)
+const OWN: [&str; 2] = ["shaders", "market/packages"];
+
+/// What earlier versions had in [`OWN`] and the new one has not.
+fn obsolete(place: &Place) -> Vec<String> {
+    let mut gone = Vec::new();
+    for own in OWN {
+        let (old, new) = (place.root.join(own), place.fresh().join(own));
+        // (Without the folder something else is meant than a few files less.)
+        if !new.is_dir() {
+            continue;
+        }
+        let files = crate::stage::files_in(&old).unwrap_or_default();
+        let old = files.into_iter().filter(|file| !new.join(file).exists());
+        gone.extend(old.map(|file| format!("{own}/{file}")));
+    }
+    gone
+}
+
+/// The new version works: what it has no more goes.
+pub(crate) fn sweep(place: &Place, state: &State) {
+    let own = |file: &&String| {
+        let plain = Path::new(file)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+        plain && OWN.iter().any(|own| Path::new(file).starts_with(own))
+    };
+    for file in state.gone.iter().filter(own) {
+        if let Err(error) = fs::remove_file(place.root.join(file)) {
+            tracing::info!("{file} of an earlier version stays: {error}");
+        }
+    }
+}
+
 /// What [`exchange`] did is undone, also when it, or this, was interrupted anywhere.
-fn restore(place: &Place, state: &State) -> io::Result<()> {
+fn restore(product: &Product, place: &Place, state: &State) -> io::Result<()> {
     if place.kind == Kind::Bundle {
         return match bundle_version(&place.root) {
             // It never got there, or is back already.
@@ -367,8 +438,13 @@ fn restore(place: &Place, state: &State) -> io::Result<()> {
     }
     for file in &state.files {
         let (kept, to) = (place.kept().join(file), place.root.join(file));
+        // A failed rename leaves the new file in staging. Its destination
+        // was never changed and may still be locked by another program.
+        if cfg!(windows) && place.fresh().join(file).is_file() && to.exists() {
+            continue;
+        }
         if kept.exists() {
-            move_over(&kept, &to)?;
+            move_over(product, place, &kept, file)?;
         } else if state.added.contains(file) && to.exists() {
             patiently(|| fs::remove_file(&to))?;
         }
@@ -376,12 +452,48 @@ fn restore(place: &Place, state: &State) -> io::Result<()> {
     Ok(())
 }
 
-/// `from` in the place of `to`, in one step: there is no moment without the file.
-fn move_over(from: &Path, to: &Path) -> io::Result<()> {
+/// `from` in the place of the installed `file`, in one step: there is no moment without it.
+fn move_over(product: &Product, place: &Place, from: &Path, file: &str) -> io::Result<()> {
+    let to = &place.root.join(file);
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder)?;
     }
-    patiently(|| fs::rename(from, to))
+    if cfg!(windows) && *to == place.program(product) && Others::of(product, place).has_relays() {
+        return replace_running(product, place, from, to);
+    }
+    patiently(|| fs::rename(from, to)).map_err(|e| file_error(to, e))
+}
+
+fn file_error(_file: &Path, error: io::Error) -> io::Error {
+    #[cfg(windows)]
+    let error = crate::windows::explain_lock(_file, error);
+    error
+}
+
+/// The program, where an AI tool is connected to it. Windows replaces none that runs, and some
+/// tools start theirs again as soon as it ended. But one that runs may be called something else:
+/// what runs goes on, and what is started from then on is the new version.
+fn replace_running(product: &Product, place: &Place, from: &Path, to: &Path) -> io::Result<()> {
+    let until = Instant::now() + RELAYS_COME_BACK_FOR;
+    while Instant::now() < until {
+        Others::of(product, place).end_relays();
+        if fs::rename(from, to).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // (There may be one from the last time, which still runs.)
+    let folder = crate::others::aside(place).join(std::process::id().to_string());
+    fs::create_dir_all(&folder)?;
+    let aside = folder.join(to.file_name().unwrap_or_default());
+    fs::rename(to, &aside)?;
+    if let Err(error) = patiently(|| fs::rename(from, to)) {
+        fs::rename(&aside, to)?;
+        return Err(error);
+    }
+    // The tool's next one is the new version.
+    Others::of(product, place).end_relays();
+    Ok(())
 }
 
 /// The two bundles change places, in one step.
@@ -449,13 +561,4 @@ fn ended(pid: u32, within: Duration) -> bool {
         }
         true
     }
-}
-
-/// Whether a program of the installation runs, other than this one: BAE itself, one an agent
-/// uses, a plug-in's process.
-fn others_run(place: &Place) -> bool {
-    let running = bae_platform::process::run_from(&place.root);
-    running
-        .iter()
-        .any(|(_, program)| !program.starts_with(&place.waiting))
 }

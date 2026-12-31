@@ -106,6 +106,7 @@ impl Module {
             sequence: std::ptr::null_mut(),
             first: std::ptr::null_mut(),
             render_only,
+            asks_dialog: Default::default(),
             made_on: (*when, input),
             kept: kept.id,
             pre_renders: Vec::new(),
@@ -205,7 +206,13 @@ impl Module {
                 let made = std::mem::take(&mut frame.arbitrary);
                 self.dispose_arbitrary(made);
             }
-            let made = out?.sequence_data;
+            let out = out?;
+            if cmd == ae::PF_Cmd_SEQUENCE_SETUP as u32 {
+                // (AE does not look at it in GLOBAL_SETUP or SEQUENCE_RESETUP.)
+                let asks = out.out_flags & ae::PF_OutFlag_SEND_DO_DIALOG as i32 != 0;
+                instance.asks_dialog.set(asks);
+            }
+            let made = out.sequence_data;
             // It is set up again once BAE has sent what it asked about the comp's layers.
             if let Some(what) = wanted {
                 self.set_down(made);
@@ -293,7 +300,7 @@ impl Module {
 }
 
 /// A handle of the runner's with `data`.
-fn packed(data: &[u8]) -> ae::PF_Handle {
+pub(super) fn packed(data: &[u8]) -> ae::PF_Handle {
     let handle = new_handle(data.len());
     // SAFETY: a new handle of that size.
     if let Some(b) = unsafe { block(handle) } {
@@ -309,6 +316,27 @@ mod tests {
     use super::*;
     use bae_aex_host::ipc::{Dialog, DialogAction, DialogResult};
     use bae_aex_host::ui::{DrawCmd, PathEl, UiEventKind};
+
+    thread_local! {
+        /// The editor's last change, made after the event returned.
+        static LATE: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn the_editor_finishes_before_its_sequence_is_packed() {
+        let _canvas = canvas();
+        let module = set_up("Number", number::<true>);
+        let mut editors = Editors::default();
+        let click = event(UiEventKind::Click, 12, 1);
+        let request = question(DialogAction::Event(click), 0.0, None);
+        let result = module
+            .event_with_editor(&mut editors, request, click, Asks::none(), || {
+                LATE.set(Some(42));
+            })
+            .unwrap();
+        assert_eq!(bytes(&result), Some(&b"F*"[..]));
+        module.close_all(editors);
+    }
 
     /// An effect with a number in its sequence data, which a click, a drag and
     /// the watched parameter set, and which is as wide as the bar it draws. It
@@ -378,7 +406,13 @@ mod tests {
                         number => new(b'F', number),
                     };
                 }
-                GET_FLAT => o.sequence_data = new(b'F', *has(i.sequence_data, b'L')),
+                GET_FLAT => {
+                    let live = has(i.sequence_data, b'L');
+                    if let Some(value) = LATE.take() {
+                        *live = value;
+                    }
+                    o.sequence_data = new(b'F', *live);
+                }
                 c if c == ae::PF_Cmd_SEQUENCE_SETDOWN as u32 => {
                     has(i.sequence_data, b'L');
                     host_dispose_handle(i.sequence_data);

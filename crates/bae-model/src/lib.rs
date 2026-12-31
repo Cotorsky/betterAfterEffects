@@ -27,7 +27,9 @@ pub mod effect;
 mod error;
 pub mod essential;
 mod event;
+pub mod font_axis;
 pub mod gradient;
+pub mod icc;
 mod ids;
 mod json;
 mod kept;
@@ -41,6 +43,7 @@ mod prim;
 pub mod project;
 pub mod proposal_meta;
 pub mod psd;
+mod read;
 pub mod schema;
 mod stage;
 pub mod stroke;
@@ -83,9 +86,9 @@ pub use stage::{
 };
 pub use sublayer::{Sublayer, SublayerMirror, copy_in_steps, export_in_steps};
 pub use text::{
-    AnchorGrouping, AutoKern, BaselineDirection, BaselineOption, BoxAlign, DigitSet, FillAndStroke,
-    FirstBaseline, LineOrientation, ParagraphStyle, StyleRun, TextBox, TextDocument, TextJoin,
-    TextStyle,
+    AnchorGrouping, AutoKern, BaselineDirection, BaselineOption, BoxAlign, DigitSet, FONT_KINDS,
+    FillAndStroke, FirstBaseline, FontKind, LineOrientation, ParagraphStyle, StyleRun, TextBox,
+    TextDocument, TextJoin, TextStyle, font_kinds,
 };
 pub use time::{FrameRate, Time, TimeRange};
 pub use value::{BezierPath, Bytes, FeatherPoint, Value, ValueType, base64_bytes, drawable};

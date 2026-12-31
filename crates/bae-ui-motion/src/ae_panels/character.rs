@@ -25,6 +25,15 @@ pub(crate) mod font_menu;
 static FONTS: std::sync::OnceLock<std::sync::Mutex<bae_text::FontSystem>> =
     std::sync::OnceLock::new();
 
+#[cfg(test)]
+pub(crate) fn register_fixture_font(data: Vec<u8>) {
+    FONTS
+        .get_or_init(|| std::sync::Mutex::new(bae_text::FontSystem::new()))
+        .lock()
+        .unwrap()
+        .register_font_data(data);
+}
+
 /// Starts scanning the installed fonts on a background thread (at startup,
 /// before the Character panel first needs them). The font menu then indexes
 /// the families on the same font system.
@@ -103,6 +112,24 @@ pub(crate) fn whole_catalog() -> Option<std::sync::Arc<font_menu::Catalog>> {
     None
 }
 
+/// The fonts, waited for if another thread has them: one may be laying text out or resolving a
+/// font for a moment (they are only set once their scan is done). `None`: not after `wait`.
+fn free_fonts(
+    wait: std::time::Duration,
+) -> Option<std::sync::MutexGuard<'static, bae_text::FontSystem>> {
+    let fonts = FONTS.get()?;
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match fonts.try_lock() {
+            Ok(fonts) => return Some(fonts),
+            Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 /// Use the warmed font collection for a pointer hit without waiting for a font scan.
 pub(crate) fn hit_layout(doc: &TextDocument) -> Option<bae_text::TextLayout> {
     // The viewer asks every frame (bounds, hit tests, the vertical preview):
@@ -119,19 +146,7 @@ pub(crate) fn hit_layout(doc: &TextDocument) -> Option<bae_text::TextLayout> {
     if let Some(layout) = recent.get(doc) {
         return Some(layout.clone());
     }
-    // Another thread may be laying text out or resolving a font for a moment
-    // (the fonts are only set once their scan is done): wait that long.
-    let fonts = FONTS.get()?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(20);
-    let mut fonts = loop {
-        match fonts.try_lock() {
-            Ok(fonts) => break fonts,
-            Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_micros(200));
-            }
-            Err(_) => return None,
-        }
-    };
+    let mut fonts = free_fonts(std::time::Duration::from_millis(20))?;
     let layout = bae_text::layout_text(&mut fonts, doc);
     recent.insert(doc, layout.clone());
     Some(layout)
@@ -160,19 +175,21 @@ pub(crate) fn font_axes(name: &str) -> Vec<bae_text::FontAxis> {
     axes
 }
 
-/// Where the variable font `name` is on its axes, in the order of [`font_axes`].
+/// Where the variable font `name` is on its axes, in the order of [`font_axes`]. `None`: it is
+/// not known at the moment, another thread has the fonts.
 pub(crate) fn font_place(name: &str) -> Option<Vec<f32>> {
-    let mut fonts = FONTS.get()?.try_lock().ok()?;
+    let mut fonts = free_fonts(std::time::Duration::from_millis(20))?;
     let bae_text::FontMatch::Found(face) = fonts.resolve(name) else {
-        return None;
+        return Some(Vec::new());
     };
-    let place = face.instance?.variation;
+    let place = face.instance.map(|i| i.variation).unwrap_or_default();
     Some(place.into_iter().map(|(_, value)| value).collect())
 }
 
-/// The font `name` at `values` on its axes, by its name.
+/// The font `name` at `values` on its axes, by its name. (What the user has typed is not to be
+/// lost because another thread has the fonts just then: this waits longer.)
 pub(crate) fn font_at(name: &str, values: &[f32]) -> Option<String> {
-    let mut fonts = FONTS.get()?.try_lock().ok()?;
+    let mut fonts = free_fonts(std::time::Duration::from_secs(1))?;
     fonts.name_on_axes(name, values)
 }
 
@@ -324,12 +341,6 @@ impl Panel for CharacterPanel {
             .as_deref()
             .and_then(|c| c.lookup(&font).map(|(i, face)| (&c.families[i], face)));
         let family = active.map_or(font.as_str(), |(f, _)| f.name.as_str());
-        let english =
-            crate::prefs::current(cx.resources).bool(bae_prefs::keys::SHOW_ENGLISH_FONT_NAMES);
-        let missing = missing_label(catalog.is_some(), active.is_none(), &font);
-        let family_shown = missing
-            .as_deref()
-            .unwrap_or_else(|| active.map_or(font.as_str(), |(f, _)| f.shown(english)));
         let face_style = active
             .and_then(|(_, face)| face)
             .map(|face| shown_style(face, &font))
@@ -341,9 +352,7 @@ impl Panel for CharacterPanel {
         let top = ui.cursor().min;
         ui.horizontal(|ui| {
             ui.add_space(4.0);
-            let resp = combo(ui, family_shown, 122.0, tr("Set the font family"));
-            bae_ui::a11y::value_source(&resp, bae_ui::a11y::VERBATIM_VALUE);
-            family_menu(&resp, id.with("family"), cx, family, english, &mut change);
+            font_menu::family_field(ui, id.with("family"), cx, &font, 122.0);
             if let Some(rgb) = color_picker::eyedropper_button(ui, id.with("eyedropper")) {
                 merge(&mut change, self.front_color(Some(rgb)));
             }
@@ -550,9 +559,9 @@ impl Panel for CharacterPanel {
                 (_, None) => "",
             };
             let resp = combo_sized(ui, shown, vec2(RIGHT - 94.0, 19.0), tr("Stroke"));
-            egui::Popup::menu(&resp)
-                .id(id.with("stroke_order"))
-                .show(|ui| {
+            bae_ui::native_menu::show_popup(
+                egui::Popup::menu(&resp).id(id.with("stroke_order")),
+                &mut |ui| {
                     // The first two are the characters' order (the layer back
                     // to Per Character Palette), the last two the layer's.
                     for (label, over, order) in [
@@ -578,7 +587,8 @@ impl Panel for CharacterPanel {
                             change["fill_and_stroke"] = json!(order);
                         }
                     }
-                });
+                },
+            );
         });
         ui.add_space(4.0);
         divider(ui);
@@ -916,71 +926,6 @@ pub(crate) enum Gesture {
     Ended,
 }
 
-/// The font family menu of `resp` (AE: Recent Fonts first): the picked
-/// family's default face goes to `change["font"]`.
-pub(crate) fn family_menu(
-    resp: &egui::Response,
-    id: Id,
-    cx: &PanelContext<'_>,
-    family: &str,
-    english: bool,
-    change: &mut Json,
-) {
-    let catalog = font_menu::catalog();
-    egui::Popup::menu(resp).id(id).show(|ui| {
-        let Some(catalog) = catalog.as_deref() else {
-            ui.spinner();
-            return;
-        };
-        let prefs = crate::prefs::current(cx.resources);
-        let height = match prefs.str("type.font_preview_size") {
-            "medium" => 26.0,
-            "large" => 34.0,
-            "extra_large" => 42.0,
-            _ => 20.0,
-        };
-        let count = prefs.str("type.recent_fonts_count").parse().unwrap_or(0);
-        let recent: Vec<_> = crate::dialogs::project_fonts::recent(cx.resources, count)
-            .iter()
-            .filter_map(|name| catalog.lookup(name).map(|(i, _)| i))
-            .collect();
-        let first = if recent.is_empty() {
-            0
-        } else {
-            recent.len() + 2
-        };
-        // At most the room a small floating panel window has.
-        let room = bae_ui::native_menu::room(ui.ctx()).y - ui.spacing().menu_margin.sum().y;
-        egui::ScrollArea::vertical()
-            .max_height(room.clamp(60.0, 320.0))
-            .show_rows(ui, height, first + catalog.families.len(), |ui, rows| {
-                for row in rows {
-                    if first > 0 && row == 0 {
-                        ui.add_sized([250.0, height], egui::Label::new(tr("Recent Fonts")));
-                        continue;
-                    }
-                    if first > 0 && row == first - 1 {
-                        ui.add_sized([250.0, height], egui::Separator::default().horizontal());
-                        continue;
-                    }
-                    let i = if row < first {
-                        recent[row - 1]
-                    } else {
-                        row - first
-                    };
-                    let f = &catalog.families[i];
-                    let row = font_menu::row(ui, f.shown(english), f.name == family, i, height);
-                    bae_ui::a11y::value_source(&row, bae_ui::a11y::VERBATIM_VALUE);
-                    if row.clicked() {
-                        change["font"] = json!(f.default_face());
-                        crate::dialogs::project_fonts::selected(cx.resources, &f.name);
-                        ui.close();
-                    }
-                }
-            });
-    });
-}
-
 /// The font style menu of `resp`: the faces of the current family.
 pub(crate) fn style_menu(
     resp: &egui::Response,
@@ -992,15 +937,33 @@ pub(crate) fn style_menu(
     change: &mut Json,
 ) {
     egui::Popup::menu(resp).id(id).show(|ui| {
-        for face in faces {
-            let name = style_name(face);
-            let response = ui.selectable_label(name == current, &name);
-            bae_ui::a11y::value_source(&response, bae_ui::a11y::VERBATIM_VALUE);
-            if response.clicked() {
-                change["font"] = json!(face.postscript_name);
-                crate::dialogs::project_fonts::selected(cx.resources, family);
+        // Measure only while open, with the popup's own button font and padding.
+        // Set both bounds so switching to a shorter family can shrink the same popup.
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let names: Vec<_> = faces.iter().map(style_name).collect();
+        let longest = names
+            .iter()
+            .map(|name| {
+                ui.painter()
+                    .layout_no_wrap(name.clone(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            })
+            .fold(0.0, f32::max);
+        let width = (longest + 2.0 * ui.spacing().button_padding.x).ceil();
+        let available = ui.ctx().content_rect().width() - ui.spacing().menu_margin.sum().x - 8.0;
+        bae_ui::native_menu::scroll_within_window(ui, |ui| {
+            ui.set_width(width.min(available.max(1.0)));
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            for (face, name) in faces.iter().zip(&names) {
+                let response = ui.selectable_label(name == current, name);
+                bae_ui::a11y::value_source(&response, bae_ui::a11y::VERBATIM_VALUE);
+                if response.clicked() {
+                    change["font"] = json!(face.postscript_name);
+                    crate::dialogs::project_fonts::selected(cx.resources, family);
+                }
             }
-        }
+        });
     });
 }
 
@@ -1114,7 +1077,7 @@ pub(crate) fn presets(
         bae_ui::theme::color::ICON,
     );
     let mut picked = None;
-    egui::Popup::menu(&resp).id(id).show(|ui| {
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id), &mut |ui| {
         if let Some(a) = auto
             && ui.button(a).clicked()
         {
@@ -1276,6 +1239,68 @@ mod tests {
         assert_eq!(trimmed(86.4, 1), "86.4");
         assert_eq!(trimmed(-0.5, 2), "-0.5");
         assert_eq!(trimmed(100.0, 0), "100");
+    }
+
+    #[test]
+    fn font_style_popup_fits_the_longest_name_and_shrinks_with_the_family() {
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        ctx.global_style_mut(|s| s.wrap_mode = Some(egui::TextWrapMode::Truncate));
+        let stage = Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let resources = bae_app::Resources::new();
+        let panel = bae_ui::PanelId::new("character");
+        let mut requests = bae_ui::PanelRequests::default();
+        let cx = PanelContext::new(
+            &panel,
+            "Character",
+            &stage,
+            &author,
+            &resources,
+            &mut requests,
+        );
+        let id = Id::new("styles");
+        let face = |style: &str| bae_text::FontFace {
+            family: "Test".into(),
+            postscript_name: format!("Test-{style}"),
+            weight: 400.0,
+            italic: false,
+            width: 1.0,
+            instance: None,
+        };
+        let faces = [
+            face("Regular"),
+            face("特粗斜体加宽样式特粗斜体加宽样式特粗斜体加宽样式"),
+            face("Bold"),
+        ];
+        let width = |faces: &[bae_text::FontFace]| {
+            let mut size = 0.0;
+            let mut needed = 0.0_f32;
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let resp = combo(ui, "Regular", 94.0, "Style");
+                    egui::Popup::open_id(ui.ctx(), id);
+                    style_menu(&resp, id, &cx, faces, "Regular", "Test", &mut json!({}));
+                    size = egui::Popup::menu(&resp)
+                        .id(id)
+                        .get_expected_size()
+                        .unwrap()
+                        .x;
+                    for face in faces {
+                        let font = egui::TextStyle::Button.resolve(ui.style());
+                        needed = needed.max(
+                            ui.painter()
+                                .layout_no_wrap(style_name(face), font, Color32::WHITE)
+                                .size()
+                                .x,
+                        );
+                    }
+                });
+                output.textures_delta.clear();
+            }
+            assert!(size >= needed, "menu {size}, text {needed}");
+            size
+        };
+        assert!(width(&faces) > width(&faces[..1]));
     }
 
     #[test]

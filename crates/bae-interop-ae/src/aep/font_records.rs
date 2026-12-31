@@ -82,7 +82,7 @@ fn lists(raw: &[u8], out: &mut Vec<u8>, record: &mut FontRecords<'_>, depth: usi
     {
         let end = at + 8 + len;
         let next = (end + (len & 1)).min(raw.len());
-        if head.starts_with(b"LIST") && len >= 4 {
+        if head.starts_with(b"LIST") && len >= 4 && !(depth == 0 && data.starts_with(b"LRdr")) {
             let from = out.len();
             out.extend_from_slice(&raw[at..at + 12]);
             changed |= match data.strip_prefix(b"btdk") {
@@ -147,6 +147,28 @@ fn text(raw: &[u8], out: &mut Vec<u8>, record: &mut FontRecords<'_>) -> bool {
     }
     out.extend_from_slice(&raw[at..]);
     changed
+}
+
+/// What the text layers in `trees` say of their fonts ([`bae_model::font_kinds`]): for those that are not
+/// installed.
+pub fn known_fonts(
+    trees: &[bae_model::PrimTree],
+) -> std::collections::BTreeMap<String, bae_model::FontKind> {
+    fn look(
+        trees: &[bae_model::PrimTree],
+        known: &mut std::collections::BTreeMap<String, bae_model::FontKind>,
+    ) {
+        for tree in trees {
+            let said = tree.spec.attrs.get(bae_model::FONT_KINDS);
+            if let Some(said) = said.and_then(|a| a.value.as_ref()?.as_str()) {
+                known.extend(bae_model::font_kinds(said));
+            }
+            look(&tree.children, known);
+        }
+    }
+    let mut known = std::collections::BTreeMap::new();
+    look(trees, &mut known);
+    known
 }
 
 fn find(raw: &[u8], what: &[u8]) -> Option<usize> {

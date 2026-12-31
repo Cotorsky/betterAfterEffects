@@ -33,6 +33,7 @@ pub(crate) mod effect_points;
 pub(crate) mod errors;
 mod feather_tool;
 mod follow;
+mod gradient_points;
 pub(crate) mod plugin_handles;
 pub(crate) use follow::merged;
 mod free_transform;
@@ -61,7 +62,7 @@ mod shape_tool;
 pub(crate) mod start;
 mod target_drag;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod text_convert;
 pub(crate) mod transform;
 mod type_tool;
@@ -458,6 +459,8 @@ pub struct CompositionViewer {
     /// renders (playback starting or looping back, a seek, a resolution
     /// change, an edit), so the viewer never flashes its background.
     last_picture: LastPicture,
+    /// The edit that the picture on screen already includes.
+    picture_revision: u64,
     /// The project ([`crate::session::Session::project`]) and comp it shows.
     pictured: Option<(u64, PrimPath)>,
     /// A stroke is being drawn here with a tool of the Layer panel: on this
@@ -513,6 +516,7 @@ pub struct CompositionViewer {
     motion_path: motion_path::MotionPathState,
     /// Point controls of the selected effects.
     effect_points: effect_points::EffectPoints,
+    gradient_points: gradient_points::GradientPoints,
     plugin_handles: plugin_handles::PluginHandles,
     camera_tracks: camera_tracks::Selection,
     /// Puppet tools: the pin being dragged.
@@ -563,6 +567,18 @@ impl CompositionViewer {
 }
 
 impl CompositionViewer {
+    /// Share a completed render with the timeline and Adaptive Resolution.
+    /// The timeline shows the actual time, even at reduced resolution.
+    fn observe_render_cost(&mut self, comp: &PrimPath, session: &SharedSession) {
+        if let Some(g) = self.gpu.as_ref() {
+            let cost = g.take_cost();
+            if let Some(cost) = cost {
+                session.lock().frame_render_time = Some(cost.took);
+            }
+            self.adaptive.observe(comp, cost);
+        }
+    }
+
     /// AE: while the render queue renders this comp, the viewer shows each frame as it
     /// renders and its time (the comp's own `time` stays). AE lets nobody work meanwhile;
     /// here the viewer is the user's again once they move the time or change something,
@@ -1272,6 +1288,26 @@ impl Panel for CompositionViewer {
                     None => false,
                 }
             }
+            crate::masks::ids::CLEAR_MASK => {
+                if self.type_tool.is_editing()
+                    || bae_ui::read_only::ProjectReadOnly::of(cx.resources)
+                {
+                    return true;
+                }
+                if let Some(info) = common::active_comp(cx.stage, &session) {
+                    let vertices = &self.select.vertices;
+                    if vertices.is_empty() {
+                        crate::masks::clear_whole(cx, &session, &info.path);
+                    } else if vertices.prim.as_ref().is_some_and(|p| {
+                        crate::masks::is_mask(cx.stage, p)
+                            && !crate::masks::locked(cx.stage, p)
+                            && query::locked_layer_of(cx.stage, p).is_none()
+                    }) {
+                        self.delete_vertices(cx, &session, &info);
+                    }
+                }
+                true
+            }
             crate::actions::ids::DELETE if self.camera_tracks.has_selection() => {
                 self.camera_tracks.delete_selected(cx)
             }
@@ -1366,6 +1402,7 @@ impl Panel for CompositionViewer {
             let mut s = session.lock();
             if !ui.input(|i| i.pointer.primary_down()) {
                 s.held_viewer_time = None;
+                s.dragging_time = false;
             }
             s.held_viewer_time
                 .as_ref()
@@ -1622,9 +1659,7 @@ impl Panel for CompositionViewer {
         }
         // Fast Previews while something is dragged.
         let interacting = resp.dragged() || self.select.busy() || session.lock().scrub.is_some();
-        if let Some(g) = self.gpu.as_ref() {
-            self.adaptive.observe(&info.path, g.take_cost());
-        }
+        self.observe_render_cost(&info.path, &session);
         // Adaptive Resolution: the finest factor that keeps up while the
         // pointer moves; the viewer's own once it rests.
         if interacting && self.display.fast == display::Fast::Adaptive {
@@ -1999,6 +2034,9 @@ impl Panel for CompositionViewer {
             {
                 g.show_cached(frame);
             }
+            if completed.is_some() {
+                self.picture_revision = cx.stage.revision();
+            }
             let completed = keep_picture(
                 &mut self.last_picture,
                 self.gpu.as_ref(),
@@ -2149,8 +2187,9 @@ impl Panel for CompositionViewer {
         // Expression errors at this time: the banner and the timeline's icons.
         {
             let mut s = session.lock();
-            if s.expr_errors != comp.errors {
-                s.expr_errors = comp.errors.clone();
+            let errors = comp.all_errors();
+            if s.expr_errors != errors {
+                s.expr_errors = errors;
             }
         }
         // (Where expressions follow the drag, all of this is in the evaluation already, with
@@ -2205,8 +2244,8 @@ impl Panel for CompositionViewer {
                 self.prefs.reverse_dolly_drag,
             );
         }
-        let layer_camera = self.camera_drag.as_ref().and_then(|d| d.layer_camera());
-        let view_camera = layer_camera.or_else(|| {
+        let dragged = (self.camera_drag.as_ref()).and_then(|d| d.project_camera());
+        let view_camera = dragged.or_else(|| {
             session.lock().views3d.get(&info.path).and_then(|v| {
                 let kept = comp.default_camera.as_ref();
                 v.camera_of(panes[active], size, info.pixel_aspect, kept)
@@ -2282,7 +2321,8 @@ impl Panel for CompositionViewer {
             g.end_continuous_if_idle();
         }
         // AE: Caps Lock stops the viewer refreshing; the last picture stays.
-        let frozen = bae_ui::keylocks::caps_lock(cx.resources);
+        // (And a plug-in can ask for that while its handles are dragged.)
+        let frozen = bae_ui::keylocks::caps_lock(cx.resources) || session.lock().holds_picture();
         // Effect Controls shows an effect's input histogram (AE's Levels): the
         // live thread takes it while it is not of this time and edit.
         if let Some(now) = histogram_now.filter(|now| Some(now) != histogram_stamp.as_ref())
@@ -2330,6 +2370,16 @@ impl Panel for CompositionViewer {
             }
             completed
         };
+        // While a plug-in rebuilds a scene after its editor closes, keep the old
+        // picture below. The hint belongs only to that comp, until its first frame.
+        let mut updating = None;
+        if !wireframe && !frozen && render_preview.is_none() {
+            if image.is_some() {
+                self.picture_revision = cx.stage.revision();
+            } else if self.last_picture.is_some() && self.picture_revision != cx.stage.revision() {
+                updating = updating_effect(cx.stage, &info.path, self.picture_revision);
+            }
+        }
         let image = if wireframe {
             None
         } else if render_preview.is_some() {
@@ -2360,9 +2410,8 @@ impl Panel for CompositionViewer {
         if let Some((of, histogram)) = self.gpu.as_mut().and_then(GpuPreview::take_histogram) {
             let mut s = session.lock();
             s.histogram_stamp = Some(of);
-            if histogram.is_some() {
-                s.histogram = histogram;
-            }
+            // Never stamp an earlier result with a failed probe's revision.
+            s.histogram = histogram;
         }
         if self
             .gpu
@@ -2518,13 +2567,18 @@ impl Panel for CompositionViewer {
         if preparing && !self.on_gpu {
             // Nothing to show yet: in the middle, with a spinner.
             paint_preparing(ui, &painter, comp_rect.intersect(area));
-        } else if preparing {
+        } else if preparing || updating.is_some() {
+            let hint = updating.map(|name| tr("Updating {plugin}…").replace("{plugin}", &name));
             painter.text(
                 area.right_bottom() + vec2(-8.0, -8.0),
                 Align2::RIGHT_BOTTOM,
-                tr("Preparing…"),
+                hint.as_deref().unwrap_or_else(|| tr("Preparing…")),
                 theme::small(),
-                color::TEXT_DIM,
+                if hint.is_some() {
+                    color::TEXT
+                } else {
+                    color::TEXT_DIM
+                },
             );
         }
         // AE names the reduced resolution in the viewer's corner.
@@ -2940,9 +2994,22 @@ impl Panel for CompositionViewer {
             time,
             points.owns || points.cursor.is_some(),
         );
+        let gradients = gradient_points::frame(
+            &mut self.gradient_points,
+            ui,
+            &resp,
+            cx,
+            &session,
+            &comp,
+            &view,
+            effective,
+            &painter,
+            &self.prefs,
+            time,
+        );
         let points = effect_points::PointsFrame {
-            owns: points.owns || handles.owns,
-            cursor: points.cursor.or(handles.cursor),
+            owns: points.owns || handles.owns || gradients.owns,
+            cursor: points.cursor.or(handles.cursor).or(gradients.cursor),
         };
         // Puppet tools: pins added and dragged.
         let selected_layers = session.lock().selected_layers.clone();
@@ -3402,6 +3469,23 @@ fn caps_lock_bar(ui: &Ui, cx: &PanelContext<'_>, area: Rect) {
         theme::body(),
         Color32::WHITE,
     );
+}
+
+fn updating_effect(stage: &bae_model::Stage, comp: &PrimPath, revision: u64) -> Option<String> {
+    use bae_model::{Change, effect::STATE_ATTR};
+
+    stage
+        .changes_since(revision)?
+        .flat_map(|event| &event.changes)
+        .find_map(|change| {
+            if let Change::AttrChanged { path, attr, .. } = change
+                && attr == STATE_ATTR
+                && comp.is_prefix_of(path)
+            {
+                return bae_aex::effect::dialog::plugin_name(stage, path);
+            }
+            None
+        })
 }
 
 fn keep_picture(

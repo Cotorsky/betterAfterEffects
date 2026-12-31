@@ -391,20 +391,45 @@ pub fn shade_text(c: Color32) -> Color32 {
     }
 }
 
-/// Keeps egui's selection (selected list rows, text selection) on the
-/// skin's quiet accent: AE's accent with the Adobe skin. Call once per frame.
-pub fn sync_skin(ui: &mut egui::Ui) {
-    let fill = if active_skin().is_some() {
-        color::ACCENT_DIM
+/// Keep the measured blue selection background, with ink that survives
+/// the color transformation applied to both list and text selections.
+pub(crate) fn selection_colors(a: Appearance, custom: bool) -> (Color32, Color32) {
+    if custom {
+        (color::ACCENT_DIM, color::TEXT_STRONG)
     } else {
-        color::ACCENT
-    };
-    if ui.visuals().selection.bg_fill == fill {
+        (
+            color::ACCENT,
+            match a {
+                Appearance::Darkest => color::TEXT_STRONG,
+                Appearance::Dark => color::FIELD,
+                Appearance::Light => Color32::WHITE,
+            },
+        )
+    }
+}
+
+pub fn sync_skin(ui: &mut egui::Ui) {
+    let (fill, ink) = selection_colors(appearance(), active_skin().is_some());
+    let selection = ui.visuals().selection;
+    if selection.bg_fill == fill && selection.stroke.color == ink {
         return;
     }
-    ui.ctx()
-        .all_styles_mut(|style| style.visuals.selection.bg_fill = fill);
-    ui.visuals_mut().selection.bg_fill = fill;
+    let apply = |v: &mut egui::Visuals| {
+        v.selection.bg_fill = fill;
+        v.selection.stroke.color = ink;
+    };
+    ui.ctx().all_styles_mut(|style| apply(&mut style.visuals));
+    apply(ui.visuals_mut());
+}
+
+/// The default appearance skips recoloring entirely. Custom skins and
+/// other appearances must see the distinct token before mapping to ink.
+pub fn on_accent() -> Color32 {
+    if appearance() == Appearance::Darkest && active_skin().is_none() {
+        Color32::WHITE
+    } else {
+        color::ON_ACCENT
+    }
 }
 
 /// A 1×1 white texture: meshes drawn with it keep their colors whatever the
@@ -473,11 +498,31 @@ pub fn appearance() -> Appearance {
 /// `c` (premultiplied) as drawn with appearance `a`: only grays change; accent,
 /// label and image colors keep their values.
 pub fn adjust(c: Color32, a: Appearance) -> Color32 {
-    map_gray(c, |v| theme_gray(v, a))
+    adjust_text(c, a, false)
 }
 
 /// A text token as displayed in the workbench, including accessible contrast.
 pub fn adjust_text(c: Color32, a: Appearance, accessible: bool) -> Color32 {
+    // Tinted icons go through this path even when apply_appearance skips
+    // the frame. Leave their measured off-white unchanged in that case.
+    if a == Appearance::Darkest && !accessible {
+        return c;
+    }
+    // These role colors are deliberately close to gray. The built-in
+    // appearances must keep their meaning just as a custom skin does.
+    if c == color::ON_ACCENT
+        || (c.a() < 255 && c.b() == c.a() && c.r() == c.g() && c.r() < c.b() && c.b() - c.r() <= 5)
+    {
+        return Color32::from_white_alpha(c.a());
+    }
+    if a == Appearance::Light {
+        if c == color::ROW_SELECTED {
+            return Color32::from_gray(240);
+        }
+        if c == crate::dialog::OK_HOVER {
+            return Color32::from_rgb(0x0e, 0x61, 0xcb);
+        }
+    }
     map_gray(c, |g| {
         theme_gray(if accessible { contrast_text_gray(g) } else { g }, a)
     })
@@ -635,7 +680,19 @@ pub struct SystemFont {
 ///
 /// Found through fontique, the font database bae-text and parley use, once per process.
 pub fn system_ui_fonts() -> &'static [SystemFont] {
-    static FONTS: std::sync::OnceLock<Vec<SystemFont>> = std::sync::OnceLock::new();
+    &found_fonts().ui
+}
+
+/// The fonts found on this system.
+struct Found {
+    /// [`system_ui_fonts`].
+    ui: Vec<SystemFont>,
+    /// Those of [`Face`].
+    plain: Vec<SystemFont>,
+}
+
+fn found_fonts() -> &'static Found {
+    static FONTS: std::sync::OnceLock<Found> = std::sync::OnceLock::new();
     FONTS.get_or_init(find_system_ui_fonts)
 }
 
@@ -650,10 +707,10 @@ pub fn prefetch_system_ui_fonts() {
         });
 }
 
-fn find_system_ui_fonts() -> Vec<SystemFont> {
+fn find_system_ui_fonts() -> Found {
     let started = std::time::Instant::now();
     let fonts = find_system_ui_fonts_uncached();
-    let families: Vec<&str> = fonts.iter().map(|f| f.family).collect();
+    let families: Vec<&str> = fonts.ui.iter().map(|f| f.family).collect();
     tracing::info!(
         "UI fonts: {} ({:.1} ms)",
         families.join(", "),
@@ -662,7 +719,7 @@ fn find_system_ui_fonts() -> Vec<SystemFont> {
     fonts
 }
 
-fn find_system_ui_fonts_uncached() -> Vec<SystemFont> {
+fn find_system_ui_fonts_uncached() -> Found {
     use fontique::{
         Collection, CollectionOptions, FallbackKey, FamilyId, GenericFamily, Language, Script,
         SourceCache,
@@ -802,13 +859,72 @@ fn find_system_ui_fonts_uncached() -> Vec<SystemFont> {
             weight,
         });
     }
-    out
+    let mut plain = Vec::new();
+    for face in [Face::Arial, Face::Tahoma, Face::Trebuchet] {
+        let family = named(&mut collection, face.families());
+        let family = family.and_then(|id| collection.family(id));
+        let font = family.as_ref().and_then(|family| {
+            let (width, style) = (fontique::FontWidth::NORMAL, fontique::FontStyle::Normal);
+            family.match_font(width, style, fontique::FontWeight::NORMAL, false)
+        });
+        let Some((font, blob)) = font.and_then(|f| Some((f, f.load(Some(&mut cache))?))) else {
+            continue;
+        };
+        let blob: &'static fontique::Blob<u8> = Box::leak(Box::new(blob));
+        plain.push(SystemFont {
+            name: face.name(),
+            family: face.families()[0],
+            data: blob.data(),
+            index: font.index(),
+            weight: None,
+        });
+    }
+    Found { ui: out, plain }
 }
 
 const BOLD_TEXT: &str = "ui-text-bold";
 const BOLD_CJK: &str = "ui-cjk-bold";
 /// The egui family of [`bold`].
 const BOLD_FAMILY: &str = "ui-bold";
+
+/// The fonts of windows that are laid out with them, beside the UI's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    /// Nearly everything.
+    Arial,
+    /// The name of a picture, above it.
+    Tahoma,
+    /// A few letters on a button.
+    Trebuchet,
+}
+
+impl Face {
+    fn name(self) -> &'static str {
+        match self {
+            Face::Arial => "face-arial",
+            Face::Tahoma => "face-tahoma",
+            Face::Trebuchet => "face-trebuchet",
+        }
+    }
+
+    /// It, and what is alike where the system does not have it.
+    fn families(self) -> &'static [&'static str] {
+        match self {
+            Face::Arial => &["Arial", "Liberation Sans"],
+            Face::Tahoma => &["Tahoma", "DejaVu Sans"],
+            Face::Trebuchet => &["Trebuchet MS", "Fira Sans"],
+        }
+    }
+}
+
+/// `face` at `size`; the UI's font where the system has nothing like it.
+pub fn face(ctx: &Context, face: Face, size: f32) -> FontId {
+    let family = FontFamily::Name(face.name().into());
+    match ctx.fonts(|f| f.definitions().families.contains_key(&family)) {
+        true => FontId::new(size, family),
+        false => font(size),
+    }
+}
 
 /// The UI font's semibold weight at `size` (AE's bold labels), when the
 /// system has one and `ctx` uses the UI fonts.
@@ -844,6 +960,17 @@ pub fn ui_font_definitions() -> FontDefinitions {
     }
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         defs.families.insert(family, names.clone());
+    }
+    for font in &found_fonts().plain {
+        let mut data = FontData::from_static(font.data);
+        data.index = font.index;
+        // (Fitted to the pixels, thin strokes of theirs are gone: the N of Trebuchet's.)
+        data.tweak.hinting = Some(false);
+        defs.font_data.insert(font.name.to_owned(), data.into());
+        // (What it has no letters for.)
+        let family = std::iter::once(font.name.to_owned()).chain(names.iter().cloned());
+        defs.families
+            .insert(FontFamily::Name(font.name.into()), family.collect());
     }
     if bold.iter().any(|n| n == BOLD_TEXT) {
         bold.extend(names.iter().cloned());

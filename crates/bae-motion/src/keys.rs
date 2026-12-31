@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bae_model::effect::param_attr;
+use bae_model::effect::{param_attr, param_id};
 use bae_model::{
     AttrSpec, Command, CommandError, Ease, Interpolation, Keyframe, ModelError, PrimPath, Time,
     Transaction, Value,
@@ -120,6 +120,14 @@ pub(crate) fn new_key(attr: &str, spec: &AttrSpec, value: Value) -> Keyframe {
         return Keyframe::hold(value);
     }
     let mut k = Keyframe::linear(value);
+    // (As read from an AE project. With them BAE up to 0.2.11 draws an ease of it as well.)
+    if bae_anim::schema::is_place(attr)
+        && matches!(k.value, Value::Vec2(_) | Value::Vec3(_))
+        && (spec.keyframes.is_empty()
+            || bae_anim::schema::curve_kind(attr, spec) == bae_anim::CurveKind::Spatial)
+    {
+        (k.spatial_in, k.spatial_out) = (Some([0.0; 3]), Some([0.0; 3]));
+    }
     if !DEFAULT_SPATIAL_LINEAR.load(Ordering::Relaxed)
         && bae_anim::schema::curve_kind(attr, spec) == bae_anim::CurveKind::Spatial
     {
@@ -240,7 +248,7 @@ fn set_at(tx: &mut Transaction<'_>, p: SetAtParams) -> Result<(), CommandError> 
     ensure_unlocked(tx.stage(), [&p.path])?;
     tx.stage().require_prim(&p.path)?;
     check_value(tx, &p.path, &p.attr, &p.value)?;
-    let along = set_along(tx.stage(), &p.path, &p.attr, &p.value);
+    let along = set_along(tx.stage(), &p.path, &p.attr, p.time, &p.value);
     for (attr, value) in std::iter::once((p.attr, p.value)).chain(along) {
         if let Some(keys) = changed_keys(tx, &p.path, &attr, p.time, &value, p.exact) {
             for (time, keyframe) in keys {
@@ -334,23 +342,38 @@ fn changed_keys(
 
 /// What AE sets along with `attr` of `path`: Keylight's Screen Balance goes with
 /// the Screen Colour, to 95 for a blue one and to 50 for any other, whatever it
-/// was before (AE 26.2.1; not for what an expression makes of the colour).
+/// was before (AE 26.2.1; not for what an expression makes of the colour); what the
+/// controls of Levels, Hue/Saturation and Selective Color stand for
+/// ([`bae_anim::shown_sets::along`]).
 pub fn set_along(
     stage: &bae_model::Stage,
     path: &PrimPath,
     attr: &str,
+    time: Time,
     value: &Value,
-) -> Option<(String, Value)> {
+) -> Vec<(String, Value)> {
     const SCREEN_COLOUR: u32 = 4;
     const SCREEN_BALANCE: u32 = 6;
-    let Value::Color([r, g, b, _]) = value else {
-        return None;
+    let effect = param_id(attr).and_then(|id| Some((id, stage.prim(path)?)));
+    let Some((id, effect)) = effect else {
+        return Vec::new();
     };
-    let effect = stage.prim(path)?;
-    let keylight = attr == param_attr(SCREEN_COLOUR)
-        && effect.value("match_name").and_then(Value::as_str) == Some("Keylight 906");
-    let balance = if b > r && b > g { 95. } else { 50. };
-    keylight.then(|| (param_attr(SCREEN_BALANCE), Value::Float(balance)))
+    let Some(match_name) = effect.value("match_name").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    if let ("Keylight 906", SCREEN_COLOUR, Value::Color([r, g, b, _])) = (match_name, id, value) {
+        let balance = if b > r && b > g { 95. } else { 50. };
+        return vec![(param_attr(SCREEN_BALANCE), Value::Float(balance))];
+    }
+    let now = |id| query::sample_attr(stage, path, &param_attr(id), time);
+    let varies = |id| {
+        let spec = query::attr_spec(stage, path, &param_attr(id));
+        spec.is_some_and(|s| s.is_animated() || s.expression.is_some())
+    };
+    let more = bae_anim::shown_sets::along(match_name, id, value, &now, &varies);
+    more.into_iter()
+        .map(|(id, v)| (param_attr(id), v))
+        .collect()
 }
 
 /// `attr` of `path` as [`SetAt`] leaves it: a keyframe at `time` (keyframe
@@ -382,11 +405,12 @@ pub fn specs_with_edits(
 ) -> Vec<(PrimPath, String, AttrSpec)> {
     let mut specs: Vec<(PrimPath, String, AttrSpec)> = Vec::new();
     let edits = edits.into_iter().flat_map(|e| {
-        let along = set_along(stage, &e.path, &e.attr, &e.value);
-        let along = along.map(|(attr, value)| ValueEdit {
-            path: e.path.clone(),
+        let along = set_along(stage, &e.path, &e.attr, e.time, &e.value);
+        let (path, time) = (e.path.clone(), e.time);
+        let along = along.into_iter().map(move |(attr, value)| ValueEdit {
+            path: path.clone(),
             attr,
-            time: e.time,
+            time,
             value,
         });
         std::iter::once(e).chain(along)
@@ -858,6 +882,31 @@ impl Command for ReverseKeys {
 
 // ---------------------------------------------------------------------------
 
+/// Where Exponential Scale puts keyframes between those at `t0` and `t1` of the layer at `path`:
+/// every half frame of the comp from the first one on (AE 26.2.1, whether that is on a frame or
+/// not).
+pub fn exponential_times(
+    stage: &bae_model::Stage,
+    path: &PrimPath,
+    t0: Time,
+    t1: Time,
+) -> Vec<Time> {
+    let timing = query::key_timing(stage, path);
+    let rate = query::owning_comp(stage, path)
+        .and_then(|c| query::comp_info(stage, &c))
+        .map_or(bae_model::FrameRate::FPS_30, |c| c.frame_rate);
+    let half = |n: i64| {
+        let frame = rate.frame_to_time(n / 2);
+        frame + Time((rate.frame_to_time(n / 2 + n % 2) - frame).0 / 2)
+    };
+    // (Keys live in layer time.)
+    let slower = 100.0 / timing.stretch.abs().max(1e-6);
+    (1..)
+        .map(|n| t0 + Time((half(n).0 as f64 * slower).round() as i64))
+        .take_while(|t| *t < t1)
+        .collect()
+}
+
 pub struct ExponentialScale;
 
 #[derive(Deserialize, JsonSchema)]
@@ -890,7 +939,7 @@ impl Command for ExponentialScale {
     type Output = KeysOutput;
     const ID: &'static str = "key.exponential_scale";
     const TITLE: &'static str = "Exponential Scale";
-    const DESCRIPTION: &'static str = "Keyframe assistant: replace the change between two Scale keyframes with a keyframe on every comp frame so the scale grows at a constant zoom rate (AE: Animation > Keyframe Assistant > Exponential Scale). Returns the new keyframes.";
+    const DESCRIPTION: &'static str = "Keyframe assistant: replace the change between two Scale keyframes with a keyframe on every half comp frame so the scale grows at a constant zoom rate (AE: Animation > Keyframe Assistant > Exponential Scale). Returns the new keyframes.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<KeysOutput, CommandError> {
         ensure_unlocked(tx.stage(), p.keys.iter().map(|k| &k.path))?;
@@ -924,16 +973,7 @@ impl Command for ExponentialScale {
                 _ => Value::Float(parts[0]),
             }
         };
-        // One key per comp frame between the two (keys live in layer time).
-        let timing = query::key_timing(tx.stage(), path);
-        let frame = query::owning_comp(tx.stage(), path)
-            .and_then(|c| query::comp_info(tx.stage(), &c))
-            .map_or(bae_model::FrameRate::FPS_30, |c| c.frame_rate);
-        let (c0, c1) = (timing.comp_time(t0), timing.comp_time(t1));
-        let (first, last) = (
-            frame.time_to_frame(c0.min(c1)),
-            frame.time_to_frame(c0.max(c1)),
-        );
+        let between = exponential_times(tx.stage(), path, t0, t1);
         let mut out = KeysOutput::default();
         if let Some(k) = spec.keyframes.get_mut(&t0) {
             k.interp_out = Interpolation::Linear;
@@ -942,11 +982,7 @@ impl Command for ExponentialScale {
             k.interp_in = Interpolation::Linear;
         }
         out.keys.push(KeyRef::new(path.clone(), attr.clone(), t0));
-        for f in first + 1..last {
-            let t = timing.layer_time(frame.frame_to_time(f));
-            if t <= t0 || t >= t1 {
-                continue;
-            }
+        for t in between {
             let u = (t - t0).0 as f64 / (t1 - t0).0 as f64;
             spec.keyframes.insert(t, Keyframe::linear(value_at(u)));
             out.keys.push(KeyRef::new(path.clone(), attr.clone(), t));

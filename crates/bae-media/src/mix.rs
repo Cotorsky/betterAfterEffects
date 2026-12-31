@@ -8,9 +8,11 @@ mod nested;
 pub(crate) mod opening;
 mod remap;
 mod sinc;
+mod treated;
 use nested::Nested;
 use remap::Remap;
 use sinc::Sinc;
+use treated::Treated;
 
 use crate::conform::ConformedAudio;
 use crate::item_sound::{ItemSound, Samples};
@@ -43,6 +45,8 @@ enum Input {
     Comp(Nested),
     /// Nothing: an effect makes the sound (Tone).
     Silence,
+    /// The layer's own sound through its effects, with an AE plug-in among them.
+    Treated(Box<Treated>),
 }
 
 struct Footage {
@@ -92,6 +96,11 @@ impl Input {
         opened: &opening::Opened,
         threads: Option<&Arc<ahead::Threads>>,
     ) -> Result<(), MediaError> {
+        if let Input::Treated(treated) = self
+            && let Some(input) = treated.input()
+        {
+            return input.open(cache, opened, threads);
+        }
         if let Input::File(footage) = self
             && footage.file.is_none()
         {
@@ -105,6 +114,35 @@ impl Input {
             });
         }
         Ok(())
+    }
+
+    /// The mix of the composition it is, also behind effects.
+    fn nested(&mut self) -> Option<&mut Nested> {
+        match self {
+            Input::Comp(nested) => Some(nested),
+            Input::Treated(treated) => treated.input()?.nested(),
+            _ => None,
+        }
+    }
+
+    /// The footage it is, also behind effects.
+    fn footage(&mut self) -> Option<&mut Footage> {
+        match self {
+            Input::File(footage) => Some(footage),
+            Input::Treated(treated) => treated.input()?.footage(),
+            _ => None,
+        }
+    }
+
+    /// For [`AudioMix::content`].
+    fn content(&self, h: &mut std::hash::DefaultHasher) {
+        use std::hash::Hash as _;
+        match self {
+            Input::File(f) => (0, &f.path, format!("{:?}", f.sound)).hash(h),
+            Input::Comp(n) => (1, n.mix.content(), n.duration()).hash(h),
+            Input::Silence => 2.hash(h),
+            Input::Treated(t) => t.content(h),
+        }
     }
 
     /// Its file, once it is open.
@@ -139,6 +177,7 @@ impl Input {
                 Open::Ahead(file) => sound.read(file, joined, start, count),
             },
             Input::Comp(mix) => mix.read(start, count, rate),
+            Input::Treated(treated) => treated.read(start, count, rate),
             _ => Ok(&[]),
         }
     }
@@ -175,6 +214,9 @@ impl Switches {
 /// Each instance owns independent streaming decoders.
 #[derive(Default)]
 pub struct AudioMix {
+    /// Set only on the outer composition. Nested mixes already run on this clock.
+    project_rate: Option<u32>,
+    converter: Option<Box<OutputRate>>,
     cache: Option<Arc<ConformedAudio>>,
     /// Files opened ahead of their time, those of the mixes in it, too.
     opened: Arc<opening::Opened>,
@@ -239,7 +281,9 @@ impl AudioMix {
         place: Place<'_>,
         switches: Switches,
     ) -> Self {
-        Self::nested(stage, comp, &[], (place, switches), &mut Vec::new())
+        let mut mix = Self::nested(stage, comp, &[], (place, switches), &mut Vec::new());
+        mix.project_rate = Some(bae_model::project::audio_rate(stage));
+        mix
     }
 
     /// [`AudioMix::with_files`] of a comp inside those of `outer`; `media`:
@@ -283,36 +327,60 @@ impl AudioMix {
                 if !flag(l, "audio_enabled", true) {
                     return None;
                 }
-                let effects = crate::audio_fx::Rack::read(stage, l);
+                let stack = crate::audio_fx::Stack::read(stage, l);
+                let effects = stack.rack;
                 let shown = media.iter().find(|(at, _)| at == l).map(|(_, item)| item);
                 let footage = match shown {
                     Some(item) => footage_with_sound(stage, item),
                     None => layer_footage(stage, l),
                 };
-                let input = if effects.generates {
-                    Input::Silence
-                } else if let Some(asset) = footage {
-                    let file = place(&asset).or_else(|| imported_from(&asset))?;
-                    Input::File(Footage::new(file, &asset))
-                } else {
-                    let source = match shown {
-                        Some(item) => comp_item(stage, item)?,
-                        None => precomp(stage, l)?,
+                let has_comp = shown.is_some() || precomp(stage, l).is_some();
+                let input =
+                    if effects.generates || (stack.makes_sound && footage.is_none() && !has_comp) {
+                        Input::Silence
+                    } else if let Some(asset) = footage {
+                        let file = place(&asset).or_else(|| imported_from(&asset))?;
+                        Input::File(Footage::new(file, &asset))
+                    } else {
+                        let source = match shown {
+                            Some(item) => comp_item(stage, item)?,
+                            None => precomp(stage, l)?,
+                        };
+                        // A layer further out goes first: its comp can publish media of a
+                        // comp further in.
+                        let inner = [media.to_vec(), essential::media_shown(stage, l)].concat();
+                        let within = Switches {
+                            guides: false,
+                            ..switches
+                        };
+                        let mix = Self::nested(stage, &source, &inner, (place, within), outer);
+                        match mix.is_empty() {
+                            true if stack.makes_sound => Input::Silence,
+                            true => return None,
+                            false => Input::Comp(Nested::new(mix, duration_of(stage, &source))),
+                        }
                     };
-                    // A layer further out goes first: its comp can publish media of a
-                    // comp further in.
-                    let inner = [media.to_vec(), essential::media_shown(stage, l)].concat();
-                    let within = Switches {
-                        guides: false,
-                        ..switches
-                    };
-                    let mix = Self::nested(stage, &source, &inner, (place, within), outer);
-                    if mix.is_empty() {
-                        return None;
-                    }
-                    Input::Comp(Nested::new(mix, duration_of(stage, &source)))
-                };
                 let view = stage.prim(l)?;
+                let timing = bae_anim::layer_timing(&view, duration);
+                let remap = Remap::read(&view);
+                let input = if stack.steps.is_empty() {
+                    input
+                } else {
+                    let range = match remap {
+                        // (It goes wherever it likes.)
+                        Some(_) => (
+                            Time::ZERO,
+                            bae_anim::assumed_end(&view).unwrap_or(Time::from_seconds(1e6)),
+                        ),
+                        None => {
+                            let ends = [timing.in_point, timing.out_point];
+                            let [a, b] = ends.map(|t| timing.layer_time(t));
+                            (a.min(b), a.max(b))
+                        }
+                    };
+                    let treated = Treated::new(input, stack.steps, range, timing, stack.content);
+                    Input::Treated(Box::new(treated))
+                };
                 let levels = match view.value("audio:levels") {
                     Some(Value::Vec2(db)) => *db,
                     _ => [0.0; 2],
@@ -328,8 +396,8 @@ impl AudioMix {
                     Track {
                         input,
                         kernel: None,
-                        timing: bae_anim::layer_timing(&view, duration),
-                        remap: Remap::read(&view),
+                        timing,
+                        remap,
                         levels,
                         automation,
                         effects,
@@ -344,6 +412,8 @@ impl AudioMix {
         // (A soloed guide layer silences the others all the same.)
         tracks.retain(|((_, guide), _)| switches.guides || !guide);
         Self {
+            project_rate: None,
+            converter: None,
             cache: None,
             opened: Default::default(),
             live: None,
@@ -376,6 +446,8 @@ impl AudioMix {
 
     fn of_footage(file: Footage) -> Self {
         Self {
+            project_rate: None,
+            converter: None,
             cache: None,
             opened: Default::default(),
             live: None,
@@ -409,7 +481,10 @@ impl AudioMix {
         live: Option<Arc<ahead::Threads>>,
     ) {
         for track in &mut self.tracks {
-            if let Input::Comp(nested) = &mut track.input {
+            if let Input::Treated(treated) = &mut track.input {
+                treated.live = live.is_some();
+            }
+            if let Some(nested) = track.input.nested() {
                 let (cache, opened) = (cache.clone(), opened.clone());
                 nested.mix.share(cache, opened, live.clone());
             }
@@ -421,13 +496,13 @@ impl AudioMix {
     pub(crate) fn prepare(&mut self, rate: u32) {
         let live = Some(ahead::Threads::new());
         self.share(self.cache.clone(), self.opened.clone(), live);
-        self.prepare_effects(rate);
+        self.prepare_effects(self.project_rate.unwrap_or(rate));
     }
 
     fn prepare_effects(&mut self, rate: u32) {
         for track in &mut self.tracks {
             track.effects.prepare(rate);
-            if let Input::Comp(nested) = &mut track.input {
+            if let Some(nested) = track.input.nested() {
                 nested.mix.prepare_effects(rate);
             }
         }
@@ -435,9 +510,10 @@ impl AudioMix {
 
     /// It is played again, from another place: what could not be read then may be there now.
     pub(crate) fn try_again(&mut self) {
+        self.converter = None;
         for track in &mut self.tracks {
             track.failed = false;
-            if let Input::Comp(nested) = &mut track.input {
+            if let Some(nested) = track.input.nested() {
                 nested.mix.try_again();
             }
         }
@@ -449,12 +525,9 @@ impl AudioMix {
     pub fn content(&self) -> u64 {
         use std::hash::{Hash as _, Hasher as _};
         let mut h = std::hash::DefaultHasher::new();
+        self.project_rate.hash(&mut h);
         for t in &self.tracks {
-            match &t.input {
-                Input::File(f) => (0, &f.path, format!("{:?}", f.sound)).hash(&mut h),
-                Input::Comp(n) => (1, n.mix.content(), n.duration()).hash(&mut h),
-                Input::Silence => 2.hash(&mut h),
-            }
+            t.input.content(&mut h);
             let remap = t.remap.as_ref().map(Remap::content);
             let levels = t.levels.map(f64::to_bits);
             let moves = format!("{:?} {:?}", t.timing, t.automation);
@@ -476,6 +549,31 @@ impl AudioMix {
         rate: u32,
         out: &mut [[f32; 2]],
     ) -> Result<(), MediaError> {
+        if let Some(project) = self.project_rate
+            && project != rate
+            && rate != 0
+            && !out.is_empty()
+            && !self.tracks.is_empty()
+        {
+            let mut converter = self
+                .converter
+                .take()
+                .filter(|c| c.rate == rate)
+                .unwrap_or_else(|| Box::new(OutputRate::new(project, rate)));
+            converter.read(self, start, project, out)?;
+            self.converter = Some(converter);
+            return Ok(());
+        }
+        self.converter = None;
+        self.render_tracks(start, rate, out)
+    }
+
+    fn render_tracks(
+        &mut self,
+        start: i64,
+        rate: u32,
+        out: &mut [[f32; 2]],
+    ) -> Result<(), MediaError> {
         out.fill([0.0; 2]);
         let files = (self.cache.as_deref(), &*self.opened, self.live.as_ref());
         for track in &mut self.tracks {
@@ -489,6 +587,65 @@ impl AudioMix {
                 // The others play on. (Once: it would be tried again for every block.)
                 track.failed = true;
                 tracing::warn!(%error, "a sound of the preview cannot be read and is left out");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Mix and run effects on the project clock, then convert once to the device or
+/// file clock. Keep the overlapping filter taps so effects never run twice at a join.
+struct OutputRate {
+    rate: u32,
+    kernel: Sinc,
+    first: i64,
+    data: Vec<[f32; 2]>,
+}
+
+impl OutputRate {
+    fn new(project: u32, rate: u32) -> Self {
+        Self {
+            rate,
+            kernel: Sinc::new((f64::from(rate) / f64::from(project)).min(1.0)),
+            first: 0,
+            data: Vec::new(),
+        }
+    }
+
+    fn read(
+        &mut self,
+        mix: &mut AudioMix,
+        start: i64,
+        project: u32,
+        out: &mut [[f32; 2]],
+    ) -> Result<(), MediaError> {
+        let rate = i128::from(self.rate);
+        let at = |i: i64| i128::from(i) * i128::from(project);
+        let index = |i| at(i).div_euclid(rate) as i64;
+        let radius = self.kernel.reach() as i64;
+        // Bound scratch memory even when an encoder asks for several minutes.
+        let chunk = ((32768 * rate / i128::from(project)) as usize).max(1);
+        for (n, block) in out.chunks_mut(chunk).enumerate() {
+            let begin = start + (n * chunk) as i64;
+            let first = index(begin) - radius;
+            let last = index(begin + block.len() as i64 - 1) + radius + 1;
+            let have = self.first + self.data.len() as i64;
+            if first < self.first || first > have {
+                self.data.clear();
+            } else {
+                self.data.drain(..(first - self.first) as usize);
+            }
+            self.first = first;
+            let keep = self.data.len();
+            if first + (keep as i64) < last {
+                self.data.resize((last - first) as usize, [0.0; 2]);
+                mix.render_tracks(first + keep as i64, project, &mut self.data[keep..])?;
+            }
+            let samples = self.data.as_flattened();
+            for (i, dst) in block.iter_mut().enumerate() {
+                let t = begin + i as i64;
+                let pos = (index(t) - first) as f64 + at(t).rem_euclid(rate) as f64 / rate as f64;
+                *dst = self.kernel.sample(samples, 2, pos);
             }
         }
         Ok(())
@@ -633,7 +790,8 @@ fn source_step(timing: LayerTiming, source_rate: f64, output_rate: u32) -> f64 {
     timing.layer_time(second).as_seconds() * source_rate / f64::from(output_rate)
 }
 
-fn db_gain(db: f64) -> f32 {
+/// What a sample is multiplied by at `db` decibels.
+pub fn db_gain(db: f64) -> f32 {
     10.0_f32.powf(db as f32 / 20.0)
 }
 

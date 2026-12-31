@@ -53,14 +53,15 @@ const MODEL_SWITCHES: [(&str, f64); 4] = [
 
 pub(crate) use write::is_model;
 pub use write::{
-    EffectDefs, NotWritable, Unwritable, encode, encode_edits, missing_ae_params,
-    only_first_frames, unread, unwritable, unwritable_as_before, with_ids, without_unwritable,
+    EffectDefs, Fitted, NotWritable, Unwritable, encode, encode_edits, fitted, missing_ae_params,
+    only_first_frames, unread, unwritable, with_ids, without_unwritable,
 };
 pub(crate) mod arbitrary_map;
 mod color;
 mod default_camera;
 mod ffx;
 mod ffx_write;
+mod font_axes;
 mod font_records;
 mod footage_colors;
 mod found;
@@ -68,11 +69,13 @@ mod legacy;
 mod liquify;
 pub(crate) mod lumetri;
 mod open_comps;
+mod packet;
 mod paint;
 mod pard;
 mod path_names;
 pub(crate) mod profiles;
 mod puppet;
+mod queue;
 pub mod roto;
 mod settings;
 mod shown;
@@ -88,12 +91,18 @@ pub use ffx::{
     is_ffx, read_ffx,
 };
 pub use ffx_write::{FfxPart, write_ffx};
-pub use font_records::{FontRecord, FontRecords, plainly_named_texts, with_font_records};
+pub(crate) use font_axes::kept as kept_font_axis;
+pub use font_records::{
+    FontRecord, FontRecords, known_fonts, plainly_named_texts, with_font_records,
+};
 pub use found::FoundFootage;
 pub use lumetri::place_luts;
 pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
+pub use packet::with_packet;
 pub use pard::is_pseudo;
-pub use update::{mended, patch, save_aep};
+pub(crate) use queue::ATTR as RENDER_QUEUE;
+pub use queue::{QueueChange, reconcile_render_queue, with_original_queue};
+pub use update::{back_up_aep, mended, patch, save_aep, save_aep_copy};
 pub use verify::{Missing, ReadBack, missing};
 pub use versions::{Newer, NotThere, Older, current, for_older, older};
 
@@ -264,7 +273,7 @@ fn parse_chunks(data: &[u8], depth: usize) -> Result<Vec<Chunk<'_>>, Error> {
         let body = &data[start..end];
         let chunk = if &id == b"LIST" && body.len() >= 4 {
             let ty: [u8; 4] = body[..4].try_into().expect("4 bytes");
-            let children = if &ty == b"btdk" {
+            let children = if &ty == b"btdk" || (depth == 0 && &ty == b"LRdr") {
                 Vec::new()
             } else {
                 parse_chunks(&body[4..], depth + 1)?
@@ -448,6 +457,7 @@ struct Footage {
     /// for ([`alpha_mode`]), whether it is inverted, and the times it loops.
     alpha: Option<(&'static str, [f64; 3])>,
     inverted: bool,
+    preserve_rgb: bool,
     /// Interpret As Linear Light, where it is not "On for 32 bpc", as AE
     /// gives every item.
     linear_light: Option<&'static str>,
@@ -628,6 +638,7 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
             kept: None,
             alpha: None,
             inverted: false,
+            preserve_rgb: false,
             linear_light: None,
             ocio: None,
             loops: 1,
@@ -691,6 +702,7 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
     Some(Footage {
         alpha,
         inverted: sspc.bit(69, 1),
+        preserve_rgb: footage_colors::preserves_rgb(pin),
         linear_light: match pin.list_child(b"CLRS").and_then(|c| c.child(b"linl")) {
             Some(l) if l.data.first() == Some(&0) => Some("off"),
             Some(l) if l.data.first() == Some(&1) => Some("on"),
@@ -950,13 +962,14 @@ pub fn effect_definitions(bytes: &[u8]) -> Result<HashMap<String, bae_model::Eff
 }
 
 pub fn read_aep(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
-    let mut doc = read_as_named(bytes, file_name)?;
+    let mut doc = read_as_named(bytes, file_name, true)?;
     path_names::restore(&mut doc, bytes);
+    packet::restore(&mut doc, bytes);
     Ok(doc)
 }
 
 /// The project in `bytes` with its paths made from the names in it only.
-fn read_as_named(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
+fn read_as_named(bytes: &[u8], file_name: &str, keep_queue: bool) -> Result<Interchange, Error> {
     if !is_aep(bytes) {
         return Err(format_error(
             "not an After Effects project (no RIFX/Egg! header)",
@@ -1003,6 +1016,10 @@ fn read_as_named(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
         project_name: Some(file_name.to_owned()),
     });
     let mut spec = project_settings(&root);
+    // ReadBack checks the final bytes in place. Only opening needs a copy.
+    if keep_queue && let Some(raw) = queue::in_body(body) {
+        set(&mut spec, queue::ATTR, Value::Bytes(raw.to_vec().into()));
+    }
     for (name, kept) in pard::plug_ins(&root)
         .into_iter()
         .chain(color::profile(&root))
@@ -1172,6 +1189,11 @@ impl<'a> Reader<'a> {
                         }
                         // BAE's key of a layer by its index (`bae_model::psd`).
                         if let Some((index, name, canvas)) = &f.psd_layer {
+                            set(
+                                &mut t.spec,
+                                bae_model::psd::LayerImage::AE_SOURCE,
+                                Value::Bool(true),
+                            );
                             let key = bae_model::psd::LayerImage {
                                 key: bae_model::psd::LayerKey::Index(*index),
                                 canvas: *canvas,
@@ -1214,6 +1236,9 @@ impl<'a> Reader<'a> {
                         }
                         if f.inverted {
                             set(&mut t.spec, "ae:invertAlpha", Value::Bool(true));
+                        }
+                        if f.preserve_rgb {
+                            set(&mut t.spec, "preserve_rgb", Value::Bool(true));
                         }
                         if let Some(mode) = f.linear_light {
                             set(&mut t.spec, "linear_light", Value::Enum(mode.into()));
@@ -2195,6 +2220,9 @@ fn read_text(
         match mn.as_str() {
             "ADBE Text Document" if c.is_list(b"btds") => {
                 if let Some(a) = source_text(c, clock, layer, path, report) {
+                    if let Some(said) = font_kinds(c, &a) {
+                        set(spec, bae_model::FONT_KINDS, Value::String(said));
+                    }
                     let key = names::encode_names(&["ADBE Text Properties", &mn]);
                     spec.attrs.insert(key.into(), a);
                 }
@@ -2295,6 +2323,10 @@ fn text_animator(
                     }
                     at.member(&p, pc, &[&m], &mut spec, report);
                     let key = names::encode_names(&[m.as_str(), p.as_str()]);
+                    if p.starts_with(font_axes::PROPERTY) {
+                        font_axes::read(&key, &p, pc, c, &mut spec);
+                        continue;
+                    }
                     if pc.child(b"tdsb").is_none()
                         && let Some(a) = spec.attrs.get(&key)
                         && let Some(map) = names::decode(&key)
@@ -2337,6 +2369,23 @@ fn text_animator(
         spec,
         children,
     }
+}
+
+/// What the file says of the fonts of the Source Text `text` besides their names
+/// ([`bae_model::font_kinds`]): it goes with the layer, for a computer that has not got them, and for
+/// the next file. `None`: they are plain Latin ones.
+fn font_kinds(btds: &Chunk<'_>, text: &AttrSpec) -> Option<String> {
+    let mut kinds = crate::aep_text::font_kinds(btds.list_child(b"btdk")?.data);
+    let mut used = HashSet::new();
+    let keys = text.keyframes.values().map(|k| &k.value);
+    for value in text.value.iter().chain(keys) {
+        if let Value::TextDocument(doc) = value {
+            used.insert(doc.style.font.as_str());
+            used.extend(doc.runs.iter().map(|r| r.style.font.as_str()));
+        }
+    }
+    kinds.retain(|font, _| used.contains(font.as_str()));
+    (!kinds.is_empty()).then(|| serde_json::to_string(&kinds).ok())?
 }
 
 /// Source Text (`btds`): key times in the `tdbs`, the documents (one per key,
@@ -2927,11 +2976,33 @@ fn read_markers(
             set(s, "label", Value::Int(i64::from(label)));
         }
         let params = head.u32(4).unwrap_or(0) as usize;
-        for pair in strings.get(5..).unwrap_or(&[]).chunks(2).take(params) {
-            if let [key, value] = pair {
-                let attr = format!("ae:param:{}", names::encode_segment(key));
-                set(s, &attr, Value::String(value.clone()));
+        let (pairs, _) = strings.get(5..).unwrap_or(&[]).as_chunks::<2>();
+        if pairs.len() < params {
+            unsupported(report, path, Some("ADBE Marker"), NOT_READ_YET);
+        }
+        // A cue point can have an unnamed parameter. The first empty segment
+        // would end the attribute with ':'. Start at the first numbered
+        // occurrence instead: even older writers decode "-n2" as an empty
+        // name, distinct from a literal "-n2" (encoded as "--n2").
+        let mut unnamed = 1;
+        for [name, value] in pairs.iter().take(params) {
+            let key = if name.is_empty() {
+                unnamed += 1;
+                format!("-n{unnamed}")
+            } else {
+                names::encode_segment(name)
+            };
+            let attr = format!("ae:param:{key}");
+            if bae_model::validate_attr_name(&attr).is_err() {
+                unsupported(
+                    report,
+                    path,
+                    Some("ADBE Marker"),
+                    "Marker parameter name too long",
+                );
+                continue;
             }
+            set(s, &attr, Value::String(value.clone()));
         }
         out.push(PrimTree {
             name: format!("marker_{}", k + 1),
@@ -3621,7 +3692,8 @@ const PARAM_NO_VALUE: &[u8] = &[9, 13, 14, 15];
 /// An effect parameter stream's number and BAE attribute: "<effect
 /// matchName>-0007" is parameter 7, "…--9999990" (a plug-in's hidden
 /// parameter) -9999990, and numbers of any length. Negative numbers key as
-/// their 32 bits, as the plug-in runner keys AE's ids.
+/// their 32 bits, as the plug-in runner keys AE's ids. (An effect's name can
+/// end with a `-`, too: "…--0007" is 7, -7 would be "…--007".)
 fn param_key(mn: &str) -> Option<(i32, String)> {
     let mut named = (puppet::PARAMS.iter())
         .chain(&paint::PARAMS)
@@ -3634,7 +3706,11 @@ fn param_key(mn: &str) -> Option<(i32, String)> {
         return None;
     }
     let n: i64 = digits.parse().ok()?;
-    let id = i32::try_from(if head.ends_with('-') { -n } else { n }).ok()?;
+    let id = if head.ends_with('-') && !(digits.len() == 4 && digits.starts_with('0')) {
+        i32::try_from(-n).ok()?
+    } else {
+        u32::try_from(n).ok()? as i32
+    };
     Some((id, bae_model::effect::param_attr(id as u32)))
 }
 
@@ -3652,14 +3728,14 @@ impl Effects<'_> {
                 (engine, said) = (0, None);
             } else if c.is(b"engv") {
                 engine = Fields(c.data).u32(0).unwrap_or(0);
-            } else if c.is(b"Utf8") && current.as_deref() == Some(roto::EFFECT) {
+            } else if c.is(b"Utf8") {
                 said = Some(String::from_utf8_lossy(c.data).into_owned());
             } else if c.is_list(b"sspc")
                 && let Some(mn) = current.take()
             {
                 let taken: Vec<String> = out.iter().map(|t| t.name.clone()).collect();
                 let mut effect = self.effect(&mn, c, engine, &taken, report);
-                if let Some(text) = said.take() {
+                if let Some(text) = said.take().filter(|_| mn == roto::EFFECT) {
                     set(&mut effect.spec, roto::TEXT, Value::String(text));
                 }
                 out.push(effect);
@@ -3804,15 +3880,7 @@ impl Effects<'_> {
                 self.compositing(c, spec, path, report);
             } else if mn == puppet::GROUP || mn == paint::GROUP {
                 // `puppet::read`, `paint::read` have it.
-            } else if mn == roto::STROKES
-                && c.is_list(b"tdgp")
-                && spec
-                    .attrs
-                    .get("match_name")
-                    .and_then(|a| a.value.as_ref())
-                    .and_then(Value::as_str)
-                    == Some(roto::EFFECT)
-            {
+            } else if mn == roto::STROKES {
                 set(spec, roto::KEPT, Value::Bytes(c.data.to_vec().into()));
                 if items(c).iter().any(|(_, k)| k.is_list(b"tdgp")) {
                     unsupported(report, path, None, roto::MATTE_NOTICE);

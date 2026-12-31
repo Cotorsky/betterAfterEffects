@@ -68,6 +68,8 @@ pub fn current(file: &[u8]) -> Option<Vec<u8>> {
             let own = c.data.get(8..)?;
             let head = [&FORMAT.to_be_bytes()[..], &VERSION.to_be_bytes(), own].concat();
             out.leaf(b"head", &head);
+        } else if c.is_list(b"LRdr") {
+            out.0.extend_from_slice(super::queue::in_body(inside)?);
         } else {
             write(c, &mut out, 0);
         }
@@ -206,6 +208,7 @@ impl Older {
     /// Whether it has no property `name`, which came after it.
     fn lacks(self, name: &str) -> Option<Newer> {
         let (what, before) = match name {
+            name if name.starts_with("ADBE Text VF Axis") => (Newer::FontAxes, Older::V25),
             "ADBE Displacement Options" => (Newer::Displacement, Older::V25),
             "ADBE SphereInvertSliceStrm"
             | "ADBE TorusInvertSliceStrm"
@@ -230,6 +233,8 @@ pub enum Newer {
     Displacement,
     /// Invert Slice of a mesh (AE 26).
     InvertSlice,
+    /// The font axes of a text animator (AE 26).
+    FontAxes,
     /// The materials of a mesh or a 3D model (AE 25).
     Materials,
     /// The colors a movie says it is in: Rec.709 Gamma 2.4 is assigned to it (AE 25).
@@ -279,6 +284,10 @@ pub fn for_older(file: &[u8], to: Older) -> Result<(Vec<u8>, Vec<NotThere>), Err
             let own = c.data.get(8..).ok_or_else(|| format_error("no head"))?;
             let [format, version] = to.head().map(u32::to_be_bytes);
             out.leaf(b"head", &[&format[..], &version, own].concat());
+        } else if c.is_list(b"LRdr") {
+            let raw =
+                super::queue::in_body(inside).ok_or_else(|| format_error("no render queue"))?;
+            out.0.extend_from_slice(raw);
         } else {
             copy.write(c, &mut out);
         }

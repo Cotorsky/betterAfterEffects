@@ -35,6 +35,34 @@ impl AexEffect {
 /// panel it is in.
 type Control = (PrimPath, u32, u64);
 
+use bae_aex_host::windows::Editor;
+
+static EDITORS: Mutex<Vec<(Control, Editor)>> = Mutex::new(Vec::new());
+
+/// Only the initiating control can reactivate its pending editor.
+pub(super) struct Editing(Control);
+
+impl Editing {
+    pub(super) fn begin(effect: &PrimPath, param: u32, panel: u64, editor: Editor) -> Self {
+        let control = (effect.clone(), param, panel);
+        EDITORS.lock().push((control.clone(), editor));
+        Self(control)
+    }
+}
+
+impl Drop for Editing {
+    fn drop(&mut self) {
+        EDITORS.lock().retain(|(control, _)| *control != self.0);
+    }
+}
+
+/// The editor that opened in response to a press on this control.
+pub fn editor(effect: &PrimPath, param: u32, panel: u64) -> Option<Editor> {
+    EDITORS.lock().iter().find_map(|((path, id, at), editor)| {
+        (path == effect && *id == param && *at == panel && editor.is_open()).then(|| editor.clone())
+    })
+}
+
 /// What a plug-in answered last. An error: it did not draw it.
 pub type Answer = Result<Arc<UiAnswer>, String>;
 
@@ -59,6 +87,19 @@ pub fn new_answer(effect: &PrimPath, param: u32, panel: u64, seen: &mut u64) -> 
     let answers = ANSWERS.lock();
     let (number, answer) = answers.as_ref()?.get(&(effect.clone(), param, panel))?;
     (std::mem::replace(seen, *number) != *number).then(|| answer.clone())
+}
+
+/// How often a plug-in wanted everything drawn again (`PF_OutFlag_REFRESH_UI`).
+static REFRESHED: AtomicU64 = AtomicU64::new(0);
+
+/// A plug-in wants what is drawn in the panels drawn again.
+pub fn refresh() {
+    REFRESHED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Changes with each [`refresh`].
+pub fn refreshed() -> u64 {
+    REFRESHED.load(Ordering::Relaxed)
 }
 
 /// A colour a plug-in waits for.

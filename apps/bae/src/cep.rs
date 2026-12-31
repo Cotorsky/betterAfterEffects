@@ -74,10 +74,18 @@ pub fn open_action(extension: &Extension) -> &'static str {
     }
 }
 
-/// Window ▸ Extensions' Open Panel parameters for the panel of `extension`:
-/// the first time it floats at the manifest's size, as in AE.
+/// How large the page of a panel is the first time it opens, floating: AE 26.2.1 gives every
+/// panel this much, whatever Size its manifest has.
+const FIRST_SIZE: [u32; 2] = [636, 453];
+
+/// Window ▸ Extensions' Open Panel parameters for the panel of `extension`: how large it floats
+/// the first time ([`FIRST_SIZE`]; other windows at the manifest's size).
 pub fn open_params(key: &str, extension: &Extension) -> serde_json::Value {
-    match extension.size {
+    let size = match extension.kind {
+        UiKind::Panel => Some(FIRST_SIZE),
+        _ => extension.size,
+    };
+    match size {
         Some([w, h]) => json!({ "id": key, "float": [w, h] }),
         None => json!({ "id": key }),
     }
@@ -152,6 +160,7 @@ pub const ENDED: &str = "The page of this panel ended by itself several times an
 /// drew in the frame, and the flyout menus their pages set.
 #[derive(Debug, Default)]
 pub struct Frame {
+    pub pages: Mutex<HashMap<String, Arc<WebPage>>>,
     drawn: Mutex<Drawn>,
     flyouts: Mutex<HashMap<PanelId, Vec<MenuItem>>>,
     /// `setWindowTitle`: the tab's title.
@@ -165,7 +174,77 @@ pub struct Frame {
     ended: Mutex<HashSet<PanelId>>,
 }
 
+/// Registration identity changes even when reinstalling the same version.
+#[derive(Debug)]
+pub struct WebPage {
+    pub revoked: std::sync::atomic::AtomicBool,
+    pub key: String,
+    pub title: String,
+    pub root: PathBuf,
+    pub entry: String,
+    pub permissions: bae_plugin::manifest::Permissions,
+}
+
 impl Frame {
+    pub fn update_pages(
+        self: &Arc<Self>,
+        id: &str,
+        plugin: Option<&bae_plugin::LoadedPlugin>,
+        panels: &bae_app::Registry<PanelKind>,
+    ) -> Vec<(String, String)> {
+        let owner = bae_app::Owner::plugin(id);
+        let prefix = format!("extension.{}.", key_of(id));
+        let mut pages = self.pages.lock().unwrap();
+        pages.retain(|key, page| {
+            if !key.starts_with(&prefix) {
+                return true;
+            }
+            page.revoked
+                .store(true, std::sync::atomic::Ordering::Release);
+            false
+        });
+        let mut menu = Vec::new();
+        panels.batch(|tx| {
+            tx.unregister_owner(&owner);
+            let Some(plugin) = plugin else { return };
+            let Some(root) = &plugin.package.root else {
+                return;
+            };
+            for panel in plugin.panels() {
+                let key = format!("{prefix}{}", panel.id);
+                let (frame, panel_key) = (self.clone(), key.clone());
+                let kind = PanelKind::new(panel.name.clone(), move |_| {
+                    let trust = Trust::default();
+                    let _ = trust.set(Ok(()));
+                    Box::new(CepPanel {
+                        key: panel_key.clone(),
+                        frame: frame.clone(),
+                        trust,
+                        min_size: None,
+                        max_size: None,
+                    })
+                });
+                if let Err(e) = tx.register(owner.clone(), key.clone(), kind) {
+                    tracing::warn!("{e}");
+                    continue;
+                }
+                pages.insert(
+                    key.clone(),
+                    Arc::new(WebPage {
+                        revoked: false.into(),
+                        key: key.clone(),
+                        title: panel.name.clone(),
+                        root: root.clone(),
+                        entry: panel.page.clone(),
+                        permissions: plugin.package.manifest.permissions.clone(),
+                    }),
+                );
+                menu.push((key, panel.name.clone()));
+            }
+        });
+        menu
+    }
+
     /// The pages of `panels` ended again and again: these say so until they are closed (are
     /// not among the `open` ones).
     #[cfg(windows)]
@@ -173,6 +252,17 @@ impl Frame {
         let mut ended = self.ended.lock().unwrap();
         ended.extend(panels);
         ended.retain(|panel| open.contains(panel));
+    }
+
+    /// A frame begins: where the one before had the pages is over. (Nobody may have taken that:
+    /// while an edge of the main window is dragged Windows lets only frames come.)
+    pub fn begin(&self) {
+        self.drawn.lock().unwrap().placements.clear();
+    }
+
+    /// Where this frame has the pages.
+    pub fn placements(&self) -> Vec<Placement> {
+        self.drawn.lock().unwrap().placements.clone()
     }
 
     /// This frame's, emptying it for the next.
@@ -275,7 +365,7 @@ pub fn install(app: &mut AppBuilder) {
     let owner = app.current_owner();
     let panels = app.registry::<PanelKind>();
     let menu = app.registry::<bae_ui::MenuItemSpec>();
-    let frame = Arc::new(Frame::default());
+    let frame = app.resource::<Arc<Frame>>().cloned().unwrap_or_default();
     let bundles: Vec<(Arc<Bundle>, Trust)> = found
         .bundles
         .into_iter()
@@ -950,7 +1040,7 @@ fn host_origin() -> String {
 }
 
 /// The path of the page that posts what pages kept at [`PAGE_ORIGIN`]
-/// ([`bae_cep::bridge::STORED_PAGE`]).
+/// ([`bae_cep::bridge::stored_page`]).
 pub const STORED_PATH: &str = "/__stored";
 
 /// The address of the page in `file`, of the bundle in `folder`: its `file:` URL, as in CEP.
@@ -972,7 +1062,7 @@ pub fn page_url(folder: &std::path::Path, file: &std::path::Path) -> String {
 }
 
 /// `path` with `/` between its parts, percent-encoded for a URL.
-fn encoded(path: &str) -> String {
+pub fn encoded(path: &str) -> String {
     let mut out = String::new();
     for b in path.replace('\\', "/").bytes() {
         if b.is_ascii_alphanumeric() || b"-._~/:".contains(&b) {
@@ -1003,7 +1093,7 @@ fn file_url(file: &std::path::Path) -> String {
 pub struct HostCalls {
     processes: bae_cep::process::Processes,
     outbox: Arc<Mutex<Vec<(PanelId, String)>>>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    pub wake: Arc<dyn Fn() + Send + Sync>,
     /// What pages posted, in order.
     posted: Mutex<Vec<(PanelId, String)>>,
     /// What pages kept up to 0.2.4 ([`Self::keep_stored`]).
@@ -1183,6 +1273,7 @@ fn computer() -> serde_json::Value {
 #[cfg(any(target_os = "macos", windows))]
 fn file_dialog(kind: &str, args: &serde_json::Value) -> serde_json::Value {
     let text = |key: &str| args.get(key).and_then(|v| v.as_str()).unwrap_or("");
+    let _away = crate::shell::in_a_window();
     let mut dialog = rfd::FileDialog::new();
     if !text("title").is_empty() {
         dialog = dialog.set_title(text("title"));
@@ -1337,7 +1428,7 @@ pub fn local_file(encoded: &str) -> Option<(Vec<u8>, &'static str)> {
     Some((std::fs::read(&file).ok()?, content_type(&file)))
 }
 
-fn content_type(file: &std::path::Path) -> &'static str {
+pub fn content_type(file: &std::path::Path) -> &'static str {
     let ext = file
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -1363,7 +1454,7 @@ fn content_type(file: &std::path::Path) -> &'static str {
     }
 }
 
-fn percent_decode(text: &str) -> String {
+pub fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -1386,6 +1477,61 @@ fn percent_decode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Frames that nobody took what they drew from, as while an edge of the window is dragged: only
+    /// the last one's places are there, and what was chosen in any of them.
+    #[test]
+    fn a_frame_has_its_own_places_only() {
+        let frame = Frame::default();
+        let place = |x: f32| Placement {
+            panel: "cep.a".into(),
+            key: "cep.a".into(),
+            rect: egui::Rect::from_min_size(egui::pos2(x, 0.0), egui::vec2(100.0, 50.0)),
+            over: Vec::new(),
+            inert: false,
+            viewport: egui::ViewportId::ROOT,
+        };
+        for x in [10.0, 20.0, 30.0] {
+            frame.begin();
+            frame.drawn.lock().unwrap().placements.push(place(x));
+        }
+        let chosen = ("cep.a".into(), "one".to_owned(), "One".to_owned());
+        frame.drawn.lock().unwrap().chosen.push(chosen);
+        frame.begin();
+        frame.drawn.lock().unwrap().placements.push(place(40.0));
+        assert_eq!(frame.placements(), [place(40.0)]);
+        let drawn = frame.take();
+        assert_eq!(
+            (drawn.placements, drawn.chosen.len()),
+            (vec![place(40.0)], 1)
+        );
+    }
+
+    /// AE 26.2.1: a panel of 420 × 300 and one of 900 × 600 both open with a page of 636 × 453.
+    #[test]
+    fn panels_open_at_one_size_the_first_time() {
+        let of = |kind: &str, size: &str| {
+            let text = format!(
+                r#"<ExtensionManifest ExtensionBundleId="a"><ExtensionList><Extension Id="a.b"/></ExtensionList>
+                <DispatchInfoList><Extension Id="a.b"><DispatchInfo><Resources><MainPath>./i.html</MainPath></Resources>
+                <UI><Type>{kind}</Type><Menu>B</Menu><Geometry>{size}</Geometry></UI></DispatchInfo></Extension></DispatchInfoList>
+                </ExtensionManifest>"#
+            );
+            let bundle = bae_cep::manifest::parse(
+                std::path::Path::new("/a"),
+                &text,
+                &HashMap::new(),
+                "AEFT",
+            )
+            .unwrap();
+            open_params("k", &bundle.extensions[0])["float"].clone()
+        };
+        let sized = |w: u32, h: u32| format!("<Size><Width>{w}</Width><Height>{h}</Height></Size>");
+        for size in [sized(420, 300), sized(900, 600), String::new()] {
+            assert_eq!(of("Panel", &size), json!([636, 453]), "{size}");
+        }
+        assert_eq!(of("Modeless", &sized(512, 256)), json!([512, 256]));
+    }
 
     #[test]
     fn a_page_keeps_what_nothing_lies_over() {

@@ -41,6 +41,8 @@ const CONTRIBUTED: &str = "bae.menu:";
 const RECENT: &str = "bae.recent:";
 /// The File submenu that lists the recent projects.
 const OPEN_RECENT: &str = "Open Recent";
+const RECENT_FOOTAGE: &str = "bae.recent-footage:";
+const IMPORT_RECENT: &str = "Import Recent Footage";
 const RECENT_PRESET: &str = "bae.recent-preset:";
 const RECENT_PRESETS: &str = "Recent Animation Presets";
 /// Prefix of File ▸ Branches ▸ Switch To's items (then their index).
@@ -59,6 +61,16 @@ pub const TEXT_EDIT_ACTIONS: &[&str] = &[
     "motion.select_all",
 ];
 
+/// Edit ▸ Duplicate: its key is the field's where a field repeats lines
+/// ([`bae_ui::keymap::repeats_lines`]).
+pub const DUPLICATE: &str = "motion.edit.duplicate";
+
+/// Whether the focused text field gets the command `id` of the menu (`lines`: it
+/// repeats its line on Ctrl/Cmd+D).
+pub fn field_takes(id: &str, lines: bool) -> bool {
+    TEXT_EDIT_ACTIONS.contains(&id) || (lines && id == DUPLICATE)
+}
+
 /// Whether a native menu command `id` runs now. A text field with the
 /// keyboard (`text_focused`) gets [`TEXT_EDIT_ACTIONS`] also while a modal
 /// dialog is open (a hub's token pasted into the hub dialog, a name into
@@ -69,7 +81,7 @@ pub fn native_menu_runs(id: &str, text_focused: bool, accepts: impl FnOnce() -> 
     (text_focused && TEXT_EDIT_ACTIONS.contains(&id)) || accepts()
 }
 
-/// The input a focused text field gets for a [`TEXT_EDIT_ACTIONS`] command
+/// The input a focused text field gets for a command it takes ([`field_takes`])
 /// (`clipboard`: the text Paste pastes).
 pub fn text_edit_event(id: &str, clipboard: impl FnOnce() -> String) -> egui::Event {
     let key = |key: egui::Key, shift: bool| egui::Event::Key {
@@ -88,16 +100,25 @@ pub fn text_edit_event(id: &str, clipboard: impl FnOnce() -> String) -> egui::Ev
         "edit.cut" => egui::Event::Cut,
         "edit.copy" => egui::Event::Copy,
         "edit.paste" => egui::Event::Paste(clipboard()),
+        DUPLICATE => key(egui::Key::D, false),
         _ => key(egui::Key::A, false),
     }
 }
 
-/// The modifiers of the key press that fired a native key equivalent (`None`
+/// A key press that fired a native key equivalent.
+#[derive(Clone, Copy, Debug)]
+pub struct KeyPress {
+    pub modifiers: egui::Modifiers,
+    /// The key is held down.
+    pub repeat: bool,
+}
+
+/// The key press that fired a native key equivalent (`None`
 /// when the menu was used with the mouse). AppKit fires a key equivalent on extra
 /// modifiers too (the ⌃8 item on ⌃⌥8, issue #281): the shell then hands the press
 /// to the UI, whose keymap runs the command bound to the chord pressed.
 #[cfg(target_os = "macos")]
-pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
+pub fn key_equivalent_press() -> Option<KeyPress> {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     const KEY_DOWN: usize = 10; // NSEventTypeKeyDown
@@ -105,7 +126,7 @@ pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
     let (shift, ctrl, alt, cmd) = (1 << 17, 1 << 18, 1 << 19, 1 << 20);
     // SAFETY: muda calls the menu event handler on the main thread, from the
     // item's action; these are plain NSApplication / NSEvent getters.
-    let flags: usize = unsafe {
+    let (flags, repeat): (usize, bool) = unsafe {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         let event: *mut AnyObject = msg_send![app, currentEvent];
         if event.is_null() {
@@ -115,20 +136,21 @@ pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
         if kind != KEY_DOWN {
             return None;
         }
-        msg_send![event, modifierFlags]
+        (msg_send![event, modifierFlags], msg_send![event, isARepeat])
     };
-    Some(egui::Modifiers {
+    let modifiers = egui::Modifiers {
         alt: flags & alt != 0,
         ctrl: flags & ctrl != 0,
         shift: flags & shift != 0,
         mac_cmd: flags & cmd != 0,
         command: flags & cmd != 0,
-    })
+    };
+    Some(KeyPress { modifiers, repeat })
 }
 
 /// Windows menus match accelerators exactly.
 #[cfg(not(target_os = "macos"))]
-pub fn key_equivalent_modifiers() -> Option<egui::Modifiers> {
+pub fn key_equivalent_press() -> Option<KeyPress> {
     None
 }
 
@@ -153,18 +175,25 @@ pub fn on_the_way() -> bool {
 }
 
 /// The key press to hand to the UI instead of running the item: its key
-/// equivalent (`chord`) fired on a press with other modifiers (`keys`).
+/// equivalent (`chord`) fired on a press with other modifiers (`keys`), or it is
+/// an Enter and a text field has the keyboard (`typing`): that ends the text of a
+/// layer, and in Quick Apply applies to a new layer. (Not while it is still held
+/// from opening that: the field hears that it is let go.) Or a window `asks` for
+/// whatever key is pressed next.
 pub fn key_press_for_ui(
     chord: Option<Chord>,
-    keys: Option<egui::Modifiers>,
+    keys: Option<KeyPress>,
+    typing: bool,
+    asks: bool,
 ) -> Option<egui::Event> {
-    let (chord, mods) = (chord?, keys?);
-    (!chord.matches_modifiers(mods)).then_some(egui::Event::Key {
+    let (chord, keys) = (chord?, keys?);
+    let own = asks || (typing && chord.key == egui::Key::Enter);
+    (own || !chord.matches_modifiers(keys.modifiers)).then_some(egui::Event::Key {
         key: chord.key,
         physical_key: Some(chord.key),
-        pressed: true,
+        pressed: !(own && keys.repeat),
         repeat: false,
-        modifiers: mods,
+        modifiers: keys.modifiers,
     })
 }
 
@@ -197,8 +226,9 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
         let open = panel.to_owned();
         MenuItemSpec::new(&["Window"], title, ids::OPEN_PANEL)
             .params(serde_json::json!({ "id": panel, "toggle": true }))
-            .group(10)
-            .order(order)
+            // After AE's last block of panels: only the panels of scripts are below (AE).
+            .group(4)
+            .order(100 + order)
             .checked_when(move |cx| cx.panel_open(&open))
     };
     vec![
@@ -412,6 +442,62 @@ pub(super) fn native_themes(light: bool) -> (winit::window::Theme, muda::MenuThe
     (title, menu)
 }
 
+/// PreferredAppMode for the menus below the bar (muda themes the bar itself).
+#[cfg(windows)]
+fn popup_mode(theme: muda::MenuTheme, system: bool) -> i32 {
+    match theme {
+        muda::MenuTheme::Dark if !system => 2,  // ForceDark
+        muda::MenuTheme::Light if !system => 3, // ForceLight
+        _ => 0,                                 // Default
+    }
+}
+
+#[cfg(windows)]
+fn theme_popups(theme: muda::MenuTheme) {
+    use windows::Win32::Foundation::FreeLibrary;
+    use windows::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    };
+    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW};
+    use windows::core::{PCSTR, w};
+
+    // Ordinal 135 had a different signature before Windows 10 1903.
+    if crate::file_association::windows_build().is_none_or(|b| b < 18_362) {
+        return;
+    }
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: SPI_GETHIGHCONTRAST writes exactly the supplied structure. The optional
+    // UxTheme exports have the SetPreferredAppMode and FlushMenuThemes signatures on
+    // these builds (see Microsoft PowerToys, ZoomIt/Utility.cpp). Resolve only from
+    // System32 and use both functions while holding the library reference.
+    unsafe {
+        let system = SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            Some((&raw mut contrast).cast()),
+            Default::default(),
+        )
+        .is_err()
+            || contrast.dwFlags.contains(HCF_HIGHCONTRASTON);
+        let Ok(lib) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else {
+            return;
+        };
+        if let Some(set) = GetProcAddress(lib, PCSTR(135usize as _))
+            && let Some(flush) = GetProcAddress(lib, PCSTR(136usize as _))
+        {
+            let set: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set);
+            let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
+            set(popup_mode(theme, system));
+            flush();
+        }
+        let _ = FreeLibrary(lib);
+    }
+}
+
 /// Keeps a macOS window's appearance on the workbench's, including the
 /// Appearance dialog's live preview (checked every frame: one AppKit call).
 #[cfg(target_os = "macos")]
@@ -451,6 +537,8 @@ pub struct AppMenu {
     assign: Option<Submenu>,
     /// File ▸ Open Recent and the projects it lists.
     recent: Option<(Submenu, Vec<std::path::PathBuf>)>,
+    /// File ▸ Import Recent Footage and the paths the user can choose.
+    footage: Option<(Submenu, Arc<[std::path::PathBuf]>, bool)>,
     /// Animation ▸ Recent Animation Presets and the list generation it shows.
     recent_presets: Option<(Submenu, Option<u64>)>,
     /// File ▸ Branches ▸ Switch To and the lines it lists.
@@ -506,6 +594,7 @@ impl AppMenu {
             reset: None,
             assign: special.assign,
             recent: special.recent.map(|sub| (sub, Vec::new())),
+            footage: special.footage.map(|sub| (sub, Arc::default(), false)),
             recent_presets: special.recent_presets.map(|sub| (sub, None)),
             lines: special.lines.map(|sub| (sub, Vec::new())),
             assign_slots: Vec::new(),
@@ -603,6 +692,7 @@ impl AppMenu {
             let recent = self.recent.take().map(|(_, paths)| paths);
             let lines = self.lines.take().map(|(_, lines)| lines);
             self.recent = special.recent.map(|sub| (sub, Vec::new()));
+            self.footage = special.footage.map(|sub| (sub, Arc::default(), false));
             self.lines = special.lines.map(|sub| (sub, Vec::new()));
             self.set_recent(recent.unwrap_or_default());
             self.set_lines(lines.unwrap_or_default());
@@ -661,6 +751,10 @@ impl AppMenu {
         if menu_id.starts_with(RECENT) {
             return recent_invocation(&self.recent.as_ref()?.1, menu_id);
         }
+        if let Some(index) = menu_id.strip_prefix(RECENT_FOOTAGE) {
+            let path = self.footage.as_ref()?.1.get(index.parse::<usize>().ok()?)?;
+            return Some(bae_ui_motion::import::RecentFootage::invocation(path));
+        }
         if let Some(index) = menu_id.strip_prefix(RECENT_PRESET) {
             return Some(Invocation::with_params(
                 bae_ui_motion::effects::LAST_PRESET,
@@ -693,6 +787,34 @@ impl AppMenu {
             let _ = sub.append(&item);
         }
         sub.set_enabled(!paths.is_empty());
+        *shown = paths;
+    }
+
+    pub fn sync_recent_footage(&mut self, resources: &bae_app::Resources) {
+        let Some((sub, shown, enabled)) = &mut self.footage else {
+            return;
+        };
+        let Some(recent) = resources.get::<bae_ui_motion::import::RecentFootage>() else {
+            sub.set_enabled(false);
+            return;
+        };
+        let paths = recent.paths();
+        let on = !paths.is_empty() && !bae_ui::ProjectReadOnly::of(resources);
+        if Arc::ptr_eq(shown, &paths) && *enabled == on {
+            return;
+        }
+        while sub.remove_at(0).is_some() {}
+        for (i, path) in paths.iter().enumerate() {
+            let item = MenuItem::with_id(
+                format!("{RECENT_FOOTAGE}{i}"),
+                native_text(&path.display().to_string()),
+                on,
+                None,
+            );
+            let _ = sub.append(&item);
+        }
+        sub.set_enabled(on);
+        *enabled = on;
         *shown = paths;
     }
 
@@ -884,6 +1006,7 @@ impl AppMenu {
             && let RawWindowHandle::Win32(win32) = handle.as_raw()
         {
             let (title, menu) = native_themes(theme.0);
+            theme_popups(menu);
             window.set_theme(Some(title));
             // SAFETY: this is the attached window, borrowed on its UI thread.
             match unsafe { self.menu.set_theme_for_hwnd(win32.hwnd.get(), menu) } {
@@ -908,6 +1031,7 @@ impl AppMenu {
                 && let RawWindowHandle::Win32(win32) = handle.as_raw()
             {
                 let (_, menu) = native_themes(self.theme.0);
+                theme_popups(menu);
                 let hwnd = win32.hwnd.get();
                 let before = window.inner_size().height;
                 // SAFETY: `hwnd` is the live window's handle; the menu is attached
@@ -1060,6 +1184,7 @@ fn line_invocation(lines: &[MenuLine], menu_id: &str) -> Option<Invocation> {
 struct Special {
     assign: Option<Submenu>,
     recent: Option<Submenu>,
+    footage: Option<Submenu>,
     recent_presets: Option<Submenu>,
     lines: Option<Submenu>,
 }
@@ -1163,6 +1288,8 @@ fn append_entries(
                 if title == OPEN_RECENT {
                     // Its items are the recent projects (AppMenu::set_recent).
                     special.recent = Some(sub.clone());
+                } else if title == IMPORT_RECENT {
+                    special.footage = Some(sub.clone());
                 } else if title == RECENT_PRESETS {
                     // AppMenu::sync_recent_presets fills it.
                     special.recent_presets = Some(sub.clone());
@@ -1173,6 +1300,10 @@ fn append_entries(
                     append_entries(&sub, entries, items, special)?;
                 }
                 menu.append(&sub)?;
+                #[cfg(windows)]
+                if title == "Blending Mode" {
+                    super::win_menu_colors::mark_blending_menu(menu);
+                }
             }
         }
     }
@@ -1377,6 +1508,45 @@ mod tests {
 
         assert_eq!(native_themes(false), (Theme::Dark, MenuTheme::Dark));
         assert_eq!(native_themes(true), (Theme::Light, MenuTheme::Light));
+        assert_eq!(popup_mode(native_themes(false).1, false), 2);
+        assert_eq!(popup_mode(native_themes(true).1, false), 3);
+        for light in [false, true] {
+            assert_eq!(popup_mode(native_themes(light).1, true), 0);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recent_footage_follows_the_file_menu_after_a_rebuild() {
+        use bae_ui_motion::import::RecentFootage;
+        let dir = tempfile::tempdir().unwrap();
+        let mut resources = bae_app::Resources::new();
+        resources.insert(RecentFootage::load(dir.path().join("recent.json"), 8));
+        let mut tree = app_menu_tree();
+        let mut bar = AppMenu::new(tree.clone(), HashSet::new()).unwrap();
+        bar.refresh(tree.clone(), HashSet::new(), true).unwrap();
+        // Rebuild one dropdown at a time after a language change.
+        for title in ["File", "Animation"] {
+            let previous = bar.footage.as_ref().unwrap().0.id().clone();
+            let (_, entries) = tree.menus.iter_mut().find(|(t, _)| t == title).unwrap();
+            entries.push(MenuEntry::Separator);
+            bar.refresh(tree.clone(), HashSet::new(), false).unwrap();
+            let file = dir.path().join(format!("{title}.png"));
+            resources
+                .get::<RecentFootage>()
+                .unwrap()
+                .imported(&Invocation::with_params(
+                    "item.import",
+                    serde_json::json!({"files":[{"path":file}]}),
+                ));
+            bar.sync_recent_footage(&resources);
+            let sub = &bar.footage.as_ref().unwrap().0;
+            assert_eq!(sub.id() != &previous, title == "File");
+            assert_eq!(
+                bar.contributed_invocation(sub.items()[0].id().as_ref()),
+                Some(RecentFootage::invocation(&file))
+            );
+        }
     }
 
     #[cfg(windows)]
@@ -1665,10 +1835,11 @@ mod tests {
             window[extensions - 1..extensions + 3],
             ["---", "Extensions ▸", "Plug-in Market...", "---"]
         );
+        let own = window.iter().position(|t| t == "History").unwrap();
         assert_eq!(
-            window[window.len() - 7..],
+            window[own - 1..own + 6],
             [
-                "---",
+                "Timeline",
                 "History",
                 "Agent Activity",
                 "Proposals",
@@ -1677,6 +1848,10 @@ mod tests {
                 "Activity Log"
             ]
         );
+        // Below are only the panels of scripts (also those of an After Effects on this computer).
+        let below = &window[own + 6..];
+        assert!(below.first().is_none_or(|t| t == "---"), "{below:?}");
+        assert!(below.iter().skip(1).all(|t| t.contains(".js")), "{below:?}");
         let Some(MenuEntry::Submenu { entries, .. }) = menu("Window").first() else {
             panic!("Window ▸ Workspace");
         };
@@ -1767,17 +1942,34 @@ mod tests {
             alt,
             ..Default::default()
         };
-        let press = key_press_for_ui(ctrl_8, Some(mods(true, true)));
+        let press = |modifiers, repeat| Some(KeyPress { modifiers, repeat });
+        let with_alt = press(mods(true, true), false);
+        let handed = key_press_for_ui(ctrl_8, with_alt, false, false);
         assert!(matches!(
-            press,
+            handed,
             Some(egui::Event::Key { key: egui::Key::Num8, pressed: true, modifiers, .. })
                 if modifiers == mods(true, true)
         ));
         if cfg!(target_os = "macos") {
-            assert!(key_press_for_ui(ctrl_8, Some(mods(true, false))).is_none());
+            let own = press(mods(true, false), false);
+            assert!(key_press_for_ui(ctrl_8, own, true, false).is_none());
+            assert!(key_press_for_ui(ctrl_8, own, true, true).is_some());
         }
-        assert!(key_press_for_ui(ctrl_8, None).is_none());
-        assert!(key_press_for_ui(None, Some(mods(true, true))).is_none());
+        assert!(key_press_for_ui(ctrl_8, None, true, true).is_none());
+        assert!(key_press_for_ui(None, with_alt, true, true).is_none());
+        // Cmd+Return of a text field is the field's.
+        let enter = Some(Chord::key(egui::Key::Enter).cmd());
+        let cmd = egui::Modifiers::COMMAND;
+        let field = |repeat| key_press_for_ui(enter, press(cmd, repeat), true, false);
+        assert!(matches!(
+            field(false),
+            Some(egui::Event::Key { pressed: true, .. })
+        ));
+        assert!(matches!(
+            field(true),
+            Some(egui::Event::Key { pressed: false, .. })
+        ));
+        assert!(key_press_for_ui(enter, None, true, false).is_none());
     }
 
     #[test]

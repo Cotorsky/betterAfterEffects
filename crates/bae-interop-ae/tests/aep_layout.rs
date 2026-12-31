@@ -799,11 +799,6 @@ fn shapes_and_texts_are_always_rasterised() {
         let Ok(written) = aep::encode(&doc, &|m: &str| defs.get(m).cloned()) else {
             continue;
         };
-        // (The text before a Roto Brush is only put in when the file is saved.)
-        let written = match name {
-            "roto" => mended(&written).unwrap(),
-            _ => written,
-        };
         let mut old = written.clone();
         for (vector, at) in layers(&written) {
             assert_eq!(written[at] & 0x80 != 0, vector, "{name}");
@@ -1127,6 +1122,22 @@ fn footage_with_the_colors_of_a_solid_is_mended() {
             })
         };
         assert!(mended(&marked(&ae)).unwrap() == new(&ae), "{name}");
+        if name == "t23" {
+            // With a modern source id it is an explicit choice on one file.
+            let mut first = true;
+            let chosen = changed(&written, &mut |kind, mut inside| {
+                if kind == b"CLRS" && first {
+                    let after = at(&inside, b"ipws", 1) + 2;
+                    inside.splice(after..after, leaf(b"prgb", &[1]));
+                    first = false;
+                }
+                inside
+            });
+            let count_flags = |bytes: &[u8]| bytes.windows(4).filter(|w| *w == b"prgb").count();
+            let original = count_flags(&written);
+            assert_eq!(count_flags(&written_by_bae(name, &chosen)), original + 1);
+            assert_eq!(count_flags(&written_by_bae(name, &before)), original);
+        }
     }
 }
 
@@ -1146,12 +1157,22 @@ fn fonts_have_their_records_in_bae_texts_only() {
     let count = |file: &[u8], what: &[u8]| file.windows(what.len()).filter(|w| *w == what).count();
     let (bare, full) = (b") /2 1 >> >> >>", b") /1 3 /2 2 >> >> >>");
     assert!(count(&found, full) > 0 && count(&found, bare) < count(&plain, bare));
-    // Only that: read again it is the same project.
+    // Only that: read again it is the same project, whose layers say what the fonts are for.
+    fn without_kinds(trees: &mut [bae_model::PrimTree]) {
+        for tree in trees {
+            tree.spec.attrs.remove(bae_model::FONT_KINDS);
+            without_kinds(&mut tree.children);
+        }
+    }
     let read = |bytes: &[u8]| {
         let file = Path::new("/nonexistent/t6.aep");
         bae_interop_ae::read_project_bytes(file, bytes).unwrap()
     };
-    assert!(read(&found).prims == read(&plain).prims);
+    let mut again = read(&found);
+    let known = bae_interop_ae::aep::known_fonts(&again.prims);
+    assert!(!known.is_empty() && known.values().all(|kind| *kind == [3, 2]));
+    without_kinds(&mut again.prims);
+    assert!(again.prims == read(&plain).prims);
     // An instance of a variable font: where it is on the font's axes.
     let axes = vec![3.0, 0.699_996_95];
     let black = FontRecord { kind: [0, 1], axes };

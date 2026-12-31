@@ -24,6 +24,7 @@ mod mask_value;
 pub mod memory;
 pub(crate) mod missing_footage;
 pub(crate) mod package_project;
+pub(crate) mod paint_options;
 pub(crate) mod photoshop;
 pub(crate) mod photoshop_layers;
 mod placeholder;
@@ -104,6 +105,8 @@ pub enum Dialog {
     SliderValue(Box<SliderValue>),
     /// A gradient fill's or stroke's Colors (Edit Gradient...).
     GradientEditor(Box<gradient_editor::GradientEditor>),
+    /// Fill Options / Stroke Options of the Tools panel.
+    PaintOptions(Box<paint_options::PaintOptions>),
     /// A Render Queue item's Render Settings.
     RenderSettings(Box<render_output::RenderSettings>),
     /// A Render Queue item's Output Module Settings.
@@ -154,6 +157,8 @@ pub enum Dialog {
     StylesLacking(styles_lacking::StylesLacking),
     /// Delete's question for project items in use (Project panel, Flowchart).
     DeleteItems(Box<delete_items::DeleteItems>),
+    /// Visual changes and external children whose parent will become a null.
+    Unprecompose(crate::unprecompose::Confirmation),
     /// AE's warning after a paint or Roto Brush drag in the Composition panel
     /// (`never`: Show Warning: Never Again is chosen; `layer`: the one under
     /// the pointer).
@@ -174,6 +179,7 @@ pub struct Dialogs {
     /// The footage of the project just opened is being looked for.
     pending_footage: bool,
     recent_fonts: Vec<String>,
+    favorite_fonts: std::collections::BTreeSet<String>,
     pub(crate) decoder_queue: std::collections::VecDeque<crate::import::DecoderDialog>,
     pub(crate) decoder: crate::import::Decoder,
     pub(crate) photoshop_queue: std::collections::VecDeque<photoshop::PhotoshopDialog>,
@@ -196,8 +202,9 @@ pub struct Dialogs {
     pub light: LightSettingsMemory,
     /// Pre-compose options.
     pub precompose: PrecomposeMemory,
-    /// File ▸ Import ▸ AE Project: the report being worked out.
-    pub(crate) ae_report: Option<ae_import::Pending>,
+    /// File ▸ Open Project: the report displayed after any missing-font warnings.
+    pub(crate) ae_report: Option<Box<bae_interop_ae::ImportReport>>,
+    pub(crate) ae_import: Option<ae_import::Batch>,
     /// The paint tools' warning was shown this session (AE: Once Per Session).
     pub(crate) layer_panel_tools_warned: bool,
     /// Its Never Again (remembered across runs).
@@ -216,6 +223,9 @@ impl Dialogs {
         }
     }
 }
+
+/// Describe project read failures the same way as File > Open in the desktop app.
+pub struct AeImportError(pub fn(&std::path::Path, &str) -> String);
 
 /// The dialogs as an app resource (inserted by [`crate::MotionUiModule`]).
 #[derive(Clone, Debug, Default)]
@@ -239,6 +249,7 @@ impl SharedDialogs {
     pub fn is_open(&self) -> bool {
         let d = self.lock();
         d.open.is_some()
+            || d.ae_import.is_some()
             || !d.waiting.is_empty()
             || !d.decoder_queue.is_empty()
             || !d.photoshop_queue.is_empty()
@@ -819,6 +830,7 @@ pub(crate) fn strings() -> Vec<&'static str> {
         mask_value::STRINGS,
         slider_value::STRINGS,
         gradient_editor::STRINGS,
+        paint_options::STRINGS,
         render_output::STRINGS,
         comp_from_selection::STRINGS,
     ]
@@ -843,7 +855,7 @@ impl bae_ui::DialogHost for MotionDialogs {
     }
 
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
-        if crate::import::locate::poll(ctx, cx) {
+        if ae_import::poll(ctx, cx) || crate::import::locate::poll(ctx, cx) {
             return;
         }
         crate::timeline::navigation::show(ctx, &crate::common::session(cx.resources));
@@ -874,7 +886,7 @@ impl bae_ui::DialogHost for MotionDialogs {
                 .or_else(|| d.frame_checks.next_notice())
                 .or_else(|| project_fonts::warning(&mut d.pending_fonts))
                 .or_else(|| missing_footage::warning(&mut d.pending_footage, ctx, cx))
-                .or_else(|| ae_import::ready(&mut d.ae_report))
+                .or_else(|| d.ae_report.take().map(Dialog::AeImportReport))
                 .or_else(|| {
                     d.decoder_queue
                         .pop_front()
@@ -916,6 +928,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::MaskValue(d) => d.ui(ctx, cx),
             Dialog::SliderValue(d) => d.ui(ctx, cx),
             Dialog::GradientEditor(d) => d.ui(ctx, cx),
+            Dialog::PaintOptions(d) => d.ui(ctx, cx),
             Dialog::RenderSettings(d) => d.ui(ctx, cx),
             Dialog::OutputModule(d) => d.ui(ctx, cx, &session),
             Dialog::RenderTemplates(d) => d.ui(ctx, cx, &session),
@@ -940,6 +953,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::PackageProject(d) => d.ui(ctx, cx),
             Dialog::PhotoshopLayers(d) => d.ui(ctx, cx),
             Dialog::DeleteItems(d) => d.ui(ctx, cx),
+            Dialog::Unprecompose(confirmation) => confirmation.show(ctx, cx, &session),
             Dialog::ReplaceFiles(d) => d.ui(ctx, cx),
             Dialog::StylesLacking(d) => d.ui(ctx, cx),
             Dialog::LayerPanelTools { never, layer } => {

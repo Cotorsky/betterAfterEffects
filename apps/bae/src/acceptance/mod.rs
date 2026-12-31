@@ -25,6 +25,7 @@ mod activity_log;
 mod ae_import;
 mod ae_moves;
 mod ae_pictures;
+mod aex_commands;
 mod aex_examiner;
 mod another_project;
 mod appearance_colors;
@@ -78,6 +79,7 @@ mod preview_switches;
 mod project_keys;
 mod project_playback;
 mod project_preferences;
+mod quick_apply;
 mod random_projects;
 #[cfg(target_os = "macos")]
 mod release_001;
@@ -269,6 +271,27 @@ pub(crate) struct Gui {
     pub prefs: Arc<bae_prefs::PrefsStore>,
     prefs_generation: u64,
     autosave: crate::autosave::AutoSave,
+}
+
+impl crate::script_commands::Host for Gui {
+    fn app(&self) -> &App {
+        &self.app
+    }
+    fn document(&self) -> &Document {
+        &self.doc
+    }
+    fn workspace(&mut self) -> &mut Workspace {
+        &mut self.workspace
+    }
+    fn run(&mut self, inv: &mut Invocation) -> (Outcome, serde_json::Value) {
+        self.doc.run_with_output(inv)
+    }
+    fn dispatch(&mut self, inv: Invocation) {
+        Gui::dispatch(self, inv);
+    }
+    fn later(&mut self, inv: Invocation) {
+        self.pending.push(inv);
+    }
 }
 
 impl Gui {
@@ -541,7 +564,11 @@ impl Gui {
             _ => {
                 // As `Shell::dispatch`: a failure is explained in the status bar
                 // until the next change.
-                let outcome = match self.doc.run(&inv) {
+                let ran = match crate::script_commands::runs_script(&inv) {
+                    true => self.run_script(inv.params.clone(), false).0,
+                    false => self.doc.run(&inv),
+                };
+                let outcome = match ran {
                     Outcome::Changed => {
                         // What the step tells its author (a take-over, a
                         // hidden edit), else nothing.
@@ -564,6 +591,7 @@ impl Gui {
                     }
                     Outcome::ReadOnly => "read-only".to_owned(),
                     Outcome::Failed(error) => {
+                        self.workspace.import_failed(&inv, &error);
                         let failure = Some(crate::ui::failure_notice(&error));
                         let text = self.step_notice.after(&inv, failure);
                         self.status.notice = text.unwrap_or_default();
@@ -574,6 +602,16 @@ impl Gui {
                 self.outcomes.push((inv.id.clone(), outcome));
             }
         }
+    }
+
+    /// As `Shell::run_session_script`: `in_page` as an extension's page does it.
+    pub fn run_script(
+        &mut self,
+        params: serde_json::Value,
+        in_page: bool,
+    ) -> (Outcome, serde_json::Value) {
+        let inv = Invocation::with_params(bae_script::RUN_SCRIPT, params);
+        crate::script_commands::run(self, inv, in_page)
     }
 
     /// A native menu click on the contributed item `registry_id` (e.g.
@@ -841,7 +879,7 @@ pub(crate) fn native_menu(h: &mut Ui, registry_id: &str, clipboard: &str) -> boo
     let focused = h.ctx.text_edit_focused();
     let item = h.state().menu_item(registry_id);
     let id = item.invocation.id.clone();
-    let text = focused && menu::TEXT_EDIT_ACTIONS.contains(&id.as_str());
+    let text = focused && menu::field_takes(&id, bae_ui::keymap::repeats_lines(&h.ctx));
     // `AppMenu::sync` keeps these enabled while a text field has the keyboard.
     if !item.enabled && !text {
         return false;

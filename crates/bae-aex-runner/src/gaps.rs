@@ -118,6 +118,8 @@ pub(crate) fn take_last() -> Option<i32> {
 /// What a line is said once for.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Key {
+    /// A master pointer supplied by the plug-in.
+    Handle(usize),
     /// A text: a suite and version, a callback.
     Text(String),
     /// A place in the runner's code (file, line, column).
@@ -135,13 +137,20 @@ fn during() -> String {
 /// each place in the runner that refuses (`host.rs:1227`).
 #[track_caller]
 pub(crate) fn refused(code: i32) -> i32 {
+    refused_for(code, "")
+}
+
+/// [`refused`], and `why`, for a place that may have more than one reason.
+#[track_caller]
+pub(crate) fn refused_for(code: i32, why: &str) -> i32 {
     *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(code);
     let at = std::panic::Location::caller();
     once(Key::Place(at.file(), at.line(), at.column()), || {
         format!(
-            "refused a call from the plug-in ({}:{}, error {code})",
+            "refused a call from the plug-in ({}:{}, error {code}{}{why})",
             short_path(at.file()),
-            at.line()
+            at.line(),
+            if why.is_empty() { "" } else { ": " },
         )
     });
     code

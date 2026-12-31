@@ -1368,7 +1368,13 @@ fn the_axes_of_a_variable_font_are_set_in_the_character_panel() {
     h.frame(Vec::new(), Modifiers::NONE);
     h.frame(Vec::new(), Modifiers::NONE);
     h.choose("Variable Font");
+    // (Other tests lay out text too: where the font is on its axes can take a moment.)
+    let start = std::time::Instant::now();
     h.frame(Vec::new(), Modifiers::NONE);
+    while h.labeled("Weight").is_none() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(15));
+        h.frame(Vec::new(), Modifiers::NONE);
+    }
     let r = h.choose("Weight");
     assert!(r.invocations.is_empty(), "the number is open to be typed");
     // (Its field has the keyboard from the next frame on.)
@@ -1392,4 +1398,37 @@ fn the_axes_of_a_variable_font_are_set_in_the_character_panel() {
     };
     let font = doc.style_at(0).font.clone();
     assert!(font.starts_with("Skia_2.500wght_"), "{font}");
+}
+
+#[test]
+fn paragraph_selection_handles_follow_ink_inside_the_editable_box() {
+    let mut h = H::new();
+    h.fonts();
+    let layer = path(
+        &h.run(
+            "text.create",
+            json!({
+                "comp": h.comp, "text": "Hi", "position": [100.0, 100.0], "box_size": [360.0, 230.0]
+            }),
+        )["path"],
+    );
+    h.tools().lock().set(Tool::Selection);
+    h.select(&[&layer]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let doc = h.doc(&layer);
+    let ink = h.layout(&doc).source_rect().expect("visible glyphs");
+    assert_eq!(doc.box_size, Some([360.0, 230.0]));
+    assert!(ink.width() < 200.0 && ink.height() < 160.0);
+    let comp = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let m = comp.layer(&layer).unwrap().world_matrix;
+    let handles = handle_centers(&h);
+    assert_eq!(handles.len(), 8);
+    for (x, y) in [(ink.x0, ink.y0), (ink.x1, ink.y1)] {
+        let c = m.transform_point3(bae_anim::glam::DVec3::new(x, y, 0.0));
+        let want = h.screen(c.x, c.y);
+        assert!(
+            handles.iter().any(|p| p.distance(want) < 1.5),
+            "missing {want:?} in {handles:?}"
+        );
+    }
 }

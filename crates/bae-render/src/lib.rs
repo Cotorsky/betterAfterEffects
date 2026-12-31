@@ -90,7 +90,7 @@ pub use blend::{BlendMode, MaskMode, TrackMatteMode};
 pub use cache::{CacheStats, FrameCache, FrameKey};
 pub use camera::Camera;
 pub use effect::{Effect, EffectLibrary, EffectParams, Store};
-pub use error::{RenderError, STYLES_NEED_A_CARD, TOO_MANY_SHAPES};
+pub use error::{DRAWN_COARSER, RenderError, STYLES_NEED_A_CARD, TOO_MANY_SHAPES};
 pub use eval::{CompEvaluator, MockEvaluator};
 pub use export::{
     ExportAlpha, ExportFormat, ExportJob, ExportReadback, ExportReport, ExportSettings,
@@ -144,6 +144,9 @@ pub fn is_interactive_thread() -> bool {
 /// The card had no memory for a frame ([`RenderError::NoMemory`]) `times` times: the next
 /// ones are drawn a half, a quarter … of what they take at a time. 0: as before.
 pub fn draw_less_at_once(times: u32) {
+    if times > 0 {
+        exec::discard_gpu_sample();
+    }
     exec::squeeze(times.min(4));
 }
 

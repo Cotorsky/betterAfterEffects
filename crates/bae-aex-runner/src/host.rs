@@ -48,11 +48,24 @@ pub(crate) mod events;
 mod kept;
 pub(crate) mod keys;
 mod lists;
+mod scene;
 pub(crate) mod tree;
 pub use keys::receive_keys;
 pub use lists::receive_list;
 pub use tree::receive_effects;
 mod sound;
+mod sounding;
+
+/// Stereo samples (-1 to 1) in another form: bytes a sample and channels, whole numbers with
+/// or without a sign, or floats of four bytes.
+pub(crate) fn sound_form(
+    pcm: &[f32],
+    count: usize,
+    [bytes, channels]: [i32; 2],
+    signed: bool,
+) -> Vec<u8> {
+    sound::form(pcm, count, bytes, channels, i32::from(signed))
+}
 mod times;
 #[cfg(test)]
 mod transfer_test;
@@ -60,6 +73,7 @@ mod transfer_test;
 pub use dialog::{Asks, Frames, Pick};
 pub use events::Editors;
 pub use kept::Around;
+pub use sounding::Sounding;
 
 /// What went wrong.
 #[derive(Debug)]
@@ -373,6 +387,25 @@ unsafe fn free_data(data: *mut c_void, size: usize) {
     }
 }
 
+/// The addresses of the master pointers, never the bytes they point to. A plug-in
+/// can pass a non-null value that was never a handle, even while rendering.
+fn live_handles(
+    h: ae::PF_Handle,
+) -> std::sync::MutexGuard<'static, std::collections::BTreeSet<usize>> {
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+    // Independent render threads need not take the same lock or write the
+    // same cache line. Mix in page bits for blocks with the same alignment.
+    #[repr(align(64))]
+    struct Group(Mutex<BTreeSet<usize>>);
+    static LIVE: [Group; 16] = [const { Group(Mutex::new(BTreeSet::new())) }; 16];
+    let address = h as usize;
+    LIVE[((address >> 4) ^ (address >> 12)) % LIVE.len()]
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Null when there is no room for it.
 fn new_handle(size: usize) -> ae::PF_Handle {
     let Some(data) = zeroed(size) else {
@@ -382,7 +415,9 @@ fn new_handle(size: usize) -> ae::PF_Handle {
         data: into_data(data),
         size,
     });
-    Box::into_raw(block).cast()
+    let h = Box::into_raw(block).cast();
+    live_handles(h).insert(h as usize);
+    h
 }
 
 /// # Safety
@@ -404,9 +439,9 @@ pub(crate) fn handle_with(bytes: &[u8]) -> ae::PF_Handle {
 }
 
 /// # Safety
-/// `h` is null or came from [`new_handle`] and is not used afterwards.
+/// If `h` is live, the caller has finished using it.
 pub(crate) unsafe fn dispose_handle(h: ae::PF_Handle) {
-    if h.is_null() {
+    if h.is_null() || !live_handles(h).remove(&(h as usize)) {
         return;
     }
     // SAFETY: `h` is a block from `new_handle`; its data is a boxed slice of
@@ -421,38 +456,121 @@ unsafe extern "C" fn host_new_handle(size: u64) -> ae::PF_Handle {
     new_handle(size as usize)
 }
 
+/// Keep the block live through the lookup and access. No plug-in code runs under the lock.
+fn with_handle<T>(h: ae::PF_Handle, use_block: impl FnOnce(&mut HandleBlock) -> T) -> Option<T> {
+    let live = live_handles(h);
+    if !live.contains(&(h as usize)) {
+        return None;
+    }
+    // SAFETY: the block belongs to this runner and cannot be disposed of or resized
+    // by another callback until this one returns.
+    unsafe { block(h) }.map(use_block)
+}
+
 unsafe extern "C" fn host_lock_handle(h: ae::PF_Handle) -> *mut c_void {
-    // SAFETY: plug-ins only pass handles we gave them.
-    unsafe { block(h) }.map_or(std::ptr::null_mut(), |b| b.data)
+    if h.is_null() {
+        return std::ptr::null_mut();
+    }
+    with_handle(h, |b| b.data).unwrap_or_else(|| plugin_pointer(h))
+}
+
+/// Some plug-ins supply their own pointer slot. Ask the OS to copy exactly
+/// one pointer without dereferencing an untrusted address in the runner.
+/// The plug-in owns the result and may change the slot between calls.
+#[cold]
+fn plugin_pointer(h: ae::PF_Handle) -> *mut c_void {
+    let mut data = std::ptr::null_mut::<c_void>();
+    let readable = read_pointer(h, &mut data);
+    crate::gaps::once(crate::gaps::Key::Handle(h as usize), || {
+        let state = if readable { "readable" } else { "unreadable" };
+        format!("plug-in handle {h:p} is {state}")
+    });
+    if readable { data } else { std::ptr::null_mut() }
+}
+
+#[cfg(windows)]
+fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
+    use windows_sys::Win32::System::{
+        Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess,
+    };
+    let size = std::mem::size_of_val(out);
+    let mut read = 0;
+    // SAFETY: the OS checks the source in this process. The destination
+    // holds exactly one pointer, and the byte count is writable.
+    let ok = unsafe {
+        ReadProcessMemory(
+            GetCurrentProcess(),
+            h.cast(),
+            std::ptr::from_mut(out).cast(),
+            size,
+            &mut read,
+        )
+    };
+    ok != 0 && read == size
+}
+
+#[cfg(target_os = "macos")]
+fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
+    unsafe extern "C" {
+        static mach_task_self_: u32;
+        fn mach_vm_read_overwrite(
+            task: u32,
+            address: u64,
+            size: u64,
+            dest: u64,
+            read: *mut u64,
+        ) -> i32;
+    }
+    let size = std::mem::size_of_val(out) as u64;
+    let mut read = 0;
+    // SAFETY: the kernel checks the source in our own task and copies at
+    // most one pointer into the live output slot.
+    let status = unsafe {
+        mach_vm_read_overwrite(
+            mach_task_self_,
+            h as u64,
+            size,
+            std::ptr::from_mut(out) as u64,
+            &mut read,
+        )
+    };
+    status == 0 && read == size
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn read_pointer(_: ae::PF_Handle, _: &mut *mut c_void) -> bool {
+    false
 }
 
 unsafe extern "C" fn host_unlock_handle(_: ae::PF_Handle) {}
 
 unsafe extern "C" fn host_dispose_handle(h: ae::PF_Handle) {
-    // SAFETY: plug-ins only pass handles we gave them, once.
+    // SAFETY: the plug-in has finished with the handle.
     unsafe { dispose_handle(h) }
 }
 
 unsafe extern "C" fn host_get_handle_size(h: ae::PF_Handle) -> u64 {
-    // SAFETY: plug-ins only pass handles we gave them.
-    unsafe { block(h) }.map_or(0, |b| b.size as u64)
+    with_handle(h, |b| b.size as u64).unwrap_or_default()
 }
 
 unsafe extern "C" fn host_resize_handle(size: u64, h: *mut ae::PF_Handle) -> ae::PF_Err {
-    // SAFETY: `h` points to a handle we gave the plug-in.
-    let Some(b) = (unsafe { h.as_ref() }).and_then(|h| unsafe { block(*h) }) else {
+    // SAFETY: the caller passes a handle slot or null. Check the value in that slot.
+    let Some(&h) = (unsafe { h.as_ref() }) else {
         return ae::PF_Err_INVALID_CALLBACK as ae::PF_Err;
     };
-    let Some(mut bytes) = zeroed(size as usize) else {
-        return ae::PF_Err_OUT_OF_MEMORY as ae::PF_Err;
-    };
-    let keep = b.size.min(bytes.len());
-    bytes[..keep].copy_from_slice(&b.bytes()[..keep]);
-    // SAFETY: its own data, which is replaced below.
-    unsafe { free_data(b.data, b.size) };
-    b.data = into_data(bytes);
-    b.size = size as usize;
-    ae::PF_Err_NONE as ae::PF_Err
+    with_handle(h, |b| {
+        let Some(mut bytes) = zeroed(size as usize) else {
+            return ae::PF_Err_OUT_OF_MEMORY as ae::PF_Err;
+        };
+        let keep = b.size.min(bytes.len());
+        bytes[..keep].copy_from_slice(&b.bytes()[..keep]);
+        // SAFETY: its own data, which is replaced below.
+        unsafe { free_data(b.data, b.size) };
+        b.data = into_data(bytes);
+        b.size = size as usize;
+        ae::PF_Err_NONE as ae::PF_Err
+    })
+    .unwrap_or(ae::PF_Err_INVALID_CALLBACK as ae::PF_Err)
 }
 
 static HANDLE_SUITE: ae::PF_HandleSuite1 = ae::PF_HandleSuite1 {
@@ -667,21 +785,19 @@ static WORLD_SUITE1: ae::PF_WorldSuite1 = ae::PF_WorldSuite1 {
     dispose_world: Some(util_dispose_world),
 };
 
-/// PF_MoveTimeStep, PF_MoveTimeStepActiveItem and PF_TouchActiveItem: the runner has no
-/// time to move or panel to redraw.
+/// PF_MoveTimeStep: of the comp the effect is in.
 unsafe extern "C" fn move_time_step(
     _: *mut ae::PF_InData,
     _: *mut ae::PF_EffectWorld,
-    _: ae::PF_Step,
-    _: ae::A_long,
+    to: ae::PF_Step,
+    steps: ae::A_long,
 ) -> ae::PF_Err {
-    crate::gaps::not_yet("steps in time");
-    ae::PF_Err_NONE as ae::PF_Err
+    crate::aegp::step(true, to, steps)
 }
 
-unsafe extern "C" fn move_active_time_step(_: ae::PF_Step, _: ae::A_long) -> ae::PF_Err {
-    crate::gaps::not_yet("steps in time");
-    ae::PF_Err_NONE as ae::PF_Err
+/// PF_MoveTimeStepActiveItem.
+unsafe extern "C" fn move_active_time_step(to: ae::PF_Step, steps: ae::A_long) -> ae::PF_Err {
+    crate::aegp::step(false, to, steps)
 }
 
 /// The plug-in wants its frames drawn again.
@@ -692,6 +808,15 @@ pub fn wants_frames_again() -> bool {
     AGAIN.swap(false, Ordering::Relaxed)
 }
 
+/// The plug-in wants what it draws in the panels drawn again (`PF_OutFlag_REFRESH_UI`).
+static REFRESH: AtomicBool = AtomicBool::new(false);
+
+/// Whether it did since this was asked last.
+pub fn wants_panels_again() -> bool {
+    REFRESH.swap(false, Ordering::Relaxed)
+}
+
+/// PF_TouchActiveItem: the runner has no panel to redraw.
 unsafe extern "C" fn touch_active_item() -> ae::PF_Err {
     ae::PF_Err_NONE as ae::PF_Err
 }
@@ -1041,60 +1166,13 @@ impl Call {
         f: impl FnOnce(&mut Call) -> T,
     ) -> T {
         let _one = ONE_CALL.lock().unwrap_or_else(|e| e.into_inner());
+        let slots = comp.iter().map(|l| comp_slot(&when, l)).collect();
+        let mut frame = FrameCall::bare(when, slots, comp);
+        frame.input = input.layer();
+        frame.renders = renders.iter_mut().map(|(r, w)| (*r, w.layer())).collect();
+        frame.rendering = rendering;
         let mut call = Call {
-            frame: Some(FrameCall {
-                module: std::ptr::null(),
-                when,
-                instance: 0,
-                animation: Animation::default(),
-                curves: std::sync::OnceLock::new(),
-                values: Vec::new(),
-                comp_info: None,
-                shutter: None,
-                ocio: None,
-                masks: Vec::new(),
-                defs: Vec::new(),
-                input: input.layer(),
-                // SAFETY: all-zero is a valid PF_EffectWorld.
-                output: unsafe { std::mem::zeroed() },
-                checkouts: Vec::new(),
-                parts: Vec::new(),
-                then: Vec::new(),
-                whole: None,
-                others: Vec::new(),
-                layer_ids: Vec::new(),
-                apart: Vec::new(),
-                all: None,
-                input_asked: None,
-                asks_whole: false,
-                wanted: Vec::new(),
-                asked_values: std::sync::Mutex::default(),
-                masks_move: false,
-                moments: Vec::new(),
-                moments_wanted: Vec::new(),
-                arbitrary: Vec::new(),
-                comp: comp.iter().map(|l| comp_slot(&when, l)).collect(),
-                default_camera: None,
-                renders: renders.iter_mut().map(|(r, w)| (*r, w.layer())).collect(),
-                renders_wanted: Vec::new(),
-                renders_read: Vec::new(),
-                mixed: None,
-                missed: 0,
-                place: None,
-                beside: Vec::new(),
-                called: Vec::new(),
-                layers: comp,
-                sounds: Vec::new(),
-                heard: Vec::new(),
-                handed: Vec::new(),
-                sounds_wanted: Vec::new(),
-                layers_wanted: None,
-                ahead: false,
-                told_old: false,
-                rendering,
-                read: Vec::new(),
-                late: false,
-            }),
+            frame: Some(frame),
             ..Call::default()
         };
         let outer = now_running(&raw mut call);
@@ -1401,6 +1479,8 @@ pub(crate) struct FrameCall {
     pub(crate) layers_wanted: Option<LayerDetail>,
     /// The comp's layers are as in an earlier frame ([`FrameContext::ahead`]).
     pub(crate) ahead: bool,
+    /// The render queue's state, independent of which frame command is running.
+    pub(crate) queue_rendering: bool,
     /// The plug-in was told what changes from frame to frame of them all the same.
     pub(crate) told_old: bool,
     /// The frame is rendered, not only asked about (SMART_PRE_RENDER for
@@ -1410,6 +1490,8 @@ pub(crate) struct FrameCall {
     read: Vec<times::AtTime>,
     /// It asked for a layer at a time BAE did not send, too late to get it.
     late: bool,
+    /// Nothing is drawn: it is a comp of the project as it is ([`scene`]).
+    still: Option<scene::Still>,
 }
 
 /// How many times a frame is told of the comp at.
@@ -1419,6 +1501,8 @@ const MOST_MOMENTS: usize = bae_aex_host::ipc::MOST_MOMENTS;
 pub(crate) struct Moment {
     /// Comp seconds.
     time: f64,
+    /// The layer it is of alone, while nothing is drawn; else it is of all.
+    of: Option<u32>,
     comp: Vec<CompSlot>,
     /// The masks of the effect's layer.
     pub(crate) masks: Vec<MaskPath>,
@@ -1651,6 +1735,27 @@ impl FrameCall {
         module.data_at(index, Some(keys), t, now).ok()
     }
 
+    /// Arbitrary data `index` now, or at layer seconds `t`, in a handle of its own that the
+    /// plug-in has made ([`Self::take_back`]): what a value of its stream holds.
+    pub(crate) fn copy_of_data(&self, index: usize, t: Option<f64>) -> Option<ae::PF_ArbitraryH> {
+        if let Some(made) = t.and_then(|t| self.data_at(index, t)) {
+            return Some(made);
+        }
+        // SAFETY: null, or the module that made this and outlives it.
+        let module = unsafe { self.module.as_ref() }?;
+        // SAFETY: the caller asks for one that is arbitrary data.
+        let now = unsafe { self.defs.get(index)?.u.arb_d.value };
+        (!now.is_null()).then(|| module.copy(index, now))?
+    }
+
+    /// Has the plug-in dispose of `handle`, a copy of its data `index`.
+    pub(crate) fn take_back(&self, index: usize, handle: ae::PF_ArbitraryH) {
+        // SAFETY: null, or the module that made this and outlives it.
+        if let Some(module) = unsafe { self.module.as_ref() } {
+            module.dispose_arbitrary(vec![(index, handle)]);
+        }
+    }
+
     /// The frame's layer seconds.
     fn now(&self) -> f64 {
         f64::from(self.when.at.time) / f64::from(self.when.at.scale.max(1))
@@ -1764,6 +1869,9 @@ impl FrameCall {
         if self.is_default_camera(id) {
             return self.default_camera.as_deref();
         }
+        if let Some(at) = self.still.as_ref().and_then(|s| s.place(id)) {
+            return self.comp.get(at);
+        }
         let (_, slot) = find_slot(&self.comp, id, None)?;
         // SAFETY: a slot of `self`'s.
         Some(unsafe { &*slot })
@@ -1771,10 +1879,17 @@ impl FrameCall {
 
     /// The comp at comp second `t`, for what BAE has to work out itself: expressions, masks
     /// and texts that move. `None`: it was not sent, and is with the frame once it is drawn
-    /// again; `what` is as in this one until then.
-    pub(crate) fn then_at(&mut self, t: f64, what: &'static str) -> Option<&Moment> {
+    /// again; `what`, which is layer `id`'s, is as in this one until then.
+    pub(crate) fn then_at(&mut self, t: f64, what: &'static str, id: u32) -> Option<&Moment> {
         // (Times go through BAE's own unit.)
         let near = |at: f64| (at - t).abs() <= 1e-6;
+        if self.still.is_some() {
+            let its = |m: &Moment| near(m.time) && m.of == Some(id);
+            if !self.moments.iter().any(its) {
+                self.moment_of_still(t, id)?;
+            }
+            return self.moments.iter().find(|m| its(m));
+        }
         let there = self.moments.iter().position(|m| near(m.time));
         if there.is_none() && !self.moments_wanted.iter().any(|at| near(*at)) {
             if self.moments_wanted.len() < MOST_MOMENTS {
@@ -2611,6 +2726,29 @@ fn rendered_rect(pre: &ae::PF_PreRenderOutput, wanted: ae::PF_LRect) -> ae::PF_L
 /// AE's largest layer and buffer, on each side: past it a plug-in gets no memory.
 const MOST_SIDE: i32 = 30_000;
 
+/// What `from` has of the picture goes to where it is in `to`, which has the same format; the
+/// rest of `to` stays.
+fn as_it_was(from: &ae::PF_EffectWorld, to: &ae::PF_EffectWorld) {
+    let both = intersect(world_rect(from), world_rect(to));
+    let px = pixel_bytes(world_format(to));
+    if both.right <= both.left || from.data.is_null() || to.data.is_null() {
+        return;
+    }
+    let at = |w: &ae::PF_EffectWorld, y: i32| {
+        (y - w.origin_y) as usize * w.rowbytes as usize + (both.left - w.origin_x) as usize * px
+    };
+    for y in both.top..both.bottom {
+        // SAFETY: the row is inside both worlds, which are different memory.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                from.data.cast::<u8>().add(at(from, y)),
+                to.data.cast::<u8>().add(at(to, y)),
+                (both.right - both.left) as usize * px,
+            );
+        }
+    }
+}
+
 /// Runs `draw`, which makes the picture at `rect` of its layer, for the frame's output:
 /// where that is another rect it gets a world of its own, and what of it is in the
 /// output is copied there; the rest of the output is transparent. Nothing is drawn when
@@ -2689,6 +2827,7 @@ const NO_DEVICE: ae::A_u_long = ae::A_u_long::MAX;
 struct GpuSetup {
     data: usize,
     framework: ae::PF_GPU_Framework,
+    device: &'static crate::gpu::Device,
 }
 
 /// A float world (ARGB) as tightly packed GPU rows (BGRA float).
@@ -5106,7 +5245,9 @@ pub(crate) fn module_of(path: &Path) -> *mut c_void {
 fn main_window() -> Option<*mut c_void> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, HWND_MESSAGE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, HWND_MESSAGE, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_POPUP,
+    };
 
     thread_local! {
         static WINDOW: HWND = {
@@ -5114,7 +5255,10 @@ fn main_window() -> Option<*mut c_void> {
             // visible UI, and the window retains no pointers into the runner.
             unsafe {
                 CreateWindowExW(
-                    0, windows_sys::core::w!("STATIC"), null(), 0, 0, 0, 0, 0,
+                    0, windows_sys::core::w!("STATIC"), null(),
+                    // No caption or frame taking up the client area. A plug-in can
+                    // set a pixel format and use its own GL context on this DC.
+                    WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 1, 1,
                     HWND_MESSAGE, null_mut(), null_mut(), null(),
                 )
             }
@@ -5684,12 +5828,6 @@ impl Module {
         module.global = out.global_data;
         module.out_flags = out.out_flags as u32;
         module.out_flags2 = out.out_flags2 as u32;
-        let sound = ae::PF_OutFlag_AUDIO_EFFECT_TOO as u32
-            | ae::PF_OutFlag_AUDIO_EFFECT_ONLY as u32
-            | ae::PF_OutFlag_I_SYNTHESIZE_AUDIO as u32;
-        if module.out_flags & sound != 0 {
-            crate::gaps::not_yet("changed sound");
-        }
         // Param 0 is the layer the effect is on.
         // SAFETY: an all-zero PF_ParamDef is a valid layer param.
         setup.added.push(unsafe { std::mem::zeroed() });
@@ -5846,6 +5984,22 @@ impl Module {
             },
         )?;
         Ok(handle)
+    }
+
+    /// Parameter `index`'s data `handle` once more, by the plug-in's own hand as in AE; of one
+    /// that has none for that, from what it packs.
+    fn copy(&self, index: usize, handle: ae::PF_ArbitraryH) -> Option<ae::PF_ArbitraryH> {
+        let mut copy: ae::PF_ArbitraryH = std::ptr::null_mut();
+        let done = self.arbitrary(index, ae::PF_Arbitrary_COPY_FUNC as u32, |e, refcon| {
+            e.u.copy_func_params.refconPV = refcon;
+            e.u.copy_func_params.src_arbH = handle;
+            e.u.copy_func_params.dst_arbPH = &mut copy;
+        });
+        if done.is_err() || copy.is_null() {
+            let flat = self.flatten(index, handle).ok()?;
+            copy = self.unflatten(index, &flat).ok()?;
+        }
+        (!copy.is_null()).then_some(copy)
     }
 
     /// Parameter `index`'s data at layer seconds `t`, in a new handle: between
@@ -6051,6 +6205,17 @@ impl Module {
             );
         }
         drop(doing);
+        // (While it is still known who asked.)
+        if [
+            ae::PF_Cmd_EVENT as u32,
+            ae::PF_Cmd_USER_CHANGED_PARAM as u32,
+            ae::PF_Cmd_UPDATE_PARAMS_UI as u32,
+            ae::PF_Cmd_DO_DIALOG as u32,
+        ]
+        .contains(&cmd)
+        {
+            crate::aegp::later::deliver();
+        }
         now_running(outer);
         trace!(
             "{name} -> {code} out_flags={:#x} out_flags2={:#x} width={} height={} message={:?}",
@@ -6076,6 +6241,9 @@ impl Module {
         ];
         if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0 {
             AGAIN.store(true, Ordering::Relaxed);
+        }
+        if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_REFRESH_UI as u32 != 0 {
+            REFRESH.store(true, Ordering::Relaxed);
         }
         Ok(out)
     }
@@ -6327,6 +6495,7 @@ impl Module {
                 moments: (context.moments.iter())
                     .map(|m| Moment {
                         time: m.time,
+                        of: None,
                         comp: (m.layers.iter())
                             .map(|l| comp_slot_at(&when, m.time, l))
                             .collect(),
@@ -6352,10 +6521,12 @@ impl Module {
                 sounds_wanted: Vec::new(),
                 layers_wanted: None,
                 ahead: context.ahead,
+                queue_rendering: context.queue_rendering,
                 told_old: false,
                 rendering: false,
                 read: Vec::new(),
                 late: false,
+                still: None,
             }),
             ..Call::default()
         })
@@ -6401,9 +6572,9 @@ impl Module {
         let (at, scale) = (when.at, when.scale);
         let mut in_data = self.in_data(call);
         // SAFETY: the caller's call has its frame.
-        let (input, shutter) = unsafe {
+        let (input, whole, shutter) = unsafe {
             let frame = (*call).frame.as_ref().unwrap();
-            (frame.input, frame.shutter)
+            (frame.input, frame.whole_rect(), frame.shutter)
         };
         layer_in_data(
             &mut in_data,
@@ -6420,12 +6591,13 @@ impl Module {
             let part = |degrees: f64| (degrees / 360.0 * 65536.0).round() as ae::PF_Fixed;
             (in_data.shutter_angle, in_data.shutter_phase) = (part(angle), part(phase));
         }
-        // Where the layer's corner is in an input that effects before made larger. SmartFX
-        // have that from the rectangles: AE 26.2.1 says 0, 0 to them after a Motion Tile too,
-        // and one that got both laid its dots out from another place (S_WipeDots).
+        // Where the layer's corner is in an input that effects before made larger, also outside
+        // of it (AE 26.2.1, after Basic 3D: -133, 87). SmartFX have that from the rectangles:
+        // AE says 0, 0 to them after a Motion Tile too, and one that got both laid its dots out
+        // from another place (S_WipeDots).
         if !self.smart() {
-            in_data.pre_effect_source_origin_x = (-input.origin_x).max(0);
-            in_data.pre_effect_source_origin_y = (-input.origin_y).max(0);
+            in_data.pre_effect_source_origin_x = -whole.left;
+            in_data.pre_effect_source_origin_y = -whole.top;
         }
         in_data
     }
@@ -6672,6 +6844,7 @@ impl Module {
             // AE's GPU worlds are 32-bit float: only float frames.
             let gpu = (input.depth == Depth::Float).then(|| self.gpu()).flatten();
             match self.smart_render(&mut in_data, frame, input.depth, gpu, kept) {
+                Err(Error::NeedsTimes) => Err(Error::NeedsTimes),
                 Err(e) if gpu.is_some() => {
                     eprintln!("bae-aex-runner: the GPU render failed ({e}); rendering on the CPU");
                     // SAFETY: `frame` is the live call's frame.
@@ -6717,9 +6890,21 @@ impl Module {
             let read = read.iter().map(|r| ((r.layer, r.effects), r.time));
             (read.collect(), !(*frame).renders_wanted.is_empty())
         };
-        let again = instance.times.drawn(when.at, read, late)
+        let missing = matches!(rendered, Err(Error::NeedsTimes));
+        let again = instance.times.drawn(when.at, read, late || missing)
             | instance.renders.drawn(when.at, renders, unsent);
         let rendered = match rendered {
+            // Exhausted the same retry budget as PF_CHECKOUT_PARAM. No
+            // SmartFX output was drawn, so do not pass it off as complete.
+            Err(Error::NeedsTimes) if !again => Err(Error::Plugin {
+                command: "SMART_RENDER",
+                // SAFETY: the commands are over; `call` is live.
+                code: unsupported(
+                    unsafe { &mut *call },
+                    "the layer at a time it was not rendered",
+                ),
+                message: String::new(),
+            }),
             // It drew without the layer, once more.
             Ok(()) if unsent && !again => Err(Error::Plugin {
                 command: "SMART_RENDER",
@@ -6865,13 +7050,24 @@ impl Module {
         in_data: &mut ae::PF_InData,
         frame: *mut FrameCall,
     ) -> Result<ae::PF_LRect, Error> {
+        self.set_up_frame(in_data, frame).map(|(made, _)| made)
+    }
+
+    /// [`Self::frame_setup`], and whether it leaves the picture as it is
+    /// (`PF_OutFlag_NOP_RENDER`: AE's guide has it get no RENDER then).
+    fn set_up_frame(
+        &self,
+        in_data: &mut ae::PF_InData,
+        frame: *mut FrameCall,
+    ) -> Result<(ae::PF_LRect, bool), Error> {
         let setup =
             self.frame_command(ae::PF_Cmd_FRAME_SETUP as u32, "FRAME_SETUP", in_data, frame)?;
         in_data.frame_data = setup.frame_data;
+        let nothing = setup.out_flags as u32 & ae::PF_OutFlag_NOP_RENDER as u32 != 0;
         // SAFETY: `frame` is the live call's frame.
         let input = unsafe { (*frame).whole_rect() };
-        if !self.sizes() || setup.width <= 0 || setup.height <= 0 {
-            return Ok(input);
+        if nothing || !self.sizes() || setup.width <= 0 || setup.height <= 0 {
+            return Ok((input, nothing));
         }
         // Where its input's corner is in its picture.
         let corner = setup.origin;
@@ -6893,12 +7089,13 @@ impl Module {
             });
         };
         (in_data.output_origin_x, in_data.output_origin_y) = (corner.h, corner.v);
-        Ok(ae::PF_LRect {
+        let made = ae::PF_LRect {
             left,
             top,
             right,
             bottom,
-        })
+        };
+        Ok((made, false))
     }
 
     fn frame_setdown(
@@ -6918,8 +7115,17 @@ impl Module {
         in_data: &mut ae::PF_InData,
         frame: *mut FrameCall,
     ) -> Result<(), Error> {
-        let made = self.frame_setup(in_data, frame)?;
+        let (made, nothing) = self.set_up_frame(in_data, frame)?;
         let render = drawn_at(frame, made, || {
+            if nothing {
+                // SAFETY: `frame` is the live call's frame.
+                let (input, output) = unsafe { ((*frame).input, (*frame).output) };
+                let len = output.rowbytes as usize * output.height as usize;
+                // SAFETY: the output's own memory.
+                unsafe { std::ptr::write_bytes(output.data.cast::<u8>(), 0, len) };
+                as_it_was(&input, &output);
+                return Ok(());
+            }
             // What there is of both pictures; the other commands have none (AE
             // 26.2.1).
             // SAFETY: `frame` is the live call's frame.
@@ -7074,6 +7280,19 @@ impl Module {
         depth: Depth,
         gpu: Option<&GpuSetup>,
     ) -> Result<(), Error> {
+        // The pre-render for the actual output region can request other
+        // times than the bounds query. Collect them all before entering
+        // the plug-in, while we can still replan without failing a checkout.
+        // SAFETY: pre-render has returned and the call owns the frame.
+        let f = unsafe { &mut *frame };
+        if !f.wanted.is_empty() && f.checkouts.iter().any(|c| c.1 == Checkout::Missing) {
+            for t in f.wanted.drain(..) {
+                if !f.read.contains(&t) {
+                    f.read.push(t);
+                }
+            }
+            return Err(Error::NeedsTimes);
+        }
         let mut smart_input = ae::PF_SmartRenderInput {
             output_request: request(wanted),
             bitdepth: bitdepth(depth),
@@ -7127,55 +7346,61 @@ impl Module {
                 {
                     return None;
                 }
-                let device = crate::gpu::device()?;
-                let framework = device.framework();
-                let mut input = ae::PF_GPUDeviceSetupInput {
-                    what_gpu: framework,
-                    device_index: 0,
-                };
-                let mut output = ae::PF_GPUDeviceSetupOutput {
-                    gpu_data: std::ptr::null_mut(),
-                };
-                let mut extra = ae::PF_GPUDeviceSetupExtra {
-                    input: &mut input,
-                    output: &mut output,
-                };
-                let mut call = Call::default();
-                let mut in_data = self.in_data(&mut call);
-                match self.run(
-                    ae::PF_Cmd_GPU_DEVICE_SETUP as u32,
-                    "GPU_DEVICE_SETUP",
-                    &mut in_data,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    (&raw mut extra).cast(),
-                ) {
-                    Ok(out)
-                        if out.out_flags2 as u32
-                            & ae::PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 as u32
-                            != 0 =>
-                    {
-                        eprintln!(
-                            "bae-aex-runner: {} renders on the GPU ({})",
-                            self.descriptor.name,
-                            crate::gpu::framework_name(framework)
-                        );
-                        Some(GpuSetup {
-                            data: output.gpu_data as usize,
-                            framework,
-                        })
-                    }
-                    Ok(_) => {
-                        eprintln!("bae-aex-runner: the plug-in does not render on this GPU");
-                        None
-                    }
-                    Err(e) => {
-                        eprintln!("bae-aex-runner: {e}");
-                        None
-                    }
-                }
+                let directx =
+                    self.out_flags2 & ae::PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING as u32 != 0;
+                crate::gpu::offered(directx).find_map(|device| self.gpu_on(device))
             })
             .as_ref()
+    }
+
+    /// [`Self::gpu`] on `device`; `None`: the plug-in does not take it.
+    fn gpu_on(&self, device: &'static crate::gpu::Device) -> Option<GpuSetup> {
+        crate::gpu::take(device);
+        let framework = device.framework();
+        let mut input = ae::PF_GPUDeviceSetupInput {
+            what_gpu: framework,
+            device_index: 0,
+        };
+        let mut output = ae::PF_GPUDeviceSetupOutput {
+            gpu_data: std::ptr::null_mut(),
+        };
+        let mut extra = ae::PF_GPUDeviceSetupExtra {
+            input: &mut input,
+            output: &mut output,
+        };
+        let mut call = Call::default();
+        let mut in_data = self.in_data(&mut call);
+        match self.run(
+            ae::PF_Cmd_GPU_DEVICE_SETUP as u32,
+            "GPU_DEVICE_SETUP",
+            &mut in_data,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            (&raw mut extra).cast(),
+        ) {
+            Ok(out)
+                if out.out_flags2 as u32 & ae::PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 as u32 != 0 =>
+            {
+                eprintln!(
+                    "bae-aex-runner: {} renders on the GPU ({})",
+                    self.descriptor.name,
+                    crate::gpu::framework_name(framework)
+                );
+                Some(GpuSetup {
+                    data: output.gpu_data as usize,
+                    framework,
+                    device,
+                })
+            }
+            Ok(_) => {
+                eprintln!("bae-aex-runner: the plug-in does not render on this GPU");
+                None
+            }
+            Err(e) => {
+                eprintln!("bae-aex-runner: {e}");
+                None
+            }
+        }
     }
 
     /// SMART_RENDER_GPU: the frame's worlds as GPU worlds (BGRA float)
@@ -7195,7 +7420,8 @@ impl Module {
             code: ae::PF_Err_INTERNAL_STRUCT_DAMAGED as i32,
             message: e,
         };
-        let device = crate::gpu::device().ok_or_else(|| gpu_error("no GPU".into()))?;
+        let device = setup.device;
+        crate::gpu::take(device);
         // SAFETY: as the caller accepts.
         let frame = unsafe { &mut *frame };
         let mut made: Vec<ae::PF_EffectWorld> = Vec::new();
@@ -7377,15 +7603,29 @@ pub(crate) fn platform_text_in(text: &str, room: usize) -> Vec<u8> {
     text_in(text, room, to_platform_text)
 }
 
-/// [`platform_text_in`] in what AE's Chinese version writes effects' names in: GB 2312 (AE
-/// 26.2.1 on macOS, asked with a plug-in of our own: all 358 names that are not ASCII are, few
-/// are UTF-8), which is part of code page 936. All of AE's 299 names can be written in it;
-/// `None` for a text that cannot (a plug-in's with a trade mark, say).
-pub(crate) fn chinese_text_in(text: &str, room: usize) -> Option<Vec<u8>> {
-    chinese(text)?;
-    Some(text_in(text, room, |text| {
-        chinese(text).unwrap_or_default()
-    }))
+/// The code pages the names of AE's Chinese version are written in, the first one that has every
+/// letter. On macOS GB 2312, which is part of 936 (AE 26.2.1, asked with a plug-in of our own:
+/// all 358 names that are not ASCII are, few are UTF-8; all of AE's 299 names can be written in
+/// it). On Windows the system's own, in which plug-ins read them: 936 on Chinese Windows, and
+/// UTF-8 where the user has turned that on for all languages. (Not compared with AE there.)
+fn chinese_pages() -> [u32; 2] {
+    #[cfg(windows)]
+    // SAFETY: only asks.
+    let own = unsafe { windows_sys::Win32::Globalization::GetACP() };
+    #[cfg(not(windows))]
+    let own = SIMPLIFIED;
+    [own, SIMPLIFIED]
+}
+
+/// Simplified Chinese (GBK).
+const SIMPLIFIED: u32 = 936;
+
+/// [`platform_text_in`] for a name in Chinese, in the first of `pages` that has every letter of
+/// it; `None`: none has (a plug-in's name with a trade mark, say).
+fn chinese_text_in(text: &str, room: usize, pages: &[u32]) -> Option<Vec<u8>> {
+    let page = *pages.iter().find(|page| chinese(text, **page).is_some())?;
+    let letter = |text: &str| chinese(text, page).unwrap_or_default();
+    Some(text_in(text, room, letter))
 }
 
 /// The name (`which` 1) or category (2) of the effect `names` for a plug-in that reads AE's
@@ -7393,9 +7633,13 @@ pub(crate) fn chinese_text_in(text: &str, room: usize) -> Option<Vec<u8>> {
 /// match name instead, as a whole; a category, and a match name that cannot be written either, is
 /// what it has of ASCII (the match name would be a category of its own for each effect).
 pub(crate) fn chinese_name(names: &[String; 3], which: usize, room: usize) -> Vec<u8> {
+    chinese_name_in(names, which, room, &chinese_pages())
+}
+
+fn chinese_name_in(names: &[String; 3], which: usize, room: usize, pages: &[u32]) -> Vec<u8> {
     let match_name = (which == 1).then_some(&names[0]);
     let mut whole = std::iter::once(&names[which]).chain(match_name);
-    let written = whole.find_map(|name| chinese_text_in(name, room));
+    let written = whole.find_map(|name| chinese_text_in(name, room, pages));
     written.unwrap_or_else(|| {
         let ascii = |c: &char| c.is_ascii() && *c != '?';
         let plain: String = names[which].chars().filter(ascii).collect();
@@ -7403,8 +7647,9 @@ pub(crate) fn chinese_name(names: &[String; 3], which: usize, room: usize) -> Ve
     })
 }
 
+/// `text` in the code page `page` of Windows', if that has every letter of it.
 #[cfg(windows)]
-fn chinese(text: &str) -> Option<Vec<u8>> {
+fn chinese(text: &str, page: u32) -> Option<Vec<u8>> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn WideCharToMultiByte(
@@ -7418,22 +7663,32 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
             used_default: *mut i32,
         ) -> i32;
     }
-    const SIMPLIFIED: u32 = 936;
     /// No letter that only looks alike.
     const NO_BEST_FIT: u32 = 0x400;
+    if page == 65001 {
+        return Some(text.as_bytes().to_vec());
+    }
     let wide: Vec<u16> = text.encode_utf16().collect();
-    let (mut out, mut lost) = (vec![0u8; wide.len() * 2], 0);
+    let (mut out, mut lost) = (vec![0u8; wide.len() * 4], 0);
+    // (GB 18030 has every letter, and takes neither the flag nor the question.)
+    let whole = page == 54936;
+    let flags = if whole { 0 } else { NO_BEST_FIT };
+    let used_default = if whole {
+        std::ptr::null_mut()
+    } else {
+        &raw mut lost
+    };
     // SAFETY: as many units and bytes as is said; no default letter, and an out value.
     let used = unsafe {
         WideCharToMultiByte(
-            SIMPLIFIED,
-            NO_BEST_FIT,
+            page,
+            flags,
             wide.as_ptr(),
             wide.len() as i32,
             out.as_mut_ptr(),
             out.len() as i32,
             std::ptr::null(),
-            &mut lost,
+            used_default,
         )
     };
     out.truncate(usize::try_from(used).ok()?);
@@ -7441,12 +7696,12 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn chinese(text: &str) -> Option<Vec<u8>> {
+fn chinese(text: &str, _: u32) -> Option<Vec<u8>> {
     text.is_ascii().then(|| text.as_bytes().to_vec())
 }
 
 #[cfg(target_os = "macos")]
-fn chinese(text: &str) -> Option<Vec<u8>> {
+fn chinese(text: &str, _: u32) -> Option<Vec<u8>> {
     #[repr(C)]
     struct Range {
         location: isize,
@@ -7476,7 +7731,7 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
     }
     const UTF8: u32 = 0x0800_0100;
     /// Apple's own: GB 2312 and a few letters. FX Console reads the names as this.
-    const SIMPLIFIED: u32 = 25;
+    const APPLES: u32 = 25;
     let (mut out, mut used) = (vec![0; text.len() * 2], 0);
     // SAFETY: a string of these bytes, asked for as many as `out` has room for, let go. With no
     // letter to put instead it stops at the first that cannot be written.
@@ -7489,7 +7744,7 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
         let (length, room) = (CFStringGetLength(made), out.len() as isize);
         let location = 0;
         let (all, at) = (Range { location, length }, out.as_mut_ptr());
-        let written = CFStringGetBytes(made, all, SIMPLIFIED, 0, 0, at, room, &mut used);
+        let written = CFStringGetBytes(made, all, APPLES, 0, 0, at, room, &mut used);
         CFRelease(made);
         written == length
     };
@@ -7497,7 +7752,7 @@ fn chinese(text: &str) -> Option<Vec<u8>> {
     whole.then_some(out)
 }
 
-fn text_in(text: &str, room: usize, encode: fn(&str) -> Vec<u8>) -> Vec<u8> {
+fn text_in(text: &str, room: usize, encode: impl Fn(&str) -> Vec<u8>) -> Vec<u8> {
     let mut bytes = Vec::new();
     for c in text.chars() {
         let c = encode(c.encode_utf8(&mut [0; 4]));
@@ -7661,6 +7916,8 @@ pub struct Instance {
     first: ae::PF_Handle,
     /// It is only rendered: the user works with another.
     render_only: bool,
+    /// Its SEQUENCE_SETUP asked for the options dialog.
+    asks_dialog: std::cell::Cell<bool>,
     /// The layer it was set up on.
     made_on: (When, [i32; 2]),
     /// The [`Kept::id`] of what it was set up with.
@@ -7966,6 +8223,7 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
     let display = |flags: i16| ValueDisplay {
         percent: flags as i32 & ae::PF_ValueDisplayFlag_PERCENT as i32 != 0,
         pixel: flags as i32 & ae::PF_ValueDisplayFlag_PIXEL as i32 != 0,
+        reverse: flags as i32 & ae::PF_ValueDisplayFlag_REVERSE as i32 != 0,
     };
     // SAFETY: each arm reads the union member of the definition's type.
     let kind = unsafe {
@@ -8373,6 +8631,8 @@ pub(crate) mod tests {
     /// What [`own_data`] saw: its data now and a second later; then how many
     /// handles it made and gave back.
     static DATA: std::sync::Mutex<([f64; 2], [i32; 2])> = std::sync::Mutex::new(([0.0; 2], [0; 2]));
+    /// The same data by its stream.
+    static STREAMED: std::sync::Mutex<[f64; 2]> = std::sync::Mutex::new([0.0; 2]);
 
     /// An effect with one number of its own that only it can read: arbitrary
     /// data, a handle at the number, kept as its bytes.
@@ -8380,7 +8640,7 @@ pub(crate) mod tests {
         cmd: ae::PF_Cmd,
         in_data: *mut ae::PF_InData,
         out_data: *mut ae::PF_OutData,
-        _: ae::PF_ParamList,
+        params: ae::PF_ParamList,
         _: *mut ae::PF_LayerDef,
         extra: *mut c_void,
     ) -> ae::PF_Err {
@@ -8394,7 +8654,44 @@ pub(crate) mod tests {
             let of = |h: ae::PF_ArbitraryH| *h.cast::<f64>();
             match cmd as u32 {
                 c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                    o.out_flags = ae::PF_OutFlag_I_DO_DIALOG as _;
                     o.out_flags2 = ae::PF_OutFlag2_SUPPORTS_SMART_RENDER as _;
+                }
+                c if c == ae::PF_Cmd_DO_DIALOG as u32 => {
+                    // An editor can change its own data in place and ask for a
+                    // rerender without marking any parameter as changed.
+                    let direct = &mut *(**params.add(1)).u.arb_d.value.cast::<f64>();
+                    if *direct >= 6.0 {
+                        *direct = 7.0;
+                        o.out_flags = ae::PF_OutFlag_FORCE_RERENDER as _;
+                        return 0;
+                    }
+                    // Read, edit and optionally commit, then reuse the scratch
+                    // value. Neither cancellation nor reuse may edit the frame.
+                    let suite =
+                        acquired(ae::kAEGPStreamSuite, ae::kAEGPStreamSuiteVersion2).unwrap();
+                    let suite = &*suite.cast::<ae::AEGP_StreamSuite2>();
+                    let mut h = std::ptr::null_mut();
+                    let get = suite.AEGP_GetNewEffectStreamByIndex.unwrap();
+                    assert_eq!(get(0, i.effect_ref.cast(), 1, &mut h), 0);
+                    let mut v: ae::AEGP_StreamValue = std::mem::zeroed();
+                    let now = ae::A_Time {
+                        value: 0,
+                        scale: 30,
+                    };
+                    let mode = ae::AEGP_LTimeMode_LayerTime as ae::AEGP_LTimeMode;
+                    let read = suite.AEGP_GetNewStreamValue.unwrap();
+                    assert_eq!(read(0, h, mode, &now, 0, &mut v), 0);
+                    let scratch = v.val.arbH.cast::<f64>();
+                    assert!(!scratch.is_null());
+                    let commit = *scratch == 5.0;
+                    *scratch = 42.0;
+                    if commit {
+                        assert_eq!(suite.AEGP_SetStreamValue.unwrap()(0, h, &mut v), 0);
+                    }
+                    *scratch = 99.0;
+                    assert_eq!(suite.AEGP_DisposeStreamValue.unwrap()(&mut v), 0);
+                    assert_eq!(suite.AEGP_DisposeStream.unwrap()(h), 0);
                 }
                 c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
                     let mut def: ae::PF_ParamDef = std::mem::zeroed();
@@ -8440,6 +8737,28 @@ pub(crate) mod tests {
                         value
                     });
                     DATA.lock().unwrap().0 = seen;
+                    let name = ae::kAEGPStreamSuite;
+                    let suite = acquired(name, ae::kAEGPStreamSuiteVersion6 as u32).unwrap();
+                    let suite = &*suite.cast::<ae::AEGP_StreamSuite6>();
+                    let mut h = std::ptr::null_mut();
+                    let get = suite.AEGP_GetNewEffectStreamByIndex.unwrap();
+                    assert_eq!(get(0, i.effect_ref.cast(), 1, &mut h), 0);
+                    let streamed = [0, 30].map(|later| {
+                        let mut v: ae::AEGP_StreamValue2 = std::mem::zeroed();
+                        let time = ae::A_Time {
+                            value: i.current_time + later,
+                            scale: i.time_scale,
+                        };
+                        let mode = ae::AEGP_LTimeMode_LayerTime as ae::AEGP_LTimeMode;
+                        let read = suite.AEGP_GetNewStreamValue.unwrap();
+                        assert_eq!(read(0, h, mode, &time, 0, &mut v), 0);
+                        let value = of(v.val.arbH.cast());
+                        assert_eq!(suite.AEGP_DisposeStreamValue.unwrap()(&mut v), 0);
+                        assert!(v.val.arbH.is_null());
+                        value
+                    });
+                    assert_eq!(suite.AEGP_DisposeStream.unwrap()(h), 0);
+                    *STREAMED.lock().unwrap() = streamed;
                 }
                 _ => {}
             }
@@ -8519,7 +8838,24 @@ pub(crate) mod tests {
         ] {
             let got = told(time);
             assert!(near(got, want), "at frame {time}: {got:?}, not {want:?}");
+            // By its stream as AE 26.2.1 has it: a copy, never nothing.
+            let got = *STREAMED.lock().unwrap();
+            assert!(near(got, want), "the stream at {time}: {got:?}");
         }
+        let edit = |v| {
+            let request = super::dialog::tests::dialog(
+                bae_aex_host::ipc::DialogAction::Options,
+                vec![ParamValue::Arbitrary(flat(v))],
+            );
+            module
+                .answer(request, super::dialog::Asks::none())
+                .unwrap()
+                .values
+        };
+        assert!(edit(4.0).is_empty());
+        assert_eq!(edit(5.0), [(1, Value::Bytes(flat(42.0).into()))]);
+        assert_eq!(edit(6.0), [(1, Value::Bytes(flat(7.0).into()))]);
+        assert!(edit(7.0).is_empty());
         let [made, back] = DATA.lock().unwrap().1;
         assert_eq!(made - back, 1, "all but the default, of {made}");
         module.forget(instance);
@@ -10299,13 +10635,15 @@ pub(crate) mod tests {
             .unwrap();
         // The masks leave the two pixels in the middle of the second row of 4 x 2.
         let (mut input, mut out) = ([7u8; 2 * 4], [9u8; 4 * 2 * 4]);
-        let world = |pixels, origin: [i32; 2], [width, height]: [u32; 2]| World {
-            width,
-            height,
-            depth: Depth::Eight,
-            origin,
-            pixels,
-        };
+        fn world(pixels: &mut [u8], origin: [i32; 2], [width, height]: [u32; 2]) -> World<'_> {
+            World {
+                width,
+                height,
+                depth: Depth::Eight,
+                origin,
+                pixels,
+            }
+        }
         let drawn = module.render(
             &mut instance,
             &when,
@@ -10318,7 +10656,6 @@ pub(crate) mod tests {
             &mut world(&mut out[..], [0, 0], [4, 2]),
         );
         drawn.unwrap();
-        module.forget(instance);
         let red: Vec<_> = out.chunks(4).map(|p| p[1]).collect();
         assert_eq!(red, [0, 0, 0, 0, 0, 7, 7, 0]);
         let given = std::mem::take(&mut *GIVEN.lock().unwrap());
@@ -10329,6 +10666,89 @@ pub(crate) mod tests {
         };
         assert_eq!(of(ae::PF_Cmd_FRAME_SETUP as u32), layer(false));
         assert_eq!(of(ae::PF_Cmd_RENDER as u32), layer(true));
+
+        // In what an effect before moved to the right and up the layer's corner is outside: to
+        // the left, and a row down.
+        let (mut input, mut out) = ([7u8; 4 * 2 * 4], [9u8; 4 * 2 * 4]);
+        let drawn = module.render(
+            &mut instance,
+            &when,
+            &[],
+            &mut world(&mut input[..], [1, -1], [4, 2]),
+            &mut [],
+            &mut [],
+            &[],
+            &FrameContext::default(),
+            &mut world(&mut out[..], [1, -1], [4, 2]),
+        );
+        drawn.unwrap();
+        module.forget(instance);
+        assert_eq!(out, input);
+        let given = std::mem::take(&mut *GIVEN.lock().unwrap());
+        let corners: Vec<_> = given.iter().map(|(_, given)| given.3).collect();
+        assert_eq!(corners, [[-1, 1]; 2]);
+    }
+
+    /// The render's pre-render can ask for more than the bounds call did.
+    /// No time can be silently replaced by the current frame.
+    #[test]
+    fn smart_render_replans_missing_times_before_drawing() {
+        let module = super::dialog::tests::set_up("Steps", steps);
+        let mut when = still_frame();
+        when.at.time = 9;
+        let values = [ParamValue::Layer(when.layer.id)];
+        let context = FrameContext::default();
+        let mut instance = module
+            .instance(1, &when, [4, 2], &Default::default())
+            .unwrap();
+        fn world(pixels: &mut [u8]) -> World<'_> {
+            World {
+                width: 4,
+                height: 2,
+                depth: Depth::Eight,
+                origin: [0, 0],
+                pixels,
+            }
+        }
+        let mut now = [255, 1, 0, 0].repeat(8);
+        let mut out = [0; 32];
+        let first = module.render(
+            &mut instance,
+            &when,
+            &values,
+            &mut world(&mut now),
+            &mut [],
+            &mut [],
+            &[],
+            &context,
+            &mut world(&mut out),
+        );
+        assert!(matches!(first, Err(Error::NeedsTimes)), "{first:?}");
+        let at = |time| LayerTime { time, scale: 30 };
+        let earlier = [(0, at(8)), (0, at(7)), (0, at(6))];
+        assert_eq!(instance.times.of(when.at), earlier);
+        let mut a = [255, 2, 0, 0].repeat(8);
+        let mut b = [255, 3, 0, 0].repeat(8);
+        let mut c = [255, 1, 0, 0].repeat(8);
+        module
+            .render(
+                &mut instance,
+                &when,
+                &values,
+                &mut world(&mut now),
+                &mut [
+                    (0, at(8), world(&mut a)),
+                    (0, at(7), world(&mut b)),
+                    (0, at(6), world(&mut c)),
+                ],
+                &mut [],
+                &[],
+                &context,
+                &mut world(&mut out),
+            )
+            .unwrap();
+        assert_eq!(out[1], 1 + (2 << 2) + (3 << 4) + (1 << 6));
+        module.forget(instance);
     }
 
     /// A simulation reads the layer of a layer parameter at every step up to
@@ -10417,6 +10837,9 @@ pub(crate) mod tests {
             render(vec![(0, 1, at(8))]).unwrap(),
             1 + (1 << 2) + (2 << 4)
         );
+        for _ in 0..4 {
+            assert!(matches!(render(Vec::new()), Err(Error::NeedsTimes)));
+        }
         let why = render(Vec::new()).unwrap_err().to_string();
         assert!(why.contains("not rendered"), "{why}");
         module.forget(instance);
@@ -11027,6 +11450,55 @@ pub(crate) mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn fallback_main_window_can_host_a_plugins_own_gl_context() {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
+        use windows_sys::Win32::Graphics::OpenGL::*;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, IsWindowVisible};
+
+        let window = main_window().unwrap();
+        let mut area = RECT::default();
+        let format = PIXELFORMATDESCRIPTOR {
+            nSize: size_of::<PIXELFORMATDESCRIPTOR>() as u16,
+            nVersion: 1,
+            dwFlags: PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL,
+            iPixelType: PFD_TYPE_RGBA,
+            cColorBits: 24,
+            ..Default::default()
+        };
+        // SAFETY: this test thread owns the fallback and the DC and context used here.
+        unsafe {
+            assert_eq!(IsWindowVisible(window), 0);
+            assert_ne!(GetClientRect(window, &mut area), 0);
+            eprintln!(
+                "client {}x{}, current {:?}",
+                area.right,
+                area.bottom,
+                wglGetCurrentContext()
+            );
+            let dc = GetDC(window);
+            assert!(!dc.is_null());
+            let index = ChoosePixelFormat(dc, &format);
+            assert_ne!(index, 0);
+            assert_ne!(SetPixelFormat(dc, index, &format), 0);
+            let gl = wglCreateContext(dc);
+            assert!(!gl.is_null());
+            assert_ne!(wglMakeCurrent(dc, gl), 0);
+            let version = glGetString(GL_VERSION);
+            assert!(!version.is_null());
+            eprintln!("OpenGL {:?}", std::ffi::CStr::from_ptr(version.cast()));
+            assert_ne!(
+                wglMakeCurrent(std::ptr::null_mut(), std::ptr::null_mut()),
+                0
+            );
+            assert_ne!(wglDeleteContext(gl), 0);
+            ReleaseDC(window, dc);
+        }
+        assert!(area.right > 0 && area.bottom > 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn resource_instance_is_the_loaded_dll() {
         use libloading::os::windows::Library;
 
@@ -11141,11 +11613,11 @@ pub(crate) mod tests {
         // (模糊 as AE's Chinese version has it.)
         #[cfg(any(windows, target_os = "macos"))]
         {
-            let said = |text, room| chinese_text_in(text, room).unwrap();
+            let said = |text, room| chinese_text_in(text, room, &[936]).unwrap();
             assert_eq!(said("CC \u{6a21}\u{7cca}", 48), b"CC \xc4\xa3\xba\xfd\0");
             assert_eq!(said("\u{6a21}\u{7cca}", 4), b"\xc4\xa3\0");
             // (Never with a question mark.)
-            assert_eq!(chinese_text_in("Gl\u{f6}w", 48), None);
+            assert_eq!(chinese_text_in("Gl\u{f6}w", 48, &[936]), None);
         }
         let name = "é".repeat(20);
         let said = platform_text_in(&name, 32);
@@ -11159,7 +11631,7 @@ pub(crate) mod tests {
     #[cfg(any(windows, target_os = "macos"))]
     fn names_that_cannot_be_written_have_no_question_mark() {
         let names = |of: [&str; 3]| of.map(str::to_owned);
-        let said = |of, which| chinese_name(&names(of), which, 48);
+        let said = |of, which| chinese_name_in(&names(of), which, 48, &[936]);
         let blur = ["ADBE Blur", "\u{6a21}\u{7cca}", "\u{6a21}\u{7cca}"];
         assert_eq!(said(blur, 1), b"\xc4\xa3\xba\xfd\0");
         assert_eq!(said(blur, 2), b"\xc4\xa3\xba\xfd\0");
@@ -11169,6 +11641,87 @@ pub(crate) mod tests {
         let none = ["MKR Gl\u{f6}w", "Gl\u{f6}w 2", ""];
         assert_eq!(said(none, 1), b"Glw 2\0");
         assert_eq!(said(none, 2), b"\0");
+    }
+
+    /// On Windows a plug-in reads the names in the system's code page: that is GBK on Chinese
+    /// Windows, UTF-8 where "Beta: Use Unicode UTF-8" is on, GB 18030 where somebody chose that.
+    /// (The name of a user's report, who saw "Cineon", a Hebrew letter and question marks.)
+    #[test]
+    #[cfg(windows)]
+    fn chinese_names_are_in_the_systems_code_page() {
+        let names = [
+            "ADBE Cineon Converter2",
+            "Cineon \u{8f6c}\u{6362}\u{5668}",
+            "",
+        ];
+        let names = names.map(str::to_owned);
+        let said = |page, room| chinese_name_in(&names, 1, room, &[page, SIMPLIFIED]);
+        let gbk = b"Cineon \xd7\xaa\xbb\xbb\xc6\xf7\0";
+        assert_eq!(said(936, 48), gbk);
+        assert_eq!(said(54936, 48), gbk);
+        assert_eq!(said(65001, 48), [names[1].as_bytes(), b"\0"].concat());
+        // (No half of a letter at the end.)
+        assert_eq!(said(65001, 15), "Cineon \u{8f6c}\u{6362}\0".as_bytes());
+        // One that has no Chinese: as it was before.
+        assert_eq!(said(1252, 48), gbk);
+        let glow = ["MKR Glow", "Gl\u{f6}w\u{2122}", "M\u{f6}ker FX"].map(str::to_owned);
+        let western = chinese_name_in(&glow, 1, 48, &[1252, SIMPLIFIED]);
+        assert_eq!(western, b"Gl\xf6w\x99\0");
+        let all = chinese_name_in(&glow, 1, 48, &[54936, SIMPLIFIED]);
+        assert_eq!(decoded(&all[..all.len() - 1], 54936), glow[1]);
+        // What the system has, and the names of layers, comps and the like with it.
+        assert_eq!(chinese_pages()[1], SIMPLIFIED);
+        let own = chinese_pages()[0];
+        assert_eq!(to_platform_text(&names[1]), encoded(&names[1], own));
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn host_locks_a_readable_plugin_pointer_without_owning_it() {
+        let mut bytes = [17u8, 41];
+        let mut foreign = bytes.as_mut_ptr();
+        let mut h: ae::PF_Handle = (&raw mut foreign).cast();
+        // SAFETY: the plug-in supplies a pointer-sized slot, not a HandleBlock.
+        unsafe {
+            assert_eq!(host_lock_handle(h), bytes.as_mut_ptr().cast());
+            host_unlock_handle(h);
+            assert_eq!(host_get_handle_size(h), 0);
+            assert_ne!(host_resize_handle(8, &mut h), 0);
+            host_dispose_handle(h);
+            foreign = bytes.as_mut_ptr().add(1);
+            assert_eq!(host_lock_handle(h), foreign.cast());
+            assert_eq!(bytes, [17, 41]);
+        }
+    }
+
+    #[test]
+    fn host_rejects_an_unreadable_handle() {
+        // SAFETY: the callbacks must reject invalid addresses without
+        // dereferencing them. The resize slot itself is valid.
+        unsafe {
+            for addr in [0, 0x2e72, 0xffff_fffe, usize::MAX] {
+                let mut h = addr as ae::PF_Handle;
+                assert!(host_lock_handle(h).is_null());
+                assert!(host_lock_handle(h).is_null());
+                assert_eq!(host_get_handle_size(h), 0);
+                assert_ne!(host_resize_handle(1, &mut h), 0);
+                host_dispose_handle(h);
+            }
+        }
+    }
+
+    #[test]
+    fn host_handles_ignore_a_second_disposal() {
+        let mut own = new_handle(1);
+        // SAFETY: the last three callbacks look up ownership by address only.
+        unsafe {
+            assert!(!host_lock_handle(own).is_null());
+            host_unlock_handle(own);
+            host_dispose_handle(own);
+            assert_eq!(host_get_handle_size(own), 0);
+            assert_ne!(host_resize_handle(1, &mut own), 0);
+            host_dispose_handle(own);
+        }
     }
 
     /// A handle of nothing has no address, and grows and goes like others.

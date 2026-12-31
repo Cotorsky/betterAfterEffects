@@ -119,6 +119,91 @@ impl Run {
 }
 
 #[test]
+fn prepared_import_is_consumed_once_on_the_original_stage() {
+    let source = golden("ae26-fixture.bae-interchange.json");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("input.bae-interchange.json");
+    std::fs::copy(source, &file).unwrap();
+    let mut reg = CommandRegistry::with_builtins();
+    let command = bae_interop_ae::ImportAe::new(Arc::new(effects));
+    reg.register(command.clone()).unwrap();
+    let mut stage = Stage::new();
+    let author = AuthorId::new("user:test").unwrap();
+    let work = command.prepare(&stage, file.to_string_lossy().into_owned(), None);
+    let prepared = std::thread::spawn(work).join().unwrap().unwrap();
+    std::fs::remove_file(file).unwrap();
+    let (params, report) = command.queue(prepared);
+    let mut other = Stage::new();
+    assert!(
+        reg.execute(&mut other, &author, "ae.import", params.clone())
+            .is_err()
+    );
+    assert!(other.children(&PrimPath::root()).is_empty());
+    let result = reg
+        .execute(&mut stage, &author, "ae.import", params.clone())
+        .unwrap();
+    let report = report.try_recv().unwrap();
+    assert_eq!(report.counts.layers, 9);
+    assert_eq!(result.output, serde_json::to_value(&report).unwrap());
+    assert!(stage.has_prim(&report.folder));
+    assert!(stage.undo(&author).is_some());
+    assert!(!stage.has_prim(&report.folder));
+    assert!(
+        reg.execute(&mut stage, &author, "ae.import", params)
+            .is_err()
+    );
+}
+
+#[test]
+fn prepared_import_survives_other_authors_edits() {
+    use bae_model::{Op, PrimType, Specifier};
+    let mut reg = CommandRegistry::with_builtins();
+    let command = bae_interop_ae::ImportAe::new(Arc::new(effects));
+    reg.register(command.clone()).unwrap();
+    let mut stage = Stage::new();
+    let author = AuthorId::new("user:test").unwrap();
+    let other = AuthorId::new("user:other").unwrap();
+    let add = |stage: &mut Stage, path: &str, ty| {
+        stage
+            .transact(&other, "add", |tx| {
+                tx.apply(Op::CreatePrim {
+                    path: PrimPath::new(path).unwrap(),
+                    specifier: Specifier::Def,
+                    prim_type: Some(ty),
+                    index: None,
+                })
+            })
+            .unwrap();
+    };
+    add(&mut stage, "/existing", PrimType::COMP);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("input.bae-interchange.json");
+    let requested = PrimPath::new("/input").unwrap();
+    for (path, ty) in [
+        ("/existing/layer", PrimType::LAYER),
+        ("/input", PrimType::FOLDER),
+    ] {
+        std::fs::copy(golden("ae26-fixture.bae-interchange.json"), &file).unwrap();
+        let work = command.prepare(&stage, file.to_string_lossy().into_owned(), None);
+        let worker = std::thread::spawn(work);
+        add(&mut stage, path, ty);
+        let prepared = worker.join().unwrap().unwrap();
+        std::fs::remove_file(&file).unwrap();
+        let (params, report) = command.queue(prepared);
+        reg.execute(&mut stage, &author, "ae.import", params)
+            .unwrap();
+        let report = report.try_recv().unwrap();
+        assert_eq!(report.counts.layers, 9);
+        assert_eq!(report.folder == requested, path != "/input");
+        assert!(stage.has_prim(&report.folder));
+        assert!(stage.undo(&author).is_some());
+        assert!(!stage.has_prim(&report.folder));
+        assert!(stage.has_prim(&PrimPath::new("/existing/layer").unwrap()));
+        assert_eq!(stage.has_prim(&requested), path == "/input");
+    }
+}
+
+#[test]
 fn real_ae_export_imports_into_one_folder_as_one_step() {
     let mut r = Run::new();
     let report = r.import(&golden("ae26-fixture.bae-interchange.json"));
@@ -521,6 +606,23 @@ fn fixture_bytes(name: &str) -> Vec<u8> {
 fn ae_defs(bytes: &[u8]) -> impl Fn(&str) -> Option<EffectDef> + use<> {
     let defs = bae_interop_ae::aep::effect_definitions(bytes).unwrap();
     move |m: &str| defs.get(m).cloned()
+}
+
+/// `doc` as a new file, as the program saves it: with what its layers say of fonts that are not on
+/// this computer.
+fn encode_as_saved(
+    doc: &bae_interop_ae::Interchange,
+    defs: &impl Fn(&str) -> Option<EffectDef>,
+) -> Vec<u8> {
+    use bae_interop_ae::aep;
+    let bytes = aep::encode(doc, defs).unwrap();
+    let known = aep::known_fonts(&doc.prims);
+    let record = &mut |name: &str| {
+        let kind = *known.get(name)?;
+        let axes = Vec::new();
+        Some(aep::FontRecord { kind, axes })
+    };
+    aep::with_font_records(&bytes, record).unwrap_or(bytes)
 }
 
 fn import_aep(r: &mut Run, name: &str) -> ImportReport {
@@ -2148,7 +2250,7 @@ fn assert_fresh_aep_round_trip(name: &str) {
     let mut r = Run::new();
     let report = import_aep(&mut r, name);
     let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
-    let bytes = bae_interop_ae::aep::encode(&doc, &ae_defs(&fixture_bytes(name))).unwrap();
+    let bytes = encode_as_saved(&doc, &ae_defs(&fixture_bytes(name)));
     let dir = tempdir();
     let file = dir.join(format!("{name}_bae.aep"));
     std::fs::write(&file, bytes).unwrap();
@@ -3048,8 +3150,10 @@ fn without(file: &[u8], drop: &dyn Fn(&[u8], &[u8]) -> bool) -> Vec<u8> {
     [b"RIFX", &length[..], &file[8..12], &chunks, &file[end..]].concat()
 }
 
-/// A Roto Brush keeps its original label through incremental and full writes.
-/// Old files without it still need repair for After Effects to open them.
+/// After Effects has a text of its own between the name of a Roto Brush and the effect
+/// (roto: an empty one, before a stroke is drawn), and says that data of the file is missing
+/// where there is none (26.2.1). BAE does not know it: it is put back whenever a file is saved,
+/// into a new one, into After Effects' own whose brush was changed, and into one saved before.
 #[test]
 fn roto_brush_does_not_damage_the_aep() {
     use bae_interop_ae::aep::{encode, mended, patch};
@@ -3064,15 +3168,10 @@ fn roto_brush_does_not_damage_the_aep() {
     let theirs = fixture_bytes("roto");
     assert_eq!(after(&theirs), [*b"Utf8", *b"Utf8"]);
     assert_eq!(mended(&theirs), None);
+    let doc = bae_interop_ae::aep::read_aep(&theirs, "roto.aep").unwrap();
     let mut r = Run::new();
-    // patch compares two projections of an opened project. Importing into
-    // another project adds a folder absent from the original file.
-    let open = |bytes: &[u8], r: &mut Run| {
-        let doc = bae_interop_ae::aep::read_aep(bytes, "roto.aep").unwrap();
-        bae_interop_ae::open_document_into(&doc, Path::new("roto.aep"), &mut r.stage, &effects)
-            .unwrap()
-    };
-    let report = open(&theirs, &mut r);
+    let path = Path::new("roto.aep");
+    bae_interop_ae::open_document_into(&doc, path, &mut r.stage, &effects).unwrap();
     let defs = ae_defs(&theirs);
     let write = |r: &Run| {
         let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
@@ -3089,11 +3188,10 @@ fn roto_brush_does_not_damage_the_aep() {
     assert_eq!(after(&whole), [*b"Utf8"]);
     assert_eq!(mended(&whole), None);
 
-    let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
-    let effects = r.stage.children(&layers)[0].child("effects").unwrap();
-    let brush = r.stage.children(&effects)[0].clone();
+    let layers = PrimPath::new("/Roto/layers").unwrap();
+    let parade = r.stage.children(&layers)[0].child("effects").unwrap();
     let off = bae_model::Op::SetValue {
-        path: brush.clone(),
+        path: r.stage.children(&parade)[0].clone(),
         attr: "enabled".into(),
         value: Some(Value::Bool(false)),
     };
@@ -3102,27 +3200,26 @@ fn roto_brush_does_not_damage_the_aep() {
         .transact(&author, "test", |tx| tx.apply(off))
         .unwrap();
     let changed = patch(&theirs, &new, &write(&r)).unwrap();
+    // (The text is the file's own, not one put in when it is saved.)
     assert_eq!(after(&changed), [*b"Utf8", *b"Utf8"]);
     assert_eq!(mended(&changed), None);
 
+    // It is read back as it was changed.
+    let doc = bae_interop_ae::aep::read_aep(&changed, "roto.aep").unwrap();
     let mut back = Run::new();
-    let reopened = open(&changed, &mut back);
-    assert_eq!(reopened.comps, report.comps);
-    assert_eq!(back.stage.children(&effects), std::slice::from_ref(&brush));
-    for attr in ["name", "match_name", "enabled"] {
-        assert_eq!(
-            back.value(brush.as_str(), attr),
-            r.value(brush.as_str(), attr)
-        );
-    }
-    assert_eq!(
-        back.value(brush.as_str(), "enabled"),
-        Some(Value::Bool(false))
-    );
+    bae_interop_ae::open_document_into(&doc, path, &mut back.stage, &effects).unwrap();
+    let brush = |r: &Run| {
+        let all = r.stage.children(&parade);
+        assert_eq!(all.len(), 1);
+        ["match_name", "name", "enabled"].map(|attr| r.value(all[0].as_str(), attr))
+    };
+    assert_eq!(brush(&back), brush(&r));
+    assert_eq!(brush(&back)[2], Some(Value::Bool(false)));
     assert_fresh_aep_round_trip("roto");
 
     // The strokes, and what After Effects says of them, go through a project of BAE's too.
     let said = "3,,1,0,1,46,0,0,0,1,24,2077252342,0,0,";
+    let brush = r.stage.children(&parade)[0].clone();
     assert_eq!(
         r.value(brush.as_str(), "ae:rotoStrokes"),
         None,
@@ -3148,18 +3245,11 @@ fn roto_brush_does_not_damage_the_aep() {
             .transact(&author, "test", |tx| tx.apply(op))
             .unwrap();
     }
-    // Close the .bae and write a fresh AEP without relying on the source file.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("brush.bae");
-    bae_model::Project::from_stage(r.stage)
-        .save_as(&path)
-        .unwrap();
-    let saved = bae_model::Project::open(&path).unwrap();
-    let doc = bae_interop_ae::export::export(&saved.stage, &Default::default());
-    let new = encode(&doc, &|_: &str| None).unwrap();
+    let new = write(&r);
+    let doc = bae_interop_ae::aep::read_aep(&new, "roto.aep").unwrap();
     let mut back = Run::new();
-    let report = open(&new, &mut back);
-    let brush = back.stage.children(&effects)[0].clone();
+    let report = bae_interop_ae::open_document_into(&doc, path, &mut back.stage, &effects).unwrap();
+    let brush = back.stage.children(&parade)[0].clone();
     let there = |attr: &str| back.value(brush.as_str(), attr);
     assert_eq!(there("ae:rotoStrokes"), Some(strokes));
     assert_eq!(there("ae:rotoText"), Some(Value::String(said.into())));
@@ -3316,9 +3406,37 @@ fn the_parameters_of_a_roto_brush_are_put_into_aes_file() {
     set(&mut r, "name", Value::String("another name".into()));
     let odd = model(&r);
     assert!(aep::encode_edits(&file, &changed, &odd, &defs).is_err());
-    let (kept, stayed) = aep::unwritable_as_before(&changed, &odd, &defs).expect("stays");
-    assert_eq!(stayed, [("Roto › solid".into(), "another name".into())]);
-    let file = aep::encode_edits(&file, &changed, &kept, &defs).unwrap();
+    // And beside it a new effect that no file has a form for.
+    let numbers = layer.child("effects").unwrap();
+    let numbers = numbers.child("Numbers").unwrap();
+    let new = bae_model::PrimTree {
+        name: "Numbers".into(),
+        spec: {
+            let mut spec = bae_model::PrimSpec::def(bae_model::PrimType::EFFECT);
+            for attr in ["match_name", "name"] {
+                let value = Value::String("ADBE Numbers2".into());
+                spec.attrs
+                    .insert(attr.into(), bae_model::AttrSpec::with_value(value));
+            }
+            spec
+        },
+        children: Vec::new(),
+    };
+    let add = bae_model::Op::RestorePrim {
+        path: numbers.clone(),
+        tree: new,
+        index: None,
+    };
+    r.stage
+        .transact(&author, "test", |tx| tx.apply(add))
+        .unwrap();
+    let odd = model(&r);
+    let fitted = aep::fitted(&changed, &odd, &defs).expect("some do not fit");
+    let brush = ("Roto › solid".to_owned(), "another name".to_owned());
+    assert_eq!(fitted.stayed, [brush]);
+    let numbers = ("Roto › solid".to_owned(), "ADBE Numbers2".to_owned());
+    assert_eq!(fitted.left_out, [numbers]);
+    let file = aep::encode_edits(&file, &changed, &fitted.project, &defs).unwrap();
     let file = aep::mended(&file).unwrap_or(file);
     let back = open(&file);
     // (Its place is by its name.)
@@ -3331,7 +3449,7 @@ fn the_parameters_of_a_roto_brush_are_put_into_aes_file() {
     assert_eq!(now(&param_attr(15)).and_then(|v| v.as_f64()), feather);
     assert_eq!(now("name"), Some(Value::String("another name".into())));
     assert_eq!(strokes(&file), strokes(&theirs));
-    assert!(aep::unwritable_as_before(&changed, &changed, &defs).is_none());
+    assert!(aep::fitted(&changed, &changed, &defs).is_none());
 }
 
 /// The colors of guides are BAE's own and After Effects does not know them: an `.aep` of a
@@ -6657,6 +6775,12 @@ fn unchanged_photoshop_and_tiff_files_are_not_found_changed() {
 fn psd_layers_are_read_and_round_trip_through_a_new_aep() {
     let mut r = Run::new();
     let report = import_aep(&mut r, "t29");
+    for path in &report.assets {
+        let asset = r.stage.prim(path).unwrap();
+        if let Some(sel) = bae_model::psd::LayerImage::from_asset(&asset) {
+            assert_eq!(sel.mask, bae_model::psd::PixelMask::AfterEffects);
+        }
+    }
     let mut seen: Vec<(Option<Value>, Option<Value>, Option<Value>)> = report
         .assets
         .iter()
@@ -8458,7 +8582,13 @@ fn settings_of_ae_go_both_ways() {
                     "file:frame_rate",
                 ];
                 // Others' (comments, markers), and what is not a setting.
-                let others = ["ae:parentFolder", "ae:comment", "ae:eventCuePoint"];
+                let others = [
+                    "ae:parentFolder",
+                    "ae:comment",
+                    "ae:eventCuePoint",
+                    "ae:renderQueue",
+                    bae_model::FONT_KINDS,
+                ];
                 if !(a.starts_with("ae:") || own.contains(&a))
                     || others.contains(&a)
                     || a.starts_with("ae:param:")
@@ -8540,7 +8670,7 @@ fn settings_of_ae_go_both_ways() {
     let defs = ae_defs(&bytes);
     let before = export::export(&stage, &Default::default());
     assert!(before.report.unsupported.is_empty());
-    let same = aep::encode(&before, &defs).unwrap();
+    let same = encode_as_saved(&before, &defs);
     assert_eq!(has(&open(&same)), theirs);
 
     let find = |name: &str| {
@@ -8631,7 +8761,7 @@ fn settings_of_ae_go_both_ways() {
         expected.insert(name.to_owned(), what.to_owned());
     }
     let after = export::export(&stage, &Default::default());
-    let new = aep::encode(&after, &defs).unwrap();
+    let new = encode_as_saved(&after, &defs);
     let edited = aep::encode_edits(&bytes, &before, &after, &defs).unwrap();
     for (kind, bytes) in [("same", &same), ("new", &new), ("edited", &edited)] {
         if kind != "same" {
@@ -8749,6 +8879,274 @@ fn what_the_controls_of_levels_and_hue_saturation_show_is_in_their_data() {
     }
 }
 
+/// A text animator's font axis, both ways (`tests/aep/build_font_axis.jsx`): the number, its keyframes
+/// and its expression are BAE's, how far it goes and what After Effects calls it stay beside it, and it
+/// is written as After Effects wrote it, to the byte.
+#[test]
+fn a_font_axis_is_after_effects_own() {
+    use bae_interop_ae::{aep, export};
+    use bae_model::font_axis::Axis;
+    let bytes = fixture_bytes("font_axis");
+    let open = |bytes: &[u8]| {
+        let doc = aep::read_aep(bytes, "p.aep").unwrap();
+        let mut stage = Stage::new();
+        let report =
+            bae_interop_ae::open_document_into(&doc, Path::new("p.aep"), &mut stage, &effects);
+        (stage, format!("{:?}", report.unwrap()))
+    };
+    let axis = |stage: &Stage| -> (bae_model::AttrSpec, Axis) {
+        let mut all = stage.traverse().into_iter();
+        let path = all.find(|p| {
+            let view = stage.prim(p);
+            view.is_some_and(|v| v.prim_type() == Some(&bae_model::PrimType::TEXT_ANIMATOR))
+        });
+        let view = stage.prim(&path.unwrap()).unwrap();
+        let number = view.attr("animator:font_axis:wght").unwrap().clone();
+        let said = bae_model::font_axis::of(&view, "animator:font_axis:wght").unwrap();
+        (number, said)
+    };
+    let (stage, report) = open(&bytes);
+    assert!(!report.contains("does not apply yet"), "{report}");
+    let (number, said) = axis(&stage);
+    assert_eq!((said.min, said.max, said.slot), (400.0, 700.0, 1));
+    assert_eq!((&*said.title, &*said.name), ("字体轴 Weight", "Weight"));
+    assert_eq!(number.expression.as_ref().unwrap().source, "value+50");
+    let keys: Vec<_> = number
+        .keyframes
+        .iter()
+        .map(|(t, k)| (t.as_seconds(), k.value.clone()))
+        .collect();
+    assert_eq!(
+        keys,
+        [(0.0, Value::Float(400.0)), (1.0, Value::Float(700.0))]
+    );
+    let first = &number.keyframes.values().next().unwrap();
+    assert_eq!((first.ease_out.len(), first.ease_out[0].speed), (1, 10.0));
+    assert!((first.ease_out[0].influence - 50.0).abs() < 1e-9);
+
+    // The property as it lies in a file: from its name to the next one.
+    let lies = |bytes: &[u8]| -> Vec<u8> {
+        let name = b"ADBE Text VF Axis 1";
+        let at = bytes.windows(name.len()).position(|w| w == name).unwrap();
+        let rest = &bytes[at..];
+        let end = rest.windows(4).position(|w| w == b"tdmn").unwrap();
+        let mut lies = rest[..end].to_vec();
+        // (Its second key is linear and then holds: the influence it would have, were it eased,
+        // is 0 in what a script made and After Effects' usual one in what BAE writes.)
+        let keys = lies.windows(4).position(|w| w == b"ldat").unwrap() + 8;
+        lies[keys + 88 + 40..keys + 2 * 88].fill(0);
+        lies
+    };
+    let now = export::export(&stage, &Default::default());
+    let anew = aep::encode(&now, &ae_defs(&bytes)).unwrap();
+    assert_eq!(lies(&anew), lies(&bytes));
+    let (again, _) = open(&anew);
+    assert_eq!(axis(&again), (number.clone(), said));
+
+    // A project an older BAE made of that file has only the pairs: they come out as the same axis, as
+    // far as numbers go where the font is not there to say how far it does.
+    let mut older = stage;
+    let mut all = older.traverse().into_iter();
+    let animator = all.find(|p| {
+        let view = older.prim(p);
+        view.is_some_and(|v| v.prim_type() == Some(&bae_model::PrimType::TEXT_ANIMATOR))
+    });
+    let animator = animator.unwrap();
+    let mut pairs = number.clone();
+    for key in pairs.keyframes.values_mut() {
+        let number = key.value.as_f64().unwrap();
+        key.value = Value::Vec2([number, 2_003_265_652.0]);
+        for eases in [&mut key.ease_in, &mut key.ease_out] {
+            eases.extend(eases.first().cloned());
+        }
+    }
+    let attr = |attr: &str, spec: Option<bae_model::AttrSpec>| bae_model::Op::SetAttr {
+        path: animator.clone(),
+        attr: attr.into(),
+        spec,
+    };
+    let kept = "ae:ADBE_Text_Animator_Properties:ADBE_Text_VF_Axis_1";
+    older
+        .transact(&AuthorId::system(), "Older", |tx| {
+            tx.apply(attr("animator:font_axis:wght", None))?;
+            tx.apply(attr("font_axis_of:wght", None))?;
+            tx.apply(attr(kept, Some(pairs)))
+        })
+        .unwrap();
+    let now = export::export(&older, &Default::default());
+    let (again, _) = open(&aep::encode(&now, &ae_defs(&bytes)).unwrap());
+    let (after, said) = axis(&again);
+    assert_eq!(after, number);
+    assert_eq!((said.min, said.max, said.slot), (0.0, 1000.0, 1));
+}
+
+/// A font axis of BAE up to 0.2.11 is an offset from where the text's font is. An `.aep` has it as After
+/// Effects' number where there is one for it.
+#[test]
+fn an_older_font_axis_is_written_as_the_number_it_comes_to() {
+    use bae_interop_ae::export::{self, ExportOptions};
+    use bae_model::font_axis::Axis;
+    fn place(font: &str, tag: &str) -> Option<(Axis, f64)> {
+        let at = match font {
+            "Var-Regular" => 400.0,
+            "Var-Bold" => 700.0,
+            _ => return None,
+        };
+        let axis = Axis {
+            min: 400.0,
+            max: 700.0,
+            name: "Weight".into(),
+            title: String::new(),
+            slot: 0,
+        };
+        (tag == "wght").then_some((axis, at))
+    }
+    // The text in one font or two, its animators' attributes; what the file has of them.
+    let written = |fonts: [&str; 2], animators: &[&[(&str, bae_model::AttrSpec)]]| {
+        let mut doc = bae_model::TextDocument::new("HHHH", fonts[0], 50.0);
+        doc.edit_styles(2..4, |s| s.font = fonts[1].into());
+        let mut stage = Stage::new();
+        let mut put = |path: &str, ty: &str, attrs: Vec<(String, bae_model::AttrSpec)>| {
+            let path = PrimPath::new(path).unwrap();
+            stage
+                .transact(&AuthorId::system(), "Make", |tx| {
+                    let prim_type = bae_model::PrimType::new(ty.to_owned());
+                    tx.apply(bae_model::Op::CreatePrim {
+                        path: path.clone(),
+                        specifier: Default::default(),
+                        prim_type: Some(prim_type),
+                        index: None,
+                    })?;
+                    attrs.into_iter().try_for_each(|(attr, spec)| {
+                        let spec = Some(spec);
+                        tx.apply(bae_model::Op::SetAttr {
+                            path: path.clone(),
+                            attr,
+                            spec,
+                        })
+                    })
+                })
+                .unwrap();
+        };
+        put("/comps", "Folder", vec![]);
+        put("/comps/C", "Comp", vec![]);
+        put("/comps/C/layers", "Folder", vec![]);
+        let text = bae_model::AttrSpec::with_value(Value::TextDocument(Box::new(doc)));
+        let kind = bae_model::AttrSpec::with_value(Value::Enum("text".into()));
+        put(
+            "/comps/C/layers/T",
+            "Layer",
+            vec![("kind".into(), kind), ("text:source".into(), text)],
+        );
+        put("/comps/C/layers/T/animators", "Folder", vec![]);
+        for (i, attrs) in animators.iter().enumerate() {
+            let attrs = attrs
+                .iter()
+                .map(|(name, spec)| ((*name).to_owned(), spec.clone()));
+            put(
+                &format!("/comps/C/layers/T/animators/a{i}"),
+                "TextAnimator",
+                attrs.collect(),
+            );
+        }
+        let options = ExportOptions {
+            place_on_axis: Some(place),
+            ..Default::default()
+        };
+        let doc = export::export(&stage, &options);
+        let told = doc.report.unsupported.iter();
+        let told = told
+            .filter(|item| item.attr.as_deref() == Some("animator:axis:wght"))
+            .count();
+        fn find(trees: &[bae_model::PrimTree], out: &mut Vec<bae_model::AttrSpec>) {
+            for tree in trees {
+                out.extend(tree.spec.attrs.get("animator:font_axis:wght").cloned());
+                find(&tree.children, out);
+            }
+        }
+        let mut found = Vec::new();
+        find(&doc.prims, &mut found);
+        (found, told)
+    };
+    let by = |value: f64| bae_model::AttrSpec::with_value(Value::Float(value));
+    let (regular, axis) = (["Var-Regular"; 2], "animator:axis:wght");
+    assert_eq!(
+        written(regular, &[&[(axis, by(200.0))]]),
+        (vec![by(600.0)], 0)
+    );
+    assert_eq!(
+        written(["Var-Bold"; 2], &[&[(axis, by(-300.0))]]),
+        (vec![by(400.0)], 0)
+    );
+    let mut keyed = bae_model::AttrSpec::default();
+    for (seconds, value) in [(0.0, 0.0), (1.0, 300.0)] {
+        let key = bae_model::Keyframe::hold(Value::Float(value));
+        keyed
+            .keyframes
+            .insert(bae_model::Time::from_seconds(seconds), key);
+    }
+    let (found, told) = written(regular, &[&[(axis, keyed)]]);
+    let values: Vec<_> = found[0]
+        .keyframes
+        .values()
+        .map(|k| k.value.clone())
+        .collect();
+    assert_eq!(
+        (values, told),
+        (vec![Value::Float(400.0), Value::Float(700.0)], 0)
+    );
+    // Characters in two weights, a number beyond the font's, two animators, an expression, no such font.
+    assert_eq!(
+        written(["Var-Regular", "Var-Bold"], &[&[(axis, by(0.0))]]),
+        (vec![], 1)
+    );
+    // What is beyond an end is drawn as that end (−336 of one that was dragged on and on), so it is
+    // that number; not where it comes from there or goes there, nor in part.
+    let end = |value: f64| (vec![by(value)], 0);
+    assert_eq!(written(regular, &[&[(axis, by(301.0))]]), end(700.0));
+    assert_eq!(written(regular, &[&[(axis, by(10322.0))]]), end(700.0));
+    assert_eq!(written(regular, &[&[(axis, by(-336.0))]]), end(400.0));
+    let keys = |values: [f64; 2], hold: bool| {
+        let mut spec = bae_model::AttrSpec::default();
+        for (second, value) in values.into_iter().enumerate() {
+            let value = Value::Float(value);
+            let key = match hold {
+                true => bae_model::Keyframe::hold(value),
+                false => bae_model::Keyframe::linear(value),
+            };
+            let at = bae_model::Time::from_seconds(second as f64);
+            spec.keyframes.insert(at, key);
+        }
+        spec
+    };
+    for (values, hold, there) in [
+        ([-336.0, 10322.0], true, Some([400.0, 700.0])),
+        ([-336.0, 10322.0], false, None),
+        ([100.0, 10322.0], false, None),
+        ([-336.0, -10.0], false, Some([400.0, 400.0])),
+        ([100.0, 200.0], false, Some([500.0, 600.0])),
+    ] {
+        let (found, told) = written(regular, &[&[(axis, keys(values, hold))]]);
+        let found = found.first().map(|spec| {
+            let mut values = spec.keyframes.values().filter_map(|k| k.value.as_f64());
+            [(); 2].map(|()| values.next().unwrap())
+        });
+        assert_eq!(
+            (found, told),
+            (there, usize::from(there.is_none())),
+            "{values:?}"
+        );
+    }
+    assert_eq!(
+        written(regular, &[&[(axis, by(10.0))], &[(axis, by(10.0))]]),
+        (vec![], 2)
+    );
+    let mut told = by(10.0);
+    told.expression = Some(bae_model::Expression::new("time"));
+    assert_eq!(written(regular, &[&[(axis, told)]]), (vec![], 1));
+    assert_eq!(written(["Other"; 2], &[&[(axis, by(10.0))]]), (vec![], 1));
+}
+
 /// A text animator's font axis (AE 26, `tests/aep/build_font_axis.jsx`), which BAE keeps: a project that
 /// is written anew has After Effects' name of the property after it. Without that After Effects 26.2.1
 /// says that the file is damaged, and opens nothing of it.
@@ -8769,7 +9167,7 @@ fn a_kept_font_axis_does_not_damage_the_aep() {
         let end = rest.windows(4).position(|w| w == b"tdmn").unwrap();
         rest[..end].to_vec()
     };
-    for (bytes, name) in [(&bytes, "字体轴 Weight"), (&anew, "Font Axis wght")] {
+    for (bytes, name) in [(&bytes, "字体轴 Weight"), (&anew, "字体轴 Weight")] {
         let property = after(bytes);
         let has = |what: &[u8]| property.windows(what.len()).any(|w| w == what);
         assert!(has(b"vfdn") && has(name.as_bytes()), "{name}");
@@ -8777,45 +9175,15 @@ fn a_kept_font_axis_does_not_damage_the_aep() {
     }
 
     // A file BAE wrote without the names is whole once saved again.
-    fn without_names(chunks: &[u8]) -> Vec<u8> {
-        let (mut at, mut out) = (0, Vec::new());
-        while at + 8 <= chunks.len() {
-            let size = u32::from_be_bytes(chunks[at + 4..at + 8].try_into().unwrap()) as usize;
-            let (tag, data) = (&chunks[at..at + 4], &chunks[at + 8..at + 8 + size]);
-            at += 8 + size.next_multiple_of(2);
-            let data = match tag {
-                b"vfdn" => continue,
-                b"LIST" if !data.starts_with(b"btdk") => {
-                    [&data[..4], &without_names(&data[4..])].concat()
-                }
-                _ => data.to_vec(),
-            };
-            out.extend(tag);
-            out.extend((data.len() as u32).to_be_bytes());
-            out.extend(&data);
-            out.resize(out.len().next_multiple_of(2), 0);
-        }
-        out
-    }
-    let size = u32::from_be_bytes(anew[4..8].try_into().unwrap()) as usize;
-    let inside = without_names(&anew[12..8 + size]);
-    let length = ((inside.len() + 4) as u32).to_be_bytes();
-    let damaged = [
-        b"RIFX",
-        &length[..],
-        &anew[8..12],
-        &inside,
-        &anew[8 + size..],
-    ]
-    .concat();
+    let name = |_: &[u8], tag: &[u8]| tag == b"vfdn";
+    let damaged = without(&anew, &name);
     assert!(!damaged.windows(4).any(|w| w == b"vfdn"));
     let whole = aep::mended(&damaged).expect("mended");
     let property = after(&whole);
     let has = |what: &[u8]| property.windows(what.len()).any(|w| w == what);
     assert!(has(b"vfdn") && has(b"Font Axis "));
     // Nothing else of it is changed.
-    let size = u32::from_be_bytes(whole[4..8].try_into().unwrap()) as usize;
-    assert!(without_names(&whole[12..8 + size]) == inside);
+    assert!(without(&whole, &name) == damaged);
     assert_eq!(aep::mended(&whole), None);
     assert_eq!(aep::mended(&anew), None);
     assert_eq!(aep::mended(&bytes), None);

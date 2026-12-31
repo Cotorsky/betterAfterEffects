@@ -47,6 +47,23 @@ impl Plane {
         }
     }
 
+    /// Something in `layer`, whose space is `inner` there.
+    pub(super) fn inside(layer: &EvaluatedLayer, inner: DMat4) -> Self {
+        Plane {
+            to_comp: layer.world_matrix * inner,
+            three_d: is_3d(layer),
+        }
+    }
+
+    /// Where its point `p` is in the composition; `None` behind the camera.
+    pub(super) fn seen(&self, view: &View, p: DVec3) -> Option<DVec2> {
+        let world = self.to_comp.transform_point3(p);
+        match view.camera.filter(|_| self.three_d) {
+            Some((camera, size)) => camera.project(world, size),
+            None => Some(world.truncate()),
+        }
+    }
+
     /// The point `z` deep in it that shows at `at`.
     pub(super) fn under(&self, view: &View, at: Pos2, z: f64) -> Option<DVec3> {
         let p = view.to_comp(at);
@@ -65,12 +82,7 @@ impl Plane {
 /// Where the point `p` of the input of `layer`'s effects is in the composition;
 /// `None` behind the camera.
 pub(super) fn in_comp(layer: &EvaluatedLayer, view: &View, p: DVec3) -> Option<DVec2> {
-    let plane = Plane::of(layer);
-    let world = plane.to_comp.transform_point3(p);
-    match view.camera.filter(|_| plane.three_d) {
-        Some((camera, size)) => camera.project(world, size),
-        None => Some(world.truncate()),
-    }
+    Plane::of(layer).seen(view, p)
 }
 
 /// Whose controls a panel draws over its picture, and where the pointer moves
@@ -365,9 +377,15 @@ fn crypto_pick(
         let Some(info) = frame.layers.get(&layer.path) else {
             continue;
         };
-        let Some(effect) = layer.effects.iter().find(|e| {
-            e.enabled && e.match_name == "Cryptomatte" && shown.effects.contains(&e.path)
-        }) else {
+        let mut pickers = layer
+            .effects
+            .iter()
+            .filter(|e| e.enabled && e.match_name == "Cryptomatte");
+        let Some(effect) = pickers
+            .clone()
+            .find(|e| shown.effects.contains(&e.path))
+            .or_else(|| pickers.find(|e| e.param(3).and_then(Value::as_bool) == Some(true)))
+        else {
             continue;
         };
         let mut sel: CryptoSelection = exr_controls::read(effect.param(1));
@@ -375,36 +393,39 @@ fn crypto_pick(
         let Some(group) = kept.or(info.crypto.first()) else {
             continue;
         };
-        if ui.input(|i| i.pointer.primary_pressed()) {
-            let Some(q) = Plane::of(layer).under(view, pos, 0.0) else {
-                continue;
-            };
-            if q.is_finite()
-                && let Some(id) = info.pick(group, [q.x.floor() as i32, q.y.floor() as i32])
-            {
-                if kept.is_none() {
+        let id = Plane::of(layer)
+            .under(view, pos, 0.0)
+            .filter(|q| q.is_finite())
+            .and_then(|q| info.pick(group, [q.x.floor() as i32, q.y.floor() as i32]));
+        // Merely enabling Selection Mode must not trap the Selection tool.
+        if id.is_none() && !shown.effects.contains(&effect.path) {
+            continue;
+        }
+        if let Some(id) = id
+            && ui.input(|i| i.pointer.primary_pressed())
+        {
+            if kept.is_none() {
+                sel.objects.clear();
+            }
+            sel.layer = group.name.clone();
+            let modifiers = ui.input(|i| i.modifiers);
+            if modifiers.alt {
+                sel.objects.remove(&id);
+            } else {
+                if !modifiers.shift {
                     sel.objects.clear();
                 }
-                sel.layer = group.name.clone();
-                let modifiers = ui.input(|i| i.modifiers);
-                if modifiers.alt {
-                    sel.objects.remove(&id);
-                } else {
-                    if !modifiers.shift {
-                        sel.objects.clear();
-                    }
-                    sel.objects.insert(id);
-                }
-                common::apply_edit(
-                    cx,
-                    session,
-                    &effect.path,
-                    &param_attr(1),
-                    now,
-                    Edit::Commit(exr_controls::value(&sel)),
-                );
-                ui.ctx().request_repaint();
+                sel.objects.insert(id);
             }
+            common::apply_edit(
+                cx,
+                session,
+                &effect.path,
+                &param_attr(1),
+                now,
+                Edit::Commit(exr_controls::value(&sel)),
+            );
+            ui.ctx().request_repaint();
         }
         return Some(PointsFrame {
             owns: true,

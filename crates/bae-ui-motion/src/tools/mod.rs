@@ -819,6 +819,22 @@ pub enum PaintKind {
     RadialGradient,
 }
 
+impl PaintKind {
+    pub fn is_gradient(self) -> bool {
+        matches!(self, PaintKind::LinearGradient | PaintKind::RadialGradient)
+    }
+
+    /// Alt/Option-click on the swatch (AE 26.2.1).
+    pub(crate) fn next(self) -> Self {
+        match self {
+            PaintKind::None => PaintKind::Solid,
+            PaintKind::Solid => PaintKind::LinearGradient,
+            PaintKind::LinearGradient => PaintKind::RadialGradient,
+            PaintKind::RadialGradient => PaintKind::None,
+        }
+    }
+}
+
 /// Fill or stroke settings for new shapes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -826,6 +842,8 @@ pub struct Paint {
     pub kind: PaintKind,
     /// Straight RGBA, 0–1.
     pub color: [f64; 4],
+    /// Of a gradient; kept beside the color, as AE keeps both.
+    pub gradient: bae_motion::shape_paint::Gradient,
     /// Percent.
     pub opacity: f64,
     /// Blend mode id (`normal`, `multiply` …).
@@ -837,9 +855,35 @@ impl Default for Paint {
         Paint {
             kind: PaintKind::Solid,
             color: [1.0, 1.0, 1.0, 1.0],
+            gradient: Default::default(),
             opacity: 100.0,
             blend_mode: "normal".into(),
         }
+    }
+}
+
+impl Paint {
+    /// Takes over what a selected shape has: the next one drawn is like it (AE).
+    pub(crate) fn adopt(&mut self, other: &Paint) {
+        self.kind = other.kind;
+        self.opacity = other.opacity;
+        self.blend_mode.clone_from(&other.blend_mode);
+        if other.kind == PaintKind::Solid {
+            self.color = other.color;
+        } else if other.kind.is_gradient() {
+            self.gradient = other.gradient.clone();
+        }
+    }
+
+    /// The parameters a `shape.add` has for it.
+    pub(crate) fn of_new_shape(&self) -> serde_json::Value {
+        serde_json::json!({
+            "color": self.color,
+            "opacity": self.opacity,
+            "paint": self.kind,
+            "gradient": self.kind.is_gradient().then_some(&self.gradient),
+            "blend_mode": self.blend_mode,
+        })
     }
 }
 
@@ -1137,6 +1181,16 @@ impl Default for ToolOptions {
             puppet_starch_amount: 0.3,
             puppet_starch_extent: 15.0,
             puppet_record: PuppetRecord::default(),
+        }
+    }
+}
+
+impl ToolOptions {
+    pub(crate) fn paint_mut(&mut self, stroke: bool) -> &mut Paint {
+        if stroke {
+            &mut self.stroke
+        } else {
+            &mut self.fill
         }
     }
 }
@@ -1529,6 +1583,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Dolly to Cursor Tool", "推拉至光标工具"),
     ("Dolly to Camera POI Tool", "推拉至摄像机目标点工具"),
     ("Rounded Rectangle Tool", "圆角矩形工具"),
+    ("Home Screen", "主页"),
     ("Ellipse Tool", "椭圆工具"),
     ("Polygon Tool", "多边形工具"),
     ("Star Tool", "星形工具"),

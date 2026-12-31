@@ -126,6 +126,52 @@ fn dragging_a_marker_moves_it_and_shift_snaps_to_the_cti() {
     assert_eq!(markers(&h, &layer)[0].1, 3 * SEC);
 }
 
+/// The end of a marker with a duration is dragged by itself, a protected region's as well: the
+/// marker stays where it is, and the end stops there (AE 26.2.1).
+#[test]
+fn the_end_of_a_marker_is_dragged_by_itself() {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let layer = h.layer.clone();
+    h.run("layer.shift_time", json!({"layers": [layer], "delta": SEC}));
+    let region =
+        json!({"owner": comp, "time": 2 * SEC, "duration": 2 * SEC, "protected_region": true});
+    let region = path(&h.run("marker.add", region)["path"]);
+    let own = json!({"owner": layer, "comp_time": 6 * SEC, "duration": SEC});
+    let own = path(&h.run("marker.add", own)["path"]);
+    let long = |h: &H, m: &PrimPath| {
+        let view = h.stage.prim(m).unwrap();
+        let get = |a: &str| query::static_value(&view, a).and_then(|v| v.as_time());
+        [get("time").unwrap().0, get("duration").unwrap().0]
+    };
+    let mut tl = h.bars();
+    let tail = |tl: &TimelinePanel, m: &PrimPath| {
+        let mut tails = tl.last_marker_tails.iter();
+        tails.find(|(p, _)| p == m).expect("drawn").1
+    };
+    for (m, was, name) in [
+        (&region, [2 * SEC, 2 * SEC], "the protected region"),
+        (&own, [5 * SEC, SEC], "a layer's, in its own time"),
+    ] {
+        assert_eq!(long(&h, m), was, "{name}");
+        let from = tail(&tl, m);
+        let to = from + vec2(x_of(&tl, 1.0) - x_of(&tl, 0.0), 0.0);
+        let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+        assert_eq!(r.invocations[0].id, "marker.edit", "{name}");
+        h.apply(&r);
+        assert_eq!(long(&h, m), [was[0], was[1] + SEC], "{name}");
+        h.undo();
+        assert_eq!(long(&h, m), was, "{name}");
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let to = from - vec2(x_of(&tl, 4.0) - x_of(&tl, 0.0), 0.0);
+        let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+        h.apply(&r);
+        assert_eq!(long(&h, m), [was[0], 0], "{name}");
+        h.undo();
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    }
+}
+
 #[test]
 fn shift_snaps_a_dragged_keyframe_to_a_marker() {
     let mut h = H::new();
@@ -267,4 +313,75 @@ fn lock_markers_and_responsive_design_markers() {
         get(outro, "duration"),
         Some(Value::Time(info.duration - Time::from_seconds(2.0)))
     );
+}
+
+/// Check the actual shapes, including the last fill behind each comment.
+#[test]
+fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
+    use bae_ui::theme::{self, Appearance};
+    let mut h = H::new();
+    h.run(
+        "marker.add",
+        json!({
+            "owner": h.layer, "time": SEC, "duration": 3 * SEC, "comment": "Review"
+        }),
+    );
+    let mut tl = h.bars();
+    // Exercise both the muted and the selected version of every label.
+    for label in 1..=16 {
+        h.run(
+            "attr.set",
+            json!({"path": h.layer, "attr": "label", "value": {"type": "int", "value": label}}),
+        );
+        for selected in [true, false] {
+            h.session().lock().selected_layers = if selected {
+                vec![h.layer.clone()]
+            } else {
+                vec![]
+            };
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(h.width, 800.))),
+                ..Default::default()
+            };
+            let id = PanelId::new("timeline");
+            let out = h.ctx.run_ui(raw, |ui| {
+                let mut requests = PanelRequests::default();
+                let mut cx = PanelContext::new(
+                    &id,
+                    "timeline",
+                    &h.stage,
+                    &h.author,
+                    &h.resources,
+                    &mut requests,
+                );
+                tl.ui(ui, &mut cx);
+            });
+            let text = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Review" => Some(t),
+                    _ => None,
+                })
+                .expect("visible layer marker");
+            let ink = text.override_text_color.unwrap_or(text.fallback_color);
+            let back = theme::layer_bar_color(label, selected);
+            for appearance in [Appearance::Darkest, Appearance::Dark, Appearance::Light] {
+                let ratio = bae_ui::skin::contrast(
+                    theme::adjust_text(ink, appearance, false),
+                    theme::adjust(back, appearance),
+                );
+                assert!(
+                    ratio >= 4.5,
+                    "label {label}, selected {selected}, {appearance:?}: {ratio}"
+                );
+            }
+            let at = text.pos + 0.5 * text.galley.size();
+            let behind = out.shapes.iter().rev().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.contains(at) && r.fill.a() > 0 => Some(r.fill),
+                _ => None,
+            });
+            assert_eq!(behind, Some(back), "duration line runs through the letters");
+        }
+    }
 }

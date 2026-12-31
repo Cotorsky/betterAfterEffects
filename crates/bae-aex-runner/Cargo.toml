@@ -27,15 +27,27 @@ bae-anim.workspace = true
 bae-ipc.workspace = true
 bae-model.workspace = true
 libloading.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# DirectX 12 for the plug-ins that render with it (COM: windows-sys has none).
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_GdiPlus",
     "Win32_Security",
     "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Environment",
     "Win32_System_JobObjects",
@@ -66,11 +78,14 @@ bae-aex.workspace = true
 bae-aex-host = { workspace = true, features = ["testing"] }
 bae-app.workspace = true
 bae-gpu.workspace = true
+bae-media.workspace = true
+bae-motion.workspace = true
 bae-plugin.workspace = true
 bae-render.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Graphics_OpenGL"] }
 bae-platform.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
@@ -82,7 +97,19 @@ name = "takes_memory"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "asks_first"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "looks"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "sleeps"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "wants_scene"
 crate-type = ["cdylib"]
 
 [[example]]

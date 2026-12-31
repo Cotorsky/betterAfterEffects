@@ -297,6 +297,25 @@ pub struct SourceFacts {
     /// Label colour, 0 none.
     pub label: i64,
     pub comment: String,
+    /// What footage and solids are made of.
+    pub footage: Option<FootageFacts>,
+}
+
+/// What footage is made of, and how it is read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FootageFacts {
+    /// Where the project says its file is; empty: a solid or a placeholder.
+    pub file: String,
+    /// A solid's colour.
+    pub color: Option<[f64; 3]>,
+    /// The file's own frame rate, and the one assumed instead. (None of a still, of sound.)
+    pub rates: [Option<FrameRate>; 2],
+    /// `straight`, `premultiplied`, `ignore`; empty: it has no alpha.
+    pub alpha: String,
+    pub inverted: bool,
+    /// The colour it is multiplied with.
+    pub matte: [f64; 3],
+    pub loops: f64,
 }
 
 pub use crate::source_sound::{CompSound, SourceSound};
@@ -1438,6 +1457,12 @@ pub trait Effect: Send + Sync {
         false
     }
 
+    /// Requests straight footage for source-stage maps, including colors at zero alpha.
+    /// This does not change the order in which masks apply to the effect's own input.
+    fn straight_map(&self, _instance: &RenderEffect) -> Option<LayerDependency> {
+        None
+    }
+
     /// [`Self::ink_output`] of an effect that goes by where its input ends, for one that
     /// covers `all` ([`EffectParams::input_all`]): it may be cropped to `ink` and a
     /// transparent texel around that, except where `all` ends.
@@ -1494,6 +1519,12 @@ pub trait Effect: Send + Sync {
     /// another one in each frame.
     fn goes_by_all(&self) -> bool {
         false
+    }
+
+    /// Where the effect puts the picture, when it does nothing else to it
+    /// ([`EffectParams::scale`] is 1 here).
+    fn moved(&self, _params: &EffectParams<'_>) -> Option<Moved> {
+        None
     }
 
     /// How much more than the comp shows of its layer the effect is asked to
@@ -1960,6 +1991,21 @@ pub fn card_is_tight() -> bool {
     false
 }
 
+/// What an app registry of effects has for `match_name`, by its id
+/// ([`registry_id`]) or by what an AE project has left of a long one
+/// ([`bae_model::effect::whole_name`]).
+pub fn registered<T: ?Sized + Send + Sync + 'static>(
+    registry: &bae_app::Registry<T>,
+    match_name: &str,
+) -> Option<Arc<T>> {
+    registry.get(&registry_id(match_name)).or_else(|| {
+        let all = registry.snapshot();
+        let ids = all.iter().map(|e| e.id().as_ref());
+        all.get(bae_model::effect::whole_name(match_name, ids)?)
+            .cloned()
+    })
+}
+
 /// The id of effect `match_name` in the app registries
 /// (`Registry<bae_model::EffectDef>`, `Registry<dyn Effect>`): registry ids
 /// have no whitespace, AE matchNames do (`ADBE Gaussian Blur 2`), so
@@ -1996,6 +2042,17 @@ pub const DEEP_GLOW_ID: &str = "bae.effects/deep-glow";
 
 /// The same for LaForge's Crates Long Shadow.
 pub const LONG_SHADOW_ID: &str = "bae.effects/long-shadow";
+
+/// Where an effect puts a picture ([`Effect::moved`]), in the layer's pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moved {
+    /// At the frame.
+    pub to: glam::DAffine2,
+    /// While the shutter is open, where that differs.
+    pub shutter: Vec<glam::DAffine2>,
+    /// 0 to 1.
+    pub opacity: f32,
+}
 
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
@@ -2037,10 +2094,15 @@ impl EffectLibrary {
         self.interpolator.as_ref()
     }
 
-    /// The implementation of `match_name`.
+    /// The implementation of `match_name`, also by what an AE project has left
+    /// of it ([`bae_model::effect::whole_name`]).
     pub fn get(&self, match_name: &str) -> Option<&Arc<dyn Effect>> {
-        self.effects
-            .get(bae_model::effect::registered_name(match_name))
+        let name = bae_model::effect::registered_name(match_name);
+        self.effects.get(name).or_else(|| {
+            let names = self.effects.keys().map(String::as_str);
+            let name = bae_model::effect::whole_name(match_name, names)?;
+            self.effects.get(name)
+        })
     }
 
     /// Number of registered effects.

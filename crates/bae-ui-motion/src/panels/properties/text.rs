@@ -149,12 +149,6 @@ fn text_section(
         .as_deref()
         .and_then(|c| c.lookup(&font).map(|(i, face)| (&c.families[i], face)));
     let family = active.map_or(font.as_str(), |(f, _)| f.name.as_str());
-    let english =
-        crate::prefs::current(cx.resources).bool(bae_prefs::keys::SHOW_ENGLISH_FONT_NAMES);
-    let missing = character::missing_label(catalog.is_some(), active.is_none(), &font);
-    let family_shown = missing
-        .as_deref()
-        .unwrap_or_else(|| active.map_or(font.as_str(), |(f, _)| f.shown(english)));
     let face_style = active
         .and_then(|(_, face)| face)
         .map(|face| character::shown_style(face, &font))
@@ -162,9 +156,7 @@ fn text_section(
     let width = FONT_W.min(ui.available_width() - 23.0).max(60.0);
     row(ui, FIELD_ROW, |ui, left| {
         common::goto(ui, left + 11.0);
-        let resp = character::combo(ui, family_shown, width, tr("Set the font family"));
-        bae_ui::a11y::value_source(&resp, bae_ui::a11y::VERBATIM_VALUE);
-        character::family_menu(&resp, id.with("family"), cx, family, english, change);
+        font_menu::family_field(ui, id.with("family"), cx, &font, width);
     });
     row(ui, FIELD_ROW, |ui, left| {
         common::goto(ui, left + 11.0);
@@ -808,7 +800,7 @@ fn choice_row<T: Copy + PartialEq>(
         let name = |c: &Choice<T>| if zh { c.2 } else { c.1 };
         let shown = all.iter().find(|c| c.0 == now).map_or("", name);
         let resp = character::combo(ui, shown, 120.0, tr(label));
-        egui::Popup::menu(&resp).id(id.with(label)).show(|ui| {
+        bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id.with(label)), &mut |ui| {
             for c in all {
                 if ui.selectable_label(c.0 == now, name(c)).clicked() {
                     set(c.0);

@@ -9,11 +9,12 @@
 //! them as a system menu after the frame ([`take_request`]) and hands the
 //! choice back ([`deliver`]); the popup's own code then runs the chosen line
 //! as a click would. A popup that fits, and every popup of the main window,
-//! is drawn as before.
+//! is drawn as before; only the windows with the system's menus wherever they
+//! are ([`menu`]) have them in the main window, too.
 
 use std::time::{Duration, Instant};
 
-use egui::{Context, Id, Pos2, Ui, Vec2, ViewportId, emath::TSTransform, vec2};
+use egui::{Context, Id, Pos2, Response, Ui, Vec2, ViewportId, emath::TSTransform, vec2};
 
 use crate::action::Invocation;
 
@@ -223,32 +224,36 @@ pub fn in_os_window(ctx: &Context) -> bool {
 
 /// Whether something `size` points big fits in this pass's window.
 pub fn fits(ctx: &Context, size: Vec2) -> bool {
-    let room = ctx.content_rect().size() - vec2(2.0 * EDGE, 2.0 * EDGE);
+    let room = room(ctx);
     size.x <= room.x && size.y <= room.y
 }
 
-/// The room a popup has in this pass's window: a floating panel's OS window
-/// less a small edge; unbounded in the main window.
+/// Space for a popup, in logical points in the current viewport.
 pub fn room(ctx: &Context) -> Vec2 {
-    if in_os_window(ctx) {
-        ctx.content_rect().size() - vec2(2.0 * EDGE, 2.0 * EDGE)
-    } else {
-        Vec2::INFINITY
-    }
+    ctx.content_rect().size() - vec2(2.0 * EDGE, 2.0 * EDGE)
 }
 
-/// A menu egui draws itself (not described as [`Item`]s) in a floating
-/// panel's OS window too small for it: it scrolls inside the window instead
-/// of running past its edge. Elsewhere drawn as is.
+/// The same height limit for context menus, submenus and dropdowns.
+/// egui shrinks the scroll area to its contents for a short menu.
 pub fn scroll_within_window<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    if !in_os_window(ui.ctx()) {
-        return add(ui);
-    }
     let max = (room(ui.ctx()).y - ui.spacing().menu_margin.sum().y).max(40.0);
     egui::ScrollArea::vertical()
         .max_height(max)
+        // An area starts at 400 points even in a tall window. Let the menu
+        // use the window height before auto-shrinking to its actual rows.
+        .min_scrolled_height(max)
         .show(ui, add)
         .inner
+}
+
+/// Keep the popup and scroll area code shared across menu call sites.
+pub fn show_popup(popup: egui::Popup<'_>, add: &mut dyn FnMut(&mut Ui)) {
+    popup.show(|ui| scroll_within_window(ui, add));
+}
+
+/// A scrollable context menu at the pointer.
+pub fn context_menu(resp: &Response, add: &mut dyn FnMut(&mut Ui)) {
+    show_popup(egui::Popup::context_menu(resp), add);
 }
 
 /// About how big `items` are drawn as an egui menu in `ui`'s style.
@@ -298,10 +303,22 @@ pub fn instead_of_popup(
     at: Pos2,
     items: impl FnOnce() -> Vec<Item>,
 ) -> Outcome {
-    let ctx = ui.ctx().clone();
-    if !in_os_window(&ctx) {
+    if !in_os_window(ui.ctx()) {
         return Outcome::Draw;
     }
+    let fits = |ui: &Ui, items: &[Item]| fits(ui.ctx(), menu_size(ui, items));
+    unless(ui, owner, at, items, fits)
+}
+
+/// Shows `items` as a system menu unless they are `drawn`.
+fn unless(
+    ui: &Ui,
+    owner: Id,
+    at: Pos2,
+    items: impl FnOnce() -> Vec<Item>,
+    drawn: impl FnOnce(&Ui, &[Item]) -> bool,
+) -> Outcome {
+    let ctx = ui.ctx().clone();
     let now = Instant::now();
     let pass_now = ctx.cumulative_pass_nr();
     let fresh = |at: Instant, pass: u64| now - at < STALE_CHOICE && pass_now <= pass + STALE_PASSES;
@@ -314,7 +331,7 @@ pub fn instead_of_popup(
         // None, or a stale one: start afresh.
         _ => {
             let items = items();
-            if items.is_empty() || fits(&ctx, menu_size(ui, &items)) {
+            if items.is_empty() || drawn(ui, &items) {
                 ctx.data_mut(|d| d.remove::<State>(id));
                 set_hidden(ui, false);
                 return Outcome::Draw;
@@ -359,6 +376,90 @@ fn set_hidden(ui: &Ui, hidden: bool) {
         TSTransform::IDENTITY
     };
     ui.ctx().set_transform_layer(ui.layer_id(), shift);
+}
+
+fn everywhere_id() -> Id {
+    Id::new("bae.native_menu.everywhere")
+}
+
+/// The shell: it shows system menus, in its main window as well ([`menu`]).
+pub fn shown_everywhere(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(everywhere_id(), true));
+}
+
+/// In an open popup's contents: `items` as a system menu at `at`, in every window; the path of
+/// the line that was chosen. They are drawn where no shell shows them (without a window).
+pub fn menu(ui: &mut Ui, at: Pos2, items: Vec<Item>) -> Option<Vec<usize>> {
+    let shown = ui.data(|d| d.get_temp::<bool>(everywhere_id()));
+    let lines = || items.clone();
+    match unless(ui, ui.id(), at, lines, |_, _| shown != Some(true)) {
+        Outcome::Draw => scroll_within_window(ui, |ui| draw(ui, &items, &mut Vec::new())),
+        Outcome::Waiting => None,
+        Outcome::Dismissed => {
+            ui.close();
+            None
+        }
+        Outcome::Chosen(chosen) => {
+            ui.close();
+            Some(chosen.path)
+        }
+    }
+}
+
+/// [`menu`] below `button`, which opens it.
+pub fn below(button: &Response, id: Id, items: impl FnOnce() -> Vec<Item>) -> Option<Vec<usize>> {
+    let show = |ui: &mut Ui| menu(ui, button.rect.left_bottom(), items());
+    let popup = egui::Popup::menu(button).id(id).show(show);
+    popup.and_then(|popup| popup.inner)
+}
+
+/// [`menu`] at the pointer, for the right button on `response`.
+pub fn context(response: &Response, items: impl FnOnce() -> Vec<Item>) -> Option<Vec<usize>> {
+    let popup = egui::Popup::context_menu(response).show(|ui| {
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        menu(ui, pointer.unwrap_or(ui.min_rect().min), items())
+    });
+    popup.and_then(|popup| popup.inner)
+}
+
+fn draw(ui: &mut Ui, items: &[Item], path: &mut Vec<usize>) -> Option<Vec<usize>> {
+    let mut chosen = None;
+    for (i, item) in items.iter().enumerate() {
+        path.push(i);
+        match item {
+            Item::Separator => {
+                ui.separator();
+            }
+            Item::Submenu {
+                label,
+                enabled,
+                items,
+            } => {
+                ui.add_enabled_ui(*enabled, |ui| {
+                    crate::widgets::menu_button(ui, label.as_str(), |ui| {
+                        chosen = draw(ui, items, path).or(chosen.take());
+                    });
+                });
+            }
+            Item::Action {
+                label,
+                enabled,
+                checked,
+                ..
+            } => {
+                let line = ui.add_enabled_ui(*enabled, |ui| match *checked {
+                    Some(mut on) => crate::widgets::checkbox(ui, &mut on, label),
+                    None => ui.button(label),
+                });
+                if line.inner.clicked() {
+                    chosen = Some(path.clone());
+                    ui.close();
+                }
+            }
+        }
+        path.pop();
+    }
+    chosen
 }
 
 /// The shell: the menus asked for in the frame that just ran.
@@ -453,6 +554,72 @@ mod tests {
     }
 
     #[test]
+    fn tall_popups_stay_inside_main_and_floating_windows() {
+        for viewport in [ViewportId::ROOT, ViewportId::from_hash_of("float")] {
+            let ctx = Context::default();
+            let size = vec2(320.0, 180.0);
+            let mut height = 0.0;
+            for step in 0..3 {
+                pass(&ctx, true, viewport, size, step as f64, &mut |ui| {
+                    scroll_within_window(ui, |ui| {
+                        for _ in 0..40 {
+                            ui.allocate_space(vec2(120.0, 20.0));
+                        }
+                    });
+                    height = ui.min_rect().height();
+                });
+            }
+            assert!(height > 0.0 && height < size.y, "menu height {height}");
+        }
+    }
+
+    #[test]
+    fn wheel_reaches_the_last_menu_row_at_150_percent() {
+        let ctx = Context::default();
+        let size = vec2(320.0, 180.0);
+        let mut visible = false;
+        for frame in 0..15 {
+            let mut input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                time: Some(frame as f64 / 60.0),
+                events: vec![egui::Event::PointerMoved(Pos2::new(50.0, 50.0))],
+                ..Default::default()
+            };
+            input
+                .viewports
+                .get_mut(&ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(1.5);
+            if frame > 2 {
+                input.events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -180.0),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                });
+            }
+            let mut output = ctx.run_ui(input, |ui| {
+                egui::Area::new(Id::new("wheel"))
+                    .fixed_pos(Pos2::new(4.0, 4.0))
+                    .show(ui.ctx(), |ui| {
+                        scroll_within_window(ui, |ui| {
+                            for _ in 0..40 {
+                                let (_, rect) = ui.allocate_space(vec2(120.0, 20.0));
+                                visible = ui.clip_rect().contains(rect.center())
+                                    && ui.ctx().content_rect().contains(rect.center());
+                            }
+                        });
+                    });
+            });
+            output.textures_delta.clear();
+            if frame == 2 {
+                assert!(!visible);
+            }
+        }
+        assert!(visible);
+    }
+
+    #[test]
     fn a_menu_that_fits_or_in_the_main_window_is_drawn() {
         let ctx = Context::default();
         let small = vec2(300.0, 200.0);
@@ -473,6 +640,40 @@ mod tests {
             out = Some(instead_of_popup(ui, Id::new("m"), Pos2::ZERO, || lines(3)));
         });
         assert_eq!(out, Some(Outcome::Draw));
+        assert!(take_requests(&ctx).is_empty());
+    }
+
+    #[test]
+    fn a_menu_of_the_systems_is_one_in_the_main_window_where_the_shell_shows_them() {
+        let ctx = Context::default();
+        let at = Pos2::new(20.0, 30.0);
+        let small = vec2(300.0, 200.0);
+        let root = ViewportId::ROOT;
+        let lines = || {
+            vec![
+                Item::info("Glow"),
+                Item::Separator,
+                Item::tagged("Clear", true, ""),
+            ]
+        };
+        let mut out = None;
+        // No shell: drawn.
+        pass(&ctx, false, root, small, 0.0, &mut |ui| {
+            out = menu(ui, at, lines());
+        });
+        assert_eq!((out.clone(), take_requests(&ctx).len()), (None, 0));
+        shown_everywhere(&ctx);
+        pass(&ctx, true, root, small, 0.1, &mut |ui| {
+            out = menu(ui, at, lines());
+        });
+        let requests = take_requests(&ctx);
+        assert_eq!((out.clone(), requests.len()), (None, 1));
+        assert_eq!((requests[0].viewport, requests[0].at), (root, at));
+        deliver(&ctx, requests[0].owner, Some(vec![2]));
+        pass(&ctx, true, root, small, 0.2, &mut |ui| {
+            out = menu(ui, at, lines());
+        });
+        assert_eq!(out, Some(vec![2]));
         assert!(take_requests(&ctx).is_empty());
     }
 

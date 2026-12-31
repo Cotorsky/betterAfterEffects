@@ -928,13 +928,25 @@ fn a_color_picked_for_color_neutralizer_sets_its_sliders() {
     assert!(super::picked_colors(&fx.stage, before, &|_| at).is_empty());
 }
 
+/// A parameter's own value as an earlier version left it in a project: nothing goes along.
+fn set_itself(fx: &mut Fx, effect: &PrimPath, id: u32, value: Value) {
+    let op = bae_model::Op::SetValue {
+        path: effect.clone(),
+        attr: bae_model::effect::param_attr(id),
+        value: Some(value),
+    };
+    let author = fx.author.clone();
+    fx.stage
+        .transact(&author, "old", |tx| tx.apply(op))
+        .unwrap();
+}
+
 /// Selective Color's four sliders show and edit the colour group its menu
 /// selects, as in AE: choosing another group, or setting a slider back to 0,
 /// loses nothing of any. What the sliders hold themselves (projects of 0.2.2)
 /// goes to their group first; a group's keyframes stay.
 #[test]
 fn selective_colors_sliders_are_the_selected_groups() {
-    use super::controls::{GroupEdit, group_edit};
     use bae_model::Time;
     use bae_model::effect::param_attr;
     const NAME: &str = "ADBE SelectiveColor";
@@ -946,26 +958,14 @@ fn selective_colors_sliders_are_the_selected_groups() {
         let default = if id == MENU { 1.0 } else { 0.0 };
         v.and_then(|v| v.as_f64()).unwrap_or(default)
     };
-    let keyed = |fx: &Fx, effect: &PrimPath, id: u32| {
-        let spec = bae_motion::query::attr_spec(&fx.stage, effect, &param_attr(id));
-        spec.is_some_and(|s| s.is_animated() || s.expression.is_some())
-    };
     // An edit in Effect Controls.
+    let def = bae_effects::get(NAME).unwrap().registered_def();
     let set = |fx: &mut Fx, effect: &PrimPath, id: u32, value: Value| {
-        let edit = crate::common::Edit::Commit(value.clone());
-        let to = group_edit(NAME, id, &edit, &mut |id| number(fx, effect, id), &|id| {
-            keyed(fx, effect, id)
-        });
-        let values = match to {
-            None => vec![(id, value)],
-            Some(GroupEdit::Of(detail)) => vec![(detail, value)],
-            Some(GroupEdit::All(values)) => values,
-        };
-        let edits: Vec<_> = values
-            .into_iter()
-            .map(|(id, v)| json!({"path": effect, "attr": param_attr(id), "time": Time::ZERO, "value": v}))
-            .collect();
-        fx.run("attr.set_many", json!({"edits": edits}));
+        let mut eval = crate::common::EvalCache::default();
+        let of = super::controls::row_param(&mut eval, &fx.stage, effect, &def, id, Time::ZERO);
+        let edit =
+            json!({"path": effect, "attr": param_attr(of), "time": Time::ZERO, "value": value});
+        fx.run("attr.set_at", edit);
     };
     let drawn = |fx: &Fx, text: &str| {
         let mut panel = crate::EffectControlsPanel::default();
@@ -994,18 +994,14 @@ fn selective_colors_sliders_are_the_selected_groups() {
     let kept = [9, 17].map(|id| number(&fx, &effect, id));
     assert_eq!(kept, [0.0, -23.0]);
 
-    // As 0.2.2 and scripts set them: the sliders' own.
+    // As 0.2.2 kept them: the sliders' own.
     let old = |fx: &mut Fx, effect: &PrimPath| {
         for (id, v) in [
             (MENU, menu(3)),
             (CYAN, Value::Float(31.0)),
             (YELLOW, Value::Float(-12.0)),
         ] {
-            let attr = param_attr(id);
-            fx.run(
-                "attr.set",
-                json!({"path": effect, "attr": attr, "value": v}),
-            );
+            set_itself(fx, effect, id, v);
         }
     };
     let state =
@@ -1084,9 +1080,13 @@ fn selective_colors_slider_rows_are_the_selected_groups() {
     }
     assert!(!def.param(27).unwrap().flags.cannot_animate);
     // What the sliders hold themselves is what their rows show.
-    set(&mut fx, 5, Value::Float(8.0));
+    set_itself(&mut fx, &effect, 5, Value::Float(8.0));
     assert_eq!(rows(&fx, Time::ZERO), [2, 3, 6, 9, 30]);
     set(&mut fx, 5, Value::Float(0.0));
+    assert_eq!(rows(&fx, Time::ZERO), [2, 27, 30, 9, 30]);
+    // What a script or an AI sets goes to the group.
+    set(&mut fx, 5, Value::Float(8.0));
+    assert_eq!(rows(&fx, Time::ZERO), [2, 27, 30, 9, 30]);
     // Also where keyframes of theirs pass 0.
     let attr = param_attr(3);
     let animated = json!({"path": effect, "attr": attr, "animated": true, "time": Time::ZERO});
@@ -1559,7 +1559,7 @@ fn animation_presets_save_and_apply_effects_with_their_values() {
         &mut requests,
     );
     let source = crate::presets::PresetSource::File(file.clone());
-    crate::presets::apply_to_layers(
+    crate::presets::put_on_layers(
         &mut cx,
         std::slice::from_ref(&other),
         &source,
@@ -1580,6 +1580,16 @@ fn animation_presets_save_and_apply_effects_with_their_values() {
         bae_motion::query::static_value(&v, "param:0001"),
         Some(Value::Float(25.0))
     );
+    // It is selected now: applied again, the preset takes its place (AE).
+    session.lock().sync(&fx.stage);
+    assert_eq!(session.lock().selected_effects, applied);
+    let r = fx.handle(Invocation::new(LAST_PRESET));
+    fx.exec_all(r);
+    let again = bae_motion::effect::effects_of(&fx.stage, &third);
+    assert_eq!(again.len(), 1);
+    assert_ne!(again, applied);
+    session.lock().sync(&fx.stage);
+    assert_eq!(session.lock().selected_effects, again);
     assert_eq!(
         crate::presets::RecentPresets::load(recent_file).names(),
         ["Blur 25"]
@@ -1988,6 +1998,8 @@ fn after_effects_presets_are_listed_in_their_folders() {
     assert!(find(&fx, &mut panel, "Text Loose").is_some());
     assert!(find(&fx, &mut panel, "Blur In").is_none());
     click(&mut fx, &mut panel, "Animate In");
+    // (`saved` selected the blur: the preset's would take its place.)
+    session.lock().selected_effects.clear();
     for _ in 0..2 {
         click(&mut fx, &mut panel, "Blur In");
     }
@@ -3475,7 +3487,7 @@ fn a_preset_with_no_layer_selected_goes_on_a_new_solid() {
         &fx.resources,
         &mut requests,
     );
-    crate::presets::apply_to_new_layer(&mut cx, &source, &vec![recipe.build()].into());
+    crate::presets::apply_to_new_layer(&mut cx, &source, &vec![recipe.build()].into(), false);
     let steps = commands(requests);
     assert_eq!(steps.len(), 1, "one undo step");
     for inv in steps {
@@ -4617,4 +4629,143 @@ fn right_click_effect_value_resets_parameter_to_default() {
     covered(vec![button(true)]);
     covered(vec![button(false)]);
     assert!(!covered(vec![]), "the menu came through what is over it");
+}
+
+#[test]
+fn unmult_white_background_menu_switches_the_level_in_one_undo_step() {
+    use crate::common::{Edit, apply_edit};
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effect = fx.apply(&layer, "ADBE Unmult");
+    let select = |fx: &mut Fx, to| {
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("effects");
+        let mut cx = PanelContext::new(
+            &id,
+            "Effects",
+            &fx.stage,
+            &fx.author,
+            &fx.resources,
+            &mut requests,
+        );
+        let session = fx.resources.get::<SharedSession>().unwrap();
+        apply_edit(
+            &mut cx,
+            session,
+            &effect,
+            "param:0030",
+            bae_model::Time::ZERO,
+            Edit::Commit(Value::Int(to)),
+        );
+        assert_eq!(requests.invocations.len(), 1);
+        fx.exec_all(requests);
+    };
+    let check = |fx: &Fx, background, level| {
+        let prim = fx.stage.prim(&effect).unwrap();
+        assert_eq!(prim.value("param:0030"), Some(&Value::Int(background)));
+        assert_eq!(prim.value("param:0031"), Some(&Value::Float(level)));
+    };
+    select(&mut fx, 2);
+    check(&fx, 2, 1.);
+    select(&mut fx, 1);
+    check(&fx, 1, 0.);
+    fx.stage.undo(&fx.author).unwrap();
+    check(&fx, 2, 1.);
+    fx.stage.undo(&fx.author).unwrap();
+    check(&fx, 1, 0.);
+    // Direct commands, explicit levels and expressions are independent.
+    fx.run(
+        "attr.set",
+        json!({"path": effect,"attr":"param:0030","value":Value::Int(2)}),
+    );
+    check(&fx, 2, 0.);
+    fx.run(
+        "attr.set",
+        json!({"path": effect,"attr":"param:0031","value":Value::Float(0.25)}),
+    );
+    select(&mut fx, 1);
+    check(&fx, 1, 0.25);
+    fx.run(
+        "attr.set",
+        json!({"path": effect,"attr":"param:0031","value":Value::Float(0.)}),
+    );
+    fx.run(
+        "attr.set_expression",
+        json!({"path":effect, "attr":"param:0031", "source":"0"}),
+    );
+    select(&mut fx, 2);
+    check(&fx, 2, 0.);
+}
+
+#[test]
+fn lumetri_auto_waits_for_the_input_and_sets_six_sliders_together() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effect = fx.apply(&layer, "ADBE Lumetri");
+    let def = registries(&fx.resources)
+        .unwrap()
+        .def("ADBE Lumetri")
+        .unwrap();
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    let mut panel = crate::EffectControlsPanel::default();
+    let basic = def.params.iter().position(|p| p.id == 2).unwrap();
+    panel.controls.twirl_group(&effect, &def, basic, true);
+    seen(&fx, &mut panel, Vec::new());
+    let (_, all) = seen(&fx, &mut panel, Vec::new());
+    let at = all
+        .iter()
+        .find(|(role, label, ..)| {
+            *role == egui::accesskit::Role::Button && label == bae_ui::tr("Auto")
+        })
+        .expect("Auto button")
+        .3
+        .center();
+    for events in click(at) {
+        let r = seen(&fx, &mut panel, events).0;
+        assert!(!r.invocations.iter().any(|i| i.id == "attr.set_many"));
+    }
+    assert_eq!(
+        session.lock().histogram_wanted.as_ref().map(|(p, _)| p),
+        Some(&effect)
+    );
+    let now = session.lock().active_time();
+    let mut bins = Box::new([[0; 256]; 4]);
+    for channel in &mut bins[..3] {
+        channel[20..=80].fill(5);
+    }
+    let histogram = std::sync::Arc::new(bae_render::probe::Histogram {
+        effect: effect.clone(),
+        time: now,
+        bins,
+    });
+    {
+        let mut s = session.lock();
+        s.histogram = Some(histogram.clone());
+        s.histogram_stamp = Some((effect.clone(), now, fx.stage.revision().wrapping_sub(1)));
+    }
+    assert!(commands(seen(&fx, &mut panel, Vec::new()).0).is_empty());
+    {
+        let mut s = session.lock();
+        s.histogram = Some(histogram);
+        s.histogram_stamp = Some((effect.clone(), now, fx.stage.revision()));
+    }
+    let requests = seen(&fx, &mut panel, Vec::new()).0;
+    let edits: Vec<_> = requests
+        .invocations
+        .iter()
+        .filter(|i| i.id == "attr.set_many")
+        .collect();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].params["edits"].as_array().unwrap().len(), 6);
+    fx.exec_all(requests);
+    assert!(
+        fx.stage
+            .prim(&effect)
+            .unwrap()
+            .value("param:0011")
+            .and_then(Value::as_f64)
+            .unwrap()
+            > 0.
+    );
+    assert!(commands(seen(&fx, &mut panel, Vec::new()).0).is_empty());
 }

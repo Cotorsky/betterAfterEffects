@@ -19,6 +19,7 @@
 //! | `camera.set_settings` | Layer > Camera Settings (Layer Settings, Cmd/Ctrl+Shift+Y, on a camera) |
 //! | `light.set_settings` | Layer > Light Settings (Layer Settings on a light) |
 //! | `solid.set_settings` | Layer > Solid Settings (Cmd/Ctrl+Shift+Y); Solid Settings of a solid item |
+//! | `layer.unprecompose` | Expand selected pre-comp instances in place |
 //! | `layer.precompose` | Layer > Pre-compose (Cmd/Ctrl+Shift+C) |
 //! | `layer.reorder` | drag layers; Bring Forward / Send Backward (Cmd/Ctrl+] / [) |
 //! | `layer.duplicate` | Edit > Duplicate (Cmd/Ctrl+D) |
@@ -106,6 +107,7 @@ pub mod layer_styles;
 pub mod light_background;
 pub mod markers;
 pub mod matte;
+pub mod name_order;
 pub mod names;
 pub mod orient;
 pub mod paint;
@@ -139,6 +141,7 @@ pub mod text_paste;
 pub mod text_path;
 pub mod time;
 pub mod tracker;
+pub mod unprecompose;
 mod util;
 pub mod vector_outlines;
 pub mod work_area;
@@ -262,6 +265,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(layer::CreateLayers),
         r.register(layer::CreateMesh),
         r.register(Precompose),
+        r.register(unprecompose::Unprecompose),
         r.register(precompose::ReplaceWithPrecomp),
         r.register(SetSolidSettings),
         r.register(SetCameraSettings),
@@ -309,6 +313,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(replace_source::ReplaceSource),
         r.register(replace_source::SetLayerName),
         r.register(replace_source::ImportReplaceUsage),
+        r.register(replace_source::ReplaceUsage),
         r.register(AddShape),
         r.register(AddShapeItem),
         r.register(SetShapePaint),
@@ -384,9 +389,11 @@ impl AppModule for MotionModule {
     fn build(&self, app: &mut AppBuilder) {
         let owner = app.current_owner();
         let defs = app.registry::<bae_model::EffectDef>();
+        let (effects, import) = effect::commands_with_import(defs);
+        app.insert_resource(import);
         let registry = app.registry::<dyn DynCommand>();
         registry.batch(|tx| {
-            for cmd in commands().into_iter().chain(effect::effect_commands(defs)) {
+            for cmd in commands().into_iter().chain(effects) {
                 let id = cmd.info().id.clone();
                 if !tx.contains(&id) {
                     let _ = tx.register_arc(owner.clone(), id, cmd);

@@ -1,9 +1,11 @@
-//! Stable IDs for named Roto Brush parameters. AE stores stroke data inside
-//! a property group and a text record alongside the effect. Carry both on
-//! the effect instance so a fresh AEP can be written without the source.
+//! Roto Brush (`ADBE Samurai`). Its parameters have names, not numbers: here is which of them
+//! each one is, in the order of After Effects' own list (AE 26.2.1; the same in every project
+//! looked at). The strokes drawn in After Effects are in a group of their own, and there is a
+//! text of After Effects' between the effect's name and the effect: BAE renders supported selections and keeps
+//! both with the effect for the next `.aep`.
 
 pub(super) const EFFECT: &str = "ADBE Samurai";
-/// The indexed group containing AE paint atoms.
+/// (Until 0.2.11 also what [`super::UNREAD`] says of a layer with a brush that has strokes.)
 pub const STROKES: &str = "ADBE Samurai Strokes Group";
 /// The effect's attributes with that text and with the inside of that group.
 pub(super) const TEXT: &str = "ae:rotoText";

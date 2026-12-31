@@ -50,6 +50,7 @@ pub mod fonts_used;
 pub mod footage_panel;
 mod footage_status;
 mod frame_cost;
+mod frames;
 mod gpu_preview;
 mod graph;
 mod i18n;
@@ -77,17 +78,29 @@ mod pick;
 mod playback;
 mod prefs;
 mod presets;
+mod quick_apply;
 mod styles_lacking;
+mod unprecompose;
 mod vision_bake;
+pub use bae_catalog::QUICK_APPLY;
+pub use frames::register_frame_gallery;
 pub use presets::{
     FindPlugged, PluggedPreset, RecentPresets, WritePreset, presets_changed, register_preset_index,
     register_preset_writer, register_recent_presets,
 };
+pub use quick_apply::console as quick_apply_console;
+pub use quick_apply::{
+    QuickApply, close_quick_apply_console, quick_apply_asks_for_a_key, quick_apply_console_is_open,
+    register_quick_apply,
+};
+pub use unprecompose::notice as unprecompose_notice;
 pub use vision_bake::last_failure as generation_failure;
+pub mod plugin_menus;
 pub mod presence;
 mod preview_snapshot;
 pub mod progress_metadata;
 mod project;
+mod project_order;
 mod props;
 mod remote_drag;
 mod render;
@@ -193,6 +206,7 @@ const MODULES: &[fn(&mut AppBuilder)] = &[
     tracker::register,
     ae_panels::register,
     presets::register,
+    quick_apply::register,
     scopes::register,
     media_browser::register,
     flowchart::register,
@@ -255,6 +269,7 @@ impl AppModule for MotionUiModule {
         bae_ui::i18n::register(data_layers::ZH);
         bae_ui::i18n::register(model_layers::ZH);
         bae_ui::i18n::register(why::ZH);
+        bae_ui::i18n::register(unprecompose::ZH);
         // A shared project's other people: marks in the panels, Window ▸
         // Collaborators.
         bae_ui::i18n::register(presence::ZH);
@@ -283,6 +298,7 @@ impl AppModule for MotionUiModule {
             .resource::<SharedSession>()
             .expect("motion session")
             .clone();
+        bae_script::read_files_with(script_services::text_of);
         // Weak: `script.run` keeps it, and the session owns the audio output.
         app.insert_resource::<std::sync::Arc<dyn bae_script::ScriptView>>(std::sync::Arc::new(
             session.downgrade(),
@@ -381,8 +397,14 @@ impl AppModule for MotionUiModule {
         let folders = folders.unwrap_or_default();
         scriptui::install(app, &folders);
         script_services::install(app);
+        // (It draws with the scripts' renderer.)
+        frames::register(app);
         let menu = app.registry::<MenuItemSpec>();
         scripts::register_menu(&menu, &owner, &folders);
+        let _ = app.register(
+            scripts::REPEAT_SCRIPT,
+            ActionInfo::new(scripts::REPEAT_TITLE),
+        );
         let _ = app.register("script_editor", scripts::editor_panel());
         let editor = MenuItemSpec::new(
             &["File", "Scripts"],
@@ -421,6 +443,9 @@ impl AppModule for MotionUiModule {
                 windows,
             });
         let _ = app.register_arc::<dyn ActionHandler>("bae-ui-motion.scripts", script_actions);
+        let commands: std::sync::Arc<dyn ActionHandler> =
+            std::sync::Arc::new(plugin_menus::PluginCommands);
+        let _ = app.register_arc::<dyn ActionHandler>("bae-ui-motion.plugin-menus", commands);
         let menu = app.registry::<MenuItemSpec>();
         menu.batch(|tx| {
             for (id, item) in menus::items() {
