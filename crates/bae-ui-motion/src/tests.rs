@@ -3566,21 +3566,51 @@ fn playback_after_opening_a_project_uses_the_audio_clock() {
     );
 }
 
+// Mono PCM, one half-scale sample. Keep the source duration exact at either rate.
+fn mix_impulse(h: &mut Harness, dir: &std::path::Path, rate: u32) -> PrimPath {
+    h.run("project.set_settings", json!({"audio_sample_rate": 48_000}));
+    let file = dir.join("sample.wav");
+    let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    wav.extend(rate.to_le_bytes());
+    wav.extend((rate * 2).to_le_bytes());
+    wav.extend(b"\x02\0\x10\0data\x02\0\0\0\0\x40");
+    std::fs::write(&file, wav).unwrap();
+    h.run("item.import", json!({"files":[{"path":file,"name":"sample.wav",
+        "attrs":{"has_audio":{"type":"bool","value":true},"duration":{"type":"time","value":Time::FLICKS_PER_SECOND / i64::from(rate)}}}]}));
+    h.stage
+        .children(&PrimPath::new(query::ASSETS_FOLDER).unwrap())
+        .into_iter()
+        .find(|p| query::display_name_of(&h.stage, p) == "sample.wav")
+        .unwrap()
+}
+
+#[test]
+fn mix_resamples_8khz_audio_to_the_48khz_project() {
+    let mut h = Harness::new();
+    let (comp, _, _) = h.comp_with_layers();
+    let dir = tempfile::tempdir().unwrap();
+    let asset = mix_impulse(&mut h, dir.path(), 8_000);
+    h.run(
+        "layer.create",
+        json!({"kind":"audio","comp":comp,"source":asset}),
+    );
+    let mut block = [[0.0; 2]; 7];
+    bae_media::mix::AudioMix::from_stage(&h.stage, &comp)
+        .render(0, 48_000, &mut block)
+        .unwrap();
+    // One 8 kHz sample spans six project samples, followed by silence.
+    assert!(block[..6].iter().all(|s| s[0].abs() > 0.0), "{block:?}");
+    assert_eq!(block[6], [0.0; 2]);
+    let peak = block.iter().map(|s| s[0].abs()).fold(0.0, f32::max);
+    assert!((20.0 * (peak / 0.5).log10()).abs() <= 1.0, "{peak}");
+}
+
 #[test]
 fn mix_reads_enabled_layers_with_stereo_decibel_levels() {
     let mut h = Harness::new();
     let (comp, _, _) = h.comp_with_layers();
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("sample.wav");
-    std::fs::write(&file, b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\x40").unwrap();
-    h.run("item.import", json!({"files":[{"path":file,"name":"sample.wav",
-        "attrs":{"has_audio":{"type":"bool","value":true},"duration":{"type":"time","value":88200}}}]}));
-    let asset = h
-        .stage
-        .children(&PrimPath::new(query::ASSETS_FOLDER).unwrap())
-        .into_iter()
-        .find(|p| query::display_name_of(&h.stage, p) == "sample.wav")
-        .unwrap();
+    let asset = mix_impulse(&mut h, dir.path(), 48_000);
     let mut tracks = Vec::new();
     for (kind, muted) in [("audio", false), ("footage", false), ("footage", true)] {
         let path = h.run(
@@ -3601,7 +3631,7 @@ fn mix_reads_enabled_layers_with_stereo_decibel_levels() {
     }
     let mut mix = bae_media::mix::AudioMix::from_stage(&h.stage, &comp);
     let mut block = [[0.0; 2]; 2];
-    mix.render(0, 8_000, &mut block).unwrap();
+    mix.render(0, 48_000, &mut block).unwrap();
     assert!(
         (block[0][0] - 1.0).abs() < 1e-5 && (block[0][1] - 0.5).abs() < 1e-5,
         "{block:?}"
@@ -3642,7 +3672,7 @@ fn mix_reads_enabled_layers_with_stereo_decibel_levels() {
     let read = |h: &Harness| {
         let mut sample = [[0.0; 2]];
         bae_media::mix::AudioMix::from_stage(&h.stage, &comp)
-            .render(0, 8000, &mut sample)
+            .render(0, 48_000, &mut sample)
             .unwrap();
         sample[0]
     };
@@ -3669,7 +3699,7 @@ fn mix_reads_enabled_layers_with_stereo_decibel_levels() {
             json!({"path":tracks[layer],"attr":attr,"value":Value::Bool(on)}),
         );
         bae_media::mix::AudioMix::from_stage(&h.stage, &comp)
-            .render(0, 8000, &mut block)
+            .render(0, 48_000, &mut block)
             .unwrap();
         assert!(
             (block[0][0] - expected).abs() < 1e-5,
