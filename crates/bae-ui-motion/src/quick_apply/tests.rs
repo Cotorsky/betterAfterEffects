@@ -371,6 +371,25 @@ fn a_preset_and_a_command_are_used_the_same_way() {
     assert_eq!(asked[0].params["kind"], "adjustment");
 }
 
+#[test]
+fn recent_script_is_found_by_either_action_name_and_still_runs_the_named_file() {
+    let fx = Fx::new(&[0]);
+    let dir = tempfile::tempdir().unwrap();
+    let list = dir.path().join("recent.json");
+    std::fs::write(&list, r#"["example.jsx"]"#).unwrap();
+    let menu = fx.app.get_registry::<bae_ui::MenuItemSpec>().unwrap();
+    crate::scripts::RecentScripts::load(Some(list)).publish(&menu, &bae_app::Owner::Core);
+    fx.open();
+    for query in ["运行最近的脚本", "Run Most Recent Script", "example.jsx"] {
+        fx.select_all();
+        fx.write(query);
+        assert_eq!(fx.chosen(), "Run Most Recent Script — example.jsx");
+    }
+    let asked = fx.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(asked[0].id, crate::scripts::RUN_INSTALLED);
+    assert_eq!(asked[0].params["path"], "example.jsx");
+}
+
 /// What there is: effects, presets and the commands that can be clicked, panels and scripts among
 /// them, each once.
 #[test]

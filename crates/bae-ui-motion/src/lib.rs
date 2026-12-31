@@ -401,6 +401,10 @@ impl AppModule for MotionUiModule {
         frames::register(app);
         let menu = app.registry::<MenuItemSpec>();
         scripts::register_menu(&menu, &owner, &folders);
+        let _ = app.register(
+            scripts::REPEAT_SCRIPT,
+            ActionInfo::new(scripts::REPEAT_TITLE),
+        );
         let _ = app.register("script_editor", scripts::editor_panel());
         let editor = MenuItemSpec::new(
             &["File", "Scripts"],

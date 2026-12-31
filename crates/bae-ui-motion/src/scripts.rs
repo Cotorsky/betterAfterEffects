@@ -157,7 +157,8 @@ pub const INSTALL_SCRIPT_FILE: &str = "motion.file.install_script_file";
 pub const INSTALL_SCRIPTUI_PANEL: &str = "motion.file.install_scriptui_panel";
 /// An installed script, `{"path": …}` (catalog action of the Scripts list).
 pub const RUN_INSTALLED: &str = "motion.file.run_script";
-const REPEAT_SCRIPT: &str = "motion.file.recent_script";
+pub(super) const REPEAT_SCRIPT: &str = "motion.file.recent_script";
+pub(super) const REPEAT_TITLE: &str = "Run Most Recent Script";
 /// Shows the report of the script that just ran.
 pub(super) const REPORT: &str = "motion.file.script_report";
 const EDITOR: &str = "motion.file.script_editor";
@@ -169,6 +170,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Script Editor", "脚本编辑器"),
     ("Script Source", "脚本源码"),
     ("Run Script", "运行脚本"),
+    (REPEAT_TITLE, "运行最近的脚本"),
     ("Running Script", "正在运行脚本"),
     ("Scripts", "脚本"),
     ("Script error", "脚本错误"),
@@ -424,7 +426,7 @@ impl RecentScripts {
     pub(crate) fn publish(&self, menu: &Registry<MenuItemSpec>, owner: &Owner) {
         menu.batch(|tx| {
             for i in 0..RECENT_LIMIT {
-                let id = format!("motion.file.recent_script.{i}");
+                let id = format!("{REPEAT_SCRIPT}.{i}");
                 if let Some(entry) = self.entries.get(i) {
                     let path = &entry.path;
                     let available = entry.available.clone();
