@@ -23,7 +23,7 @@ pub(super) fn work_area(window: &Window) -> Option<Rect> {
         let visible: NSRect = msg_send![screen, visibleFrame];
         let bounds: NSRect = msg_send![view, bounds];
         let local: NSRect =
-            msg_send![view, convertRect: bounds toView: std::ptr::null_mut::<AnyObject>()];
+            msg_send![view, convertRect: bounds, toView: std::ptr::null_mut::<AnyObject>()];
         let client: NSRect = msg_send![win, convertRectToScreen: local];
         let x = visible.origin.x - client.origin.x;
         let y = client.origin.y + client.size.height - visible.origin.y - visible.size.height;
