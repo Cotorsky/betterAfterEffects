@@ -2594,7 +2594,10 @@ pub fn encode_edits(
         &encode_index(after, new)?,
         &fill,
     )?;
-    if edited.windows(MARK.len()).any(|w| w == MARK) {
+    if super::queue::outside(&edited)
+        .into_iter()
+        .any(|range| edited[range].windows(MARK.len()).any(|w| w == MARK))
+    {
         return Err(format_error("a changed part cannot be written"));
     }
     let mut edited = essential::define_effects(edited, effects)?;
