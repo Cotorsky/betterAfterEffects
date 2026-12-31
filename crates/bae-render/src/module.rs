@@ -2106,7 +2106,11 @@ mod tests {
             ExportFormat::from_path(Path::new("a.jpg")),
             Some(ExportFormat::Jpeg)
         );
-        assert_eq!(ExportFormat::from_path(Path::new("a.gif")), None);
+        assert_eq!(
+            ExportFormat::from_path(Path::new("a.gif")),
+            Some(ExportFormat::Gif)
+        );
+        assert_eq!(ExportFormat::from_path(Path::new("a.unknown")), None);
         assert_eq!(
             parse_roi("10,20,30,40").unwrap(),
             IRect::new(10, 20, 40, 60)
