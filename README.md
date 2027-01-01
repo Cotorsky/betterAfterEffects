@@ -1,6 +1,6 @@
 <div align="center">
   <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/bae.svg" width="56" alt="">
-  <h1>BetterEffects · Cotorsky Windows 定制版</h1>
+  <h1>BetterEffects · Cotorsky Windows 定制版<br>BetterEffects · Cotorsky Edition for Windows</h1>
   <p><strong>基于 BAE 0.2.14</strong> · Windows x64 · Apache 2.0</p>
   <p>简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/FELIXDAD/BetterEffects">上游项目</a> · <a href="docs/user/README.md">使用手册</a></p>
 </div>
